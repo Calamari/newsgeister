@@ -62,7 +62,7 @@ func Defaults() Config {
 		DedupWindow:          7 * 24 * time.Hour,
 		MaxHammingDistance:   3,
 		MinDedupWords:        50,
-		MinFeedWords:         60,
+		MinFeedWords:         15,
 		ArticleMaxWait:       5 * time.Second,
 	}
 }

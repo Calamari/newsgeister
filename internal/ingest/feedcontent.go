@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -40,13 +41,17 @@ func ExtractFeedContent(content string, minWords int) (Extraction, error) {
 	walk(doc)
 
 	cleanText := tidyText(text.String())
-	words := len(Words(cleanText))
+	// Link-only entries (hnrss.org: "Article URL: https://… Points: 82")
+	// would pass on the words inside their URLs.
+	words := len(Words(bareURL.ReplaceAllString(cleanText, " ")))
 	if words < max(minWords, 1) {
 		return Extraction{}, ErrNoFeedContent
 	}
 
 	return Extraction{Text: cleanText, HTML: cleanHTML, Words: words}, nil
 }
+
+var bareURL = regexp.MustCompile(`\bhttps?://\S+`)
 
 var blockElements = map[string]bool{
 	"p": true, "br": true, "li": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,

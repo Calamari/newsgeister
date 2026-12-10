@@ -31,3 +31,12 @@ func TestATeaserIsTooShortToStandIn(t *testing.T) {
 		t.Errorf("err = %v, want ErrNoFeedContent", err)
 	}
 }
+
+func TestALinkOnlyEntryIsTooShortToStandIn(t *testing.T) {
+	content := `<p>Article URL: <a href="https://www.reuters.com/legal/government/fbi-hack-hit-more-than-100000-people-including-judges-2026-12-10/">https://www.reuters.com/legal/government/fbi-hack-hit-more-than-100000-people-including-judges-2026-12-10/</a></p>
+<p>Comments URL: <a href="https://news.ycombinator.com/item?id=50838714">https://news.ycombinator.com/item?id=50838714</a></p><p>Points: 82</p><p># Comments: 19</p>`
+
+	if _, err := ingest.ExtractFeedContent(content, 15); !errors.Is(err, ingest.ErrNoFeedContent) {
+		t.Errorf("err = %v, want ErrNoFeedContent", err)
+	}
+}
