@@ -55,7 +55,7 @@ Prices are per million tokens. A model without a price gets cost `null` in `ai_c
 
 - First start: the image build downloads about 1 GB (Python, CPU torch) and takes a few minutes; the image is about 3.1 GB. The container then downloads the checkpoint (about 680 MB) into the `laya_models` volume. After that, set `LAYA_HF_OFFLINE=1` so restarts don't contact Hugging Face.
 - `make laya` builds (if needed) and starts only Laya; `docker compose logs -f laya` shows its log.
-- Laya answers one request at a time on CPU. About 20–30 s per article with the 22 questions of rubric v1 on 4 threads (`LAYA_THREADS`); run `make scoring` with the default concurrency of 1.
+- Laya answers one request at a time on CPU: about 20–30 s per article with the 22 questions of rubric v1 on 4 threads (`LAYA_THREADS`), so about 2–3 articles a minute. The gateway sends one Laya request at a time per process; run one `make scoring`.
 
 ## Costs
 

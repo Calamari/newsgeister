@@ -90,7 +90,7 @@ A request without a checkpoint name lets Laya pick one by language, which may be
 
 ## Laya is slow or enrichment jobs time out
 
-Laya on CPU answers one request at a time, about 20–30 s per article. More worker concurrency doesn't help and makes requests wait past the 60 s timeout: run `make scoring` with the default concurrency of 1. More `LAYA_THREADS` (up to the number of cores) helps; so does a smaller `max_len` for the scorer (see `docs/how-to/scoring.md`), at the cost of reading less of each article.
+Laya on CPU answers one request at a time, about 20–30 s per article. The gateway sends it one request at a time per process (`internal/ai/defaults.json`, provider `laya`, concurrency 1); several worker processes against one Laya make requests wait past the 60 s timeout, so run one `make scoring`. More `LAYA_THREADS` (up to the number of cores) helps; so does a smaller `max_len` for the scorer (see `docs/how-to/scoring.md`), at the cost of reading less of each article.
 
 ## Items stay `enriched`
 

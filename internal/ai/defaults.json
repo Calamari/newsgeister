@@ -29,7 +29,7 @@
     "providers": {
         "anthropic": { "timeout": "90s", "concurrency": 4, "retries": 3, "backoff": "2s" },
         "voyage": { "timeout": "30s", "concurrency": 2, "retries": 3, "backoff": "5s" },
-        "laya": { "timeout": "60s", "concurrency": 4, "retries": 2, "backoff": "1s" },
+        "laya": { "timeout": "60s", "concurrency": 1, "retries": 2, "backoff": "1s" },
         "fake": { "timeout": "5s", "concurrency": 8, "retries": 2, "backoff": "1ms" }
     },
     "prices": {
