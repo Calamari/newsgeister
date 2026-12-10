@@ -6,17 +6,30 @@ import (
 	"time"
 
 	"go.laravel.com/auth"
+	"go.laravel.com/auth/social"
+	"go.laravel.com/db"
+	"go.laravel.com/mail"
+
+	"app/internal/domain"
 )
 
+// User is a person with an account. Other people only ever see the handle
+// (architecture §8.1), so everything else stays out of JSON: pages that show
+// the email to its owner pass it on their own.
 type User struct {
-	ID              int64      `json:"id"`
-	Name            string     `json:"name"`
-	Email           string     `json:"email"`
-	EmailVerifiedAt *time.Time `json:"email_verified_at"`
-	Password        string     `json:"-"`
-	RememberToken   *string    `json:"-"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	ID              int64                    `json:"id"`
+	Handle          string                   `json:"handle"`
+	Email           string                   `json:"-"`
+	EmailVerifiedAt *time.Time               `json:"-"`
+	Password        *string                  `json:"-"`
+	RememberToken   *string                  `json:"-"`
+	Provider        *social.Provider         `json:"-"`
+	ProviderID      *string                  `json:"-"`
+	IsAdmin         bool                     `json:"-" db:"is_admin,default"`
+	Plan            string                   `json:"-" db:",default"`
+	Settings        db.JSON[domain.Settings] `json:"-"`
+	CreatedAt       time.Time                `json:"-"`
+	UpdatedAt       time.Time                `json:"-"`
 }
 
 func (u User) AuthIdentifier() string {
@@ -24,7 +37,11 @@ func (u User) AuthIdentifier() string {
 }
 
 func (u User) AuthPassword() string {
-	return u.Password
+	if u.Password == nil {
+		return ""
+	}
+
+	return *u.Password
 }
 
 func (u User) AuthRememberToken() string {
@@ -35,6 +52,30 @@ func (u User) AuthRememberToken() string {
 	return *u.RememberToken
 }
 
+func (u User) HasVerifiedEmail() bool {
+	return u.EmailVerifiedAt != nil
+}
+
+func (u User) EmailForVerification() string {
+	return u.Email
+}
+
+func (u User) MailAddress() mail.Address {
+	return mail.Address{Name: "@" + u.Handle, Email: u.Email}
+}
+
+// StreamSettings are the person's settings with defaults filled in.
+func (u User) StreamSettings() domain.Settings {
+	return u.Settings.V.Resolved()
+}
+
 func CurrentUser(ctx context.Context) *User {
 	return auth.User[User](ctx)
+}
+
+// AccessAdmin lets admins into /admin.
+func AccessAdmin() auth.Ability[User] {
+	return func(_ context.Context, user *User) error {
+		return auth.Allow(user.IsAdmin)
+	}
 }

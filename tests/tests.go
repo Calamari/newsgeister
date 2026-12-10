@@ -15,8 +15,6 @@ import (
 )
 
 var env = map[string]string{
-	"ADMIN_PASSWORD":       "",
-	"ADMIN_USER":           "",
 	"APP_ENV":              "testing",
 	"AI_FAKE":              "true",
 	"APP_DEBUG":            "true",

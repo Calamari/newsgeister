@@ -18,7 +18,7 @@ make seed      # the seed news feeds
 make dev       # web on http://127.0.0.1:8000, queue worker, Vite; reloads on changes
 ```
 
-To collect articles, run `make fetcher` (or `make fetch-once`) next to it; see `docs/how-to/ingest.md`. `make dev` runs only the ingest worker: run `make scoring` next to it for signals, embeddings and summaries (`docs/how-to/scoring.md`, keys `VOYAGE_API_KEY` and `ANTHROPIC_API_KEY`). The admin pages are at http://127.0.0.1:8000/admin/sources. They answer 404 until you set `ADMIN_USER` and `ADMIN_PASSWORD` in `.env` to credentials of your own (they are empty in `.env.example` on purpose); then the browser asks for them.
+To collect articles, run `make fetcher` (or `make fetch-once`) next to it; see `docs/how-to/ingest.md`. `make dev` runs only the ingest worker: run `make scoring` next to it for signals, embeddings and summaries (`docs/how-to/scoring.md`, keys `VOYAGE_API_KEY` and `ANTHROPIC_API_KEY`). The admin pages are at http://127.0.0.1:8000/admin/sources. They are for signed-in admins: sign up at http://127.0.0.1:8000/register, open the verification link that the `log` mailer writes to the web process's log, then run `laravel users:make-admin <handle>` (see `docs/how-to/accounts.md`).
 
 `make help` lists every target. `make stop` stops the app processes started through make (`dev`, `web`, `worker`, `fetcher`, `scoring`) and then the containers.
 

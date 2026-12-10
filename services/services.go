@@ -24,8 +24,8 @@ type Services struct {
 	Store     *store.Store
 	RawHTML   *RawHTML
 	Processor *ingest.Processor
-	Admin     Admin
 	Sweeper   Sweeper
+	Accounts  Accounts
 	AI        *AI
 	// Enricher takes items from extracted to ready (signals, embedding,
 	// clusters) and writes summaries.
@@ -60,11 +60,11 @@ type Fetcher struct {
 	Idle time.Duration
 }
 
-// Admin holds the HTTP Basic credentials for /admin until phase 3 brings
-// admin users. Without both, /admin answers 404.
-type Admin struct {
-	User     string
-	Password string
+// Accounts holds the sign-up settings.
+type Accounts struct {
+	// RegistrationOpen lets anyone sign up; without it, sign-up pages say
+	// that sign-up is closed (a later invite-only mode starts here).
+	RegistrationOpen bool
 }
 
 func New(env *config.Env, app *laravel.App) Services {
@@ -135,9 +135,8 @@ func New(env *config.Env, app *laravel.App) Services {
 			EnrichAfter: duration("ITEM_ENRICH_SWEEP_AFTER", 6*time.Hour),
 			Limit:       1000,
 		},
-		Admin: Admin{
-			User:     env.String("ADMIN_USER", ""),
-			Password: env.String("ADMIN_PASSWORD", ""),
+		Accounts: Accounts{
+			RegistrationOpen: env.Bool("REGISTRATION_OPEN", true),
 		},
 	}
 }

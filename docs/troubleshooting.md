@@ -54,7 +54,7 @@ The worker isn't running (`make worker`), or many items share one host: per host
 
 ## `/admin/sources` answers 404
 
-`ADMIN_USER` and `ADMIN_PASSWORD` must both be set in `.env` (and the web process restarted). The browser then asks for them.
+`/admin` is only there for signed-in admins; everyone else gets a 404 (guests are sent to sign in first). Make your account an admin with `laravel users:make-admin <handle>`.
 
 ## `/dev/components` answers 404
 

@@ -53,9 +53,23 @@ func Options() laravel.Options {
 	}
 }
 
+// sharedUser is the signed-in person as every page sees it: the handle and
+// role, never the email.
+type sharedUser struct {
+	ID      int64  `json:"id"`
+	Handle  string `json:"handle"`
+	IsAdmin bool   `json:"isAdmin"`
+}
+
 func share(r *web.Request) (inertia.Props, error) {
+	var user *sharedUser
+	if u := models.CurrentUser(r); u != nil {
+		user = &sharedUser{ID: u.ID, Handle: u.Handle, IsAdmin: u.IsAdmin}
+	}
+
 	return inertia.Props{
 		"name":   config.From(r).App.Name,
 		"status": r.Session().Get("status"),
+		"auth":   inertia.Props{"user": user},
 	}, nil
 }

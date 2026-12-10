@@ -1,0 +1,78 @@
+package domain
+
+// Settings are a person's stream settings, stored on users.settings. A zero
+// field means the default, so settings saved before a field existed keep
+// working; Resolved fills the defaults in.
+type Settings struct {
+	// FactsMin hides stories with facts below it; HypeMax ranks stories with
+	// hype above it lower; AIMax hides stories with AI above it. 1–100.
+	FactsMin int `json:"facts_min,omitzero"`
+	HypeMax  int `json:"hype_max,omitzero"`
+	AIMax    int `json:"ai_max,omitzero"`
+	// HideWhyOnSmallTiles leaves the "Why?" line off the tiles that have no
+	// room for it by default; the setting reads "Show Why? on every tile".
+	HideWhyOnSmallTiles bool `json:"hide_why_on_small_tiles,omitzero"`
+	// SummaryLanguage is the language of the "what" lines.
+	SummaryLanguage string `json:"summary_language,omitzero"`
+	// SummaryLength is SummaryWhatOnly or SummaryWhatAndWhy.
+	SummaryLength string `json:"summary_length,omitzero"`
+}
+
+const (
+	SummaryWhatOnly   = "what"
+	SummaryWhatAndWhy = "what_and_why"
+)
+
+// SummaryLanguages are the languages summaries can be shown in, in the order
+// Settings offers them.
+var SummaryLanguages = []Language{{Code: "en", Name: "English"}, {Code: "de", Name: "Deutsch"}}
+
+// Language is a language code and its name in that language.
+type Language struct {
+	Code string `json:"value"`
+	Name string `json:"label"`
+}
+
+// DefaultSettings are the settings of a new account.
+func DefaultSettings() Settings {
+	return Settings{
+		FactsMin:        30,
+		HypeMax:         70,
+		AIMax:           85,
+		SummaryLanguage: "en",
+		SummaryLength:   SummaryWhatAndWhy,
+	}
+}
+
+// Resolved returns the settings with defaults in place of zero fields.
+func (s Settings) Resolved() Settings {
+	d := DefaultSettings()
+	if s.FactsMin == 0 {
+		s.FactsMin = d.FactsMin
+	}
+	if s.HypeMax == 0 {
+		s.HypeMax = d.HypeMax
+	}
+	if s.AIMax == 0 {
+		s.AIMax = d.AIMax
+	}
+	if !IsSummaryLanguage(s.SummaryLanguage) {
+		s.SummaryLanguage = d.SummaryLanguage
+	}
+	if s.SummaryLength != SummaryWhatOnly {
+		s.SummaryLength = SummaryWhatAndWhy
+	}
+
+	return s
+}
+
+// IsSummaryLanguage reports whether code is one of SummaryLanguages.
+func IsSummaryLanguage(code string) bool {
+	for _, l := range SummaryLanguages {
+		if l.Code == code {
+			return true
+		}
+	}
+
+	return false
+}

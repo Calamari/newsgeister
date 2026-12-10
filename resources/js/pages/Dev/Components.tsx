@@ -39,12 +39,16 @@ import type { ReactNode } from 'react';
 import { AdminShell } from '../../components/AdminShell';
 import { ArticleText } from '../../components/ArticleText';
 import { FactList } from '../../components/FactList';
+import { GuestShell } from '../../components/GuestShell';
+import { HandleField } from '../../components/HandleField';
 import { CardHeading, Lines, Row, Stack } from '../../components/Layout';
 import { Notice } from '../../components/Notice';
 import { RubricFields } from '../../components/RubricFields';
 import { SignalsTable } from '../../components/SignalsTable';
+import { SocialButtons } from '../../components/SocialButtons';
 import { HealthStatus, ItemStatus } from '../../components/SourceStatus';
 import { TextLink } from '../../components/TextLink';
+import { UserShell } from '../../components/UserShell';
 import type { RubricForm, Signals } from '../../types/eval';
 
 /*
@@ -730,6 +734,26 @@ export default function Components() {
                                 subtitle="The frame of the /admin screens, with links to the admin areas."
                             />
                         </AdminShell>
+                    </Sample>
+                    <Sample name="HandleField" column>
+                        <HandleField hint="Type to check whether a handle is free." />
+                        <HandleField initial="mara" error="This handle is taken." />
+                    </Sample>
+                    <Sample name="SocialButtons">
+                        <SocialButtons providers={['google', 'github', 'microsoft']} />
+                    </Sample>
+                    <Sample name="GuestShell" column>
+                        <GuestShell title="Components">
+                            <PageHeader title="Sign in" subtitle="The frame of the screens for guests." />
+                        </GuestShell>
+                    </Sample>
+                    <Sample name="UserShell" column>
+                        <UserShell title="Components" area="stream">
+                            <PageHeader
+                                title="Stream"
+                                subtitle="The frame of every signed-in screen, with the SideNav and the handle."
+                            />
+                        </UserShell>
                     </Sample>
                 </Group>
             </div>

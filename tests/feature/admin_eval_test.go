@@ -8,8 +8,10 @@ import (
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/webtest"
 
+	"app/database/factories"
 	"app/internal/store"
 	"app/jobs"
+	"app/models"
 	"app/services"
 	"app/tests"
 )
@@ -17,7 +19,7 @@ import (
 // curationClient returns an admin client and the id of a ready, scored item.
 func curationClient(t *testing.T) (*laraveltest.Client, *laraveltest.Client, int64) {
 	t.Helper()
-	client := tests.New(t, adminCredentials)
+	client := tests.New(t)
 	site := newsSite(t)
 	addSource(t, client, site.URL+"/feed.xml")
 	client.Command("fetcher:run --once").AssertSuccessful()
@@ -28,7 +30,9 @@ func curationClient(t *testing.T) (*laraveltest.Client, *laraveltest.Client, int
 		t.Fatal(err)
 	}
 
-	return client, client.WithHeader("Authorization", basicAuth("admin", "secret")), id
+	curator := client.Create(factories.User.State(factories.Admin), func(u *models.User) { u.Handle = "curator" })
+
+	return client, client.ActingAs(&curator), id
 }
 
 // entryForm is what the curation form sends: Inertia's form sends every
@@ -49,12 +53,14 @@ func entryForm(itemID int64) map[string]any {
 }
 
 func TestTheEvalPagesNeedTheAdmin(t *testing.T) {
-	client := tests.New(t, adminCredentials)
+	client := tests.New(t)
 
 	for _, path := range []string{"/admin/eval", "/admin/eval/items/1", "/admin/eval/entries", "/admin/eval/runs", "/admin/costs"} {
-		client.Get(path).AssertUnauthorized()
+		client.Get(path).AssertRedirect("/login")
 	}
 	client.PostJSON("/admin/eval/entries", entryForm(1)).AssertUnauthorized()
+	reader := client.Create(factories.User)
+	client.ActingAs(&reader).PostJSON("/admin/eval/entries", entryForm(1)).AssertNotFound()
 }
 
 func TestAnAdminLabelsAnArticleBlindAndThenSeesTheScores(t *testing.T) {
@@ -87,7 +93,7 @@ func TestAnAdminLabelsAnArticleBlindAndThenSeesTheScores(t *testing.T) {
 
 	admin.WithoutRedirects().PostJSON("/admin/eval/entries", entryForm(id)).AssertRedirectContains(item + "?saved=")
 	client.AssertDatabaseHas("eval_entries", db.Values{
-		"item_id": id, "origin": "random", "rubric_version": "v1", "labelled_by": "admin", "notes": "builder test entry",
+		"item_id": id, "origin": "random", "rubric_version": "v1", "labelled_by": "curator", "notes": "builder test entry",
 	})
 
 	ctx := client.Context()

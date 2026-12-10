@@ -3,7 +3,9 @@ package routes
 import (
 	"net/http"
 
+	"go.laravel.com/auth"
 	"go.laravel.com/config"
+	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
@@ -15,27 +17,81 @@ import (
 	"app/handlers/adminevalruns"
 	"app/handlers/adminsourcefetches"
 	"app/handlers/adminsources"
+	"app/handlers/comingsoon"
 	"app/handlers/devcomponents"
+	"app/handlers/emailverifications"
+	"app/handlers/handles"
+	"app/handlers/passwordlinks"
+	"app/handlers/passwordresets"
+	"app/handlers/registrations"
+	"app/handlers/sessions"
+	"app/handlers/settings"
+	"app/handlers/sociallogin"
+	"app/handlers/socialsignups"
+	"app/handlers/stream"
+	"app/handlers/verifiedemails"
 	"app/handlers/welcome"
 )
 
 func Web(route *routing.Router, cfg *config.Config) {
-	route.Get("/", welcome.Show)
+	route.Get("/", welcome.Show).Name("welcome")
+	route.Get("/handles/{handle}", handles.Show).
+		Middleware(middleware.ThrottlePerMinute(60).WithBucket("handles")).Name("handles.show")
 
-	route.Prefix("/admin").Name("admin.").Middleware(admin.BasicAuth{}).Group(func(route *routing.Router) {
-		route.Get("/sources", adminsources.Index).Name("sources.index")
-		route.Get("/sources/{source}", adminsources.Show).Name("sources.show")
-		route.Post("/sources/{source}/fetches", adminsourcefetches.Store).Name("sources.fetches.store")
+	route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(route *routing.Router) {
+		route.Get("/login", sessions.Create).Name("login")
+		route.Post("/login", sessions.Store).Middleware(middleware.ThrottlePerMinute(20).WithBucket("login"))
+		route.Get("/register", registrations.Create).Name("register")
+		route.Post("/register", registrations.Store).Middleware(middleware.ThrottlePerMinute(5).WithBucket("register"))
+		route.Get("/forgot-password", passwordlinks.Create).Name("password.request")
+		route.Post("/forgot-password", passwordlinks.Store).
+			Middleware(middleware.ThrottlePerMinute(5).WithBucket("password-links"))
+		route.Get("/reset-password/{token}", passwordresets.Create).Name("password.reset")
+		route.Post("/reset-password", passwordresets.Store).
+			Middleware(middleware.ThrottlePerMinute(10).WithBucket("password-resets"))
 
-		route.Get("/eval", admineval.Index).Name("eval.index")
-		route.Get("/eval/items/{item}", adminevalitems.Show).Name("eval.items.show")
-		route.Get("/eval/entries", adminevalentries.Index).Name("eval.entries.index")
-		route.Post("/eval/entries", adminevalentries.Store).Name("eval.entries.store")
-		route.Get("/eval/entries/{entry}/edit", adminevalentries.Edit).Name("eval.entries.edit")
-		route.Put("/eval/entries/{entry}", adminevalentries.Update).Name("eval.entries.update")
-		route.Delete("/eval/entries/{entry}", adminevalentries.Destroy).Name("eval.entries.destroy")
-		route.Get("/eval/runs", adminevalruns.Index).Name("eval.runs.index")
-		route.Get("/costs", admincosts.Index).Name("costs.index")
+		route.Get("/auth/{provider}/redirect", sociallogin.Redirect).Name("social.redirect")
+		route.Get("/auth/{provider}/callback", sociallogin.Callback).
+			Middleware(middleware.ThrottlePerMinute(20).WithBucket("social-callback")).Name("social.callback")
+		route.Get("/signup/handle", socialsignups.Create).Name("social-signup.create")
+		route.Post("/signup/handle", socialsignups.Store).Middleware(middleware.ThrottlePerMinute(10).WithBucket("social-signup"))
+	})
+
+	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
+		route.Post("/logout", sessions.Destroy).Name("logout")
+
+		route.Get("/email/verify", emailverifications.Show).Name("verification.notice")
+		route.Post("/email/verification-notification", emailverifications.Store).
+			Middleware(middleware.ThrottlePerMinute(6).WithBucket("verification-resend")).Name("verification.send")
+		route.Get("/email/verify/{id}/{hash}", verifiedemails.Show).
+			Middleware(middleware.ThrottlePerMinute(6).WithBucket("verification-verify")).Name("verification.verify")
+
+		route.Middleware(auth.RequireVerifiedEmail{}).Group(func(route *routing.Router) {
+			route.Get("/stream", stream.Index).Name("home")
+
+			route.Get("/friends", comingsoon.Friends).Name("friends")
+			route.Get("/stats", comingsoon.Stats).Name("stats")
+			route.Get("/agent", comingsoon.Agent).Name("agent")
+
+			route.Get("/settings", settings.Show).Name("settings.show")
+			route.Put("/settings", settings.Update).Name("settings.update")
+		})
+
+		route.Prefix("/admin").Name("admin.").Middleware(admin.Admins{}).Group(func(route *routing.Router) {
+			route.Get("/sources", adminsources.Index).Name("sources.index")
+			route.Get("/sources/{source}", adminsources.Show).Name("sources.show")
+			route.Post("/sources/{source}/fetches", adminsourcefetches.Store).Name("sources.fetches.store")
+
+			route.Get("/eval", admineval.Index).Name("eval.index")
+			route.Get("/eval/items/{item}", adminevalitems.Show).Name("eval.items.show")
+			route.Get("/eval/entries", adminevalentries.Index).Name("eval.entries.index")
+			route.Post("/eval/entries", adminevalentries.Store).Name("eval.entries.store")
+			route.Get("/eval/entries/{entry}/edit", adminevalentries.Edit).Name("eval.entries.edit")
+			route.Put("/eval/entries/{entry}", adminevalentries.Update).Name("eval.entries.update")
+			route.Delete("/eval/entries/{entry}", adminevalentries.Destroy).Name("eval.entries.destroy")
+			route.Get("/eval/runs", adminevalruns.Index).Name("eval.runs.index")
+			route.Get("/costs", admincosts.Index).Name("costs.index")
+		})
 	})
 
 	if cfg.App.Env == config.Local {

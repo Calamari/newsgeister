@@ -1,0 +1,195 @@
+// Package accounts holds what sign-up, social login and Settings share about
+// a person's account: the handle rules and their availability, creating an
+// account and renaming a handle.
+package accounts
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"go.laravel.com/auth/social"
+	"go.laravel.com/config"
+	"go.laravel.com/date"
+	"go.laravel.com/db"
+	"go.laravel.com/model"
+	"go.laravel.com/validation"
+	"go.laravel.com/web"
+
+	"app/internal/domain"
+	"app/models"
+)
+
+// ErrHandleTaken is a handle someone has, or that is reserved for its former
+// owner.
+var ErrHandleTaken = errors.New("This handle is taken.")
+
+// HandleRule checks a handle against the rules (length, characters, reserved
+// words) and that nobody but userID has or holds it. A new account passes 0.
+func HandleRule(userID int64) validation.Rule {
+	return handleRule{userID: userID}
+}
+
+type handleRule struct{ userID int64 }
+
+func (h handleRule) Validate(ctx context.Context, field validation.Field) error {
+	if err := CheckHandle(ctx, domain.NormalizeHandle(field.String()), h.userID); err != nil {
+		if errors.Is(err, ErrHandleTaken) || isRuleError(err) {
+			return field.Fail(err.Error())
+		}
+		return err
+	}
+
+	return nil
+}
+
+func isRuleError(err error) bool {
+	return errors.Is(err, domain.ErrHandleLength) || errors.Is(err, domain.ErrHandleChars) || errors.Is(err, domain.ErrHandleReserved)
+}
+
+// CheckHandle returns why a normalized handle can't be userID's: a rule it
+// breaks, ErrHandleTaken, or a database error.
+func CheckHandle(ctx context.Context, handle string, userID int64) error {
+	if err := domain.CheckHandle(handle); err != nil {
+		return err
+	}
+
+	taken, err := db.Table("users").WhereEq("handle", handle).WhereNe("id", userID).Exists(ctx)
+	if err != nil {
+		return err
+	}
+	if !taken {
+		taken, err = db.Table("handle_reservations").
+			WhereEq("handle", handle).
+			WhereNe("user_id", userID).
+			Where("reserved_until", ">", date.Now(ctx)).
+			Exists(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	if taken {
+		return ErrHandleTaken
+	}
+
+	return nil
+}
+
+// NewAccount is what an account starts with. Password is the hash, nil for a
+// social login; VerifiedAt is set when the email is known to be the person's.
+type NewAccount struct {
+	Handle     string
+	Email      string
+	Password   *string
+	VerifiedAt *time.Time
+	Provider   *social.Provider
+	ProviderID *string
+}
+
+// Create creates the account with the default settings. A handle or email
+// that someone took meanwhile is a validation error on its field.
+func Create(ctx context.Context, a NewAccount) (*models.User, error) {
+	user := models.User{
+		Handle:          domain.NormalizeHandle(a.Handle),
+		Email:           a.Email,
+		EmailVerifiedAt: a.VerifiedAt,
+		Password:        a.Password,
+		Provider:        a.Provider,
+		ProviderID:      a.ProviderID,
+		Settings:        db.JSON[domain.Settings]{V: domain.DefaultSettings()},
+	}
+	if err := CheckHandle(ctx, user.Handle, 0); err != nil {
+		return nil, handleError(err)
+	}
+
+	err := model.Create(ctx, &user)
+	if db.IsUniqueViolation(err) {
+		taken, lookupErr := db.Table("users").WhereEq("handle", user.Handle).Exists(ctx)
+		if lookupErr == nil && taken {
+			return nil, invalid("handle", ErrHandleTaken.Error())
+		}
+		return nil, invalid("email", "This email can't be used. Sign in, or reset your password.")
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return &user, nil
+}
+
+// Rename gives the user a new handle and keeps the old one reserved for them
+// for domain.HandleReservedFor.
+func Rename(ctx context.Context, user *models.User, handle string) error {
+	handle = domain.NormalizeHandle(handle)
+	if handle == user.Handle {
+		return nil
+	}
+	if err := CheckHandle(ctx, handle, user.ID); err != nil {
+		return handleError(err)
+	}
+	old := user.Handle
+
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		until := date.Now(ctx).Add(domain.HandleReservedFor)
+		if _, err := db.Exec(ctx, `
+			insert into handle_reservations (handle, user_id, reserved_until) values ($1, $2, $3)
+			on conflict (handle) do update set user_id = excluded.user_id, reserved_until = excluded.reserved_until`,
+			old, user.ID, until); err != nil {
+			return err
+		}
+		if _, err := db.Exec(ctx, `delete from handle_reservations where handle = $1`, handle); err != nil {
+			return err
+		}
+
+		err := model.Update(ctx, user, db.Values{"handle": handle})
+		if db.IsUniqueViolation(err) {
+			return invalid("handle", ErrHandleTaken.Error())
+		}
+
+		return err
+	})
+}
+
+func handleError(err error) error {
+	if errors.Is(err, ErrHandleTaken) || isRuleError(err) {
+		return invalid("handle", err.Error())
+	}
+
+	return err
+}
+
+func invalid(field, message string) error {
+	return &web.InputError{Fields: validation.Errors{{Field: field, Messages: []string{message}}}}
+}
+
+// SocialProviders are the social logins this instance has keys for, in the
+// order the sign-in page offers them.
+func SocialProviders(ctx context.Context) []social.Provider {
+	cfg := config.From(ctx).Social
+	providers := []social.Provider{}
+	if cfg.Google != nil {
+		providers = append(providers, social.Google)
+	}
+	if cfg.GitHub != nil {
+		providers = append(providers, social.GitHub)
+	}
+	if cfg.Microsoft != nil {
+		providers = append(providers, social.Microsoft)
+	}
+
+	return providers
+}
+
+// ChangeEmail sets a new email, which has to be verified again.
+func ChangeEmail(ctx context.Context, user *models.User, email string) error {
+	if email == user.Email {
+		return nil
+	}
+
+	err := model.Update(ctx, user, db.Values{"email": email, "email_verified_at": nil})
+	if db.IsUniqueViolation(err) {
+		return invalid("email", "This email can't be used.")
+	}
+
+	return err
+}

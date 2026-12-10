@@ -4,7 +4,7 @@ The eval set is built from production articles: an admin picks scored articles, 
 
 ## Curate entries
 
-Open http://127.0.0.1:8000/admin/eval (Basic auth with `ADMIN_USER` / `ADMIN_PASSWORD`).
+Open http://127.0.0.1:8000/admin/eval (signed in as an admin, see `docs/how-to/accounts.md`).
 
 - Candidate lists: **Random** (the daily sample: the scheduler's `eval.sample` job picks `EVAL_DAILY_SAMPLE` scored items each day at 05:41; with `make scheduler` running), **Low confidence** (the active scorer routed them to review), **Disagreement** (items two scorers scored, largest difference first; stored scores stay listed after the shadow is switched off), **Search** (title or source).
 - The article page shows the extracted text and the rubric form. **Blind mode** is on: the scorers' values are hidden until you save, so they don't steer your answers. Untick it to see them first.

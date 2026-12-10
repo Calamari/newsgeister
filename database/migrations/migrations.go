@@ -21,4 +21,7 @@ var All = []db.Migration{
 	{Name: "2026_12_13_000002_create_item_scores_table", Run: createItemScoresTable},
 	{Name: "2026_12_13_000003_create_eval_tables", Run: createEvalTables},
 	{Name: "2026_12_14_000000_add_scoring_retry_columns", Run: addScoringRetryColumns},
+	{Name: "2026_12_15_000000_add_accounts", Run: addAccounts},
+	{Name: "2026_12_15_000001_create_subscriptions_table", Run: createSubscriptionsTable},
+	{Name: "2026_12_15_000002_create_reading_tables", Run: createReadingTables},
 }

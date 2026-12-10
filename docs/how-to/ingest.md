@@ -12,7 +12,7 @@ make fetch-once   # poll every due feed once, queue new items, exit
 make worker       # process the queued items (Ctrl+C to stop)
 ```
 
-For a continuous run, start `make fetcher` and `make worker` in two terminals. Then open http://localhost:8000/admin/sources (`make web` or `make dev`) with `ADMIN_USER` / `ADMIN_PASSWORD` from `.env`. Without both settings `/admin` answers 404.
+For a continuous run, start `make fetcher` and `make worker` in two terminals. Then open http://localhost:8000/admin/sources (`make web` or `make dev`) signed in as an admin (`docs/how-to/accounts.md`).
 
 The worker takes `queue:work` options, e.g. `go run ./cmd/worker --concurrency=8`.
 
@@ -63,7 +63,6 @@ All in `.env` (see `.env.example`):
 | `RAW_HTML_DISK` / `RAW_HTML_RETENTION_DAYS` | `s3` / `30` | Where raw HTML goes and for how long. The app doesn't start when the disk doesn't exist (`s3` needs `AWS_BUCKET`) |
 | `ITEM_SWEEP_AFTER` | `15m` | Unfinished items untouched this long are re-queued |
 | `ITEM_ENRICH_SWEEP_AFTER` | `6h` | The same for items waiting for enrichment |
-| `ADMIN_USER` / `ADMIN_PASSWORD` | unset | Basic auth for `/admin`; unset means `/admin` is a 404 |
 
 ## Look at the data
 

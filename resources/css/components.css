@@ -122,3 +122,79 @@
     flex: 1 1 320px;
     min-width: 0;
 }
+
+.app-guestnav {
+    display: flex;
+    gap: var(--space-20);
+}
+.app-guest {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-20);
+    max-width: calc(var(--sidebar) * 3);
+    margin: 0 auto;
+    padding-top: var(--space-40);
+}
+.app-guest--wide {
+    max-width: var(--shell-max);
+}
+.app-guest p {
+    margin: 0;
+}
+
+.app-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-12);
+}
+
+.app-hero {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-20);
+    padding-bottom: var(--space-28);
+}
+.app-hero__title {
+    margin: 0;
+    max-width: calc(var(--sidebar) * 4);
+    color: var(--ink);
+    overflow-wrap: anywhere;
+}
+.app-hero__text {
+    max-width: calc(var(--sidebar) * 3);
+}
+
+.app-signout {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    cursor: pointer;
+}
+.app-underline {
+    text-decoration: underline;
+}
+.app-sidenav {
+    display: flex;
+    flex: 1 1 var(--sidebar);
+    min-width: 0;
+}
+
+.app-columns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-20);
+    align-items: flex-start;
+}
+.app-columns > * {
+    flex: 1 1 320px;
+    min-width: 0;
+}
+
+.app-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: var(--space-12);
+}
