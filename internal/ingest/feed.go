@@ -67,7 +67,7 @@ func (c *Client) FetchFeed(ctx context.Context, src domain.Source) (Feed, error)
 	feed := Feed{
 		Kind:         feedKind(parsed.FeedType),
 		Title:        strings.TrimSpace(parsed.Title),
-		SiteURL:      Resolve(res.URL, parsed.Link),
+		SiteURL:      webURL(res.URL, parsed.Link),
 		Language:     shortLanguage(parsed.Language),
 		ETag:         res.Header.Get("ETag"),
 		LastModified: res.Header.Get("Last-Modified"),
@@ -117,11 +117,11 @@ func entryOf(item *gofeed.Item, base *url.URL, language string) (Entry, bool) {
 	}
 
 	if item.Image != nil {
-		entry.ImageURL = Resolve(base, item.Image.URL)
+		entry.ImageURL = webURL(base, item.Image.URL)
 	}
 	for _, enclosure := range item.Enclosures {
 		if entry.ImageURL == "" && strings.HasPrefix(enclosure.Type, "image/") {
-			entry.ImageURL = Resolve(base, enclosure.URL)
+			entry.ImageURL = webURL(base, enclosure.URL)
 		}
 	}
 

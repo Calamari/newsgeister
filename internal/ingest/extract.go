@@ -97,7 +97,7 @@ func Extract(page []byte, contentType string, pageURL *url.URL) (Extraction, err
 		CanonicalURL: canonical,
 		Title:        strings.TrimSpace(article.Title()),
 		Byline:       strings.TrimSpace(article.Byline()),
-		ImageURL:     article.ImageURL(),
+		ImageURL:     webURL(pageURL, article.ImageURL()),
 		Language:     language,
 	}
 	if extraction.Language == "" {

@@ -115,6 +115,19 @@ func Resolve(base *url.URL, link string) string {
 	return base.ResolveReference(ref).String()
 }
 
+// webURL resolves link against base and keeps it only when it is an http(s)
+// URL: feeds and pages also hold javascript:, data: and mailto: links, which
+// must never reach a page as a site or image link.
+func webURL(base *url.URL, link string) string {
+	resolved := Resolve(base, link)
+	u, err := url.Parse(resolved)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ""
+	}
+
+	return resolved
+}
+
 // usableCanonical reports whether a <link rel=canonical> target may replace
 // the article's own URL. Sites that point every page at their home page would
 // otherwise turn all their articles into duplicates of one another.

@@ -75,9 +75,9 @@ func (f *Fetcher) Poll(ctx context.Context, src domain.Source) (Poll, error) {
 }
 
 func (f *Fetcher) success(src domain.Source, feed Feed, now time.Time) FetchOutcome {
-	interval := f.Schedule.Interval(src.FetchInterval, nil)
+	interval := f.Schedule.Interval(src.FetchInterval, nil, now)
 	if !feed.NotModified {
-		interval = f.Schedule.Interval(src.FetchInterval, publishedDates(feed.Entries))
+		interval = f.Schedule.Interval(src.FetchInterval, publishedDates(feed.Entries), now)
 	}
 
 	return FetchOutcome{
@@ -100,7 +100,7 @@ func (f *Fetcher) failure(src domain.Source, err error, now time.Time) FetchOutc
 	return FetchOutcome{
 		FetchedAt:           now,
 		NextFetchAt:         now.Add(f.Schedule.Backoff(failures)),
-		Interval:            f.Schedule.Interval(src.FetchInterval, nil),
+		Interval:            f.Schedule.Interval(src.FetchInterval, nil, now),
 		Health:              f.Schedule.Health(src.Health, failures),
 		ConsecutiveFailures: failures,
 		Error:               ErrorMessage(err),

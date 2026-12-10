@@ -37,10 +37,11 @@ func TestIntervalFollowsHowOftenASourcePublishes(t *testing.T) {
 		{"only the latest ten count", time.Hour, append(everyFrom(noon.Add(-100*time.Hour), 1000*time.Hour, 3), every(time.Hour, 10)...), 30 * time.Minute},
 		{"undated entries keep the interval", 2 * time.Hour, nil, 2 * time.Hour},
 		{"a new source starts at the default", 0, every(time.Hour, 1), time.Hour},
+		{"future dates don't count", time.Hour, append(every(time.Hour, 10), noon.AddDate(1, 0, 0)), 30 * time.Minute},
 	}
 
 	for _, tt := range tests {
-		if got := schedule.Interval(tt.previous, tt.published); got != tt.want {
+		if got := schedule.Interval(tt.previous, tt.published, noon); got != tt.want {
 			t.Errorf("%s: got %s, want %s", tt.name, got, tt.want)
 		}
 	}

@@ -24,14 +24,21 @@ func (c Config) Schedule() Schedule {
 
 // Interval adapts the polling interval to how often a source publishes: half
 // the mean gap between its latest ten dated entries, bounded to [Min, Max].
-// Without two dated entries the previous interval (or Default) stays.
-func (s Schedule) Interval(previous time.Duration, published []time.Time) time.Duration {
+// Without two dated entries the previous interval (or Default) stays. Dates
+// after now (scheduled posts, wrong clocks) don't count: one entry dated next
+// year would otherwise stretch the interval to the maximum.
+func (s Schedule) Interval(previous time.Duration, published []time.Time, now time.Time) time.Duration {
 	interval := previous
 	if interval <= 0 {
 		interval = s.Default
 	}
 
-	dates := slices.Clone(published)
+	var dates []time.Time
+	for _, date := range published {
+		if !date.After(now.Add(time.Minute)) {
+			dates = append(dates, date)
+		}
+	}
 	slices.SortFunc(dates, func(a, b time.Time) int { return b.Compare(a) })
 	dates = dates[:min(len(dates), 10)]
 	if len(dates) >= 2 {

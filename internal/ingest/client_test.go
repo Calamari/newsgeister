@@ -106,6 +106,26 @@ func TestFetchFeedReadsAtom(t *testing.T) {
 	}
 }
 
+func TestFetchFeedKeepsOnlyWebLinksForSiteAndImage(t *testing.T) {
+	feedXML := `<?xml version="1.0"?>
+<rss version="2.0"><channel>
+<title>Odd</title><link>javascript:alert(1)</link>
+<item>
+  <title>Story</title><link>https://odd.example/story</link>
+  <enclosure url="data:image/png;base64,AAAA" type="image/png" length="1"/>
+</item>
+</channel></rss>`
+	server := serve(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(feedXML)) })
+
+	feed, err := testClient().FetchFeed(context.Background(), domain.Source{URL: server.URL + "/feed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if feed.SiteURL != "" || len(feed.Entries) != 1 || feed.Entries[0].ImageURL != "" {
+		t.Errorf("site URL = %q, entries = %+v; want no site or image URL", feed.SiteURL, feed.Entries)
+	}
+}
+
 func TestFetchFeedRejectsABrokenFeed(t *testing.T) {
 	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("<html><body>We moved!</body></html>"))
