@@ -309,6 +309,9 @@ func TestOpeningAStoryRecordsItAndLeadsToTheArticle(t *testing.T) {
 	reader.WithoutRedirects().Get(fmt.Sprintf("/items/%d/open", second)).AssertRedirect(url)
 	client.AssertDatabaseHas("events", db.Values{"user_id": user.ID, "item_id": second, "kind": "open"})
 	reader.Get("/items/999999/open").AssertNotFound()
+	// A link from another site leads to the article but marks nothing read.
+	reader.WithoutRedirects().WithHeader("Sec-Fetch-Site", "cross-site").Get(fmt.Sprintf("/items/%d/open", first)).AssertHeaderContains("Location", "https://example.org/")
+	client.AssertDatabaseMissing("events", db.Values{"user_id": user.ID, "item_id": first, "kind": "open"})
 
 	// Within the visit the order stays; the next visit puts what was read last.
 	if got := storyIDs(streamOf(t, reader, "/stream")); got[0] != first || got[1] != second {

@@ -91,8 +91,12 @@ func (s *Store) EnsureEventPartitions(ctx context.Context, from time.Time, month
 	start := time.Date(from.Year(), from.Month(), 1, 0, 0, 0, 0, time.UTC)
 	for range months {
 		end := start.AddDate(0, 1, 0)
-		_, err := s.exec(ctx, fmt.Sprintf(
-			`create table if not exists %s partition of events for values from ('%s') to ('%s')`,
+		// The lock makes concurrent callers (two schedulers, a deploy) wait
+		// for each other instead of failing on a duplicate table.
+		_, err := s.exec(ctx, fmt.Sprintf(`do $$ begin
+				perform pg_advisory_xact_lock(hashtext('events.partitions'));
+				create table if not exists %s partition of events for values from ('%s') to ('%s');
+			end $$`,
 			partitionName(start), start.Format(time.DateOnly), end.Format(time.DateOnly)))
 		if err != nil {
 			return err

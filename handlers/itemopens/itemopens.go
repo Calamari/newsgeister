@@ -27,11 +27,15 @@ func Show(r *web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)
 	}
 
-	err = st.RecordEvents(r, []store.Event{{
-		UserID: models.CurrentUser(r).ID, ItemID: id, Kind: store.EventOpen, At: date.Now(r),
-	}})
-	if err != nil {
-		return web.Fail(err)
+	// A link on another site must not mark stories read or lift a source's
+	// affinity; browsers that don't send the header still count.
+	if r.Header.Get("Sec-Fetch-Site") != "cross-site" {
+		err = st.RecordEvents(r, []store.Event{{
+			UserID: models.CurrentUser(r).ID, ItemID: id, Kind: store.EventOpen, At: date.Now(r),
+		}})
+		if err != nil {
+			return web.Fail(err)
+		}
 	}
 
 	return web.Redirect(url)
