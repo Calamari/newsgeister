@@ -1,0 +1,72 @@
+# Ingest: feeds, fetcher and worker
+
+Phase 1 collects articles from RSS and Atom feeds: the fetcher polls feeds and queues one job per new entry, the worker fetches each article, keeps its raw HTML, extracts the text and marks copies as duplicates. Architecture: `docs/architecture.md` §5.
+
+## Run it locally
+
+```shell
+make start        # Postgres, MinIO, Mailpit
+make migrate
+make seed         # the feeds in database/seeders/data/sources.json
+make fetch-once   # poll every due feed once, queue new items, exit
+make worker       # process the queued items (Ctrl+C to stop)
+```
+
+For a continuous run, start `make fetcher` and `make worker` in two terminals. Then open http://localhost:8000/admin/sources (`make web` or `make dev`) with `ADMIN_USER` / `ADMIN_PASSWORD` from `.env`. Without both settings `/admin` answers 404.
+
+The worker takes `queue:work` options, e.g. `go run ./cmd/worker --concurrency=8`.
+
+## What happens to an item
+
+`discovered` (from the feed) → `fetched` (article downloaded, raw HTML stored) → `extracted` (text and minimal HTML in `item_contents`) → `ready`, or `duplicate` (with `duplicate_of`), or `failed` (with `error`).
+
+- Each step can run again: a job that crashed continues from the item's state. When the raw HTML of a `fetched` item is gone, the item is fetched again.
+- 4xx answers (except 408, 425, 429), robots.txt refusals, pages over 5 MB, non-HTML pages and private addresses fail an item at once. Network and server errors are retried after 30 s, 2 min and 10 min; after the fourth error the item is `failed`.
+- While another request to the same host runs (or the 2 s gap after it), a job waits up to `INGEST_ARTICLE_MAX_WAIT` and then puts itself back on the queue for later. These releases don't count as errors.
+- Duplicates: same canonical URL in the same source, or a simhash at most 3 bits from a ready item of the last 7 days. Texts under 50 words are never compared.
+- Feed entries older than 7 days (`INGEST_MAX_ENTRY_AGE`) are skipped, so a new source doesn't pull its whole archive.
+
+Raw HTML lives on the `RAW_HTML_DISK` disk (MinIO locally) under `raw/YYYY/MM/DD/<item_id>.html`. The `raw-html.prune` job deletes day folders older than `RAW_HTML_RETENTION_DAYS` every night at 03:17 (scheduler: `go run . schedule:work`).
+
+## Sources
+
+- **Health**: `ok`; `failing` after 5 failed fetches in a row (`INGEST_FAILURES_UNTIL_FAILING`), back to `ok` after a successful one; `paused` sources are skipped. The admin page shows the last error.
+- **Interval**: half the mean gap between the latest ten entries, between 10 min and 6 h. After a failure the next try waits 10 min, then 20, 40 … up to 6 h.
+- **Fetch now** on `/admin/sources/{id}` sets the source due; the running fetcher picks it up in its next round (within `FETCHER_IDLE`, 15 s).
+- Several fetchers may run at once: each claims a batch of due sources with a lease (`FETCHER_LEASE`) using `FOR UPDATE SKIP LOCKED`.
+
+### Add or remove a seed feed
+
+Edit `database/seeders/data/sources.json` (`origin`: `owner` for the product owner's feeds, `suggested` for ours), check the feed loads and that robots.txt allows it, then `make seed`. Seeding updates title, kind and language of known URLs and never deletes sources; remove one with `make psql` (`delete from sources where url = '…'`; its items go with it).
+
+## Settings
+
+All in `.env` (see `.env.example`):
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `INGEST_USER_AGENT` | `NewsGeisterBot/0.1 (+https://newsgeister.example/bot)` | Sent with every request; robots.txt rules are matched against `NewsGeisterBot` |
+| `INGEST_HOST_DELAY` | `2s` | Minimum gap between two requests to one host (per process) |
+| `INGEST_TIMEOUT` | `20s` | Per request |
+| `INGEST_MAX_BODY_BYTES` | `5242880` | Larger answers are refused |
+| `INGEST_MIN_INTERVAL` / `INGEST_MAX_INTERVAL` | `10m` / `6h` | Bounds of the polling interval and the backoff |
+| `INGEST_FAILURES_UNTIL_FAILING` | `5` | Failed fetches in a row before a source is `failing` |
+| `INGEST_MAX_ENTRY_AGE` | `168h` | Older feed entries are skipped |
+| `INGEST_ARTICLE_MAX_WAIT` | `5s` | How long a job waits for a busy host before it is released |
+| `INGEST_ALLOW_PRIVATE_NETWORKS` | `false` | Allow private and loopback addresses (tests only) |
+| `FETCHER_CONCURRENCY` / `FETCHER_BATCH_SIZE` | `4` / `10` | Feeds fetched at once / claimed per batch |
+| `FETCHER_LEASE` / `FETCHER_IDLE` | `10m` / `15s` | Claim lease / pause when nothing is due |
+| `RAW_HTML_DISK` / `RAW_HTML_RETENTION_DAYS` | `s3` / `30` | Where raw HTML goes and for how long |
+| `ADMIN_USER` / `ADMIN_PASSWORD` | unset | Basic auth for `/admin`; unset means `/admin` is a 404 |
+
+## Look at the data
+
+```sql
+-- make psql
+select state, count(*) from items group by 1;
+select s.title, i.state, count(*) from items i join sources s on s.id = i.source_id group by 1, 2 order by 1;
+select error, count(*) from items where state = 'failed' group by 1 order by 2 desc;
+select title, health, consecutive_failures, last_error, next_fetch_at from sources order by title;
+```
+
+The fetcher logs one line per feed (`Feed fetched.` / `Feed fetch failed.`); the worker logs one line per job. See `docs/troubleshooting.md` for common failures.

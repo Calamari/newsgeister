@@ -13,8 +13,11 @@
 make setup     # .env from .env.example with a new APP_KEY, npm packages
 make start     # Postgres + pgvector, MinIO, Mailpit
 make migrate
+make seed      # the seed news feeds
 make dev       # web on http://127.0.0.1:8000, queue worker, Vite; reloads on changes
 ```
+
+To collect articles, run `make fetcher` (or `make fetch-once`) next to it; see `docs/how-to/ingest.md`. The admin pages are at http://127.0.0.1:8000/admin/sources with `ADMIN_USER` / `ADMIN_PASSWORD` from `.env`.
 
 `make help` lists every target. `make stop` stops the app processes started through make (`dev`, `web`, `worker`, `fetcher`, `scoring`) and then the containers.
 
@@ -46,13 +49,17 @@ All four are thin entries into the same Laravel Go app (`cmd/`), so they read th
 | --- | --- |
 | `make web` / `go run ./cmd/web` | Serves the app (no reload; run `npm run build` first, or use `make dev`) |
 | `make worker` / `go run ./cmd/worker` | Queue worker (`queue:work`); accepts its options, e.g. `--concurrency=4`, `--stop-when-empty` |
-| `make fetcher` / `go run ./cmd/fetcher` | Feed fetcher loop; stub until phase 1, `--once` exits right away |
+| `make fetcher` / `go run ./cmd/fetcher` | Feed fetcher loop; `make fetch-once` (`--once`) polls every due feed once and exits |
 | `make scoring` | Phase 0: starts the worker (enrichment arrives as queue jobs in phase 2) |
 | `make eval` / `go run ./cmd/eval` | Eval runner; stub until phase 2 |
 
 To check the queue end to end: `go run . queue:ping`, then `go run ./cmd/worker --stop-when-empty` logs `Queue ping received.`
 
 `make build` builds the frontend and all binaries into `bin/`.
+
+## Component library
+
+`make components` builds the frontend, starts the web server and prints the URL of `/dev/components`: every design system component and every one of our own (`resources/js/components/`) with a few variants. The page exists only with `APP_ENV=local`. With `make dev` running, open http://127.0.0.1:8000/dev/components instead; it reloads on changes. Add every new component there.
 
 ## Checks
 

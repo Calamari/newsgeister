@@ -96,11 +96,11 @@ internal/       ── no Laravel Go imports below this line ──
   rules/        rule DSL: parse, validate, evaluate, simulate
   policy/       visibility: who may see what of whom
   evals/        eval set storage, metrics, runs
-  store/        Postgres repositories (adapters; domain defines the interfaces)
+  store/        Postgres repositories (adapters for the interfaces their consumers define, e.g. ingest.Store)
 main.go, bootstrap/, routes/, handlers/, jobs/, commands/, models/, …
                 Laravel Go glue at the module root, as the framework expects
                 (the Go module is named `app`; there is no app/ directory)
-resources/js/   React + TypeScript + Tailwind (Inertia pages)
+resources/js/   React + TypeScript (Inertia pages), built from resources/design-system
 ```
 
 `internal/*` must not import Laravel Go; only `cmd/` and the glue packages at the root do. `scripts/check-internal-imports.sh` enforces this in CI. Framework risk stays in the web layer (ADR 0001). `cmd/worker`, `cmd/fetcher` and `cmd/eval` are thin entries into framework commands (`queue:work`, `fetcher:run`, `eval:run`), so they get config, database, logging and signal handling from the framework.
@@ -116,10 +116,10 @@ source due ─▶ fetch ─▶ new entries ─▶ fetch article ─▶ extract m
 ```
 
 - **Item state machine** on `items.state`: `discovered → fetched → extracted → enriched → ready` (plus `failed`, `duplicate`). Each step is an idempotent job keyed by item id; a crash re-runs the step.
-- **Feeds**: `gofeed`; respect ETag/Last-Modified and robots.txt; interval adapts to how often a source publishes (bounded, e.g. 10 min – 6 h); per-domain rate limit.
+- **Feeds**: `gofeed`; respect ETag/Last-Modified and robots.txt (RFC 9309, `grobotstxt`); interval adapts to how often a source publishes (half the mean gap of the latest ten entries, bounded 10 min – 6 h); failures back off exponentially from 10 min and turn a source `failing` after 5 in a row. Per host: one request at a time and at least 2 s between requests (per process). The fetcher claims due sources by setting a lease on `next_fetch_at` (`FOR UPDATE SKIP LOCKED`), so several fetchers can run side by side. How-to: `docs/how-to/ingest.md`.
 - **Web pages without a feed** (after launch; feeds only until then): a per-source *extraction config* (list selector, link pattern). When list extraction breaks, the source goes to `layout_changed`; a repair workflow asks an LLM to propose a new config from the current HTML, validates it against recently known items, and applies it or flags it for review.
-- **Main content**: readability-style extraction (`go-shiori/go-readability`), stored as clean text + minimal HTML (ADR 0005). Raw HTML goes to object storage for ~30 days for re-extraction.
-- **Dedup**: simhash for near-identical copies; embedding distance for "same story, other outlet" → story clusters. The stream shows one item per cluster, preferring a source the user follows.
+- **Main content**: readability-style extraction (`codeberg.org/readeck/go-readability`, the maintained successor of `go-shiori/go-readability`), stored as clean text + minimal HTML sanitised with `bluemonday` (ADR 0005). Raw HTML goes to object storage under `raw/YYYY/MM/DD/<item_id>.html` for 30 days (configurable) for re-extraction.
+- **Dedup**: canonical URL (tracking parameters stripped, `rel=canonical` honoured) per source, then a 64-bit simhash over the article's words: an item within 3 bits of a ready item from the last 7 days becomes `duplicate` with `duplicate_of` and `cluster_id` set to the original (texts under 50 words are not compared). Later: embedding distance for "same story, other outlet" → story clusters. The stream shows one item per cluster, preferring a source the user follows.
 - **Enrichment**: one Decider call returns signals + type + labels; one LLM call writes the summary; one embedding call. Each stores `model` and `rubric_version`, so we can re-score and compare.
 - **Summaries in other languages** are generated on first request per (item, language) and cached.
 
@@ -264,10 +264,12 @@ invites(token, inviter_id, email_hmac, item_id, note, expires_at, accepted_by, a
 email_suppressions(email_hmac, opt_out_token, created_at)
 
 sources(id, kind[rss|atom|page], url, site_url, title, language, extraction_config jsonb,
-        health, next_fetch_at, fetch_interval, etag, last_modified, avg_signals jsonb, …)
+        health, next_fetch_at, fetch_interval, etag, last_modified, last_fetched_at,
+        consecutive_failures, last_error, avg_signals jsonb, …)
 subscriptions(user_id, source_id, mode[all|filter|strong_only], topics text[], paused bool)
-items(id, source_id, url, canonical_url, title, author, published_at, image_url, language,
-      state, simhash, cluster_id, reading_minutes, …)
+items(id, source_id, url, canonical_url, guid, title, author, published_at, image_url, language,
+      state, simhash, cluster_id, duplicate_of, reading_minutes, fetched_at, error, …)
+      -- unique (source_id, canonical_url)
 item_contents(item_id, text, html, extracted_at, extractor_version)            -- large, separate table
 item_enrichments(item_id, facts_density, facts_sourcing, hype, ai_likelihood, ai_disclosed,
                  confidences jsonb, type, labels text[], embedding vector, model, rubric_version, created_at)
