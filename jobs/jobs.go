@@ -7,6 +7,7 @@ var All = []any{
 	SweepItems{},
 	EnrichItem{},
 	SummarizeItem{},
+	TranslateSummary{},
 	RescoreItem{},
 	ShadowScoreItem{},
 	PickEvalSample{},

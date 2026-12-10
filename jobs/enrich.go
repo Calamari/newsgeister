@@ -150,6 +150,53 @@ func (j SummarizeItem) Failed(ctx context.Context, err error) error {
 	return nil
 }
 
+// TranslateSummary puts an item's summary into a reader's language, for the
+// stream. Without an LLM it does nothing; the stream shows the summary in the
+// article's language meanwhile.
+type TranslateSummary struct {
+	ItemID   int64  `json:"item_id"`
+	Language string `json:"language"`
+}
+
+func (TranslateSummary) JobName() string { return "items.translate" }
+
+func (TranslateSummary) JobOptions() queue.Options {
+	return queue.Options{
+		Queue:     "summaries",
+		RetryFor:  time.Hour,
+		MaxErrors: 3,
+		Backoff:   []time.Duration{time.Minute, 10 * time.Minute},
+		Timeout:   time.Minute,
+	}
+}
+
+func (j TranslateSummary) Handle(ctx context.Context) error {
+	err := services.From(ctx).Enricher.Translate(ctx, j.ItemID, j.Language)
+	if errors.Is(err, ai.ErrDisabled) {
+		return nil
+	}
+
+	return failIfPermanent(err)
+}
+
+func (j TranslateSummary) Failed(ctx context.Context, err error) error {
+	slog.WarnContext(ctx, "No translated summary for the item.", "item", j.ItemID, "language", j.Language, "error", err)
+
+	return nil
+}
+
+// QueueTranslation queues the translation of an item's summary unless one
+// was queued within the hour.
+func QueueTranslation(ctx context.Context, itemID int64, language string) error {
+	added, err := cache.Add(ctx, fmt.Sprintf("items.translate:%d:%s", itemID, language), true, time.Hour)
+	if err != nil || !added {
+		return err
+	}
+	_, err = queue.Dispatch(ctx, TranslateSummary{ItemID: itemID, Language: language})
+
+	return err
+}
+
 // RescoreItem scores an item with Scorer for the current rubric, for the
 // backfill of a second scorer. For the active scorer it enriches the item.
 type RescoreItem struct {

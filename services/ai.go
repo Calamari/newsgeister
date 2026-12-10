@@ -187,6 +187,20 @@ func (a *AI) Summarizer() ai.Summarizer {
 	return &ai.ClaudeSummarizer{Gateway: a.Gateway, Client: a.Anthropic, Route: route}
 }
 
+// Translator returns the translation task's translator, or nil when its
+// provider is disabled.
+func (a *AI) Translator() ai.Translator {
+	if a.Fake {
+		return ai.FakeTranslator{}
+	}
+	route := a.Config.Tasks[ai.TaskTranslation]
+	if a.Anthropic == nil || route.Provider != "anthropic" {
+		return nil
+	}
+
+	return &ai.ClaudeTranslator{Gateway: a.Gateway, Client: a.Anthropic, Route: route}
+}
+
 // Pipeline builds the enrichment pipeline from the configured scorers
 // (resolved from "auto" by newAI). An active scorer whose provider has no
 // key stays in place, disabled, so items wait for it; a shadow or fallback
@@ -206,6 +220,7 @@ func (a *AI) Pipeline(st *store.Store, threshold float64, window time.Duration) 
 		Scorer:           scorer,
 		Embedder:         a.Embedder(),
 		Summarizer:       a.Summarizer(),
+		Translator:       a.Translator(),
 		ClusterThreshold: threshold,
 		ClusterWindow:    window,
 	}

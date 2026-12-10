@@ -21,6 +21,12 @@ type Summarizer interface {
 	Model() string
 }
 
+// Translator puts a summary into another language.
+type Translator interface {
+	Translate(ctx context.Context, text, language string) (string, error)
+	Model() string
+}
+
 // VoyageEmbedder embeds through the gateway with the embedding task's model.
 type VoyageEmbedder struct {
 	Gateway *Gateway
@@ -88,6 +94,41 @@ func (s *ClaudeSummarizer) Summarize(ctx context.Context, title, text, language 
 	}
 
 	return summary, err
+}
+
+// ClaudeTranslator translates summaries with the translation task's model.
+type ClaudeTranslator struct {
+	Gateway *Gateway
+	Client  *Anthropic
+	Route   Route
+}
+
+func (t *ClaudeTranslator) Model() string { return t.Route.Model }
+
+const translationSystem = `You translate the "what" line of a news reader, one or two short sentences, into the requested language.
+Rules: keep the meaning and the facts exactly; add nothing, leave nothing out; keep names as they are. Answer with the translation only.`
+
+func (t *ClaudeTranslator) Translate(ctx context.Context, text, language string) (string, error) {
+	prompt := fmt.Sprintf("Language: %s\n\n%s", LanguageName(language), text)
+
+	var translation string
+	err := t.Gateway.Do(ctx, TaskTranslation, t.Route.Provider, t.Route.Model, func(ctx context.Context) (Usage, error) {
+		reply, err := t.Client.Send(ctx, Message{
+			Model:     t.Route.Model,
+			System:    translationSystem,
+			Prompt:    prompt,
+			MaxTokens: t.Route.Int("max_tokens", 1000),
+			Effort:    t.Route.String("effort", ""),
+		})
+		translation = strings.TrimSpace(reply.Text)
+
+		return reply.Usage, err
+	})
+	if err == nil && translation == "" {
+		err = fmt.Errorf("%s returned an empty translation", t.Route.Model)
+	}
+
+	return translation, err
 }
 
 // Trim cuts text to at most limit bytes at a word boundary and says whether

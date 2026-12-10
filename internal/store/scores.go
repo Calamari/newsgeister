@@ -293,6 +293,20 @@ func (s *Store) SaveSummary(ctx context.Context, id int64, language, summary, mo
 	return err
 }
 
+func (s *Store) OtherSummary(ctx context.Context, id int64, language string) (string, error) {
+	var what string
+	err := s.db(ctx).QueryRowContext(ctx, `
+		select su.what from item_summaries su join items i on i.id = su.item_id
+		where su.item_id = $1 and su.language <> $2
+		order by su.language = coalesce(i.language, '') desc, su.created_at
+		limit 1`, id, language).Scan(&what)
+	if isNoRows(err) {
+		return "", nil
+	}
+
+	return what, err
+}
+
 // minConfidence is null for a score without answers.
 func minConfidence(score enrich.Score) *float64 {
 	if score.Error != "" || len(score.Confidences) == 0 {
