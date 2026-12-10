@@ -11,7 +11,7 @@ import (
 
 const itemColumns = `id, source_id, url, canonical_url, guid, title, author, published_at, image_url,
 	language, state, simhash, cluster_id, duplicate_of, reading_minutes, fetched_at, fetched_url,
-	content_type, error, created_at`
+	content_type, feed_content, content_origin, error, created_at`
 
 // InsertItems inserts each entry as a discovered item unless the source
 // already has its URL or canonical URL.
@@ -21,12 +21,12 @@ func (s *Store) InsertItems(ctx context.Context, sourceID int64, entries []inges
 		var id int64
 		err := s.db(ctx).QueryRowContext(ctx, `
 			insert into items (source_id, url, canonical_url, guid, title, author, published_at,
-				image_url, language, state, created_at, updated_at)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'discovered', $10, $10)
+				image_url, language, feed_content, state, created_at, updated_at)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'discovered', $11, $11)
 			on conflict do nothing
 			returning id`,
 			sourceID, e.URL, e.CanonicalURL, text(e.GUID), text(e.Title), text(e.Author), e.PublishedAt,
-			text(e.ImageURL), text(e.Language), now,
+			text(e.ImageURL), text(e.Language), text(e.Content), now,
 		).Scan(&id)
 		if isNoRows(err) {
 			continue
@@ -59,21 +59,23 @@ func (s *Store) TouchItem(ctx context.Context, id int64) error {
 }
 
 // StuckItems claims up to limit unfinished items that no job has touched
-// since before: their job was lost (a push after a commit can fail). It
+// since before, or since enrichBefore for items that passed dedup and wait
+// for enrichment: their job was lost (a push after a commit can fail). It
 // touches them, so that the next sweep doesn't claim them again while their
 // new job waits in the queue.
-func (s *Store) StuckItems(ctx context.Context, before time.Time, limit int) ([]int64, error) {
+func (s *Store) StuckItems(ctx context.Context, before, enrichBefore time.Time, limit int) ([]int64, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		update items set updated_at = $2
+		update items set updated_at = $3
 		where id in (
 			select id from items
-			where state in ('discovered', 'fetched', 'extracted') and updated_at < $1
+			where ((state in ('discovered', 'fetched') or (state = 'extracted' and cluster_id is null)) and updated_at < $1)
+				or ((state = 'enriched' or (state = 'extracted' and cluster_id is not null)) and updated_at < $2)
 			order by id
-			limit $3
+			limit $4
 			for update skip locked
 		)
 		returning id`,
-		before, s.now(ctx), limit)
+		before, enrichBefore, s.now(ctx), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -130,11 +132,11 @@ func (s *Store) SaveExtraction(ctx context.Context, item domain.Item, content do
 		update items set
 			state = 'extracted', canonical_url = $2, simhash = $3, reading_minutes = $4,
 			title = $5, author = $6, image_url = $7, language = $8, published_at = $9,
-			error = null, updated_at = $10
+			content_origin = $10, error = null, updated_at = $11
 		where id = $1`,
 		item.ID, text(item.CanonicalURL), simhash, item.ReadingMinutes,
 		text(item.Title), text(item.Author), text(item.ImageURL), text(item.Language), item.PublishedAt,
-		s.now(ctx))
+		text(item.ContentOrigin), s.now(ctx))
 
 	return err
 }
@@ -181,7 +183,8 @@ func (s *Store) LockSimhash(ctx context.Context, hash uint64, maxDistance int) e
 	return nil
 }
 
-// NearDuplicate finds a ready item of the window whose simhash is at most
+// NearDuplicate finds an item of the window that passed dedup (it is
+// enriched or ready, or extracted with a cluster) whose simhash is at most
 // maxDistance bits away. Up to 3 bits, two such hashes share one of four
 // 16-bit bands, so the band indexes find the few candidates; the
 // materialized CTE keeps the planner from walking the primary key for
@@ -197,11 +200,11 @@ func (s *Store) NearDuplicate(ctx context.Context, item domain.Item, since time.
 		select id, simhash from items
 		where (simhash_band0 = ($2::bigint >> 48) & 65535 or simhash_band1 = ($2::bigint >> 32) & 65535
 			or simhash_band2 = ($2::bigint >> 16) & 65535 or simhash_band3 = $2::bigint & 65535)
-			and created_at >= $3 and state in ('ready', 'enriched') and id <> $1`
+			and created_at >= $3 and ` + passedDedup + ` and id <> $1`
 	if maxDistance > 3 {
 		candidates = `
 		select id, simhash from items
-		where simhash is not null and created_at >= $3 and state in ('ready', 'enriched') and id <> $1`
+		where simhash is not null and created_at >= $3 and ` + passedDedup + ` and id <> $1`
 	}
 
 	var id int64
@@ -220,11 +223,32 @@ func (s *Store) NearDuplicate(ctx context.Context, item domain.Item, since time.
 	return id, err
 }
 
+// passedDedup matches the items that dedup let through.
+const passedDedup = `(state in ('ready', 'enriched') or (state = 'extracted' and cluster_id is not null))`
+
+func (s *Store) MarkUnique(ctx context.Context, id int64) error {
+	_, err := s.exec(ctx, `
+		update items set cluster_id = coalesce(cluster_id, id), error = null, updated_at = $2
+		where id = $1`,
+		id, s.now(ctx))
+
+	return err
+}
+
 func (s *Store) MarkReady(ctx context.Context, id int64) error {
 	_, err := s.exec(ctx, `
 		update items set state = 'ready', cluster_id = coalesce(cluster_id, id), error = null, updated_at = $2
-		where id = $1`,
+		where id = $1 and state in ('extracted', 'enriched')`,
 		id, s.now(ctx))
+
+	return err
+}
+
+func (s *Store) MarkSkipped(ctx context.Context, id int64, reason string) error {
+	_, err := s.exec(ctx, `
+		update items set state = 'skipped', error = $2, updated_at = $3
+		where id = $1 and state not in ('ready', 'duplicate')`,
+		id, reason, s.now(ctx))
 
 	return err
 }
@@ -251,15 +275,53 @@ func (s *Store) MarkDuplicate(ctx context.Context, id, originalID int64) error {
 	return err
 }
 
-// MarkFailed fails an item that hasn't finished; a ready or duplicate item
-// keeps its state.
+// MarkFailed fails an item that hasn't finished; a ready, duplicate or
+// skipped item keeps its state.
 func (s *Store) MarkFailed(ctx context.Context, id int64, message string) error {
 	_, err := s.exec(ctx, `
 		update items set state = 'failed', error = $2, updated_at = $3
-		where id = $1 and state not in ('ready', 'enriched', 'duplicate')`,
+		where id = $1 and state not in ('ready', 'duplicate', 'skipped')`,
 		id, message, s.now(ctx))
 
 	return err
+}
+
+// MarkEnrichmentFailed fails an item whose enrichment ran out of retries,
+// marked so that `scoring:backfill --failed` can run it again.
+func (s *Store) MarkEnrichmentFailed(ctx context.Context, id int64, message string) error {
+	_, err := s.exec(ctx, `
+		update items set state = 'failed', failed_step = 'enrichment', error = $2, updated_at = $3
+		where id = $1 and state in ('extracted', 'enriched')`,
+		id, message, s.now(ctx))
+
+	return err
+}
+
+// RetryFailedEnrichments puts items created since `since` whose enrichment
+// failed back to extracted and returns them, for the enrich queue.
+func (s *Store) RetryFailedEnrichments(ctx context.Context, since time.Time, limit int) ([]int64, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		update items set state = 'extracted', failed_step = null, error = null, updated_at = $3
+		where id in (
+			select id from items where state = 'failed' and failed_step = 'enrichment' and created_at >= $1
+			order by id limit $2)
+		returning id`,
+		since, limit, s.now(ctx))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+
+	return ids, rows.Err()
 }
 
 func scanItem(row scanner) (domain.Item, error) {
@@ -268,11 +330,12 @@ func scanItem(row scanner) (domain.Item, error) {
 		state                                        string
 		canonical, guid, title, author, image, lang  sql.NullString
 		fetchedURL, contentType, errMsg              sql.NullString
+		feedContent, contentOrigin                   sql.NullString
 		publishedAt, fetchedAt                       sql.NullTime
 		simhash, clusterID, duplicateOf, readingMins sql.NullInt64
 	)
 	err := row.Scan(&item.ID, &item.SourceID, &item.URL, &canonical, &guid, &title, &author, &publishedAt,
-		&image, &lang, &state, &simhash, &clusterID, &duplicateOf, &readingMins, &fetchedAt, &fetchedURL, &contentType, &errMsg, &item.CreatedAt)
+		&image, &lang, &state, &simhash, &clusterID, &duplicateOf, &readingMins, &fetchedAt, &fetchedURL, &contentType, &feedContent, &contentOrigin, &errMsg, &item.CreatedAt)
 	if err != nil {
 		return item, err
 	}
@@ -295,6 +358,8 @@ func scanItem(row scanner) (domain.Item, error) {
 	item.FetchedAt = nullTime(fetchedAt)
 	item.FetchedURL = nullString(fetchedURL)
 	item.ContentType = nullString(contentType)
+	item.FeedContent = nullString(feedContent)
+	item.ContentOrigin = nullString(contentOrigin)
 	item.Error = nullString(errMsg)
 
 	return item, nil

@@ -75,6 +75,7 @@ export default function Show({ source, items, windowDays, now }: Props) {
                 <StatTile label="In progress" value={source.itemsPending} />
                 <StatTile label="Failed" value={source.itemsFailed} />
                 <StatTile label="Duplicates" value={source.itemsDuplicate} />
+                <StatTile label="No text" value={source.itemsSkipped} />
             </Row>
 
             <Card>

@@ -29,6 +29,7 @@ type SourceSummary struct {
 	ItemsReady          int64      `json:"itemsReady"`
 	ItemsFailed         int64      `json:"itemsFailed"`
 	ItemsDuplicate      int64      `json:"itemsDuplicate"`
+	ItemsSkipped        int64      `json:"itemsSkipped"`
 	ItemsPending        int64      `json:"itemsPending"`
 }
 
@@ -53,7 +54,8 @@ const summaryQuery = `
 		count(i.id) filter (where i.state = 'ready'),
 		count(i.id) filter (where i.state = 'failed'),
 		count(i.id) filter (where i.state = 'duplicate'),
-		count(i.id) filter (where i.state in ('discovered', 'fetched', 'extracted'))
+		count(i.id) filter (where i.state = 'skipped'),
+		count(i.id) filter (where i.state in ('discovered', 'fetched', 'extracted', 'enriched'))
 	from sources s
 	left join items i on i.source_id = s.id and i.created_at >= $1`
 
@@ -142,7 +144,7 @@ func scanSummary(row scanner) (SourceSummary, error) {
 	)
 	err := row.Scan(&s.ID, &title, &s.URL, &siteURL, &s.Kind, &language, &s.Health, &lastFetchedAt,
 		&lastError, &nextFetchAt, &interval, &s.ConsecutiveFailures,
-		&s.ItemsInWindow, &s.ItemsLast24h, &s.ItemsReady, &s.ItemsFailed, &s.ItemsDuplicate, &s.ItemsPending)
+		&s.ItemsInWindow, &s.ItemsLast24h, &s.ItemsReady, &s.ItemsFailed, &s.ItemsDuplicate, &s.ItemsSkipped, &s.ItemsPending)
 	if err != nil {
 		return s, err
 	}

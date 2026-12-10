@@ -5,8 +5,8 @@ BINARIES := web worker fetcher eval
 RUN := scripts/run.sh
 
 .DEFAULT_GOAL := help
-.PHONY: help setup start stop logs psql dev web components worker fetcher scheduler fetch-once scoring eval \
-	migrate migrate-fresh db-reset seed test lint check-internal build
+.PHONY: help setup start laya stop logs psql dev web components worker fetcher scheduler fetch-once scoring \
+	score-backfill eval migrate migrate-fresh db-reset seed test lint check-internal build
 
 help: ## List the make targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -15,9 +15,12 @@ setup: ## First-time setup: .env with an app key, npm packages
 	@test -f .env || (cp .env.example .env && go run . key:generate)
 	npm ci --no-audit --no-fund
 
-start: ## Start the docker containers (Postgres, MinIO, Mailpit)
+start: ## Start the docker containers (Postgres, MinIO, Mailpit); Laya has its own target
 	docker compose up -d --wait postgres minio mailpit
 	docker compose up minio-setup
+
+laya: ## Build (first time, ~3 GB) and start the Laya decision server, for make scoring
+	docker compose --profile laya up -d --build --wait laya
 
 stop: ## Stop app processes started via make, then the containers
 	scripts/stop.sh
@@ -41,7 +44,7 @@ components: ## Build assets, start the web server and print the component librar
 	@echo "Component library: $$(grep '^APP_URL=' .env | cut -d= -f2-)/dev/components"
 	$(RUN) web go run ./cmd/web
 
-worker: ## Run the queue worker
+worker: ## Run the queue worker for ingest jobs (default queue)
 	$(RUN) worker go run ./cmd/worker
 
 fetcher: ## Run the feed fetcher: polls due sources until stopped
@@ -53,12 +56,14 @@ scheduler: ## Run the scheduler (raw HTML pruning, re-queueing items whose job w
 fetch-once: ## Fetch every due source once, queue new items, then exit
 	go run ./cmd/fetcher --once
 
-scoring: ## Run the scoring side (phase 0: just the worker)
-	@echo "Scoring/enrichment arrives in phase 2 as queue jobs. For now this starts the queue worker."
-	$(RUN) scoring go run ./cmd/worker
+scoring: ## Run the scoring workers: enrich, and summaries + shadow (needs Laya: make laya)
+	$(RUN) scoring sh -c 'go run ./cmd/worker --queue=enrich & go run ./cmd/worker --queue=summaries,shadow & wait'
 
-eval: ## Run the eval runner (stub until phase 2)
-	go run ./cmd/eval
+score-backfill: ## Queue scoring for items without it (SINCE=7d, SCORER=name)
+	go run . scoring:backfill --since=$(or $(SINCE),7d) $(if $(SCORER),--scorer=$(SCORER))
+
+eval: ## Score the eval set (SCORER=laya-multilingual SPLIT=dev) and store the run
+	go run ./cmd/eval --task signals $(if $(SCORER),--scorer $(SCORER)) --split $(or $(SPLIT),dev)
 
 migrate: ## Run pending migrations
 	go run . migrate

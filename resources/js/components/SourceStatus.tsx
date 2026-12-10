@@ -20,9 +20,10 @@ const pending: Partial<Record<ItemState, string>> = {
     extracted: 'Extracted',
     enriched: 'Enriched',
     duplicate: 'Duplicate',
+    skipped: 'No text',
 };
 
-/** An item's state: Ready and Failed as a `StatusBadge`, the steps in between and Duplicate as a neutral `Chip`. */
+/** An item's state: Ready and Failed as a `StatusBadge`, the steps in between, Duplicate and No text (skipped) as a neutral `Chip`. */
 export function ItemStatus({ value }: { value: ItemState }) {
     if (value === 'ready') {
         return <StatusBadge status="ok">Ready</StatusBadge>;

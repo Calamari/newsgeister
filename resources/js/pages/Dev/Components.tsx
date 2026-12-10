@@ -37,17 +37,58 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { AdminShell } from '../../components/AdminShell';
+import { ArticleText } from '../../components/ArticleText';
 import { FactList } from '../../components/FactList';
 import { CardHeading, Lines, Row, Stack } from '../../components/Layout';
 import { Notice } from '../../components/Notice';
+import { RubricFields } from '../../components/RubricFields';
+import { SignalsTable } from '../../components/SignalsTable';
 import { HealthStatus, ItemStatus } from '../../components/SourceStatus';
 import { TextLink } from '../../components/TextLink';
+import type { RubricForm, Signals } from '../../types/eval';
 
 /*
  * The component library at a glance: every design system component and every
  * component of our own in resources/js/components, with a few variants each.
  * Served at /dev/components while APP_ENV is local. Add each new component here.
  */
+
+const sampleArticle = `Die Stadtwerke erhöhen den Strompreis zum 1. März um 4,2 Prozent, teilte das Unternehmen am Dienstag mit.
+
+Ein Haushalt mit 2.500 Kilowattstunden im Jahr zahlt damit rund 3,80 Euro mehr im Monat.`;
+
+const expectedSignals: Signals = {
+    facts_density: 78,
+    facts_sourcing: 55,
+    hype: 5,
+    ai_likelihood: 10,
+    ai_disclosed: false,
+    type: 'report',
+    labels: ['economy', 'local'],
+};
+
+const scoredSignals: Signals = {
+    ...expectedSignals,
+    facts_density: 64,
+    hype: 31,
+    type: 'announcement',
+    labels: ['economy'],
+};
+
+const sampleRubric: RubricForm = {
+    scores: [
+        { key: 'facts_density', label: 'Facts: density', levels: ['almost no concrete facts', 'dense with facts'] },
+        { key: 'hype', label: 'Hype', levels: ['sober, neutral voice', 'a sales pitch'] },
+    ],
+    types: [
+        { key: 'report', description: 'A news report.' },
+        { key: 'opinion', description: 'An opinion piece.' },
+    ],
+    labels: [
+        { key: 'economy', description: 'The article is about the economy.' },
+        { key: 'local', description: 'The article is about a single city or region.' },
+    ],
+};
 
 const icons: IconName[] = [
     'like',
@@ -650,10 +691,44 @@ export default function Components() {
                         <ItemStatus value="ready" />
                         <ItemStatus value="failed" />
                         <ItemStatus value="duplicate" />
+                        <ItemStatus value="skipped" />
+                    </Sample>
+                    <Sample name="ArticleText" column>
+                        <Card>
+                            <ArticleText text={sampleArticle} />
+                        </Card>
+                    </Sample>
+                    <Sample name="SignalsTable" column>
+                        <Card padding="none">
+                            <SignalsTable
+                                columns={[
+                                    { label: 'Expected', signals: expectedSignals },
+                                    {
+                                        label: 'laya-multilingual',
+                                        signals: scoredSignals,
+                                        confidences: { facts_density: 0.81, hype: 0.44, type: 0.62 },
+                                    },
+                                    { label: 'llm-sonnet (shadow)', signals: null },
+                                ]}
+                            />
+                        </Card>
+                    </Sample>
+                    <Sample name="RubricFields" column>
+                        <Card>
+                            <RubricFields
+                                rubric={sampleRubric}
+                                values={expectedSignals}
+                                notes="builder test entry"
+                                errors={{ hype: 'The hype field must be between 1 and 100.' }}
+                            />
+                        </Card>
                     </Sample>
                     <Sample name="AdminShell" column>
                         <AdminShell title="Components">
-                            <PageHeader title="Sources" subtitle="The frame of the /admin screens." />
+                            <PageHeader
+                                title="Sources"
+                                subtitle="The frame of the /admin screens, with links to the admin areas."
+                            />
                         </AdminShell>
                     </Sample>
                 </Group>

@@ -115,12 +115,12 @@ source due ─▶ fetch ─▶ new entries ─▶ fetch article ─▶ extract m
                                                                                                   embedding
 ```
 
-- **Item state machine** on `items.state`: `discovered → fetched → extracted → enriched → ready` (plus `failed`, `duplicate`). Each step is an idempotent job keyed by item id; a crash re-runs the step.
+- **Item state machine** on `items.state`: `discovered → fetched → extracted → enriched → ready` (plus `failed`, `duplicate`, and `skipped` for pages without article text and without usable feed content). An `extracted` item with a `cluster_id` has passed dedup; `enriched` has signals, `ready` also an embedding and cluster. Each step is an idempotent job keyed by item id; a crash re-runs the step. When the page can't be fetched for good or has no article text, the feed entry's own content stands in if it has enough words (`content_origin = feed`).
 - **Feeds**: `gofeed`; respect ETag/Last-Modified and robots.txt (RFC 9309, `grobotstxt`); interval adapts to how often a source publishes (half the mean gap of the latest ten entries, bounded 10 min – 6 h); failures back off exponentially from 10 min and turn a source `failing` after 5 in a row. Per host: one request at a time and at least 2 s between requests, across all fetcher and worker processes (a turn per host in `host_turns`, claimed with one conditional upsert; a dead process's turn runs out after 3× the request timeout). Redirects are followed one hop at a time, each with its robots.txt check, SSRF check and its host's turn. The fetcher claims due sources by setting a lease on `next_fetch_at` (`FOR UPDATE SKIP LOCKED`), so several fetchers can run side by side. How-to: `docs/how-to/ingest.md`.
 - **Web pages without a feed** (after launch; feeds only until then): a per-source *extraction config* (list selector, link pattern). When list extraction breaks, the source goes to `layout_changed`; a repair workflow asks an LLM to propose a new config from the current HTML, validates it against recently known items, and applies it or flags it for review.
 - **Main content**: readability-style extraction (`codeberg.org/readeck/go-readability`, the maintained successor of `go-shiori/go-readability`), stored as clean text + minimal HTML sanitised with `bluemonday` (ADR 0005). Raw HTML goes to object storage under `raw/YYYY/MM/DD/<item_id>.html` for 30 days (configurable) for re-extraction.
-- **Dedup**: canonical URL (tracking parameters stripped, `rel=canonical` honoured) per source, then a 64-bit simhash over the article's words: an item within 3 bits of a ready item from the last 7 days becomes `duplicate` with `duplicate_of` set to the original and `cluster_id` to the original's cluster (texts under 50 words are not compared). Candidates come from four indexed 16-bit simhash bands (within 3 bits, two hashes share one); dedup holds advisory locks on the item's bands, so near-copies processed at once are deduplicated one after the other. Later: embedding distance for "same story, other outlet" → story clusters. The stream shows one item per cluster, preferring a source the user follows.
-- **Enrichment**: one Decider call returns signals + type + labels; one LLM call writes the summary; one embedding call. Each stores `model` and `rubric_version`, so we can re-score and compare.
+- **Dedup**: canonical URL (tracking parameters stripped, `rel=canonical` honoured) per source, then a 64-bit simhash over the article's words: an item within 3 bits of an item from the last 7 days that passed dedup becomes `duplicate` with `duplicate_of` set to the original and `cluster_id` to the original's cluster (texts under 50 words are not compared). Candidates come from four indexed 16-bit simhash bands (within 3 bits, two hashes share one); dedup holds advisory locks on the item's bands, so near-copies processed at once are deduplicated one after the other. "Same story, other outlet": after scoring, an item joins the cluster of the most similar item from another source within 48 h at cosine similarity ≥ 0.85 (Voyage embeddings, `CLUSTER_THRESHOLD`). The lookup compares the item exactly with every embedded item of other sources in the window (pgvector distance over a partial index on the publication time; about 70 ms for 6,000 items in the window at 50,000 items in all); an approximate HNSW index would return its nearest candidates before the window and source filters and miss matches. The stream shows one item per cluster, preferring a source the user follows.
+- **Enrichment** (job on the `enrich` queue; how-to: `docs/how-to/scoring.md`): language (lingua-go), one Decider call returns signals + type + labels (rubric in `internal/ai/rubric`), one embedding call, clustering, source averages. One job works on an item at a time (a cache lock per item). A retry repeats only what isn't stored, plus the cheap writes that may not have happened (stored score → signals, clustering an item that isn't ready). A disabled provider (no key) leaves items waiting; after 6 hours of retries an item is `failed` with `failed_step = enrichment`, and `scoring:backfill --failed` queues it again. A share of items (10 %) is also scored by a shadow Decider in its own job (`shadow` queue), which can't fail the item. The summary is a separate job on the `summaries` queue; an item is `ready` without it. Scores store `scorer`, `model` and `rubric_version`, so we can re-score and compare.
 - **Summaries in other languages** are generated on first request per (item, language) and cached.
 
 ### 5.1 Adding a source
@@ -150,11 +150,14 @@ AI detection is unreliable on single articles. Below a confidence threshold the 
 
 ```go
 type Decider interface {
-    Decide(ctx context.Context, state string, questions []Question) ([]Answer, error) // Answer{Value, Confidence}
+    Decide(ctx context.Context, state string, questions []Question) (Decision, error) // Answers by question ID, each with value, confidence, route
+    Name() string                                                                     // scorer name, e.g. "laya-multilingual"
 }
 ```
 
-All model calls go through `internal/ai`, which logs task, model, tokens, cost and latency to `ai_calls`. Model choice per task is configuration, decided by the eval set.
+Which Decider scores is configuration (`SIGNALS_SCORER`, default `auto`): with an Anthropic key the LLM Decider (`llm-sonnet`) is active and Laya runs as its shadow on 10 % of items; without a key Laya is active and no shadow runs. An LLM scorer configured without a key is disabled, never replaced: items wait. When the LLM gives no usable answer (a refusal, or an answer cut off or malformed twice), Laya answers as the fallback; without one the item gets no signals and goes to review. The failure is stored in `item_scores.error`.
+
+All model calls go through the gateway in `internal/ai` (timeouts, retries with backoff, a concurrency limit per provider), which logs every attempt with task, provider, model, tokens, cost (null without a price) and latency to `ai_calls`. Model choice per task is configuration (`internal/ai/defaults.json`, overridable with `AI_CONFIG_FILE` and env), decided by the eval set.
 
 ### 7.1 Eval set, built live
 
@@ -171,7 +174,7 @@ The eval set is not labelled up front. The scorer runs on real articles; an admi
 - **Snapshot**: each entry keeps the article text as it was scored.
 - **Rubric version** per entry; a rubric change flags entries for review.
 - **Dev / test split** at random (~70/30). Prompts are tuned on *dev* only; *test* compares models.
-- **Runner**: `go run ./cmd/eval --task signals --scorer laya-multilingual --split test` reports error per signal (mean absolute error, share within ±10), label precision/recall, cost and latency, and stores the run.
+- **Runner**: `go run ./cmd/eval --task signals --scorer laya-multilingual --split test` reports error per signal (mean absolute error, share within ±10), type and `ai_disclosed` accuracy, label precision/recall/F1, cost and p50/p95 latency, and stores the run. How-to: `docs/how-to/eval.md`.
 
 ### 7.2 Ranking
 
@@ -269,16 +272,27 @@ sources(id, kind[rss|atom|page], url, site_url, title, language, extraction_conf
 subscriptions(user_id, source_id, mode[all|filter|strong_only], topics text[], paused bool)
 items(id, source_id, url, canonical_url, guid, title, author, published_at, image_url, language,
       state, simhash, simhash_band0..3, cluster_id, duplicate_of, reading_minutes, fetched_at,
-      fetched_url, content_type, error, …)
+      fetched_url, content_type, feed_content, content_origin[page|feed], error,
+      failed_step[enrichment], …)
       -- unique (source_id, canonical_url); simhash_band0..3 are generated 16-bit slices of
-      -- simhash, each indexed, for the near-duplicate lookup
+      -- simhash, each indexed, for the near-duplicate lookup; partial indexes on
+      -- coalesce(published_at, created_at) (and source_id) for enriched/ready items serve the
+      -- cluster window and the source averages
 host_turns(host, token, held_until, free_at)                                     -- politeness across processes
 item_contents(item_id, text, html, extracted_at, extractor_version)            -- large, separate table
-item_enrichments(item_id, facts_density, facts_sourcing, hype, ai_likelihood, ai_disclosed,
-                 confidences jsonb, type, labels text[], embedding vector, model, rubric_version, created_at)
+item_enrichments(item_id, scorer, facts_density, facts_sourcing, hype, ai_likelihood, ai_disclosed,
+                 confidences jsonb, type, labels text[], model, rubric_version,
+                 embedding vector(1024), embedding_model, created_at, updated_at)
+      -- the active scorer's values (null after a scorer gave no usable answer and no
+      -- fallback could) and the embedding; what the app reads
+item_scores(id, item_id, scorer, model, rubric_version, facts_density, facts_sourcing, hype,
+            ai_likelihood, ai_disclosed, type, labels text[], confidences jsonb, min_confidence,
+            route[auto|review], raw jsonb, latency_ms, truncated, error, created_at)
+      -- every scorer's result (active, shadow, fallback); unique (item_id, scorer, rubric_version);
+      -- error is set, and the values null, when the scorer gave no usable answer (a refusal)
 item_summaries(item_id, language, what, model, created_at)
 
-labels(id, key, description, created_by_rule_id)
+labels(id, key, description, created_by_rule_id, created_at)
 rules(id, user_id, name, dsl jsonb, enabled, created_at)
 votes(user_id, item_id, value, reason, created_at)
 saves(user_id, item_id, created_at)
@@ -290,11 +304,15 @@ comments(id, recommendation_id, user_id, body, created_at)
 events(user_id, item_id, kind[impression|open|vote|save|recommend], at, meta)  -- partitioned by month
 stats_daily(user_id, day, …)                                                   -- rollups for Stats
 
-eval_entries(id, item_id, content_snapshot, expected jsonb, rubric_version, split[dev|test],
-             origin[random|low_conf|disagreement|user_flag|manual], labelled_by, notes, created_at)
-eval_runs(id, task, scorer, split, metrics jsonb, cost, created_at)
-eval_results(run_id, entry_id, predicted jsonb)
-ai_calls(id, task, model, input_tokens, output_tokens, cost, latency_ms, item_id, at)
+eval_entries(id, item_id, title, source_title, url, language, content_snapshot, expected jsonb,
+             rubric_version, split[dev|test], origin[random|low_conf|disagreement|user_flag|manual],
+             labelled_by, notes, created_at, updated_at)
+eval_runs(id, task, scorer, model, split[dev|test|all], rubric_version, entries, errors, metrics jsonb,
+          cost, p50_latency_ms, p95_latency_ms, created_at)
+eval_results(id, run_id, entry_id, predicted jsonb, error, latency_ms, cost)
+eval_samples(id, item_id unique, day, created_at)                              -- the daily random sample
+ai_calls(id, task, provider, model, input_tokens, output_tokens, cost, latency_ms, item_id, error, at)
+      -- tokens and cost are null when unknown (a failed attempt, a model without a price)
 ```
 
 `events` is partitioned from day one. `items` and `item_contents` can be partitioned by month later.

@@ -60,6 +60,59 @@ services:
             MP_SMTP_AUTH_ACCEPT_ANY: 1
             MP_SMTP_AUTH_ALLOW_INSECURE: 1
 
+    # Laya decision model (ADR 0007), built from the upstream repository at the
+    # v0.6.0 release commit, CPU torch, serving POST /v1/systemone and GET /health.
+    # The checkpoint (LAYA_ENGINE, default multilingual) is downloaded from
+    # Hugging Face at the reviewed revision on first start into the laya_models
+    # volume (about 680 MB; see docs/how-to/scoring.md). In the laya profile, so
+    # only `make laya` builds and starts it; tests and CI don't need it.
+    laya:
+        profiles: ['laya']
+        build:
+            context: https://github.com/NandhaKishorM/laya.git#a3f64e75e727179cb1ea330ccc73d1ce7325c174
+            args:
+                TORCH_INDEX: cpu
+                TORCH_VERSION: 2.14.0
+        image: newsgeister-laya:0.6.0
+        command: ['laya-serve']
+        environment:
+            LAYA_HOST: 0.0.0.0
+            LAYA_PORT: '8000'
+            LAYA_DEVICE: cpu
+            # Build the checkpoint before listening, so "healthy" means "can answer".
+            LAYA_PRELOAD: '1'
+            LAYA_MODELS: ${LAYA_ENGINE:-multilingual}
+            LAYA_DEFAULT_MODEL: ${LAYA_ENGINE:-multilingual}
+            # Keep every text on the encoder checkpoints; the vega reader lane is not part of v1.
+            LAYA_VEGA_DEFAULT: '0'
+            # Pin downloads to the commits upstream reviewed (laya/revisions.py).
+            LAYA_REVISION: reviewed
+            LAYA_THREADS: ${LAYA_THREADS:-4}
+            OMP_NUM_THREADS: ${LAYA_THREADS:-4}
+            LAYA_MAX_CONCURRENT: '16'
+            LAYA_LOG_LEVEL: warning
+            # Set LAYA_HF_OFFLINE=1 once the weights are in the volume (or baked into the image).
+            HF_HUB_OFFLINE: ${LAYA_HF_OFFLINE:-0}
+        ports:
+            - '127.0.0.1:${FORWARD_LAYA_PORT:-8706}:8000'
+        volumes:
+            - laya_models:/home/laya/.cache/huggingface
+        init: true
+        healthcheck:
+            test:
+                [
+                    'CMD',
+                    'python',
+                    '-c',
+                    "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)",
+                ]
+            interval: 10s
+            timeout: 5s
+            retries: 3
+            start_period: 20m
+            start_interval: 3s
+
 volumes:
     postgres:
     minio:
+    laya_models:

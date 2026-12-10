@@ -132,9 +132,9 @@ func TestAFailedItemDoesNotOwnItsCanonicalURL(t *testing.T) {
 	}
 }
 
-// Without the simhash locks both copies would look for a ready original at
-// the same time, find none, and both become ready.
-func TestTwoCopiesDedupedAtOnceBecomeOneReadyItemAndADuplicate(t *testing.T) {
+// Without the simhash locks both copies would look for an original at the
+// same time, find none, and both pass as unique.
+func TestTwoCopiesDedupedAtOnceBecomeOneUniqueItemAndADuplicate(t *testing.T) {
 	client := tests.NewCommitting(t)
 	ctx := client.Context()
 	sourceID := addSource(t, client, "https://news.example/feed.xml")
@@ -156,15 +156,16 @@ func TestTwoCopiesDedupedAtOnceBecomeOneReadyItemAndADuplicate(t *testing.T) {
 		}
 		wg.Wait()
 
-		var ready, duplicates int
+		var unique, duplicates int
 		err := db.From(ctx).QueryRowContext(ctx, `
-			select count(*) filter (where state = 'ready'), count(*) filter (where state = 'duplicate')
-			from items where id in ($1, $2)`, first, second).Scan(&ready, &duplicates)
+			select count(*) filter (where state = 'extracted' and cluster_id = id),
+				count(*) filter (where state = 'duplicate')
+			from items where id in ($1, $2)`, first, second).Scan(&unique, &duplicates)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ready != 1 || duplicates != 1 {
-			t.Fatalf("round %d: %d ready and %d duplicates, want one of each", round, ready, duplicates)
+		if unique != 1 || duplicates != 1 {
+			t.Fatalf("round %d: %d unique and %d duplicates, want one of each", round, unique, duplicates)
 		}
 	}
 }

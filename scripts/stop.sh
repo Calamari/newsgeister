@@ -15,4 +15,4 @@ for file in storage/framework/pids/*.pid; do
 	rm -f "$file"
 done
 
-docker compose stop
+docker compose --profile laya stop

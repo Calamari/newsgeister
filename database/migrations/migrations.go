@@ -16,4 +16,9 @@ var All = []db.Migration{
 	{Name: "2026_12_11_000000_add_ingest_columns", Run: addIngestColumns},
 	{Name: "2026_12_12_000000_create_host_turns_table", Run: createHostTurnsTable},
 	{Name: "2026_12_12_000001_add_simhash_bands_to_items", Run: addSimhashBandsToItems},
+	{Name: "2026_12_13_000000_add_scoring_columns", Run: addScoringColumns},
+	{Name: "2026_12_13_000001_create_labels_table", Run: createLabelsTable},
+	{Name: "2026_12_13_000002_create_item_scores_table", Run: createItemScoresTable},
+	{Name: "2026_12_13_000003_create_eval_tables", Run: createEvalTables},
+	{Name: "2026_12_14_000000_add_scoring_retry_columns", Run: addScoringRetryColumns},
 }

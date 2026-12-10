@@ -3,8 +3,8 @@ package domain
 import "time"
 
 // ItemState is a step of the ingest state machine (architecture §5):
-// discovered → fetched → extracted → (enriched, phase 2) → ready,
-// or failed / duplicate.
+// discovered → fetched → extracted → enriched → ready, or failed /
+// duplicate / skipped.
 type ItemState string
 
 const (
@@ -15,12 +15,16 @@ const (
 	StateReady      ItemState = "ready"
 	StateFailed     ItemState = "failed"
 	StateDuplicate  ItemState = "duplicate"
+	// StateSkipped is an item without article text, neither on its page nor
+	// in its feed entry: a video, a live page, a section page. It isn't a
+	// failure.
+	StateSkipped ItemState = "skipped"
 )
 
 // Finished reports whether ingest is done with an item in this state.
 func (s ItemState) Finished() bool {
 	switch s {
-	case StateDiscovered, StateFetched, StateExtracted:
+	case StateDiscovered, StateFetched, StateExtracted, StateEnriched:
 		return false
 	default:
 		return true
@@ -49,8 +53,12 @@ type Item struct {
 	// after redirects, and its media type and charset.
 	FetchedURL  string
 	ContentType string
-	Error       string
-	CreatedAt   time.Time
+	// FeedContent is the feed entry's own content, ContentOrigin where the
+	// extracted text came from: "page" or "feed".
+	FeedContent   string
+	ContentOrigin string
+	Error         string
+	CreatedAt     time.Time
 }
 
 // Content is an item's extracted main content (ADR 0005).

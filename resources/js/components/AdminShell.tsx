@@ -10,13 +10,29 @@ interface Props {
     children?: ReactNode;
 }
 
+const areas = [
+    { href: '/admin/sources', label: 'Sources' },
+    { href: '/admin/eval', label: 'Eval' },
+    { href: '/admin/eval/runs', label: 'Runs' },
+    { href: '/admin/costs', label: 'Costs' },
+];
+
+/** The area of the admin a URL belongs to: the longest matching prefix. */
+function activeArea(url: string): string {
+    const path = url.split('?')[0];
+    const matches = areas.filter((area) => path === area.href || path.startsWith(`${area.href}/`));
+
+    return matches.sort((a, b) => b.href.length - a.href.length)[0]?.href ?? '';
+}
+
 /**
  * The frame of the operator screens under /admin. It looks like the design
- * system's AppShell but carries no person, feed visibility or SideNav: admin is
- * one area, used by whoever runs the instance.
+ * system's AppShell but carries no person, feed visibility or SideNav: the
+ * admin areas are a row of links in the header, used by whoever runs the instance.
  */
 export function AdminShell({ title, children }: Props) {
-    const { toast } = usePage().flash;
+    const { url, flash } = usePage();
+    const active = activeArea(url);
 
     return (
         <div className="ng-shell">
@@ -26,13 +42,25 @@ export function AdminShell({ title, children }: Props) {
                     <Link className="ng-shell__home" href="/admin/sources">
                         <Logo />
                     </Link>
+                    <nav className="app-adminnav nav" aria-label="Admin areas">
+                        {areas.map((area) => (
+                            <Link
+                                key={area.href}
+                                className="app-link"
+                                href={area.href}
+                                aria-current={area.href === active ? 'page' : undefined}
+                            >
+                                {area.label}
+                            </Link>
+                        ))}
+                    </nav>
                     <div className="ng-shell__user table">
                         <span className="ng-shell__vis">Admin</span>
                     </div>
                 </header>
                 <div className="ng-shell__body">
                     <main className="ng-shell__main app-stack">
-                        {typeof toast === 'string' && <Notice>{toast}</Notice>}
+                        {typeof flash.toast === 'string' && <Notice>{flash.toast}</Notice>}
                         {children}
                     </main>
                 </div>

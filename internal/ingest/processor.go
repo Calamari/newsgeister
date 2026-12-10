@@ -16,9 +16,10 @@ import (
 	"app/internal/domain"
 )
 
-// Processor takes an item from discovered to ready: fetch the article, keep
-// the raw HTML, extract the main content, deduplicate. Every step is safe to
-// run again; a crashed run continues from the item's state.
+// Processor takes an item from discovered to extracted: fetch the article,
+// keep the raw HTML, extract the main content (or take the feed entry's),
+// deduplicate, and hand items that aren't copies to enrichment. Every step
+// is safe to run again; a crashed run continues from the item's state.
 type Processor struct {
 	Config Config
 	Client *Client
@@ -26,7 +27,11 @@ type Processor struct {
 	Raw    RawStore
 	// Transaction wraps the dedup of an item, which holds its simhash locks.
 	Transaction Transaction
-	Now         func(ctx context.Context) time.Time
+	// Enrich queues the enrichment of an item that passed dedup; it runs in
+	// dedup's transaction, so the job is pushed after the commit. Nil leaves
+	// the item extracted.
+	Enrich func(ctx context.Context, id int64) error
+	Now    func(ctx context.Context) time.Time
 }
 
 // Process moves item id forward as far as it can. Failures that a retry can't
@@ -76,6 +81,8 @@ func (p *Processor) advance(ctx context.Context, item domain.Item) error {
 		}
 	case domain.StateExtracted:
 		return p.dedup(ctx, item)
+	case domain.StateEnriched:
+		return p.enrich(ctx, item.ID)
 	default:
 		return nil
 	}
@@ -83,17 +90,46 @@ func (p *Processor) advance(ctx context.Context, item domain.Item) error {
 	if item.State == domain.StateDiscovered {
 		var err error
 		page, err = p.fetch(ctx, item)
+		if IsPermanent(err) {
+			return p.fromFeed(ctx, item, err)
+		}
 		if err != nil {
 			return err
 		}
 	}
 
 	item, err := p.extract(ctx, item, page)
+	if errors.Is(err, ErrNotArticle) || errors.Is(err, ErrNoContent) {
+		return p.fromFeed(ctx, item, err)
+	}
 	if err != nil {
 		return err
 	}
 	if item.State == domain.StateDuplicate {
 		return nil
+	}
+
+	return p.dedup(ctx, item)
+}
+
+// fromFeed stands in the feed entry's own content for an article page that
+// can't be fetched (cause is permanent) or has no article text. Without
+// enough feed content, an item without text is skipped; one whose page
+// failed fails with that cause.
+func (p *Processor) fromFeed(ctx context.Context, item domain.Item, cause error) error {
+	extraction, err := ExtractFeedContent(item.FeedContent, p.Config.MinFeedWords)
+	switch {
+	case err == nil:
+	case errors.Is(cause, ErrNotArticle) || errors.Is(cause, ErrNoContent):
+		return p.Store.MarkSkipped(ctx, item.ID, ErrorMessage(cause))
+	default:
+		return cause
+	}
+
+	item.ContentOrigin = "feed"
+	item, err = p.save(ctx, item, extraction)
+	if err != nil {
+		return err
 	}
 
 	return p.dedup(ctx, item)
@@ -168,6 +204,14 @@ func (p *Processor) extract(ctx context.Context, item domain.Item, page *Respons
 		}
 	}
 
+	item.ContentOrigin = "page"
+
+	return p.save(ctx, item, extraction)
+}
+
+// save stores an extraction as the item's content and moves it to
+// extracted.
+func (p *Processor) save(ctx context.Context, item domain.Item, extraction Extraction) (domain.Item, error) {
 	fillMissing(&item, extraction)
 	item.ReadingMinutes = ReadingMinutes(extraction.Words)
 	item.Simhash = nil
@@ -191,12 +235,15 @@ func (p *Processor) extract(ctx context.Context, item domain.Item, page *Respons
 	return item, nil
 }
 
-// dedup marks a near-copy of a recent ready item as its duplicate, and
-// everything else ready. Items without a simhash (short texts) are never
-// duplicates.
+// dedup marks a near-copy of a recent item as its duplicate, and sends
+// everything else on to enrichment. Items without a simhash (short texts)
+// are never duplicates.
 func (p *Processor) dedup(ctx context.Context, item domain.Item) error {
 	if item.Simhash == nil {
-		return p.Store.MarkReady(ctx, item.ID)
+		if err := p.Store.MarkUnique(ctx, item.ID); err != nil {
+			return err
+		}
+		return p.enrich(ctx, item.ID)
 	}
 
 	since := p.Now(ctx).Add(-p.Config.DedupWindow)
@@ -210,13 +257,24 @@ func (p *Processor) dedup(ctx context.Context, item domain.Item) error {
 		original, err := p.Store.NearDuplicate(ctx, item, since, maxDistance)
 		switch {
 		case errors.Is(err, ErrNotFound):
-			return p.Store.MarkReady(ctx, item.ID)
+			if err := p.Store.MarkUnique(ctx, item.ID); err != nil {
+				return err
+			}
+			return p.enrich(ctx, item.ID)
 		case err != nil:
 			return err
 		default:
 			return p.Store.MarkDuplicate(ctx, item.ID, original)
 		}
 	})
+}
+
+func (p *Processor) enrich(ctx context.Context, id int64) error {
+	if p.Enrich == nil {
+		return nil
+	}
+
+	return p.Enrich(ctx, id)
 }
 
 func fillMissing(item *domain.Item, extraction Extraction) {

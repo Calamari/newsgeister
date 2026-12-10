@@ -210,6 +210,15 @@
         "origin": "owner"
     },
     {
+        "title": "Hacker News front page (hnrss.org)",
+        "url": "https://hnrss.org/frontpage",
+        "site_url": "https://news.ycombinator.com",
+        "kind": "rss",
+        "language": "en",
+        "category": "tech",
+        "origin": "suggested"
+    },
+    {
         "title": "TLDR Tech",
         "url": "https://tldr.tech/api/rss/tech",
         "site_url": "https://tldr.tech",
