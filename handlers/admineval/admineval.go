@@ -6,7 +6,6 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
 
-	"app/internal/ai"
 	"app/internal/ai/rubric"
 	"app/internal/store"
 	"app/services"
@@ -33,7 +32,6 @@ func Index(r *web.Request) *web.Response {
 
 	s := services.From(r)
 	active := s.Enricher.Scorer.Name()
-	shadow := ShadowScorer(s)
 
 	var candidates []store.Candidate
 	switch filters.List {
@@ -42,7 +40,7 @@ func Index(r *web.Request) *web.Response {
 	case "low_conf":
 		candidates, err = s.Store.LowConfidenceCandidates(r, active, listLength)
 	case "disagreement":
-		candidates, err = s.Store.DisagreementCandidates(r, active, shadow, listLength)
+		candidates, err = s.Store.DisagreementCandidates(r, listLength)
 	case "search":
 		if filters.Q != "" {
 			candidates, err = s.Store.SearchCandidates(r, filters.Q, listLength)
@@ -58,15 +56,9 @@ func Index(r *web.Request) *web.Response {
 		candidates = []store.Candidate{}
 	}
 
-	entries, err := s.Store.ListEvalEntries(r, store.EntryFilter{RubricVersion: rubric.Version})
+	entries, err := s.Store.CountEvalEntries(r, rubric.Version)
 	if err != nil {
 		return web.Fail(err)
-	}
-	dev := 0
-	for _, e := range entries {
-		if e.Split == "dev" {
-			dev++
-		}
 	}
 
 	return inertia.Render("Admin/Eval/Index", inertia.Props{
@@ -74,9 +66,9 @@ func Index(r *web.Request) *web.Response {
 		"q":             filters.Q,
 		"candidates":    candidates,
 		"activeScorer":  active,
-		"shadowScorer":  shadow,
+		"shadowScorer":  ShadowScorer(s),
 		"rubricVersion": rubric.Version,
-		"entries":       map[string]int{"total": len(entries), "dev": dev, "test": len(entries) - dev},
+		"entries":       entries,
 		"dailySample":   s.Eval.DailySample,
 	})
 }
@@ -87,5 +79,5 @@ func ShadowScorer(s *services.Services) string {
 		return ""
 	}
 
-	return s.AI.Config.Tasks[ai.TaskSignalsShadow].Scorer
+	return s.Enricher.Shadow.Name()
 }

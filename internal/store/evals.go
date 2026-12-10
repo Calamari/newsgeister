@@ -58,16 +58,31 @@ type EntryFilter struct {
 }
 
 func (s *Store) ListEvalEntries(ctx context.Context, f EntryFilter) ([]evals.Entry, error) {
+	entries, _, err := s.PageEvalEntries(ctx, f, 0, 0)
+
+	return entries, err
+}
+
+// PageEvalEntries lists size entries from offset (all with size 0) and
+// counts every entry the filter matches.
+func (s *Store) PageEvalEntries(ctx context.Context, f EntryFilter, size, offset int) ([]evals.Entry, int, error) {
 	split := f.Split
 	if split == "all" {
 		split = ""
 	}
-	rows, err := s.db(ctx).QueryContext(ctx, `select `+entryColumns+` from eval_entries
-		where ($1 = '' or split = $1) and ($2 = '' or origin = $2) and ($3 = '' or rubric_version = $3)
-		order by id`,
-		split, f.Origin, f.RubricVersion)
+	const where = `where ($1 = '' or split = $1) and ($2 = '' or origin = $2) and ($3 = '' or rubric_version = $3)`
+	var total int
+	err := s.db(ctx).QueryRowContext(ctx, `select count(*) from eval_entries `+where, split, f.Origin, f.RubricVersion).Scan(&total)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
+	}
+
+	rows, err := s.db(ctx).QueryContext(ctx, `select `+entryColumns+` from eval_entries `+where+`
+		order by id
+		limit nullif($4, 0) offset $5`,
+		split, f.Origin, f.RubricVersion, size, offset)
+	if err != nil {
+		return nil, 0, err
 	}
 	defer rows.Close()
 
@@ -75,12 +90,34 @@ func (s *Store) ListEvalEntries(ctx context.Context, f EntryFilter) ([]evals.Ent
 	for rows.Next() {
 		e, err := scanEntry(rows)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		entries = append(entries, e)
 	}
 
-	return entries, rows.Err()
+	return entries, total, rows.Err()
+}
+
+// CountEvalEntries counts the entries of a rubric version per split.
+func (s *Store) CountEvalEntries(ctx context.Context, rubricVersion string) (map[string]int, error) {
+	counts := map[string]int{"total": 0, "dev": 0, "test": 0}
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select split, count(*) from eval_entries where rubric_version = $1 group by split`, rubricVersion)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var split string
+		var n int
+		if err := rows.Scan(&split, &n); err != nil {
+			return nil, err
+		}
+		counts[split] = n
+		counts["total"] += n
+	}
+
+	return counts, rows.Err()
 }
 
 func (s *Store) EvalEntry(ctx context.Context, id int64) (evals.Entry, error) {
@@ -284,25 +321,31 @@ func (s *Store) LowConfidenceCandidates(ctx context.Context, scorer string, limi
 		select `+candidateColumns+`, 'confidence ' || to_char(sc.min_confidence, 'FM0.00')
 		from item_scores sc join items i on i.id = sc.item_id join sources s on s.id = i.source_id
 		where sc.scorer = $1 and sc.rubric_version = $2 and sc.route = 'review'
-		order by sc.min_confidence, sc.id desc
+		order by sc.min_confidence nulls first, sc.id desc
 		limit $3`, scorer, rubric.Version, limit)
 }
 
-// DisagreementCandidates are items the shadow scorer saw, the largest
-// difference from the active scorer first.
-func (s *Store) DisagreementCandidates(ctx context.Context, active, shadow string, limit int) ([]Candidate, error) {
+// DisagreementCandidates are items two scorers scored for the current
+// rubric, the largest difference first: whichever scorers were active or
+// shadow when the item came in, so stored scores stay listed after a
+// scorer is switched off.
+func (s *Store) DisagreementCandidates(ctx context.Context, limit int) ([]Candidate, error) {
 	return s.candidates(ctx, `
 		with pairs as (
-			select a.item_id, greatest(abs(a.facts_density - b.facts_density), abs(a.facts_sourcing - b.facts_sourcing),
-				abs(a.hype - b.hype), abs(a.ai_likelihood - b.ai_likelihood)) as diff,
+			select distinct on (a.item_id) a.item_id, a.scorer as first, b.scorer as second,
+				greatest(abs(a.facts_density - b.facts_density), abs(a.facts_sourcing - b.facts_sourcing),
+					abs(a.hype - b.hype), abs(a.ai_likelihood - b.ai_likelihood)) as diff,
 				a.type is distinct from b.type as type_differs
-			from item_scores a join item_scores b on b.item_id = a.item_id and b.rubric_version = a.rubric_version
-			where a.scorer = $1 and b.scorer = $2 and a.rubric_version = $3
+			from item_scores a join item_scores b
+				on b.item_id = a.item_id and b.rubric_version = a.rubric_version and b.scorer > a.scorer
+			where a.rubric_version = $1 and a.error is null and b.error is null
+			order by a.item_id, a.scorer, b.scorer
 		)
-		select `+candidateColumns+`, 'differs by ' || coalesce(p.diff, 0) || case when p.type_differs then ', type differs' else '' end
+		select `+candidateColumns+`, p.first || ' and ' || p.second || ' differ by ' || coalesce(p.diff, 0)
+			|| case when p.type_differs then ', type differs' else '' end
 		from pairs p join items i on i.id = p.item_id join sources s on s.id = i.source_id
 		order by coalesce(p.diff, 0) + case when p.type_differs then 25 else 0 end desc, i.id desc
-		limit $4`, active, shadow, rubric.Version, limit)
+		limit $2`, rubric.Version, limit)
 }
 
 // SearchCandidates finds scored items by words of their title or source.

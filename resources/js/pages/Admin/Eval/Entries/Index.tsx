@@ -12,8 +12,17 @@ interface Filter {
     rubricVersion: string;
 }
 
+interface Page<T> {
+    data: T[];
+    total: number;
+    current_page: number;
+    last_page: number;
+    prev_page_url: string | null;
+    next_page_url: string | null;
+}
+
 interface Props {
-    entries: EvalEntry[];
+    entries: Page<EvalEntry>;
     filter: Filter;
     origins: string[];
     rubricVersion: string;
@@ -36,7 +45,7 @@ export default function Index({ entries, filter, origins, rubricVersion }: Props
         });
     };
 
-    const rows = entries.map((e) => {
+    const rows = entries.data.map((e) => {
         const facts =
             e.expected.facts_density !== null && e.expected.facts_sourcing !== null
                 ? Math.round((e.expected.facts_density + e.expected.facts_sourcing) / 2)
@@ -81,7 +90,21 @@ export default function Index({ entries, filter, origins, rubricVersion }: Props
                 title="Eval entries"
                 subtitle={
                     <>
-                        {entries.length === 1 ? '1 entry' : `${entries.length} entries`} ·{' '}
+                        {entries.total === 1 ? '1 entry' : `${entries.total} entries`}
+                        {entries.last_page > 1 && ` · page ${entries.current_page} of ${entries.last_page}`}
+                        {entries.prev_page_url && (
+                            <>
+                                {' · '}
+                                <TextLink href={entries.prev_page_url}>Previous page</TextLink>
+                            </>
+                        )}
+                        {entries.next_page_url && (
+                            <>
+                                {' · '}
+                                <TextLink href={entries.next_page_url}>Next page</TextLink>
+                            </>
+                        )}
+                        {' · '}
                         <TextLink href="/admin/eval">Back to the candidates</TextLink>
                     </>
                 }
@@ -119,7 +142,7 @@ export default function Index({ entries, filter, origins, rubricVersion }: Props
                 </div>
             </Card>
             <Card padding="none">
-                {entries.length > 0 ? (
+                {entries.data.length > 0 ? (
                     <DataTable columns={columns} rows={rows} minWidth={880} />
                 ) : (
                     <p className="app-empty body">

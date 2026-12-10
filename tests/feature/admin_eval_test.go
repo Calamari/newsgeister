@@ -8,7 +8,9 @@ import (
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/webtest"
 
+	"app/internal/store"
 	"app/jobs"
+	"app/services"
 	"app/tests"
 )
 
@@ -102,7 +104,7 @@ func TestAnAdminLabelsAnArticleBlindAndThenSeesTheScores(t *testing.T) {
 	admin.Get(fmt.Sprintf("%s?saved=%d", item, entryID)).AssertOK().AssertProp("blind", false).AssertProp("savedSignals.hype", 10)
 	admin.Get("/admin/eval/entries").AssertOK().AssertInertia("Admin/Eval/Entries/Index").
 		AssertInertiaMatches(func(props *webtest.JSON) {
-			props.Count("entries", 1).Etc()
+			props.Count("entries.data", 1).Equals("entries.total", 1).Etc()
 		})
 	admin.Get(fmt.Sprintf("/admin/eval/entries/%d/edit", entryID)).AssertOK().AssertInertia("Admin/Eval/Entries/Edit")
 }
@@ -173,4 +175,22 @@ func TestAnEvalRunScoresTheEntriesAndShowsItsMetrics(t *testing.T) {
 	admin.Get("/admin/costs").AssertOK().AssertInertia("Admin/Costs/Index")
 
 	client.Command("eval:run --split nonsense").AssertFailed()
+}
+
+func TestPagedEvalEntriesCountEveryMatch(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	for range 3 {
+		if _, err := db.From(ctx).ExecContext(ctx, `
+			insert into eval_entries (title, content_snapshot, expected, rubric_version, split, origin, created_at, updated_at)
+			values ('t', 'c', '{}', 'v1', 'dev', 'manual', now(), now())`); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	entries, total, err := services.From(ctx).Store.PageEvalEntries(ctx, store.EntryFilter{Split: "dev"}, 2, 2)
+
+	if err != nil || len(entries) != 1 || total != 3 {
+		t.Errorf("page = %d entries of %d, %v; want the last 1 of 3", len(entries), total, err)
+	}
 }

@@ -39,8 +39,8 @@ function explanation(props: Props): string {
             return `Articles ${props.activeScorer} routed to review: least sure first.`;
         case 'disagreement':
             return props.shadowScorer
-                ? `Articles ${props.shadowScorer} also scored, the largest difference from ${props.activeScorer} first.`
-                : 'No shadow scorer runs, so there are no disagreements to show.';
+                ? `Articles two scorers scored (${props.shadowScorer} shadows ${props.activeScorer}), the largest difference first.`
+                : 'Articles two scorers scored, the largest difference first. No shadow scorer runs now; stored scores still show.';
         default:
             return 'Scored articles whose title or source contains the words.';
     }

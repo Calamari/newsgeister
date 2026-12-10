@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"go.laravel.com/inertia"
+	"go.laravel.com/pagination"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -33,7 +34,8 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	entries, err := services.From(r).Store.ListEvalEntries(r, filter)
+	page := r.Page(50)
+	entries, total, err := services.From(r).Store.PageEvalEntries(r, filter, page.Size, page.Offset())
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -42,7 +44,7 @@ func Index(r *web.Request) *web.Response {
 	}
 
 	return inertia.Render("Admin/Eval/Entries/Index", inertia.Props{
-		"entries":       entries,
+		"entries":       pagination.New(entries, total, page).WithQueryString(),
 		"filter":        filter,
 		"origins":       origins,
 		"rubricVersion": rubric.Version,
