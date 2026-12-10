@@ -23,6 +23,16 @@ const (
 	QueueEnrichPreview = "enrich-preview"
 )
 
+// QueueReading takes the jobs that follow a person's reading, such as the
+// taste update after a vote, so they never wait behind ingest or scoring.
+const QueueReading = "reading"
+
+// Queues are the job queues in the order a worker should take them: what a
+// person waits for first, then ingest, then scoring, which can take hours
+// behind a slow model. Account mail has its own queue ahead of them all
+// (accounts.MailQueue).
+var Queues = []string{QueueDiscovery, QueueReading, "default", QueueEnrichPreview, "enrich", "summaries", "shadow"}
+
 // previewItems is how many of a new feed's latest entries are fetched and
 // scored for the preview.
 const previewItems = 3

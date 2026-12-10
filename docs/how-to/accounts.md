@@ -35,7 +35,7 @@ Laravel Go v0.3 has no SMTP mailer, so Mailpit stays empty.
   RESEND_API_KEY=…                     # from the Resend dashboard
   MAIL_FROM_ADDRESS=hello@your-domain  # a domain verified at Resend
   ```
-- Account mail (verification, password reset) is queued on its own `mail` queue. `make worker` works it before discovery and ingest (`--queue=mail,discovery,default`), so a backlog of articles doesn't hold up a sign-up.
+- Account mail (verification, password reset) is queued on its own `mail` queue. `make worker` works it before every other queue (see the queues in `local-setup.md`), so a backlog of articles doesn't hold up a sign-up.
 
 ## Social login
 

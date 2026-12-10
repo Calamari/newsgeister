@@ -13,6 +13,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
+	"go.laravel.com/queuetest"
 
 	"app/database/factories"
 	"app/internal/domain"
@@ -627,4 +628,18 @@ func TestOnlySureLabelsShowOnTiles(t *testing.T) {
 	if want := map[string]bool{"LLM": true, "Laya, sure": true, "Laya, unsure": false, "Laya, no confidence": false}; !maps.Equal(shown, want) {
 		t.Errorf("labels shown %v, want %v", shown, want)
 	}
+}
+
+func TestATasteUpdateDoesNotWaitBehindIngest(t *testing.T) {
+	client := tests.New(t)
+	jobsQueued := queuetest.New(client, queuetest.Only(jobs.UpdateTaste{}))
+	user := client.Create(factories.User)
+	bote := streamSource(t, client, "Stadtbote")
+	follow(t, client, user.ID, bote, "filter")
+	liked := addStory(t, client, fixtureStory{Source: bote, Title: "Liked", Facts: 80, Hype: 10, AI: 5, Axis: 3})
+
+	client.ActingAs(&user).PutJSON(fmt.Sprintf("/items/%d/vote", liked), map[string]any{"value": 1}).AssertNoContent()
+	jobsQueued.AssertPushed(func(j queuetest.Job[jobs.UpdateTaste]) bool {
+		return j.Job.UserID == user.ID && j.Queue == jobs.QueueReading
+	})
 }
