@@ -6,7 +6,7 @@ Laravel Go needs Go 1.27+. `go.mod` pins `toolchain go1.27.5`, which an older go
 
 ## Port already in use when running `make start`
 
-Another Postgres, MinIO or Mailpit is using the host port. Change the `FORWARD_*_PORT` value in `.env`, update the matching URL (`DATABASE_URL` for Postgres, `AWS_ENDPOINT` for MinIO), then `make start` again. Defaults: Postgres 5436, MinIO 9100/9101, Mailpit 1125/8125.
+Another Postgres, MinIO, Mailpit or Laya is using the host port. Change the `FORWARD_*_PORT` value in `.env`, update the matching URL (`DATABASE_URL` for Postgres, `AWS_ENDPOINT` for MinIO), then `make start` again. Defaults: Postgres 5436, MinIO 9100/9101, Mailpit 1125/8125, Laya 8706 (`FORWARD_LAYA_PORT`; change `LAYA_URL` with it).
 
 ## Tests fail with a connection error
 
@@ -63,3 +63,35 @@ The component library only exists with `APP_ENV=local`. `make components` checks
 ## A feed's items all fail with `parse feed` or the source fails with it
 
 The URL no longer serves RSS or Atom (often an HTML page after a redesign). Open it in a browser, find the new feed URL, and update the seed file or the source row.
+
+## `AI provider disabled: its tasks are skipped` at start
+
+A key is missing. `ANTHROPIC_API_KEY` missing: no summaries, no LLM scorers or shadow scoring; items still become `ready`. `VOYAGE_API_KEY` missing: enrichment fails items with `enrichment: embedding: … provider disabled`, so set it before running `make scoring`. See `docs/how-to/scoring.md`.
+
+## Voyage answers `401` or the key "isn't set" in the Claude Code cloud environment
+
+There the network proxy adds the Voyage key to requests to `api.voyageai.com`; the app only needs a non-empty placeholder: `VOYAGE_API_KEY=proxy-injected` in `.env`.
+
+## Voyage answers `429` with "You have not yet added your payment method"
+
+A Voyage account without a payment method has reduced limits (3 requests and 10,000 tokens per minute). The gateway waits and retries (`internal/ai/defaults.json`, provider `voyage`), and the enrichment job retries for 6 hours, so items get through, slowly. Add a payment method in the Voyage dashboard for the normal limits.
+
+## Summaries or LLM scorers call the wrong address
+
+`ANTHROPIC_BASE_URL` is ignored on purpose (some hosts set it for their own tools). Set `ANTHROPIC_API_BASE` instead; empty means `https://api.anthropic.com`.
+
+## The Laya build fails with a TLS or certificate error
+
+Behind a TLS-inspecting proxy, `pip` inside the build doesn't trust the proxy's certificate. Build from a local copy of the upstream repository at the pinned commit with the proxy's CA added to the image (copy the CA file in and point `PIP_CERT` / `SSL_CERT_FILE` at it), passing the proxy as build args (`--build-arg HTTPS_PROXY=…`), and tag it `newsgeister-laya:0.6.0`; compose then uses that image. Never turn off certificate checks.
+
+## Laya answers `inference failed` or tries to download weights
+
+A request without a checkpoint name lets Laya pick one by language, which may be one that isn't loaded, and offline it fails. Our client always sends `model` (`LAYA_ENGINE`, default `multilingual`). If you call Laya by hand, send `"model": "multilingual"`. With `LAYA_HF_OFFLINE=1` the container never downloads; leave it at `0` until the first start has filled the `laya_models` volume.
+
+## Laya is slow or enrichment jobs time out
+
+Laya on CPU answers one request at a time, about 20–30 s per article. More worker concurrency doesn't help and makes requests wait past the 60 s timeout: run `make scoring` with the default concurrency of 1. More `LAYA_THREADS` (up to the number of cores) helps; so does a smaller `max_len` for the scorer (see `docs/how-to/scoring.md`), at the cost of reading less of each article.
+
+## Items stay `enriched`
+
+They have signals but no embedding yet: the `make scoring` worker isn't running, or the embedding calls are being retried (rate limits). Items from before phase 2 need `make score-backfill`.

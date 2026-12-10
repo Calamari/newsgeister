@@ -18,14 +18,15 @@ The worker takes `queue:work` options, e.g. `go run ./cmd/worker --concurrency=8
 
 ## What happens to an item
 
-`discovered` (from the feed) → `fetched` (article downloaded, raw HTML stored) → `extracted` (text and minimal HTML in `item_contents`) → `ready`, or `duplicate` (with `duplicate_of`), or `failed` (with `error`).
+`discovered` (from the feed) → `fetched` (article downloaded, raw HTML stored) → `extracted` (text and minimal HTML in `item_contents`; passed dedup when it has a `cluster_id`) → `enriched` → `ready` (scoring: `docs/how-to/scoring.md`), or `duplicate` (with `duplicate_of`), `skipped` (no article text, see below) or `failed` (with `error`).
 
 - Each step can run again: a job that crashed continues from the item's state. When the raw HTML of a `fetched` item is gone, the item is fetched again.
 - 4xx answers (except 408, 425, 429), robots.txt refusals, pages over 5 MB, non-HTML pages and private addresses fail an item at once. Network and server errors are retried after 30 s, 2 min and 10 min; after the fourth error the item is `failed`.
 - While another request to the same host runs (or the 2 s gap after it), a job waits up to `INGEST_ARTICLE_MAX_WAIT` and then puts itself back on the queue with a random delay of up to a minute; when another job of the same worker is already waiting for that host, or another process (worker or fetcher) is fetching from it, it goes back at once. The turns are shared between processes in the `host_turns` table. These releases don't count as errors. The worker log shows them as `released`.
 - A lost job (its push after the database commit failed, or a queue was wiped) leaves an item unfinished. The `items.sweep` job re-queues unfinished items that no job has touched for `ITEM_SWEEP_AFTER` (15 min), every 5 minutes. Every attempt of an item's job touches the item, so items that are only waiting for a busy host are left alone.
-- Pages without article text (video, live, list pages: readability's "readerable" check fails) fail with `no article text`.
-- Duplicates: same canonical URL in the same source, or a simhash at most 3 bits from a ready item of the last 7 days. Texts under 50 words are never compared.
+- Feed content fallback: when the article page can't be fetched for good (403, robots.txt, other 4xx) or has no article text (video, live, list pages: readability's "readerable" check fails), the feed entry's own content (`content:encoded`, else the description) stands in if it has at least `INGEST_MIN_FEED_WORDS` (60) words; `items.content_origin` is then `feed` instead of `page`.
+- Without usable feed content, a page without article text becomes `skipped` (with the reason in `error`); the admin counts it as "No text", not as a failure. A page that couldn't be fetched stays `failed`.
+- Duplicates: same canonical URL in the same source, or a simhash at most 3 bits from an item of the last 7 days that passed dedup. Texts under 50 words are never compared.
 - Feed entries older than 7 days (`INGEST_MAX_ENTRY_AGE`) are skipped, so a new source doesn't pull its whole archive.
 
 Raw HTML lives on the `RAW_HTML_DISK` disk (MinIO locally) under `raw/YYYY/MM/DD/<item_id>.html`. The `raw-html.prune` job deletes day folders older than `RAW_HTML_RETENTION_DAYS` every night at 03:17. Both scheduled jobs need the scheduler: `make scheduler` (`go run . schedule:work`).
