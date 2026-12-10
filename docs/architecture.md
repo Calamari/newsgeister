@@ -58,6 +58,7 @@ cmd/
   web/        Laravel Go app (HTTP, Inertia pages, auth, broadcasting)
   worker/     queue consumers + workflows
   fetcher/    crawler loop
+  eval/       eval runner (CLI)
 internal/
   domain/     pure Go: Source, Item, Signals, Label, Rule, User, Connection, Plan … (no framework imports)
   ingest/     discovery, fetching, extraction, dedup
@@ -69,7 +70,7 @@ internal/
   store/      Postgres repositories (adapters; domain defines the interfaces)
 app/          Laravel Go glue: handlers, jobs, workflows, policies calling internal/policy
 resources/js/ React + TypeScript + Tailwind (Inertia pages)
-evals/        hand-labelled articles + runner comparing scorers
+internal/evals/ eval set storage + runner comparing scorers (curation UI lives in app/, admin only)
 ```
 
 Rule: `internal/domain`, `rank`, `rules`, `policy`, `ai`, `ingest` must not import Laravel Go. Only `cmd/` and `app/` do. (ADR 0001)
@@ -123,7 +124,27 @@ type Decider interface {
 }
 ```
 
-Model choice is configuration. The `evals/` set (≈300 hand-labelled German and English articles, including hard cases like critical articles about hype, verbatim press releases, human-written listicles) decides which implementation and model is used per task, on accuracy and cost.
+Model choice is configuration. An eval set decides which implementation and model is used per task, on accuracy and cost.
+
+### 6.0 Eval set, built live
+
+The eval set is not labelled up front. It grows from production: the scorer runs on real articles, and an admin picks articles, corrects their scores and labels, and adds them to the set.
+
+**Curation UI** (admin only, in `cmd/web`): a list of scored articles with filters, an article view with the extracted text, and an edit form for facts (density, sourcing), hype, AI, type and labels, plus a note.
+
+**Where candidates come from** (to avoid only picking interesting cases):
+- a random daily sample (a few articles), so the set reflects normal traffic
+- low confidence from the scorer
+- disagreement: a second scorer runs in shadow mode on a small share of articles; large differences become candidates
+- user feedback: "The score seems wrong" in the Agent and 👎 with a reason
+- hard cases noticed by hand (critical articles about hype, verbatim press releases, human-written listicles)
+
+**Rules that keep the set useful:**
+- **Blind mode**: the form can hide the model's scores until the admin has entered their own, to avoid anchoring on the model's number.
+- **Snapshot**: an eval entry stores the article text as it was scored (`item_contents` row or a copy), so a later re-extraction doesn't change what was judged.
+- **Rubric version**: each entry records the rubric version it was labelled under; a rubric change flags entries for review.
+- **Dev / test split**: entries are assigned at random (e.g. 70/30). Prompts are tuned against *dev* only; *test* is used to compare models and must not be looked at while tuning, otherwise the scores flatter the prompt.
+- **Runner**: `go run ./cmd/eval --task signals --scorer jev-1.14 --split test` scores all entries, reports error per signal (mean absolute error, and accuracy within ±10), label precision/recall, cost and latency, and stores the run for comparison.
 
 ### 6.1 Ranking
 
@@ -230,6 +251,8 @@ recommendations(id, from_user_id, item_id, note, public bool, created_at) + reco
 comments(id, recommendation_id, user_id, body, created_at)
 events(user_id, item_id, kind[impression|open|vote|save|share], at, meta) -- partitioned by month
 stats_daily(user_id, day, …)                                               -- rollups for Stats page
+eval_entries(id, item_id, content_snapshot, expected jsonb, rubric_version, split[dev|test], source[random|low_conf|disagreement|user_flag|manual], labelled_by, notes, created_at)
+eval_runs(id, task, scorer, split, metrics jsonb, cost, created_at) + eval_results(run_id, entry_id, predicted jsonb)
 ai_calls(id, task, model, input_tokens, output_tokens, cost, latency_ms, item_id, at)
 ```
 
