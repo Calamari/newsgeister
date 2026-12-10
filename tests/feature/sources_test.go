@@ -176,20 +176,27 @@ func TestTheCatalogueCountsReadersAnonymously(t *testing.T) {
 	client := tests.New(t)
 	busy := addSource(t, client, "https://busy.example/feed.xml")
 	quiet := addSource(t, client, "https://quiet.example/feed.xml")
+	quieter := addSource(t, client, "https://another.example/feed.xml")
 	readers := client.CreateMany(6, factories.User)
 	for i, u := range readers {
 		subscribeTo(t, client, u, busy)
 		if i < 2 {
 			subscribeTo(t, client, u, quiet)
 		}
+		if i < 1 {
+			subscribeTo(t, client, u, quieter)
+		}
 	}
 	newcomer := client.Create(factories.User)
 
 	client.ActingAs(&newcomer).Get("/sources?tab=catalogue").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
-		props.Count("sources", 2).
+		props.Count("sources", 3).
 			First("sources", func(s *webtest.JSON) {
 				s.Equals("id", busy).Equals("readers", 6).Equals("fewReaders", false).Etc()
 			}).
+			// "A few readers" sort by title, whatever their exact count.
+			Where("sources.1.id", func(id float64) bool { return int64(id) == quieter }).
+			Where("sources.2.id", func(id float64) bool { return int64(id) == quiet }).
 			Where("sources.1.readers", func(n float64) bool { return n == 0 }).
 			Where("sources.1.fewReaders", func(few bool) bool { return few }).
 			Count("popular", 2).
@@ -198,7 +205,6 @@ func TestTheCatalogueCountsReadersAnonymously(t *testing.T) {
 	client.ActingAs(&newcomer).Get("/sources?tab=catalogue&q=quiet").AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Count("sources", 1).Etc()
 	})
-	_ = quiet
 }
 
 func subscribeTo(t *testing.T, client *laraveltest.Client, user models.User, sourceID int64) {

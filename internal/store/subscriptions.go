@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -55,10 +56,15 @@ const sourceRowSelect = `
 			where i.source_id = s.id and i.state in ('enriched', 'ready')
 				and coalesce(i.published_at, i.created_at) > $2),
 		coalesce(s.avg_signals, '{}'),
-		(select count(*) from subscriptions r where r.source_id = s.id and not r.paused),
+		readers.n,
 		sub.id is not null, coalesce(sub.paused, false), coalesce(sub.mode, ''), to_jsonb(coalesce(sub.topics, '{}'))
 	from sources s
-	left join subscriptions sub on sub.source_id = s.id and sub.user_id = $1`
+	left join subscriptions sub on sub.source_id = s.id and sub.user_id = $1
+	cross join lateral (select count(*) as n from subscriptions r where r.source_id = s.id and not r.paused) readers`
+
+// byReaders orders sources by their readers, most first, with all counts
+// below minReaders as one, so that the order doesn't give them away either.
+var byReaders = fmt.Sprintf(`case when readers.n >= %d then readers.n else least(readers.n, 1) end desc`, minReaders)
 
 func (s *Store) scanSourceRows(ctx context.Context, query string, args ...any) ([]SourceRow, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, query, args...)
@@ -121,7 +127,7 @@ func (s *Store) MySources(ctx context.Context, userID int64, search string, now 
 func (s *Store) Catalogue(ctx context.Context, userID int64, search string, now time.Time, limit int) ([]SourceRow, error) {
 	return s.scanSourceRows(ctx, sourceRowSelect+`
 		where s.activated_at is not null and (s.title ilike $3 or s.url ilike $3 or s.site_url ilike $3)
-		order by 9 desc, lower(coalesce(s.title, s.url))
+		order by `+byReaders+`, lower(coalesce(s.title, s.url))
 		limit $4`,
 		userID, now.Add(-7*24*time.Hour), searchPattern(search), limit)
 }
@@ -131,7 +137,7 @@ func (s *Store) Catalogue(ctx context.Context, userID int64, search string, now 
 func (s *Store) PopularSources(ctx context.Context, userID int64, now time.Time, limit int) ([]SourceRow, error) {
 	return s.scanSourceRows(ctx, sourceRowSelect+`
 		where s.activated_at is not null and sub.id is null and s.health <> 'paused' and $3 = $3
-		order by 9 desc, 7 desc, s.id
+		order by `+byReaders+`, lower(coalesce(s.title, s.url)), s.id
 		limit $4`,
 		userID, now.Add(-7*24*time.Hour), "", limit)
 }
