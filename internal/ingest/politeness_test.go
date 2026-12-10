@@ -94,15 +94,16 @@ func TestPolitenessIsSharedBetweenProcesses(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = fetcher.Acquire(ctx, "a.example", 20*time.Millisecond)
+	start := time.Now()
+	_, err = fetcher.Acquire(ctx, "a.example", time.Second)
 	var busy *BusyError
-	if !errors.As(err, &busy) {
-		t.Fatalf("err = %v while another process has the host, want a BusyError", err)
+	if !errors.As(err, &busy) || time.Since(start) > 100*time.Millisecond {
+		t.Fatalf("err = %v after %s while another process has the host, want an immediate BusyError", err, time.Since(start))
 	}
 
 	done()
-	start := time.Now()
-	next, err := fetcher.Acquire(ctx, "a.example", 0)
+	start = time.Now()
+	next, err := fetcher.Acquire(ctx, "a.example", time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +124,7 @@ func TestASharedTurnThatIsNeverEndedRunsOut(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	done, err := survivor.Acquire(ctx, "a.example", time.Second)
+	done, err := survivor.Acquire(ctx, "a.example", 0)
 	if err != nil {
 		t.Fatalf("err = %v, want the turn once the hold ran out", err)
 	}

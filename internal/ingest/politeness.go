@@ -126,7 +126,8 @@ func (p *Politeness) Acquire(ctx context.Context, host string, maxWait time.Dura
 }
 
 // takeShared claims host across processes, polling while another process
-// has it. waitCtx ends when the caller's maximum wait is over.
+// has it. waitCtx ends when the caller's maximum wait is over; such a caller
+// only waits out the delay after another process's request, not the request.
 func (p *Politeness) takeShared(ctx, waitCtx context.Context, host string) (string, error) {
 	if p.shared == nil {
 		return "", nil
@@ -140,7 +141,11 @@ func (p *Politeness) takeShared(ctx, waitCtx context.Context, host string) (stri
 		}
 
 		pause := min(max(freeIn, 100*time.Millisecond), sharedPoll)
-		if deadline, ok := waitCtx.Deadline(); ok && time.Now().Add(pause).After(deadline) {
+		deadline, limited := waitCtx.Deadline()
+		// A caller with a maximum wait doesn't wait for a request of another
+		// process to end, which takes unknown time; as in the in-process
+		// queue, it is better off doing other work meanwhile.
+		if limited && (freeIn == 0 || time.Now().Add(pause).After(deadline)) {
 			return "", &BusyError{Host: host, RetryAfter: max(freeIn, p.delay, time.Second)}
 		}
 		if err := wait(ctx, pause); err != nil {
