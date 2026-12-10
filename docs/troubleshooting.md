@@ -119,7 +119,16 @@ Their job ran out of retries (6 hours), for example while Laya was down. Fix the
 ## The stream is empty or shows nothing new
 
 - Empty: the stream only shows `ready` stories of your active subscriptions from the last `STREAM_WINDOW_DAYS` (3). Check that the workers and the fetcher run (`docs/how-to/scoring.md`) and that the subscriptions aren't paused. A subscription set to "Only strong matches" shows nothing until it has topics or you have liked a few stories.
-- Nothing new: the order is fixed for a visit, so "Show more" doesn't jump. New stories appear when you come back after 30 minutes away, or right after you change your sources or Settings (`docs/how-to/stream.md`).
+- Nothing new: the stream only takes stories published before the current visit started, so "Show more" doesn't jump. New stories appear when you come back after 30 minutes away from the stream (`docs/how-to/stream.md`). A change of sources or Settings applies from the next "Show more" and on reload, without new stories.
+- A story you read elsewhere still counts as unread: only opens through the tile (`/items/{id}/open`) count, and not when another site links there.
+
+## "Close to stories you liked" never shows; `Taste similarity is off` at start
+
+The configured embedding model isn't listed in `nested_256_models` of the embedding task (`internal/ai/defaults.json`), so the first 256 dimensions can't stand in for the whole embedding. Add the model there only if its provider documents that its embeddings can be shortened that way. After a change of embedding model, only stories embedded by the new model count; there is no command yet to embed older ones again, and they leave the three-day window soon anyway.
+
+## Likes don't change the stream
+
+The taste is updated by the `UpdateTaste` job on the `reading` queue. A worker started with its own `--queue=…` list must include `reading` (`docs/how-to/local-setup.md`). The change shows from the next "Show more" or reload.
 
 ## Tiles show summaries in another language or excerpts
 

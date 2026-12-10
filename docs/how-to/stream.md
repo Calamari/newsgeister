@@ -8,8 +8,8 @@ Sign up and verify (`docs/how-to/accounts.md`), subscribe to sources on http://1
 
 ## Ranking v0
 
-1. **Candidates**: `ready` items of the person's active (not paused) subscriptions published in the last `STREAM_WINDOW_DAYS` (default 3; items without a date count from when we found them).
-2. **Hard filters** from Settings: facts below "Hide stories with facts below" (default 30) and AI above "Hide stories with AI above" (default 85) are hidden. An AI value whose confidence is below the threshold (shown as "AI ?") hides nothing; nor does a missing signal, so unscored stories stay in the stream.
+1. **Candidates**: `ready` items of the person's active (not paused) subscriptions published in the last `STREAM_WINDOW_DAYS` (default 3; items without a date count from when we found them), up to the start of the visit.
+2. **Hard filters** from Settings: facts below "Hide stories with facts below" (default 30) and AI above "Hide stories with AI above" (default 85) are hidden. Only an AI value from an LLM scorer (a scorer named `llm-*`) with a confidence of at least 0.5 can hide a story. Every other AI value shows as "AI ?" and hides nothing: Laya's, and an LLM's given with less confidence. A missing signal hides nothing either, so unscored stories stay in the stream. Settings says the same under the sliders.
 3. **"Only strong matches"** subscriptions keep only stories that match one of the subscription's topics or are close to the person's taste. Without topics and before the first like, such a subscription shows nothing.
 4. **Score** (weights in `rank.DefaultWeights`):
 
@@ -23,6 +23,7 @@ Sign up and verify (`docs/how-to/accounts.md`), subscribe to sources on http://1
 
 5. **One story per cluster**: of a story's versions across sources, the best-scored one stays.
 6. **Order**: unread stories first, then the ones already read or shown, each by score (ties: newer first). At most 350 stories (50 blocks).
+7. **Source mix**: a block of seven holds at most two stories of one source. When a source has its two, the next best story of another source takes the place; the passed-over stories come back as soon as their source has room again. Only when nothing else is left do more stories of one source follow each other (`rank.Mix`).
 
 Blocks hold seven stories; the first in a block gets the largest tile of the `Mosaic` layout, so tile size follows score rank inside the block. "Shuffle layout" only cycles the three layouts (kept in the browser), it doesn't reorder.
 
@@ -30,8 +31,8 @@ Blocks hold seven stories; the first in a block gets the largest tile of the `Mo
 
 Templated from the top features (`internal/rank/why.go`), never mentioning other people:
 
-- the strongest reason: `Your topic "x".`, "Close to stories you liked.", "You often read {source}.", else "New from {source}." or "From your source {source}.";
-- then at most one honest low rank: "High hype, so ranked low.", "Unlike stories you liked, so ranked low.", "You disliked stories from this source, so ranked low."
+- the strongest reason: `Your topic "x".`, "Close to stories you liked.", "You often read {source}." (only after opening at least three of its stories in 90 days; a like alone doesn't count as reading), else "New from {source}." or "From your source {source}.";
+- then at most one honest low rank: "High hype, so ranked low." (only when hype actually cost the story a place: without the penalty it would rank above the story before it), "Unlike stories you liked, so ranked low.", "You disliked stories from this source, so ranked low."
 
 The line shows on every tile with "Show Why? on every tile" in Settings, otherwise only on the large tiles.
 
@@ -39,29 +40,49 @@ The line shows on every tile with "Show Why? on every tile" in Settings, otherwi
 
 Likes add and dislikes subtract an item's embedding, each weighted by `2^(−age/30 days)`; the sum is normalised (`internal/rank/taste.go`). The `UpdateTaste` job recomputes it from the latest 500 votes after every vote and stores it in `user_tastes`.
 
-Similarity uses the first 256 of the 1024 embedding dimensions, normalised and stored as `halfvec(256)` in the generated column `item_enrichments.taste_embedding`. The embeddings are trained so their leading dimensions work on their own; reading the full 4 KB vectors of 50,000 items cost 600 ms on its own. No vector index: similarity is exact over the candidates.
+Similarity uses the first 256 of the 1024 embedding dimensions, normalised and stored as `halfvec(256)` in the generated column `item_enrichments.taste_embedding`. Reading the full 4 KB vectors of 50,000 items cost 600 ms on its own. No vector index: similarity is exact over the candidates.
+
+This only works for embedding models trained so that their leading dimensions are an embedding on their own ("Matryoshka"). The embedding task in `internal/ai/defaults.json` lists them in `params.nested_256_models`. The stream compares only embeddings whose `embedding_model` is the configured embedding model, and the taste is built only from those:
+
+- a configured model that is not in the list switches taste similarity off (the app logs "Taste similarity is off" at start); the stream then ranks by topics, affinity and freshness;
+- after switching to another listed model, stories embedded by the old model get no similarity until they are embedded again, and the taste is rebuilt from votes on stories of the new model.
 
 ## Visits, unread and Show more
 
-- A **visit** starts when the stream's first page is opened after 30 minutes without stream activity (page loads, Show more, impressions). The ranking is computed once per visit and cached for an hour, so Show more continues the same order while new stories wait for the next visit. Changing subscriptions or Settings drops the cached ranking, so the change shows on the next look at the stream.
-- **Unread** = never opened and not shown (an impression) before the current visit started. Stories shown during this visit stay unread until the next visit. The header shows "N of M unread".
+- A **visit** starts when the stream's first page is opened after 30 minutes without stream activity (page loads, Show more, impressions). Its start and the clusters shown in it are kept in the session, so each browser or device has its own visit.
+- The ranking is computed once per visit and cached for an hour under the person, the visit and a generation. It only takes stories published before the visit started, so new stories wait for the next visit.
+- **Unread** = no story of the cluster was ever opened, and none was shown (an impression) before the current visit started. Opening any copy of a story in another source marks the story read. Stories shown during this visit stay unread until the next visit. The header shows "N of M unread".
 - **Show more** loads the next block of seven into the page (the URL stays `/stream`).
+- **Changes within a visit.** Changing subscriptions or Settings raises the person's generation, which drops the cached rankings of all their devices. Show more then ranks the rest anew, with the change applied and without the clusters already shown in the visit, so nothing repeats; the same happens when the cached ranking expired during a long visit. Opening the first page always starts from a full ranking. Blocks already on the page stay as they are.
 
 ## Events
 
-`events` is partitioned by month (`CreateEventPartitions` runs daily and keeps three months ahead). Kinds:
+`events` is partitioned by month (`CreateEventPartitions` runs daily and keeps three months ahead; concurrent runs wait on an advisory lock instead of failing on a duplicate table). Kinds:
 
 - `impression`: a tile was at least half visible for 1 s; the browser sends them in batches (`POST /events`, at most 100 ids, every 5 s and when the page is hidden).
-- `open`: `GET /items/{id}/open` records it and redirects to the article (http and https only).
+- `open`: `GET /items/{id}/open` records it and redirects to the article (http and https only). A link on another site (`Sec-Fetch-Site: cross-site`) still leads to the article but records nothing, so it can't mark stories read or lift a source's affinity. Browsers that don't send the header are counted.
 - `vote` (`meta.value` 1 or −1; 0 takes the vote back) and `save` / `unsave` (only when something changed).
 
-Events are private: they rank the person's own stream and later feed their own Stats.
+Events are private: they rank the person's own stream and later feed their own Stats. Opens, votes, saves and impressions are only accepted for stories the person can see: from their subscriptions (paused ones too), their saves, or the preview of their own "Add a source" discovery; anything else is a 404.
+
+The taste update after a vote runs on the `reading` queue, ahead of ingest and scoring.
+
+## Tiles
+
+- Type and label chips show only when an LLM scorer gave them, or the scorer was at least 0.8 sure of that label (`domain.LabelConfidenceMin`). Laya's labels are usually that sure, so this mostly hides its rare unsure ones.
+- On phones (below 720 px, the design system's own breakpoint) the Mosaic is one column; a side tile then puts its picture on top. That is CSS (`app-tile--side` in `resources/css/components.css`), so the first render is already right. The side nav folds behind a Menu button at the same width.
 
 ## Summaries and translations
 
 The tile shows the "what" summary in the person's summary language. If it exists only in another language, that one shows (marked with its language) and a `TranslateSummary` job is queued on the `summaries` queue. Without `ANTHROPIC_API_KEY` there are no summaries and no translations; the tile shows a trimmed excerpt of the feed description or the article instead.
 
 Images: the feed's or article's image when it is https; otherwise `CoverArt` with a palette from the item's id.
+
+## Performance
+
+- The candidates query is planned with its arguments every time (pgx `QueryExecModeExec`). As a prepared statement, its generic plan could not use the statistics of the window, guessed a few hundred rows and used nested loops over tens of thousands.
+- Outside a transaction it runs on a pgx connection of its own (`store.Raw`, set up in `services`), which scans rows several times faster than `database/sql`. It runs in a read-only transaction that lowers PostgreSQL's parallel costs, so a large `item_enrichments` is read by parallel workers. Tests run inside a transaction and use the ordinary connection.
+- Affinities and read stories are read while the candidates query runs.
 
 ## Benchmark
 
@@ -75,3 +96,5 @@ docker compose exec postgres dropdb -U postgres newsgeister_bench
 ```
 
 `go test ./internal/rank -bench Rank` measures the scoring alone.
+
+The test measures the ranking in a process of its own. The target also holds for `GET /stream` through HTTP, signed in and with no cached ranking: the database above plus 150,000 older items, so `items` and `item_enrichments` hold 200,000 rows. The latest numbers are in `docs/planning/results/phase-03-stream.md`.
