@@ -14,6 +14,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/webtest"
 
+	"app/accounts"
 	"app/database/factories"
 	"app/models"
 	"app/tests"
@@ -34,8 +35,8 @@ func TestPeopleSignUpWithAHandleAndVerifyTheirEmail(t *testing.T) {
 	client.Get("/email/verify").AssertOK().AssertInertia("Auth/VerifyEmail").AssertProp("auth.user.handle", "night_owl")
 
 	sent := emails.Queued[auth.VerificationEmail]()
-	if len(sent) != 1 {
-		t.Fatalf("queued %d verification emails, want one", len(sent))
+	if len(sent) != 1 || sent[0].Queue != accounts.MailQueue {
+		t.Fatalf("queued %d verification emails (%+v), want one on the mail queue", len(sent), sent)
 	}
 	link, _ := url.Parse(sent[0].Mailable.URL)
 	// The stream they tried first is where the link takes them.
@@ -149,8 +150,8 @@ func TestPeopleResetTheirPassword(t *testing.T) {
 	client.Post("/forgot-password", url.Values{"email": {"nobody@example.com"}}).AssertRedirect("/")
 
 	sent := emails.Queued[auth.ResetPasswordEmail]()
-	if len(sent) != 1 {
-		t.Fatalf("queued %d reset emails, want one", len(sent))
+	if len(sent) != 1 || sent[0].Queue != accounts.MailQueue {
+		t.Fatalf("queued %d reset emails (%+v), want one on the mail queue", len(sent), sent)
 	}
 	link, _ := url.Parse(sent[0].Mailable.URL)
 	client.Get(link.RequestURI()).AssertOK().AssertInertia("Auth/ResetPassword").AssertProp("email", user.Email)

@@ -59,7 +59,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := auth.SendVerificationLink(r, user); err != nil {
+	if err := accounts.SendVerificationLink(r, user); err != nil {
 		return web.Fail(err)
 	}
 

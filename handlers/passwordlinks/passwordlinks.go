@@ -2,13 +2,12 @@
 package passwordlinks
 
 import (
-	"go.laravel.com/auth"
 	"go.laravel.com/inertia"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
-	"app/models"
+	"app/accounts"
 )
 
 type ForgotPassword struct {
@@ -30,7 +29,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := auth.SendResetLink[models.User](r, form.Email); err != nil {
+	if err := accounts.SendResetLink(r, form.Email); err != nil {
 		return web.Fail(err)
 	}
 

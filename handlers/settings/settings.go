@@ -4,7 +4,6 @@ package settings
 import (
 	"context"
 
-	"go.laravel.com/auth"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
@@ -96,7 +95,7 @@ func Update(r *web.Request) *web.Response {
 	}
 
 	if !user.HasVerifiedEmail() {
-		if err := auth.SendVerificationLink(r, user); err != nil {
+		if err := accounts.SendVerificationLink(r, user); err != nil {
 			return web.Fail(err)
 		}
 		inertia.Flash(r, "toast", "Saved. We've sent a link to your new email; open it to keep reading.")

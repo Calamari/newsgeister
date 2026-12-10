@@ -44,7 +44,7 @@ components: ## Build assets, start the web server and print the component librar
 	@echo "Component library: $$(grep '^APP_URL=' .env | cut -d= -f2-)/dev/components"
 	$(RUN) web go run ./cmd/web
 
-worker: ## Run the queue worker for ingest jobs (discovery and default queues)
+worker: ## Run the queue worker: account mail, discovery and ingest jobs (mail, discovery and default queues)
 	$(RUN) worker go run ./cmd/worker
 
 fetcher: ## Run the feed fetcher: polls due sources until stopped

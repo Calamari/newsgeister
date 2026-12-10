@@ -7,6 +7,7 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
 
+	"app/accounts"
 	"app/models"
 )
 
@@ -25,7 +26,7 @@ func Store(r *web.Request) *web.Response {
 		return auth.RedirectIntendedRoute("home")
 	}
 
-	if err := auth.SendVerificationLink(r, user); err != nil {
+	if err := accounts.SendVerificationLink(r, user); err != nil {
 		return web.Fail(err)
 	}
 
