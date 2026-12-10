@@ -22,7 +22,15 @@ The official MinIO images are no longer published on Docker Hub. `docker-compose
 
 ## Emails don't show up in Mailpit
 
-Laravel Go (v0.3.0) has no SMTP mailer; `MAIL_MAILER=log` writes emails to the app log. Mailpit needs a custom transport, which comes with the first email feature.
+Laravel Go (v0.3.0) has no SMTP mailer; `MAIL_MAILER=log` writes emails to the log of the process that sends them. Account mail is queued, so look in the queue worker's output, not the web server's (`docs/how-to/accounts.md`).
+
+## The verification or reset link never arrives
+
+Account mail waits on the `mail` queue until a worker takes it: run `make worker` (or `make dev`). A worker started with its own `--queue=…` list must include `mail`. In production, check `MAIL_MAILER=resend`, `RESEND_API_KEY` and that `MAIL_FROM_ADDRESS` is on a domain verified at Resend.
+
+## Pages answer 500 with a Vite manifest error
+
+The web server reads `public/build/manifest.json`; after pulling new pages it may not list them yet. Run `npm run build` (the tests need it too), or use `make dev`, which serves assets from Vite.
 
 ## `make stop` didn't stop a process
 
@@ -107,3 +115,12 @@ They have signals but no embedding yet: the `make scoring` worker isn't running,
 ## Items are `failed` with `enrichment: …`
 
 Their job ran out of retries (6 hours), for example while Laya was down. Fix the cause, then `go run . scoring:backfill --failed` (items of the last 7 days; `--since=30d` for more) and `make scoring`. The items keep what was already stored.
+
+## The stream is empty or shows nothing new
+
+- Empty: the stream only shows `ready` stories of your active subscriptions from the last `STREAM_WINDOW_DAYS` (3). Check that the workers and the fetcher run (`docs/how-to/scoring.md`) and that the subscriptions aren't paused. A subscription set to "Only strong matches" shows nothing until it has topics or you have liked a few stories.
+- Nothing new: the order is fixed for a visit, so "Show more" doesn't jump. New stories appear when you come back after 30 minutes away (`docs/how-to/stream.md`).
+
+## Tiles show summaries in another language or excerpts
+
+Without `ANTHROPIC_API_KEY` there are no summaries or translations: tiles show an excerpt of the feed or article. With the key, a summary in another language shows until its translation (the `summaries` queue, `make scoring`) is done.
