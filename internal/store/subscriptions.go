@@ -154,11 +154,15 @@ func (s *Store) SourceRowFor(ctx context.Context, userID, sourceID int64, now ti
 // a preview is activated, and due for its first full fetch.
 func (s *Store) Subscribe(ctx context.Context, userID, sourceID int64, mode string, topics []string) error {
 	now := s.now(ctx)
+	// A source nobody follows yet is only open to the person whose discovery
+	// found it.
 	n, err := s.exec(ctx, `
 		update sources set activated_at = coalesce(activated_at, $2),
 			next_fetch_at = case when activated_at is null then $2 else next_fetch_at end,
 			updated_at = $2
-		where id = $1`, sourceID, now)
+		where id = $1 and (activated_at is not null or exists (
+			select from source_discoveries d where d.user_id = $3
+				and d.options @> jsonb_build_array(jsonb_build_object('sourceId', $1::bigint))))`, sourceID, now, userID)
 	if err != nil {
 		return err
 	}

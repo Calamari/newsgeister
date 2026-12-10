@@ -30,13 +30,12 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	st := services.From(r).Store
-	ids, err := st.ExistingItems(r, batch.Impressions)
+	st, user, now := services.From(r).Store, models.CurrentUser(r), date.Now(r)
+	ids, err := st.VisibleItems(r, user.ID, batch.Impressions)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	user, now := models.CurrentUser(r), date.Now(r)
 	events := make([]store.Event, len(ids))
 	for i, id := range ids {
 		events[i] = store.Event{UserID: user.ID, ItemID: id, Kind: store.EventImpression, At: now}

@@ -355,10 +355,21 @@ func webImage(raw string) string {
 	return u.String()
 }
 
-// ItemURL is the address an item links to, if it is a web address.
-func (s *Store) ItemURL(ctx context.Context, id int64) (string, bool, error) {
+// visibleItem is the condition under which person $1 may see item i: it
+// comes from one of their subscriptions (paused ones too), they saved it, or
+// it is a preview of a feed one of their own discoveries found.
+const visibleItem = `(
+	exists (select from subscriptions sub where sub.user_id = $1 and sub.source_id = i.source_id)
+	or exists (select from saves sv where sv.user_id = $1 and sv.item_id = i.id)
+	or exists (select from source_discoveries d where d.user_id = $1
+		and d.options @> jsonb_build_array(jsonb_build_object('sourceId', i.source_id))))`
+
+// ItemURL returns the article address of an item the person may see, if it
+// is a web link.
+func (s *Store) ItemURL(ctx context.Context, userID, id int64) (string, bool, error) {
 	var raw string
-	err := s.db(ctx).QueryRowContext(ctx, `select coalesce(canonical_url, url) from items where id = $1`, id).Scan(&raw)
+	err := s.db(ctx).QueryRowContext(ctx, `select coalesce(i.canonical_url, i.url) from items i where i.id = $2 and `+visibleItem,
+		userID, id).Scan(&raw)
 	if isNoRows(err) {
 		return "", false, nil
 	}
@@ -373,12 +384,13 @@ func (s *Store) ItemURL(ctx context.Context, id int64) (string, bool, error) {
 	return u.String(), true, nil
 }
 
-// ItemExists reports whether there is an item with the id.
-func (s *Store) ItemExists(ctx context.Context, id int64) (bool, error) {
-	var exists bool
-	err := s.db(ctx).QueryRowContext(ctx, `select exists (select from items where id = $1)`, id).Scan(&exists)
+// ItemVisible reports whether the person may see the item (visibleItem).
+func (s *Store) ItemVisible(ctx context.Context, userID, id int64) (bool, error) {
+	var visible bool
+	err := s.db(ctx).QueryRowContext(ctx, `select exists (select from items i where i.id = $2 and `+visibleItem+`)`,
+		userID, id).Scan(&visible)
 
-	return exists, err
+	return visible, err
 }
 
 // SetVote records the person's like (1) or dislike (-1) of an item, or
@@ -492,22 +504,23 @@ func (s *Store) Taste(ctx context.Context, userID int64) ([]float32, error) {
 	return vector.Slice(), err
 }
 
-// ExistingItems returns the ids that name items, without repeats.
-func (s *Store) ExistingItems(ctx context.Context, ids []int64) ([]int64, error) {
-	rows, err := s.db(ctx).QueryContext(ctx, `select id from items where id = any($1::bigint[]) order by id`, ids)
+// VisibleItems keeps the ids of items the person may see, in id order.
+func (s *Store) VisibleItems(ctx context.Context, userID int64, ids []int64) ([]int64, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select i.id from items i where i.id = any($2::bigint[]) and `+visibleItem+` order by i.id`, userID, ids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	existing := []int64{}
+	visible := []int64{}
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		existing = append(existing, id)
+		visible = append(visible, id)
 	}
 
-	return existing, rows.Err()
+	return visible, rows.Err()
 }

@@ -25,11 +25,12 @@ func save(r *web.Request, saved bool) *web.Response {
 	if err != nil {
 		return web.Abort(http.StatusNotFound)
 	}
-	st := services.From(r).Store
-	if ok, err := st.ItemExists(r, id); err != nil || !ok {
+	st, user := services.From(r).Store, models.CurrentUser(r)
+	if ok, err := st.ItemVisible(r, user.ID, id); err != nil {
+		return web.Fail(err)
+	} else if !ok {
 		return web.Abort(http.StatusNotFound)
 	}
-	user := models.CurrentUser(r)
 
 	changed, err := st.SetSaved(r, user.ID, id, saved)
 	if err != nil {

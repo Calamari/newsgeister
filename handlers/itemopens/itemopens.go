@@ -19,7 +19,7 @@ func Show(r *web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)
 	}
 	st := services.From(r).Store
-	url, ok, err := st.ItemURL(r, id)
+	url, ok, err := st.ItemURL(r, models.CurrentUser(r).ID, id)
 	if err != nil {
 		return web.Fail(err)
 	}
