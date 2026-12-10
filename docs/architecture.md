@@ -51,7 +51,7 @@ Agent rules that name a *semantic category* ("turn down funding announcements") 
 - **Laravel Go** for the web layer: routing, Inertia with **React + TypeScript + Tailwind**, auth and social login, policies, queues, durable workflows, broadcasting (Reverb), notifications.
 - **PostgreSQL** with **pgvector** for data, job queue and embeddings (ADR 0002).
 - **Object storage** (S3-compatible) for raw HTML, images, PDFs.
-- **Model providers** behind our own gateway: an LLM (summaries, Agent), **Jev** (decisions), an embedding model (ADR 0003).
+- **Model providers** behind our own gateway: an LLM (summaries, Agent), **Laya** (self-hosted decision model, runs as its own container), an embedding model (ADR 0003, ADR 0007).
 - **Stripe** for billing, an email provider for digests and invites.
 
 ```
@@ -74,7 +74,7 @@ Agent rules that name a *semantic category* ("turn down funding announcements") 
                     Object storage (S3-compatible)                           │ PDFs, stats rollups               │
                     raw HTML (short retention), images, PDFs ◀───────────────┴───────────────────────────────────┘
 
-  External: model providers (LLM, Jev, embeddings) via internal/ai · Stripe · email provider
+  Laya container (decisions, HTTP) · External: LLM, embeddings via internal/ai · Stripe · email provider
 ```
 
 The fetcher is its own binary from day one so it can later run on other machines and IPs without a rewrite.
@@ -91,7 +91,7 @@ internal/       ── no Laravel Go imports below this line ──
   domain/       Source, Item, Signals, Label, Rule, User, Connection, Recommendation, Plan …
   ingest/       discovery, fetching, extraction, dedup
   ai/           gateway: model registry from config, prompt/rubric versions, cost logging, retries
-    decide/     Decider interface + jev and llm implementations
+    decide/     Decider interface + laya and llm implementations
   rank/         features, scoring, "why" reasons
   rules/        rule DSL: parse, validate, evaluate, simulate
   policy/       visibility: who may see what of whom
@@ -143,7 +143,7 @@ AI detection is unreliable on single articles. Below a confidence threshold the 
 | Job | Tool | Called |
 |---|---|---|
 | Summary ("what", per language) | LLM, model from config | once per item (+ per extra language) |
-| Signals, type, labels | `Decider`: Jev, with an LLM-with-structured-output implementation for comparison and fallback | once per item; once per item per new global label (7-day backfill) |
+| Signals, type, labels | `Decider`: Laya (self-hosted), with an LLM-with-structured-output implementation for comparison and fallback | once per item; once per item per new global label (7-day backfill) |
 | Agent chat → rule proposals | LLM with tool calling, output = rule DSL JSON | per chat turn |
 | Personal ranking | own code in `internal/rank`, no API call | per user × candidate, at read time |
 | Borderline free-text topics | `Decider` | only in the uncertain score band, cached per (topic, item) |
@@ -171,7 +171,7 @@ The eval set is not labelled up front. The scorer runs on real articles; an admi
 - **Snapshot**: each entry keeps the article text as it was scored.
 - **Rubric version** per entry; a rubric change flags entries for review.
 - **Dev / test split** at random (~70/30). Prompts are tuned on *dev* only; *test* compares models.
-- **Runner**: `go run ./cmd/eval --task signals --scorer jev-1.14 --split test` reports error per signal (mean absolute error, share within ±10), label precision/recall, cost and latency, and stores the run.
+- **Runner**: `go run ./cmd/eval --task signals --scorer laya-multilingual --split test` reports error per signal (mean absolute error, share within ±10), label precision/recall, cost and latency, and stores the run.
 
 ### 7.2 Ranking
 
@@ -319,9 +319,10 @@ Unknown, so: one Postgres server, one web process, a few workers, one fetcher. P
 
 ## 12. Open questions
 
-1. **Showing stored content**: we store main content for scoring, dedup, search and re-scoring. Showing full text in the app or the Morning PDF is redistribution and needs a legal check (copyright, German/EU press publishers' right). Until then: summary + excerpt + link out.
-2. **Follow**: if it comes, a follower sees what the public sees (recommendations page), plus notifications?
-3. **Jev**: confirm pricing, data retention, hosting region and terms on TypeSafe's own docs (jevai.net calls itself an unofficial community site; Jev is in early access).
+1. **Laya quality on German** and which engine to use (classic multilingual encoder vs. the newer LLM-reader engine): decided by the eval set in phase 2. Production hosting: CPU server sizing.
+
+2. **Showing stored content**: we store main content for scoring, dedup, search and re-scoring. Showing full text in the app or the Morning PDF is redistribution and needs a legal check (copyright, German/EU press publishers' right). Until then: summary + excerpt + link out.
+3. **Follow**: if it comes, a follower sees what the public sees (recommendations page), plus notifications?
 4. **Laravel Go maturity**: version and stability; mitigated by keeping `internal/` framework-free.
 5. **Ads**: own slots or a network (consent and tracking implications).
 6. **Paywalled sources**: skip, teaser only, or the user's own subscription?

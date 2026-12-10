@@ -39,16 +39,16 @@ Goal: articles from a fixed list of RSS sources arrive reliably, extracted and d
 Goal: every article has signals, type, labels, summary and embedding; you can build the eval set and compare scorers.
 
 - [ ] Rubric v1 for facts, hype, AI, type and labels as prompts/schemas (architecture §6).
-- [ ] `Decider` interface with Jev and LLM implementations; summary via LLM; embeddings.
+- [ ] `Decider` interface with Laya (local container) and LLM implementations; summary via LLM; embeddings.
 - [ ] Enrichment step in the pipeline; story clusters by embedding.
 - [ ] Shadow scorer on a small share of articles for disagreement candidates.
 - [ ] Admin curation UI: candidate lists (random, low confidence, disagreement, manual), blind mode, edit form, dev/test split, content snapshot.
 - [ ] `cmd/eval` runner with metrics, cost and stored runs.
 - [ ] Cost dashboard from `ai_calls`.
 
-**Done when** ~100 eval entries exist and the first scorer decision (Jev vs. LLM, which model) is made on test-split numbers.
+**Done when** ~100 eval entries exist and the first scorer decision (Laya vs. LLM, which engine/model) is made on test-split numbers.
 
-**Your input needed:** labelling time; confirm Jev's terms (open question 3).
+**Your input needed:** labelling time; the Anthropic API key as an environment variable.
 
 ## Phase 3 – Personal stream (you use it daily) · L
 
