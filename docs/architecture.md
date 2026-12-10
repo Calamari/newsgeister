@@ -332,6 +332,8 @@ Unknown, so: one Postgres server, one web process, a few workers, one fetcher. P
 5. **Ads**: own slots or a network (consent and tracking implications).
 6. **Paywalled sources**: skip, teaser only, or the user's own subscription?
 
+7. **Text-and-data-mining reservations** (§44b UrhG): several German publishers reserve their content against text and data mining (robots.txt, TDM-Rep headers). Whether scoring and LLM summaries of their articles fall under that needs a legal check before launch; technically we can honour such reservations per source.
+
 ## 13. Accepted risks
 
 - **Server-sent invite emails** (§8.4): German case law has treated "tell a friend" emails sent by a service as unsolicited advertising, even when a user triggered them (BGH, I ZR 208/12). We send personal invitations anyway, with personal content only, rate limits and one-click opt-out. Revisit before any growth campaign built on them.

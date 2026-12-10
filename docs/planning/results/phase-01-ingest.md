@@ -1,4 +1,4 @@
-# Phase 1 – Ingest: result (draft, review fixes included)
+# Phase 1 – Ingest: result
 
 Branch `claude/dazzling-dijkstra-j0pfjs`. Spec: `docs/planning/phases/phase-01-ingest.md`.
 
@@ -194,6 +194,24 @@ Fetch intervals after the run adapted from 10 min (news sites) to 6 h (Übermedi
 | Admin sources index, same 1.5M items | all items: 616–629 ms (sequential scan). Last 7 days: 15–17 ms |
 | Band indexes | 23 MB each at 1.5M rows (table with indexes: 1.08 GB) |
 | Dedup quality, 867 texts / 375,000 pairs | final hash: 0 unrelated pairs within 5 bits; a copy with a teaser line and 1 edited word stays within 3 bits 68% of the time, within 5 bits 88% |
+
+## Coordinator decisions on the open points
+
+Taken so the build can continue; each can be changed later.
+
+| Point | Decision for now | Where it continues |
+| --- | --- | --- |
+| robots.txt for feeds | Keep respecting it; ZEIT and netzpolitik.org stay out of the seeds. | Revisit when users add their own feeds (phase 3). |
+| Sites that block article fetches (NYT, Product Hunt, Süddeutsche, Al Jazeera) | Keep them; phase 2 falls back to the feed's own text, so they deliver headline + feed summary. No browser disguise. | Phase 2 spec §6 |
+| Short posts and non-article pages (`no article text`) | Same feed-content fallback; pages with no text at all keep failing. | Phase 2 spec §6 |
+| Daily-digest feeds (Hacker News, TLDR) | Keep the owner's feeds; add hnrss.org's front-page feed as a suggested source next to them, so stories arrive individually. The owner can drop either. | Phase 2 (seed change) |
+| Dedup threshold | Keep 3 bits; "same story from another outlet" is handled by embedding clusters in phase 2. | Phase 2 |
+| Lexend from Google Fonts | Self-host before launch. | Phase 8 |
+| Text-and-data-mining reservations (§44b UrhG) vs. LLM summaries | **Needs a legal look before launch** (see open questions in architecture §12). Building continues. | Phase 8 checklist |
+
+## Review
+
+An independent review found 1 blocker (CI without an S3 disk), 9 should-fixes and several nits; all are fixed with tests (section above). Verified after the fixes by the coordinator: `make lint` and `make test` pass; CI runs on the pull request.
 
 ## What the product owner should look at
 
