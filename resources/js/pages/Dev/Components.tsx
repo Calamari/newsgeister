@@ -46,6 +46,7 @@ import { Notice } from '../../components/Notice';
 import { RubricFields } from '../../components/RubricFields';
 import { SignalsTable } from '../../components/SignalsTable';
 import { SocialButtons } from '../../components/SocialButtons';
+import { StorySignals } from '../../components/StorySignals';
 import { HealthStatus, ItemStatus } from '../../components/SourceStatus';
 import { TextLink } from '../../components/TextLink';
 import { UserShell } from '../../components/UserShell';
@@ -734,6 +735,11 @@ export default function Components() {
                                 subtitle="The frame of the /admin screens, with links to the admin areas."
                             />
                         </AdminShell>
+                    </Sample>
+                    <Sample name="StorySignals" column>
+                        <StorySignals signals={{ facts: 82, hype: 19, ai: 7, aiUnsure: false }} />
+                        <StorySignals signals={{ facts: 64, hype: null, ai: 91, aiUnsure: true }} />
+                        <StorySignals signals={{ facts: null, hype: null, ai: null, aiUnsure: false }} />
                     </Sample>
                     <Sample name="HandleField" column>
                         <HandleField hint="Type to check whether a handle is free." />

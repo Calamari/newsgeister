@@ -10,4 +10,5 @@ var All = []any{
 	RescoreItem{},
 	ShadowScoreItem{},
 	PickEvalSample{},
+	DiscoverSource{},
 }

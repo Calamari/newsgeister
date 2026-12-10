@@ -28,7 +28,10 @@ import (
 	"app/handlers/settings"
 	"app/handlers/sociallogin"
 	"app/handlers/socialsignups"
+	"app/handlers/sourcediscoveries"
+	"app/handlers/sources"
 	"app/handlers/stream"
+	"app/handlers/subscriptions"
 	"app/handlers/verifiedemails"
 	"app/handlers/welcome"
 )
@@ -68,6 +71,13 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 		route.Middleware(auth.RequireVerifiedEmail{}).Group(func(route *routing.Router) {
 			route.Get("/stream", stream.Index).Name("home")
+
+			route.Get("/sources", sources.Index).Name("sources.index")
+			route.Get("/sources/add", sourcediscoveries.Create).Name("sources.add")
+			route.Post("/sources/discoveries", sourcediscoveries.Store).Name("sources.discoveries.store")
+			route.Post("/subscriptions", subscriptions.Store).Name("subscriptions.store")
+			route.Patch("/subscriptions/{source}", subscriptions.Update).Name("subscriptions.update")
+			route.Delete("/subscriptions/{source}", subscriptions.Destroy).Name("subscriptions.destroy")
 
 			route.Get("/friends", comingsoon.Friends).Name("friends")
 			route.Get("/stats", comingsoon.Stats).Name("stats")

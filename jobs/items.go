@@ -20,6 +20,10 @@ import (
 // It is idempotent: a run after a crash continues from the item's state.
 type ProcessItem struct {
 	ItemID int64 `json:"item_id"`
+	// Preview items belong to a source someone is looking at in "Add a
+	// source"; their enrichment goes to the enrich-preview queue, ahead of
+	// the backlog.
+	Preview bool `json:"preview,omitempty"`
 }
 
 func (ProcessItem) JobName() string { return "items.process" }
@@ -38,6 +42,9 @@ func (ProcessItem) JobOptions() queue.Options {
 func (j ProcessItem) Handle(ctx context.Context) error {
 	processor := *services.From(ctx).Processor
 	processor.Enrich = EnqueueEnrichment
+	if j.Preview {
+		processor.Enrich = enqueuePreviewEnrichment
+	}
 	err := processor.Process(ctx, j.ItemID)
 
 	// The database queue hands out the oldest job first, so a backlog of one
@@ -82,6 +89,12 @@ func EnqueueItems(ctx context.Context, itemIDs []int64, spacing time.Duration) e
 // job is pushed after the commit.
 func EnqueueEnrichment(ctx context.Context, id int64) error {
 	_, err := queue.Dispatch(ctx, EnrichItem{ItemID: id})
+
+	return err
+}
+
+func enqueuePreviewEnrichment(ctx context.Context, id int64) error {
+	_, err := queue.OnQueue(QueueEnrichPreview).Dispatch(ctx, EnrichItem{ItemID: id})
 
 	return err
 }

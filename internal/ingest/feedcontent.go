@@ -57,3 +57,24 @@ var blockElements = map[string]bool{
 	"p": true, "br": true, "li": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
 	"blockquote": true, "pre": true, "tr": true, "figcaption": true, "hr": true, "ul": true, "ol": true, "table": true,
 }
+
+// Excerpt turns text or an HTML snippet into one line of plain text of at
+// most limit runes, cut after a word with "…".
+func Excerpt(content string, limit int) string {
+	extracted, err := ExtractFeedContent(content, 1)
+	if err != nil {
+		return ""
+	}
+	text := strings.Join(strings.Fields(extracted.Text), " ")
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+
+	cut := string(runes[:limit])
+	if i := strings.LastIndex(cut, " "); i > limit/2 {
+		cut = cut[:i]
+	}
+
+	return strings.TrimRight(cut, " ,;:.-–") + "…"
+}

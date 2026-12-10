@@ -26,5 +26,5 @@ func Show(r *web.Request) *web.Response {
 
 	inertia.Flash(r, "toast", "Your email is verified. Add a few sources to start your stream.")
 
-	return auth.RedirectIntended("/sources")
+	return auth.RedirectIntendedRoute("sources.index")
 }

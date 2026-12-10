@@ -1,11 +1,13 @@
 // Command worker runs the queue worker, which processes queued jobs and
 // workflows. It is `laravel queue:work`: arguments are queue:work options,
-// such as --concurrency=4 or --stop-when-empty.
+// such as --concurrency=4 or --stop-when-empty. Without --queue it works the
+// discovery queue ("Add a source") ahead of the default (ingest) queue.
 package main
 
 import (
 	"os"
 	"slices"
+	"strings"
 
 	laravel "go.laravel.com"
 
@@ -14,5 +16,8 @@ import (
 
 func main() {
 	os.Args = slices.Insert(os.Args, 1, "queue:work")
+	if !slices.ContainsFunc(os.Args, func(arg string) bool { return strings.HasPrefix(arg, "--queue") }) {
+		os.Args = append(os.Args, "--queue=discovery,default")
+	}
 	laravel.Run(bootstrap.Options())
 }

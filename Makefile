@@ -44,7 +44,7 @@ components: ## Build assets, start the web server and print the component librar
 	@echo "Component library: $$(grep '^APP_URL=' .env | cut -d= -f2-)/dev/components"
 	$(RUN) web go run ./cmd/web
 
-worker: ## Run the queue worker for ingest jobs (default queue)
+worker: ## Run the queue worker for ingest jobs (discovery and default queues)
 	$(RUN) worker go run ./cmd/worker
 
 fetcher: ## Run the feed fetcher: polls due sources until stopped
@@ -57,7 +57,7 @@ fetch-once: ## Fetch every due source once, queue new items, then exit
 	go run ./cmd/fetcher --once
 
 scoring: ## Run the scoring workers: enrich, and summaries + shadow (needs Laya: make laya)
-	$(RUN) scoring sh -c 'go run ./cmd/worker --queue=enrich & go run ./cmd/worker --queue=summaries,shadow & wait'
+	$(RUN) scoring sh -c 'go run ./cmd/worker --queue=enrich-preview,enrich & go run ./cmd/worker --queue=summaries,shadow & wait'
 
 score-backfill: ## Queue scoring for items without it (SINCE=7d, SCORER=name)
 	go run . scoring:backfill --since=$(or $(SINCE),7d) $(if $(SCORER),--scorer=$(SCORER))

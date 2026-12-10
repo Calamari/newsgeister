@@ -63,6 +63,11 @@ func (c *Client) FetchFeed(ctx context.Context, src domain.Source) (Feed, error)
 		return Feed{NotModified: true, ETag: src.ETag, LastModified: src.LastModified}, nil
 	}
 
+	return parseFeed(res)
+}
+
+// parseFeed reads a fetched RSS or Atom document.
+func parseFeed(res *Response) (Feed, error) {
 	parsed, err := gofeed.NewParser().Parse(bytes.NewReader(res.Body))
 	if err != nil {
 		return Feed{}, fmt.Errorf("parse feed: %w", err)

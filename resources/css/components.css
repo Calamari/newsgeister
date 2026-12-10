@@ -198,3 +198,72 @@
     grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
     gap: var(--space-12);
 }
+
+.app-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-4);
+}
+.app-break {
+    overflow-wrap: anywhere;
+}
+.app-flush {
+    margin-bottom: var(--space-4);
+}
+.app-stack--tight {
+    gap: var(--space-12);
+}
+.app-stack p,
+.app-lines p {
+    margin: 0;
+}
+.app-cardtop {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: var(--space-12);
+}
+.app-cardtop > .app-cardhead {
+    margin: 0;
+}
+.app-dashed {
+    border-style: dashed;
+}
+
+.app-columns > .app-columns__main {
+    flex: 2 1 420px;
+}
+.app-back {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-6);
+    color: var(--ink-soft);
+}
+.app-previews,
+.app-picks {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.app-preview,
+.app-pick {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-12) var(--space-20);
+    padding: var(--space-14) 0;
+    border-top: 1px solid var(--line-soft);
+}
+.app-preview > .app-lines {
+    flex: 1 1 260px;
+}
+.app-preview__signals {
+    flex: 0 1 240px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+.app-pick > .app-lines {
+    flex: 1 1 0;
+}

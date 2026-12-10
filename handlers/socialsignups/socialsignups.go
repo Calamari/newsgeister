@@ -70,7 +70,7 @@ func Store(r *web.Request) *web.Response {
 
 	inertia.Flash(r, "toast", "Welcome, @"+user.Handle+". Add a few sources to start your stream.")
 
-	return web.Redirect("/sources")
+	return web.RedirectRoute("sources.index")
 }
 
 func providerName(p sociallogin.Pending) string {
