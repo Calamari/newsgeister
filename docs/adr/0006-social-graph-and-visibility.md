@@ -4,11 +4,11 @@ Status: accepted · 2026-12-10 (revised the same day: reading is private for eve
 
 ## Decision
 - **Reading behaviour is private for all plans**: sources, reads, likes, votes, rules and stats are visible only to the user.
-- **Only explicit recommendations are public**, on `/@handle/recommends`. Direct recommendations to a friend are visible to the recipient only.
-- **Pseudonyms only**: users are shown by `@handle`, never by email. The system never reveals whether an email address has an account.
+- **Only explicit recommendations are public**, on `/@handle/recommends`. Free plan: every recommendation is public, also when sent to a specific friend. Paid plan: the user chooses per recommendation between public and recipients-only.
+- **Pseudonyms only**: the unique `@handle` is the only name shown to others (no separate display name), never the email. The system never reveals whether an email address has an account.
 - **No handles on source cards or the catalogue**, not even for friends. Only anonymous counts, with small counts bucketed ("a few readers").
 - **Friends don't influence ranking.** They appear in a separate "what your friends recommend" section. The combined feed of all friends' recommendations is a paid feature.
-- **Comments on a recommendation** are visible to, and can be written by, all friends of the recommender; never to strangers on the public page.
+- **Comments on a recommendation** are visible to, and can be written by, all friends of the recommender (recipients only for a non-public one); never to strangers on the public page.
 - **Mutual friendship** on directed edges: `connections(from_user_id, to_user_id, kind, status, …)`; friends = both edges `accepted`. A later one-way `follow` is a new `kind`. `blocked` hides a user everywhere.
 - **Invites by recommendation**: recommending to an email address creates an invite token. Signing up via the link makes both friends at once; signing up independently with the same verified email turns pending invites into friend requests. Invites expire and their email data is deleted.
 - **No friend limit**; abuse is limited by rate (requests and invites per day).

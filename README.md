@@ -4,4 +4,4 @@ A news and feed aggregator with a social layer: personal ranked stream, AI summa
 
 - Architecture: [docs/architecture.md](docs/architecture.md)
 - Decisions: [docs/adr/](docs/adr/)
-- UI concepts: [docs/designs/](docs/designs/)
+- UI concepts: [docs/designs/](docs/designs/) (outdated in places, see [docs/design-changes.md](docs/design-changes.md))
