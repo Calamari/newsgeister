@@ -2,6 +2,8 @@ module app
 
 go 1.27
 
+toolchain go1.27.5
+
 ignore ./node_modules
 
 require go.laravel.com v0.3.0
