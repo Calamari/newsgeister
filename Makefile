@@ -15,13 +15,12 @@ setup: ## First-time setup: .env with an app key, npm packages
 	@test -f .env || (cp .env.example .env && go run . key:generate)
 	npm ci --no-audit --no-fund
 
-start: ## Start the docker containers (Postgres, MinIO, Mailpit, Laya); the first start builds Laya
+start: ## Start the docker containers (Postgres, MinIO, Mailpit); Laya has its own target
 	docker compose up -d --wait postgres minio mailpit
 	docker compose up minio-setup
-	docker compose up -d --wait laya
 
-laya: ## Build (first time) and start the Laya decision server
-	docker compose up -d --build --wait laya
+laya: ## Build (first time, ~3 GB) and start the Laya decision server, for make scoring
+	docker compose --profile laya up -d --build --wait laya
 
 stop: ## Stop app processes started via make, then the containers
 	scripts/stop.sh
@@ -57,8 +56,8 @@ scheduler: ## Run the scheduler (raw HTML pruning, re-queueing items whose job w
 fetch-once: ## Fetch every due source once, queue new items, then exit
 	go run ./cmd/fetcher --once
 
-scoring: ## Run the worker for the enrichment and summary queues (needs Laya: make laya)
-	$(RUN) scoring go run ./cmd/worker --queue=enrich,summaries
+scoring: ## Run the scoring workers: enrich, and summaries + shadow (needs Laya: make laya)
+	$(RUN) scoring sh -c 'go run ./cmd/worker --queue=enrich & go run ./cmd/worker --queue=summaries,shadow & wait'
 
 score-backfill: ## Queue scoring for items without it (SINCE=7d, SCORER=name)
 	go run . scoring:backfill --since=$(or $(SINCE),7d) $(if $(SCORER),--scorer=$(SCORER))
