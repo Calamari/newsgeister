@@ -1,11 +1,124 @@
-import { PageHeader } from '@ds';
+import { Button, Card, PageHeader } from '@ds';
+import { router } from '@inertiajs/react';
+import { useEffect, useState } from 'react';
 
+import { CardHeading } from '../../components/Layout';
+import { StreamMosaic } from '../../components/StreamTile';
 import { UserShell } from '../../components/UserShell';
+import { useImpressions } from '../../lib/impressions';
+import type { StreamBlock } from '../../types/stream';
 
-export default function Index() {
+interface Props {
+    blocks: StreamBlock[];
+    page: number;
+    hasMore: boolean;
+    total: number;
+    unread: number;
+    /** Active subscriptions. */
+    sources: number;
+    showWhyEverywhere: boolean;
+}
+
+const LAYOUTS = 3;
+const layoutKey = 'stream.layout';
+
+function Empty({ sources }: { sources: number }) {
+    if (sources === 0) {
+        return (
+            <Card>
+                <CardHeading>Your stream is empty</CardHeading>
+                <p className="body ng-soft">
+                    Add a few sources and their new stories show up here, best matches first.
+                </p>
+                <div className="app-buttons">
+                    <Button variant="primary" icon="plus" href="/sources/add">
+                        Add a source
+                    </Button>
+                    <Button href="/sources?tab=catalogue">Browse the catalogue</Button>
+                </div>
+            </Card>
+        );
+    }
+
+    return (
+        <Card>
+            <CardHeading>Nothing new yet</CardHeading>
+            <p className="body ng-soft">
+                None of your sources has a story from the last few days that passes your filters. New stories appear as
+                they are read and scored. Your filters are in Settings.
+            </p>
+        </Card>
+    );
+}
+
+export default function Index({ blocks, page, hasMore, total, unread, sources, showWhyEverywhere }: Props) {
+    const [layout, setLayout] = useState(0);
+    const [loading, setLoading] = useState(false);
+    const observe = useImpressions();
+
+    useEffect(() => {
+        setLayout(Number(window.localStorage.getItem(layoutKey)) % LAYOUTS || 0);
+    }, []);
+
+    const shuffle = () => {
+        const next = (layout + 1) % LAYOUTS;
+        setLayout(next);
+        window.localStorage.setItem(layoutKey, String(next));
+    };
+    const showMore = () => {
+        router.reload({
+            data: { page: page + 1 },
+            only: ['blocks', 'page', 'hasMore'],
+            preserveUrl: true,
+            onStart: () => setLoading(true),
+            onFinish: () => setLoading(false),
+        });
+    };
+
     return (
         <UserShell title="Stream" area="stream">
-            <PageHeader title="Stream" />
+            <PageHeader
+                title="Stream"
+                subtitle={
+                    total > 0 ? `${unread} of ${total} unread · the bigger the tile, the stronger the match` : undefined
+                }
+                actions={
+                    <div className="app-buttons">
+                        <Button icon="save" href="/saved">
+                            Saved
+                        </Button>
+                        {total > 0 && (
+                            <Button
+                                icon="shuffle"
+                                onClick={shuffle}
+                                aria-label={`Shuffle layout, layout ${layout + 1} of ${LAYOUTS}`}
+                            >
+                                Shuffle layout · {layout + 1} of {LAYOUTS}
+                            </Button>
+                        )}
+                    </div>
+                }
+            />
+            {blocks.length === 0 ? (
+                <Empty sources={sources} />
+            ) : (
+                blocks.map((block, i) => (
+                    <StreamMosaic
+                        key={block.page}
+                        stories={block.stories}
+                        layout={(layout + i) % LAYOUTS}
+                        showWhyEverywhere={showWhyEverywhere}
+                        tileRef={observe}
+                    />
+                ))
+            )}
+            {hasMore && (
+                <div className="app-more">
+                    <Button onClick={showMore} disabled={loading}>
+                        {loading ? 'Loading…' : 'Show more'}
+                    </Button>
+                </div>
+            )}
         </UserShell>
     );
 }

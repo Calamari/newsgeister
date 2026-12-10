@@ -267,3 +267,7 @@
 .app-pick > .app-lines {
     flex: 1 1 0;
 }
+.app-more {
+    display: flex;
+    justify-content: center;
+}

@@ -47,10 +47,12 @@ import { RubricFields } from '../../components/RubricFields';
 import { SignalsTable } from '../../components/SignalsTable';
 import { SocialButtons } from '../../components/SocialButtons';
 import { StorySignals } from '../../components/StorySignals';
+import { StreamMosaic, StreamTile } from '../../components/StreamTile';
 import { HealthStatus, ItemStatus } from '../../components/SourceStatus';
 import { TextLink } from '../../components/TextLink';
 import { UserShell } from '../../components/UserShell';
 import type { RubricForm, Signals } from '../../types/eval';
+import type { StreamStory } from '../../types/stream';
 
 /*
  * The component library at a glance: every design system component and every
@@ -226,6 +228,47 @@ const stories: Story[] = [
         sunX: 60,
         href: '#',
     },
+];
+
+const streamStory = (id: number, title: string, more: Partial<StreamStory> = {}): StreamStory => ({
+    id,
+    source: 'Stadtbote',
+    title,
+    publishedAt: new Date(Date.now() - id * 3_600_000).toISOString(),
+    readingMinutes: 4,
+    image: '',
+    what: 'Six new night lines start as a one-year pilot in spring, running every thirty minutes until 3 a.m. on weekends.',
+    whatKind: 'summary',
+    type: 'news',
+    labels: ['transit'],
+    signals: { facts: 82, hype: 14, ai: 6, aiUnsure: false },
+    saved: false,
+    vote: 0,
+    language: 'en',
+    why: 'Your topic "transit".',
+    read: false,
+    ...more,
+});
+
+const streamStories: StreamStory[] = [
+    streamStory(1, 'City council approves night-bus pilot for the northern districts'),
+    streamStory(2, 'What the new rental index means for tenants', { why: 'Close to stories you liked.', vote: 1 }),
+    streamStory(3, 'How a small-town library became a repair café', {
+        whatKind: 'excerpt',
+        signals: { facts: null, hype: null, ai: null, aiUnsure: false },
+    }),
+    streamStory(4, 'December timetable brings earlier first trains', { saved: true }),
+    streamStory(5, 'The "revolutionary" battery startup still has no test results', {
+        signals: { facts: 41, hype: 86, ai: 18, aiUnsure: false },
+        why: 'New from Volt Weekly. High hype, so ranked low.',
+    }),
+    streamStory(6, 'Ten productivity habits for your mornings', {
+        signals: { facts: 52, hype: 64, ai: 60, aiUnsure: true },
+    }),
+    streamStory(7, 'Open-source database ships its replication rewrite', {
+        vote: -1,
+        why: 'From your source Commit Log.',
+    }),
 ];
 
 function Group({ id, title, children }: { id: string; title: string; children: ReactNode }) {
@@ -740,6 +783,13 @@ export default function Components() {
                         <StorySignals signals={{ facts: 82, hype: 19, ai: 7, aiUnsure: false }} />
                         <StorySignals signals={{ facts: 64, hype: null, ai: 91, aiUnsure: true }} />
                         <StorySignals signals={{ facts: null, hype: null, ai: null, aiUnsure: false }} />
+                    </Sample>
+                    <Sample name="StreamTile" column>
+                        <StreamTile story={streamStories[4]} variant="tall" />
+                        <StreamTile story={streamStories[2]} variant="side" showWhyEverywhere />
+                    </Sample>
+                    <Sample name="StreamMosaic" column>
+                        <StreamMosaic stories={streamStories} layout={0} />
                     </Sample>
                     <Sample name="HandleField" column>
                         <HandleField hint="Type to check whether a handle is free." />

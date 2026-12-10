@@ -153,6 +153,10 @@ function Found({ discovery, preview, limits }: { discovery: Discovery; preview: 
                                     hint={errors.topics ?? errors.sourceId ?? 'Separate topics with commas.'}
                                 />
                             </div>
+                            <p className="meta ng-muted">
+                                A strong match names one of your topics or is close to stories you liked. Until you have
+                                liked a few, "Only strong matches" shows just the stories with your topics.
+                            </p>
                             <div className="app-buttons">
                                 <Button type="submit" variant="primary" icon="plus" disabled={processing}>
                                     Add to my sources
