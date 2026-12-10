@@ -71,6 +71,10 @@ Changed: `AdminShell` got the admin navigation (Sources, Eval, Runs, Costs); `It
 - **D5: Laya in a compose profile.** `make start` no longer builds or starts it; `make laya` does; `make scoring` says it needs it. Tests and CI never needed it.
 - **D6: feed teasers count from 15 words up**, as before.
 
+- **Existing items are not re-clustered.** They were clustered at 0.92 on dev data only; new items use 0.85. No production data exists yet, so a re-cluster command isn't worth it now.
+- **The HNSW index is gone for now.** Phase 3 ranks per user at read time and will add a vector index again if its own queries need one (taste vector against recent items), measured against its 150 ms p95 target.
+- **The LLM scorer becomes active automatically once the key is visible.** Before a large backfill, score about 20 items and check `/admin/costs`.
+
 ## Review findings and fixes
 
 An independent review of the first round found the issues below; all are fixed on this branch (commits `c28fb10`, `fa841fb`, `f172434`, `0b8c9f1`, `e8606e5`).
