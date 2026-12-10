@@ -274,3 +274,7 @@ Screenshots after the review (deviceScaleFactor 2), on the dev database: the str
 - **D5 Side tiles**: switched by a CSS media query (`app-tile--side`), not `useNarrow`, so the first render is right. Design system follow-up: a phone layout for `side` tiles in `Mosaic`.
 - **D6 Chips**: label and type chips only when an LLM scorer gave them or the confidence is at least 0.8 (`TestOnlySureLabelsShowOnTiles`).
 - **D7 "What and why"**: shown as a disabled option, "Coming soon"; the stored length is always "what" (48e5d44).
+
+- **Follow-up for phase 4: Laya's labels.** D6 hides few of Laya's chips, because Laya is usually at least 0.8 sure. Phase 4 reworks labels anyway, since agent rules become global labels. It should then show label and type chips only from the LLM scorer, and recheck Laya with the eval set.
+- **The trailers of commit c26017a are malformed.** It stays as it is: the squash merge replaces it on main, and fixing it would need a force-push.
+- **GOGC stays at the Go default.** Tuning it is a deployment choice for phase 8.
