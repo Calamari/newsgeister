@@ -1,7 +1,8 @@
-import { Logo, SideNav } from '@ds';
+import { Button, Logo, SideNav } from '@ds';
 import type { NavItem } from '@ds';
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import type { MouseEvent, ReactNode } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
 
 import { Notice } from './Notice';
 
@@ -41,10 +42,35 @@ function visitInApp(event: MouseEvent<HTMLDivElement>) {
  * The frame of every signed-in screen: the design system's AppShell layout
  * with the SideNav, and the person's handle on the right. Unlike AppShell it
  * shows no "Public feed" chip (feeds are not public yet) and adds Sign out.
+ * On narrow screens the SideNav folds away behind a Menu button.
  */
 export function UserShell({ title, area, children }: Props) {
     const { props, flash } = usePage();
     const handle = props.auth.user?.handle ?? '';
+    const [menuOpen, setMenuOpen] = useState(false);
+    const nav = useRef<HTMLDivElement>(null);
+    const navId = useId();
+    const menuId = useId();
+
+    useEffect(() => {
+        if (menuOpen) {
+            nav.current?.querySelector('a')?.focus();
+        }
+    }, [menuOpen]);
+
+    function closeMenu(event: KeyboardEvent<HTMLDivElement>) {
+        if (event.key === 'Escape' && menuOpen) {
+            setMenuOpen(false);
+            document.getElementById(menuId)?.focus();
+        }
+    }
+
+    function visit(event: MouseEvent<HTMLDivElement>) {
+        visitInApp(event);
+        if (event.defaultPrevented) {
+            setMenuOpen(false);
+        }
+    }
 
     return (
         <div className="ng-shell">
@@ -55,6 +81,17 @@ export function UserShell({ title, area, children }: Props) {
                         <Logo />
                     </Link>
                     <div className="ng-shell__user table">
+                        <span className="app-menu">
+                            <Button
+                                size="sm"
+                                id={menuId}
+                                aria-expanded={menuOpen}
+                                aria-controls={navId}
+                                onClick={() => setMenuOpen((open) => !open)}
+                            >
+                                Menu
+                            </Button>
+                        </span>
                         <span>@{handle}</span>
                         <Link className="app-link app-signout" href="/logout" method="post" as="button">
                             Sign out
@@ -62,7 +99,13 @@ export function UserShell({ title, area, children }: Props) {
                     </div>
                 </header>
                 <div className="ng-shell__body">
-                    <div className="app-sidenav" onClick={visitInApp}>
+                    <div
+                        ref={nav}
+                        id={navId}
+                        className={menuOpen ? 'app-sidenav app-sidenav--open' : 'app-sidenav'}
+                        onClick={visit}
+                        onKeyDown={closeMenu}
+                    >
                         <SideNav
                             items={items}
                             active={area}

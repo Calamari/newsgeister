@@ -1,6 +1,6 @@
 import { Chip, CoverArt, IconButton, MOSAIC_LAYOUTS } from '@ds';
 import type { CoverPalette, TileVariant } from '@ds';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { CSSProperties } from 'react';
 
 import { send } from '../lib/http';
@@ -83,7 +83,12 @@ export function StreamTile({ story, variant = 'tall', showWhyEverywhere = false,
     const showWhy = story.why !== '' && (v.why || showWhyEverywhere);
 
     return (
-        <article ref={tileRef} data-story={story.id} className={`ng-tile ng-tile--${variant}`} style={style}>
+        <article
+            ref={tileRef}
+            data-story={story.id}
+            className={`ng-tile ng-tile--${variant}${variant === 'side' ? ' app-tile--side' : ''}`}
+            style={style}
+        >
             {v.cover !== 'none' && (
                 <CoverArt
                     image={story.image || undefined}
@@ -160,31 +165,13 @@ interface MosaicProps {
     tileRef?: (element: HTMLElement | null) => void;
 }
 
-/** Below this width the Mosaic is one column (as in the design system's CSS). */
-const narrowQuery = '(max-width: 720px)';
-
-function useNarrow(): boolean {
-    const [narrow, setNarrow] = useState(false);
-    useEffect(() => {
-        const query = window.matchMedia(narrowQuery);
-        const update = () => setNarrow(query.matches);
-        update();
-        query.addEventListener('change', update);
-
-        return () => query.removeEventListener('change', update);
-    }, []);
-
-    return narrow;
-}
-
 /**
  * The design system's Mosaic for stream stories: one block of seven in one
  * of the three layouts. In the one-column layout of narrow screens a side
- * tile becomes a tall one, whose picture has room above the text.
+ * tile puts its picture above the text (app-tile--side, in CSS).
  */
 export function StreamMosaic({ stories, layout = 0, showWhyEverywhere, tileRef }: MosaicProps) {
     const slots = MOSAIC_LAYOUTS[layout] ?? MOSAIC_LAYOUTS[0];
-    const narrow = useNarrow();
 
     return (
         <div className="ng-mosaic">
@@ -192,7 +179,7 @@ export function StreamMosaic({ stories, layout = 0, showWhyEverywhere, tileRef }
                 <StreamTile
                     key={story.id}
                     story={story}
-                    variant={narrow && slots[i][0] === 'side' ? 'tall' : slots[i][0]}
+                    variant={slots[i][0]}
                     style={{ gridColumn: slots[i][1], gridRow: slots[i][2] }}
                     showWhyEverywhere={showWhyEverywhere}
                     tileRef={tileRef}

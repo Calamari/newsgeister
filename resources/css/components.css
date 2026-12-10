@@ -181,6 +181,31 @@
     flex: 1 1 var(--sidebar);
     min-width: 0;
 }
+.app-menu {
+    display: none;
+}
+
+/*
+ * Narrow screens. 720px is the design system's own breakpoint, where its
+ * Mosaic turns into one column (bundle.css); media queries can't read a
+ * token, so it is repeated here.
+ */
+@media (max-width: 720px) {
+    .app-menu {
+        display: inline-flex;
+    }
+    .app-sidenav:not(.app-sidenav--open) {
+        display: none;
+    }
+    /* In one column a side tile puts its picture on top, like a tall tile. */
+    .app-tile--side {
+        flex-direction: column;
+    }
+    .app-tile--side .ng-cover--side {
+        width: auto;
+        aspect-ratio: 5 / 2;
+    }
+}
 
 .app-columns {
     display: flex;
