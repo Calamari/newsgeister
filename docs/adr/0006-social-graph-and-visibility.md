@@ -10,7 +10,7 @@ Status: accepted · 2026-12-10 (revised the same day: reading is private for eve
 - **Friends don't influence ranking.** They appear in a separate "what your friends recommend" section. The combined feed of all friends' recommendations is a paid feature.
 - **Comments on a recommendation** are visible to, and can be written by, all friends of the recommender (recipients only for a non-public one); never to strangers on the public page.
 - **Mutual friendship** on directed edges: `connections(from_user_id, to_user_id, kind, status, …)`; friends = both edges `accepted`. A later one-way `follow` is a new `kind`. `blocked` hides a user everywhere.
-- **Invites by recommendation**: recommending to an email address creates an invite token. Signing up via the link makes both friends at once; signing up independently with the same verified email turns pending invites into friend requests. Invites expire and their email data is deleted.
+- **Invites by recommendation**: recommending to an email address creates an invite token. Signing up via the link makes both friends at once; signing up independently with the same verified email turns pending invites into friend requests. Invite emails are sent from our server with a one-click opt-out in every email. Recipient addresses are never stored in plain text, only as a keyed hash (HMAC with a server secret) used for matching and the opt-out list. Invites expire and are deleted.
 - **No friend limit**; abuse is limited by rate (requests and invites per day).
 - Every cross-user read goes through `internal/policy`.
 
@@ -18,5 +18,6 @@ Status: accepted · 2026-12-10 (revised the same day: reading is private for eve
 + Much smaller privacy surface: no special-category data (reading habits) is ever public, which simplifies GDPR consent.
 + Ranking stays purely personal and explainable.
 − The free/paid split can no longer be "public vs. private"; paid value moves to the friends feed, no ads and extras.
-− Server-sent invite emails carry legal risk in Germany (unsolicited advertising); see open questions.
+− Server-sent invite emails are an accepted legal risk in Germany (unsolicited advertising case law); mitigated by personal content only, rate limits and opt-out (architecture §12).
+− An invite email can't be re-sent, because the plain address isn't kept.
 − Mock-ups showing "Friends reading", "Public feed" and "Go private" need a redesign.

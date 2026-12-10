@@ -206,8 +206,9 @@ Friends never influence ranking. They show up in a separate "what your friends r
 
 ```
 @georg recommends an item to an email address
-  → invites(token, inviter_id, email_hash, item_id, note, expires_at)
-  → email with the item and a link carrying the token (sender shown as @georg)
+  → check email_suppressions (HMAC match) → if opted out: do nothing, still show "sent"
+  → send the email immediately (plain address used only in memory for this send)
+  → store invites(token, inviter_id, email_hmac, item_id, note, expires_at) – no plain address
 
 recipient signs up via the link     → friendship created at once (both edges accepted),
                                       recommendation appears in their inbox
@@ -221,7 +222,18 @@ email already has an account        → delivered in-app as friend request + rec
 - The friends' recommendation feed is built at read time: `recommendations WHERE from_user_id IN (friends) ORDER BY created_at DESC LIMIT n`, with an index on `(from_user_id, created_at)`. If users with thousands of friends make this slow, switch them to a precomputed inbox (fan-out on write) without changing the API.
 - Abuse is limited by rate (friend requests and invites per day), not by count.
 
-Invites expire (e.g. 30 days) and their email data is then deleted. Sending is rate-limited per user. Recipients can opt out of all further invite emails with one click (global suppression list).
+**Invite emails** are sent from our server. A personal invitation triggered by one user for one specific person is treated as acceptable. Content rules that keep it a personal message, not advertising:
+- the sender's `@handle`, the recommended article and the sender's own note are the content; no marketing copy beyond a short line about what NewsGeister is
+- one email per invite, no reminders or follow-up sequences
+- rate limits per sender (per day and per recipient)
+- **an opt-out button in every email**: one click, no login, also as a `List-Unsubscribe` one-click header (RFC 8058). It adds the address to `email_suppressions`; no further recommendations or invites are ever sent to it.
+
+**No plain recipient addresses are stored.** Without the recipient's consent we keep only a keyed hash: `HMAC-SHA256(server_secret, normalized_email)`. A plain SHA-256 would not be enough, because email addresses are guessable and could be found by trying lists of addresses; the secret key prevents that. The hash is used to:
+- match pending invites when someone signs up with that verified email
+- find an existing account with that email (computed from `users.email` on lookup)
+- check the opt-out list before sending
+
+Since the plain address isn't kept, an invite email can't be re-sent later. Invites expire (e.g. 30 days) and are then deleted; suppression entries are kept for as long as they are needed to honour the opt-out.
 
 UI changes this model requires in the existing mock-ups are listed in [`design-changes.md`](design-changes.md).
 
@@ -232,8 +244,8 @@ UI changes this model requires in the existing mock-ups are listed in [`design-c
 ```
 users(id, handle citext unique, email, plan, locale, timezone, settings jsonb, taste_vector vector, …)
 connections(from_user_id, to_user_id, kind, status, created_at, accepted_at)
-invites(token, inviter_id, email_hash, email_encrypted, item_id, note, expires_at, accepted_by, accepted_at)
-email_suppressions(email_hash, created_at)
+invites(token, inviter_id, email_hmac, item_id, note, expires_at, accepted_by, accepted_at)
+email_suppressions(email_hmac, opt_out_token, created_at)
 sources(id, kind[rss|atom|page], url, site_url, title, language, extraction_config jsonb,
         health, next_fetch_at, fetch_interval, etag, last_modified, avg_signals jsonb, …)
 subscriptions(user_id, source_id, mode[all|filter|strong_only], topics text[], paused bool)
@@ -284,10 +296,13 @@ Unknown, so: build for one Postgres server, one web process, a few workers and o
 ## 11. Open questions
 
 1. **Showing stored content**: we store main content to score, dedup, search and re-score. Showing full text in the app or the Morning PDF is redistribution and needs a legal check (German/EU press publishers' right, copyright). Until then: show summary + excerpt + link out. Options: full text only for sources that permit it, or the PDF contains summaries + links.
-2. **Invite emails from our server**: in Germany, "tell a friend" emails sent by a service on behalf of a user can count as unsolicited advertising (BGH, I ZR 208/12). Alternative: the user shares the invite link themselves (mail client, messenger), or a legal check of the server-sent variant.
-3. **Free vs. paid, friends side** (assumed, please confirm): free users get direct recommendations in their inbox and can open each friend's recommendations page; paid adds the combined feed of all friends' recommendations, non-public recommendations, no ads, layouts and the Morning PDF.
-4. **Follow** concept: if it comes, a follower sees the same as the public (the recommendations page), plus notifications?
-5. **Jev**: confirm pricing, data retention, hosting region and terms on TypeSafe's own docs (jevai.net describes itself as an unofficial community site; Jev is in early access).
-6. **Laravel Go maturity**: version and stability; mitigated by keeping domain logic framework-free.
-7. **Ads**: own slots or a network (consent/tracking implications).
-8. **Paywalled sources**: skip, teaser only, or user's own subscription?
+2. **Free vs. paid, friends side** (assumed, please confirm): free users get direct recommendations in their inbox and can open each friend's recommendations page; paid adds the combined feed of all friends' recommendations, non-public recommendations, no ads, layouts and the Morning PDF.
+3. **Follow** concept: if it comes, a follower sees the same as the public (the recommendations page), plus notifications?
+4. **Jev**: confirm pricing, data retention, hosting region and terms on TypeSafe's own docs (jevai.net describes itself as an unofficial community site; Jev is in early access).
+5. **Laravel Go maturity**: version and stability; mitigated by keeping domain logic framework-free.
+6. **Ads**: own slots or a network (consent/tracking implications).
+7. **Paywalled sources**: skip, teaser only, or user's own subscription?
+
+## 12. Accepted risks
+
+- **Server-sent invite emails** (§7): German case law has treated "tell a friend" emails sent by a service as unsolicited advertising, even when a user triggered them (BGH, I ZR 208/12). We send personal invitations anyway, with the content rules, rate limits and one-click opt-out above. Revisit if the emails start to look like marketing, or before a growth campaign built on them.
