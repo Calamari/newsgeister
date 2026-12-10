@@ -1,0 +1,84 @@
+package jobs
+
+import (
+	"context"
+	"errors"
+	"math/rand/v2"
+	"time"
+
+	"go.laravel.com/queue"
+
+	"app/internal/ingest"
+	"app/services"
+)
+
+// ProcessItem takes an item from discovered to ready (fetch, extract, dedup).
+// It is idempotent: a run after a crash continues from the item's state.
+type ProcessItem struct {
+	ItemID int64 `json:"item_id"`
+}
+
+func (ProcessItem) JobName() string { return "items.process" }
+
+// Releases for a busy host don't count as errors: an item may wait a while
+// for its turn, and fails for good after four errors.
+func (ProcessItem) JobOptions() queue.Options {
+	return queue.Options{
+		RetryFor:  6 * time.Hour,
+		MaxErrors: 4,
+		Backoff:   []time.Duration{30 * time.Second, 2 * time.Minute, 10 * time.Minute},
+		Timeout:   2 * time.Minute,
+	}
+}
+
+func (j ProcessItem) Handle(ctx context.Context) error {
+	err := services.From(ctx).Processor.Process(ctx, j.ItemID)
+
+	// The database queue hands out the oldest job first, so a backlog of one
+	// host's items would keep every worker queueing for that host. A random
+	// extra delay spreads them out and lets other hosts' items through.
+	var busy *ingest.BusyError
+	if errors.As(err, &busy) {
+		return queue.Release(busy.RetryAfter + rand.N(time.Minute))
+	}
+
+	return err
+}
+
+func (j ProcessItem) Failed(ctx context.Context, err error) error {
+	return services.From(ctx).Processor.Fail(ctx, j.ItemID, err)
+}
+
+// EnqueueItems queues a ProcessItem job per item. A source's new items
+// usually share a host, so their jobs start spacing apart rather than all at
+// once: workers would otherwise queue up on that host's politeness delay.
+func EnqueueItems(ctx context.Context, itemIDs []int64, spacing time.Duration) error {
+	if spacing <= 0 {
+		items := make([]ProcessItem, len(itemIDs))
+		for i, id := range itemIDs {
+			items[i] = ProcessItem{ItemID: id}
+		}
+		_, err := queue.Bulk(ctx, items)
+
+		return err
+	}
+
+	for i, id := range itemIDs {
+		if _, err := queue.Delay(time.Duration(i)*spacing).Dispatch(ctx, ProcessItem{ItemID: id}); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// PruneRawHTML deletes stored article HTML past its retention.
+type PruneRawHTML struct{}
+
+func (PruneRawHTML) JobName() string { return "raw-html.prune" }
+
+func (PruneRawHTML) Handle(ctx context.Context) error {
+	_, err := services.From(ctx).RawHTML.Prune(ctx)
+
+	return err
+}

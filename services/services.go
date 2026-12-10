@@ -2,15 +2,101 @@ package services
 
 import (
 	"context"
+	"time"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
+	"go.laravel.com/date"
+	"go.laravel.com/db"
+
+	"app/internal/ingest"
+	"app/internal/store"
 )
 
-type Services struct{}
+type Services struct {
+	Ingest    ingest.Config
+	Fetcher   Fetcher
+	Client    *ingest.Client
+	Store     *store.Store
+	RawHTML   *RawHTML
+	Processor *ingest.Processor
+	Admin     Admin
+}
+
+// Fetcher holds the settings of the fetcher loop (cmd/fetcher).
+type Fetcher struct {
+	// Concurrency is how many sources one fetcher fetches at a time.
+	Concurrency int
+	// BatchSize is how many due sources it claims at once.
+	BatchSize int
+	// Lease is how long a claimed source stays with its fetcher before
+	// another may claim it (after a crash).
+	Lease time.Duration
+	// Idle is the pause between looks for due sources when none are due.
+	Idle time.Duration
+}
+
+// Admin holds the HTTP Basic credentials for /admin until phase 3 brings
+// admin users. Without both, /admin answers 404.
+type Admin struct {
+	User     string
+	Password string
+}
 
 func New(env *config.Env, app *laravel.App) Services {
-	return Services{}
+	defaults := ingest.Defaults()
+	duration := func(name string, fallback time.Duration) time.Duration {
+		return env.Value(name, fallback, time.ParseDuration)
+	}
+
+	cfg := ingest.Config{
+		UserAgent:            env.String("INGEST_USER_AGENT", defaults.UserAgent),
+		Timeout:              duration("INGEST_TIMEOUT", defaults.Timeout),
+		MaxBodyBytes:         int64(env.Int("INGEST_MAX_BODY_BYTES", int(defaults.MaxBodyBytes))),
+		HostDelay:            duration("INGEST_HOST_DELAY", defaults.HostDelay),
+		RobotsTTL:            defaults.RobotsTTL,
+		AllowPrivateNetworks: env.Bool("INGEST_ALLOW_PRIVATE_NETWORKS", false),
+		MinInterval:          duration("INGEST_MIN_INTERVAL", defaults.MinInterval),
+		MaxInterval:          duration("INGEST_MAX_INTERVAL", defaults.MaxInterval),
+		DefaultInterval:      defaults.DefaultInterval,
+		FailuresUntilFailing: env.Int("INGEST_FAILURES_UNTIL_FAILING", defaults.FailuresUntilFailing),
+		MaxEntryAge:          duration("INGEST_MAX_ENTRY_AGE", defaults.MaxEntryAge),
+		DedupWindow:          defaults.DedupWindow,
+		MaxHammingDistance:   defaults.MaxHammingDistance,
+		MinDedupWords:        defaults.MinDedupWords,
+		ArticleMaxWait:       duration("INGEST_ARTICLE_MAX_WAIT", defaults.ArticleMaxWait),
+	}
+
+	client := ingest.NewClient(cfg)
+	st := store.New(func(ctx context.Context) store.DB { return db.From(ctx) }, date.Now)
+	raw := &RawHTML{
+		Disk:      env.String("RAW_HTML_DISK", "s3"),
+		Retention: time.Duration(env.Int("RAW_HTML_RETENTION_DAYS", 30)) * 24 * time.Hour,
+	}
+
+	return Services{
+		Ingest: cfg,
+		Fetcher: Fetcher{
+			Concurrency: env.Int("FETCHER_CONCURRENCY", 4),
+			BatchSize:   env.Int("FETCHER_BATCH_SIZE", 10),
+			Lease:       duration("FETCHER_LEASE", 10*time.Minute),
+			Idle:        duration("FETCHER_IDLE", 15*time.Second),
+		},
+		Client:  client,
+		Store:   st,
+		RawHTML: raw,
+		Processor: &ingest.Processor{
+			Config: cfg,
+			Client: client,
+			Store:  st,
+			Raw:    raw,
+			Now:    date.Now,
+		},
+		Admin: Admin{
+			User:     env.String("ADMIN_USER", ""),
+			Password: env.String("ADMIN_PASSWORD", ""),
+		},
+	}
 }
 
 func From(ctx context.Context) *Services {

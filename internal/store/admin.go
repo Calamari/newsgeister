@@ -1,0 +1,157 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"time"
+
+	"app/internal/ingest"
+)
+
+// SourceSummary is a source with its item counts, for the admin page.
+type SourceSummary struct {
+	ID                  int64      `json:"id"`
+	Title               string     `json:"title"`
+	URL                 string     `json:"url"`
+	SiteURL             string     `json:"siteUrl"`
+	Kind                string     `json:"kind"`
+	Language            string     `json:"language"`
+	Health              string     `json:"health"`
+	LastFetchedAt       *time.Time `json:"lastFetchedAt"`
+	LastError           string     `json:"lastError"`
+	NextFetchAt         *time.Time `json:"nextFetchAt"`
+	FetchIntervalSecs   int64      `json:"fetchIntervalSeconds"`
+	ConsecutiveFailures int        `json:"consecutiveFailures"`
+	ItemsTotal          int64      `json:"itemsTotal"`
+	ItemsLast24h        int64      `json:"itemsLast24h"`
+	ItemsReady          int64      `json:"itemsReady"`
+	ItemsFailed         int64      `json:"itemsFailed"`
+	ItemsDuplicate      int64      `json:"itemsDuplicate"`
+	ItemsPending        int64      `json:"itemsPending"`
+}
+
+// ItemSummary is one item in a source's list on the admin page.
+type ItemSummary struct {
+	ID             int64      `json:"id"`
+	Title          string     `json:"title"`
+	URL            string     `json:"url"`
+	State          string     `json:"state"`
+	PublishedAt    *time.Time `json:"publishedAt"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	ReadingMinutes int        `json:"readingMinutes"`
+	DuplicateOf    *int64     `json:"duplicateOf"`
+	Error          string     `json:"error"`
+}
+
+const summaryQuery = `
+	select s.id, s.title, s.url, s.site_url, s.kind, s.language, s.health, s.last_fetched_at,
+		s.last_error, s.next_fetch_at, s.fetch_interval_seconds, s.consecutive_failures,
+		count(i.id),
+		count(i.id) filter (where i.created_at >= $1),
+		count(i.id) filter (where i.state = 'ready'),
+		count(i.id) filter (where i.state = 'failed'),
+		count(i.id) filter (where i.state = 'duplicate'),
+		count(i.id) filter (where i.state in ('discovered', 'fetched', 'extracted'))
+	from sources s
+	left join items i on i.source_id = s.id`
+
+// SourceSummaries lists every source with its item counts; "last 24 h" counts
+// items created since dayAgo.
+func (s *Store) SourceSummaries(ctx context.Context, dayAgo time.Time) ([]SourceSummary, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, summaryQuery+`
+		group by s.id
+		order by lower(coalesce(s.title, s.url)), s.id`,
+		dayAgo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	summaries := []SourceSummary{}
+	for rows.Next() {
+		summary, err := scanSummary(rows)
+		if err != nil {
+			return nil, err
+		}
+		summaries = append(summaries, summary)
+	}
+
+	return summaries, rows.Err()
+}
+
+func (s *Store) SourceSummary(ctx context.Context, id int64, dayAgo time.Time) (SourceSummary, error) {
+	row := s.db(ctx).QueryRowContext(ctx, summaryQuery+`
+		where s.id = $2
+		group by s.id`,
+		dayAgo, id)
+	summary, err := scanSummary(row)
+	if isNoRows(err) {
+		return summary, ingest.ErrNotFound
+	}
+
+	return summary, err
+}
+
+// LatestItems lists a source's newest items.
+func (s *Store) LatestItems(ctx context.Context, sourceID int64, limit int) ([]ItemSummary, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select id, title, url, state, published_at, created_at, reading_minutes, duplicate_of, error
+		from items
+		where source_id = $1
+		order by created_at desc, id desc
+		limit $2`,
+		sourceID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := []ItemSummary{}
+	for rows.Next() {
+		var (
+			item                ItemSummary
+			title, errMsg       sql.NullString
+			publishedAt         sql.NullTime
+			readingMinutes, dup sql.NullInt64
+		)
+		err := rows.Scan(&item.ID, &title, &item.URL, &item.State, &publishedAt, &item.CreatedAt,
+			&readingMinutes, &dup, &errMsg)
+		if err != nil {
+			return nil, err
+		}
+		item.Title = nullString(title)
+		item.PublishedAt = nullTime(publishedAt)
+		item.CreatedAt = item.CreatedAt.UTC()
+		item.ReadingMinutes = int(readingMinutes.Int64)
+		item.DuplicateOf = nullInt(dup)
+		item.Error = nullString(errMsg)
+		items = append(items, item)
+	}
+
+	return items, rows.Err()
+}
+
+func scanSummary(row scanner) (SourceSummary, error) {
+	var (
+		s                                   SourceSummary
+		title, siteURL, language, lastError sql.NullString
+		lastFetchedAt, nextFetchAt          sql.NullTime
+		interval                            sql.NullInt64
+	)
+	err := row.Scan(&s.ID, &title, &s.URL, &siteURL, &s.Kind, &language, &s.Health, &lastFetchedAt,
+		&lastError, &nextFetchAt, &interval, &s.ConsecutiveFailures,
+		&s.ItemsTotal, &s.ItemsLast24h, &s.ItemsReady, &s.ItemsFailed, &s.ItemsDuplicate, &s.ItemsPending)
+	if err != nil {
+		return s, err
+	}
+
+	s.Title = nullString(title)
+	s.SiteURL = nullString(siteURL)
+	s.Language = nullString(language)
+	s.LastFetchedAt = nullTime(lastFetchedAt)
+	s.LastError = nullString(lastError)
+	s.NextFetchAt = nullTime(nextFetchAt)
+	s.FetchIntervalSecs = interval.Int64
+
+	return s, nil
+}

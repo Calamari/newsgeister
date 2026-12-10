@@ -13,4 +13,5 @@ var All = []db.Migration{
 	{Name: "2026_12_10_000004_create_item_enrichments_table", Run: createItemEnrichmentsTable},
 	{Name: "2026_12_10_000005_create_item_summaries_table", Run: createItemSummariesTable},
 	{Name: "2026_12_10_000006_create_ai_calls_table", Run: createAICallsTable},
+	{Name: "2026_12_11_000000_add_ingest_columns", Run: addIngestColumns},
 }
