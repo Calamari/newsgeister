@@ -48,9 +48,9 @@ func Show(r *web.Request) *web.Response {
 	s := user.StreamSettings()
 
 	return inertia.Render("Settings/Show", inertia.Props{
-		"email":            user.Email,
-		"pendingEmail":     user.PendingEmail,
-		"emailCheck":       accounts.EmailCheckFor(r, user),
+		"email":        user.Email,
+		"pendingEmail": user.PendingEmail,
+		"emailCheck":   accounts.EmailCheckFor(r, user),
 		"settings": Form{
 			Handle:            user.Handle,
 			FactsMin:          s.FactsMin,
