@@ -35,8 +35,12 @@ type Item struct {
 	DuplicateOf    *int64
 	ReadingMinutes int
 	FetchedAt      *time.Time
-	Error          string
-	CreatedAt      time.Time
+	// FetchedURL and ContentType describe the fetched page: where it was
+	// after redirects, and its media type and charset.
+	FetchedURL  string
+	ContentType string
+	Error       string
+	CreatedAt   time.Time
 }
 
 // Content is an item's extracted main content (ADR 0005).

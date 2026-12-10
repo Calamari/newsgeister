@@ -11,9 +11,12 @@ import (
 
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
+	"go.laravel.com/storage"
 
 	"app/internal/domain"
+	"app/internal/ingest"
 	"app/internal/store"
+	"app/jobs"
 	"app/services"
 	"app/tests"
 )
@@ -224,4 +227,39 @@ func TestArticlesThatCannotBeFetchedFailWithTheirError(t *testing.T) {
 	client.AssertDatabaseCount("items", 3)
 	client.AssertDatabaseHas("items", db.Values{"canonical_url": site.URL + "/articles/one", "state": "failed", "error": "HTTP 404 Not Found"})
 	client.AssertDatabaseCount("item_contents", 0)
+}
+
+func TestStoredHTMLIsExtractedWithItsOriginalCharsetAndAddress(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	sourceID := addSource(t, client, "https://zeitung.example/feed.xml")
+
+	fetchedAt := time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC)
+	var id int64
+	err := db.From(ctx).QueryRowContext(ctx, `
+		insert into items (source_id, url, canonical_url, state, fetched_at, fetched_url, content_type, created_at, updated_at)
+		values ($1, 'https://zeitung.example/r/42', 'https://zeitung.example/r/42', 'fetched', $2,
+			'https://zeitung.example/2026/gruesse', 'text/html; charset=windows-1251', now(), now())
+		returning id`, sourceID, fetchedAt).Scan(&id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Windows-1251 without a charset in the page: only the stored content
+	// type says so ("Привет из Москвы").
+	page := "<html><body><article><h1>\xcf\xf0\xe8\xe2\xe5\xf2</h1><p>" +
+		strings.Repeat("\xcf\xf0\xe8\xe2\xe5\xf2 \xe8\xe7 \xcc\xee\xf1\xea\xe2\xfb und viele Worte mehr. ", 30) +
+		`</p><p><a href="kontakt">Kontakt</a></p></article></body></html>`
+	if err := storage.Use("local").Put(ctx, ingest.RawKey(id, fetchedAt), []byte(page)); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Attempt(jobs.ProcessItem{ItemID: id}).AssertSucceeded()
+
+	var text, html string
+	if err := db.From(ctx).QueryRowContext(ctx, "select text, html from item_contents where item_id = $1", id).Scan(&text, &html); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "Привет из Москвы") || !strings.Contains(html, "https://zeitung.example/2026/kontakt") {
+		t.Errorf("text %q…, html %q…: want the Windows-1251 text decoded and links resolved against the fetched address", text[:40], html[:min(len(html), 200)])
+	}
 }

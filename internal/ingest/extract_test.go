@@ -34,6 +34,9 @@ func TestExtractKeepsTheArticleAndDropsThePage(t *testing.T) {
 	if got.Words < 150 {
 		t.Errorf("words = %d", got.Words)
 	}
+	if got.ImageURL != "https://stadtbote.example/bus.jpg" {
+		t.Errorf("image = %q", got.ImageURL)
+	}
 }
 
 func TestExtractDecodesLegacyCharsets(t *testing.T) {
@@ -42,6 +45,9 @@ func TestExtractDecodesLegacyCharsets(t *testing.T) {
 	pageURL, _ := url.Parse("https://zeitung.example/a")
 
 	got, err := Extract([]byte(page), "text/html", pageURL)
+	if err == nil && got.ImageURL != "" {
+		t.Errorf("image = %q for a page without one", got.ImageURL)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

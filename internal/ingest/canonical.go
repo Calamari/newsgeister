@@ -119,6 +119,9 @@ func Resolve(base *url.URL, link string) string {
 // URL: feeds and pages also hold javascript:, data: and mailto: links, which
 // must never reach a page as a site or image link.
 func webURL(base *url.URL, link string) string {
+	if strings.TrimSpace(link) == "" {
+		return ""
+	}
 	resolved := Resolve(base, link)
 	u, err := url.Parse(resolved)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {

@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,7 +24,9 @@ type Processor struct {
 	Client *Client
 	Store  Store
 	Raw    RawStore
-	Now    func(ctx context.Context) time.Time
+	// Transaction wraps the dedup of an item, which holds its simhash locks.
+	Transaction Transaction
+	Now         func(ctx context.Context) time.Time
 }
 
 // Process moves item id forward as far as it can. Failures that a retry can't
@@ -107,14 +110,16 @@ func (p *Processor) fetch(ctx context.Context, item domain.Item) (*Response, err
 	if err := p.Raw.Put(ctx, RawKey(item.ID, fetchedAt), res.Body); err != nil {
 		return nil, fmt.Errorf("store raw HTML: %w", err)
 	}
-	if err := p.Store.MarkFetched(ctx, item.ID, fetchedAt); err != nil {
+	if err := p.Store.MarkFetched(ctx, item.ID, fetchedAt, res.URL.String(), res.Header.Get("Content-Type")); err != nil {
 		return nil, err
 	}
 
 	return res, nil
 }
 
-// stored reads the raw HTML of an item fetched in an earlier attempt.
+// stored reads the raw HTML of an item fetched in an earlier attempt, with
+// the address and content type it was fetched with, so that relative links
+// and the charset come out as they did the first time.
 func (p *Processor) stored(ctx context.Context, item domain.Item) (*Response, error) {
 	if item.FetchedAt == nil {
 		return nil, fs.ErrNotExist
@@ -124,12 +129,16 @@ func (p *Processor) stored(ctx context.Context, item domain.Item) (*Response, er
 	if err != nil {
 		return nil, err
 	}
-	pageURL, err := url.Parse(item.URL)
+	pageURL, err := url.Parse(cmp.Or(item.FetchedURL, item.URL))
 	if err != nil {
 		return nil, Permanent(err)
 	}
+	header := http.Header{}
+	if item.ContentType != "" {
+		header.Set("Content-Type", item.ContentType)
+	}
 
-	return &Response{URL: pageURL, Header: http.Header{}, Body: body}, nil
+	return &Response{URL: pageURL, Header: header, Body: body}, nil
 }
 
 // extract stores the item's main content. An item whose canonical URL
@@ -177,23 +186,32 @@ func (p *Processor) extract(ctx context.Context, item domain.Item, page *Respons
 	return item, nil
 }
 
-// dedup marks a near-copy of a recent item as its duplicate, and everything
-// else ready. Items without a simhash (short texts) are never duplicates.
+// dedup marks a near-copy of a recent ready item as its duplicate, and
+// everything else ready. Items without a simhash (short texts) are never
+// duplicates.
 func (p *Processor) dedup(ctx context.Context, item domain.Item) error {
 	if item.Simhash == nil {
 		return p.Store.MarkReady(ctx, item.ID)
 	}
 
 	since := p.Now(ctx).Add(-p.Config.DedupWindow)
-	original, err := p.Store.NearDuplicate(ctx, item, since, p.Config.MaxHammingDistance)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		return p.Store.MarkReady(ctx, item.ID)
-	case err != nil:
-		return err
-	default:
-		return p.Store.MarkDuplicate(ctx, item.ID, original)
-	}
+	maxDistance := p.Config.MaxHammingDistance
+
+	return p.Transaction(ctx, func(ctx context.Context) error {
+		if err := p.Store.LockSimhash(ctx, *item.Simhash, maxDistance); err != nil {
+			return err
+		}
+
+		original, err := p.Store.NearDuplicate(ctx, item, since, maxDistance)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			return p.Store.MarkReady(ctx, item.ID)
+		case err != nil:
+			return err
+		default:
+			return p.Store.MarkDuplicate(ctx, item.ID, original)
+		}
+	})
 }
 
 func fillMissing(item *domain.Item, extraction Extraction) {

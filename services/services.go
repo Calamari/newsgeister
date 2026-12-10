@@ -89,11 +89,12 @@ func New(env *config.Env, app *laravel.App) Services {
 		Store:   st,
 		RawHTML: raw,
 		Processor: &ingest.Processor{
-			Config: cfg,
-			Client: client,
-			Store:  st,
-			Raw:    raw,
-			Now:    date.Now,
+			Config:      cfg,
+			Client:      client,
+			Store:       st,
+			Raw:         raw,
+			Transaction: db.Transaction,
+			Now:         date.Now,
 		},
 		Admin: Admin{
 			User:     env.String("ADMIN_USER", ""),

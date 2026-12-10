@@ -1,41 +1,100 @@
 package tests
 
 import (
+	"database/sql"
+	"maps"
+	"net/url"
 	"testing"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"go.laravel.com/config"
+	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 
 	"app/bootstrap"
 )
 
+var env = map[string]string{
+	"ADMIN_PASSWORD":       "",
+	"ADMIN_USER":           "",
+	"APP_ENV":              "testing",
+	"APP_DEBUG":            "true",
+	"BCRYPT_ROUNDS":        "4",
+	"BROADCAST_CONNECTION": "discard",
+	"CACHE_STORE":          "memory",
+	"FEATURE_STORE":        "memory",
+	"INERTIA_SSR":          "false",
+	// Test feeds are served by httptest on 127.0.0.1, without delays.
+	"INGEST_ALLOW_PRIVATE_NETWORKS": "true",
+	"INGEST_HOST_DELAY":             "0s",
+	"MAIL_MAILER":                   "log",
+	"OTEL_SDK_DISABLED":             "true",
+	"QUEUE_CONNECTION":              "sync",
+	// Raw HTML goes to a faked local disk, so tests need no S3.
+	"RAW_HTML_DISK":  "local",
+	"SEARCH_ENGINE":  "database",
+	"SESSION_DRIVER": "memory",
+	"SMS_SENDER":     "log",
+	"WORKFLOW_STORE": "memory",
+}
+
 func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 	with = append([]laraveltest.Option{
-		laraveltest.Env(map[string]string{
-			"ADMIN_PASSWORD":       "",
-			"ADMIN_USER":           "",
-			"APP_ENV":              "testing",
-			"APP_DEBUG":            "true",
-			"BCRYPT_ROUNDS":        "4",
-			"BROADCAST_CONNECTION": "discard",
-			"CACHE_STORE":          "memory",
-			"FEATURE_STORE":        "memory",
-			"INERTIA_SSR":          "false",
-			// Test feeds are served by httptest on 127.0.0.1, without delays.
-			"INGEST_ALLOW_PRIVATE_NETWORKS": "true",
-			"INGEST_HOST_DELAY":             "0s",
-			"MAIL_MAILER":                   "log",
-			"OTEL_SDK_DISABLED":             "true",
-			"QUEUE_CONNECTION":              "sync",
-			// Raw HTML goes to a faked local disk, so tests need no S3.
-			"RAW_HTML_DISK":  "local",
-			"SEARCH_ENGINE":  "database",
-			"SESSION_DRIVER": "memory",
-			"SMS_SENDER":     "log",
-			"WORKFLOW_STORE": "memory",
-		}),
+		laraveltest.Env(env),
 		laraveltest.RefreshDatabase,
 		laraveltest.FakeDisk("local"),
 	}, with...)
 
 	return laraveltest.New(t, bootstrap.Options(), with...)
+}
+
+// NewCommitting is New without the test transaction, for tests of processes
+// that run at the same time and must see each other's commits. It uses a
+// database of its own beside the app's (created and migrated when needed)
+// and empties the ingest tables first, so these tests can't run in parallel.
+func NewCommitting(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
+	t.Helper()
+
+	base := config.ReadTestingEnv(config.Root()).String("DATABASE_URL", "")
+	u, err := url.Parse(base)
+	if base == "" || err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		t.Skip("needs DATABASE_URL to point at PostgreSQL")
+	}
+	name := u.Path[1:] + "_committing"
+	createDatabase(t, base, name)
+	u.Path = "/" + name
+
+	vars := maps.Clone(env)
+	vars["DATABASE_URL"] = u.String()
+	with = append([]laraveltest.Option{laraveltest.Env(vars), laraveltest.FakeDisk("local")}, with...)
+	client := laraveltest.New(t, bootstrap.Options(), with...)
+
+	client.Command("migrate --force").AssertSuccessful()
+	_, err = db.Exec(client.Context(),
+		"truncate sources, items, item_contents, host_turns, jobs restart identity cascade")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return client
+}
+
+func createDatabase(t testing.TB, baseURL, name string) {
+	t.Helper()
+
+	conn, err := sql.Open("pgx", baseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	var exists bool
+	if err := conn.QueryRow("select exists (select from pg_database where datname = $1)", name).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	if !exists {
+		if _, err := conn.Exec(`create database "` + name + `"`); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

@@ -24,20 +24,26 @@ type Store interface {
 	InsertItems(ctx context.Context, sourceID int64, entries []Entry, now time.Time) ([]int64, error)
 
 	Item(ctx context.Context, id int64) (domain.Item, error)
-	MarkFetched(ctx context.Context, id int64, fetchedAt time.Time) error
+	// MarkFetched records that the item's page, which ended up at finalURL
+	// with contentType, is stored as raw HTML.
+	MarkFetched(ctx context.Context, id int64, fetchedAt time.Time, finalURL, contentType string) error
 	// SaveExtraction stores the content and the item's extracted fields
 	// (canonical URL, simhash, reading minutes, missing metadata) and moves
 	// it to extracted.
 	SaveExtraction(ctx context.Context, item domain.Item, content domain.Content) error
 	// ItemWithCanonicalURL finds another item of the source with this
-	// canonical URL.
+	// canonical URL that hasn't failed.
 	ItemWithCanonicalURL(ctx context.Context, sourceID int64, canonicalURL string, exceptID int64) (int64, error)
-	// NearDuplicate finds the original of a near-duplicate: an item created
-	// since `since` whose simhash is at most maxDistance bits away, that is
-	// ready (or extracted with a smaller ID, so two copies processed at the
-	// same time agree on which one is the original).
+	// LockSimhash serialises, until the transaction ends, the dedup of items
+	// whose simhashes may be within maxDistance of hash, so that two copies
+	// processed at the same time can't both become ready.
+	LockSimhash(ctx context.Context, hash uint64, maxDistance int) error
+	// NearDuplicate finds the original of a near-duplicate: a ready item
+	// created since `since` whose simhash is at most maxDistance bits away.
 	NearDuplicate(ctx context.Context, item domain.Item, since time.Time, maxDistance int) (int64, error)
 	MarkReady(ctx context.Context, id int64) error
+	// MarkDuplicate puts the item into the original's cluster, together with
+	// any items that had joined its own.
 	MarkDuplicate(ctx context.Context, id, originalID int64) error
 	MarkFailed(ctx context.Context, id int64, message string) error
 	// ResetToDiscovered sends an item back to be fetched again.
