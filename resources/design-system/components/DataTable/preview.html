@@ -1,0 +1,21 @@
+<!-- @dsCard group="Data" height=330 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>DataTable preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  const cols = [{ key: "source", label: "Source", width: 34 }, { key: "type", label: "Type", width: 16 }, { key: "arrived", label: "Arrived", align: "right", width: 14 }, { key: "read", label: "Read", align: "right", width: 14 }, { key: "status", label: "Status", width: 22 }];
+  const rows = [
+    { source: "Stadtbote", type: /* @__PURE__ */ React.createElement(N.Chip, null, "RSS"), arrived: 38, read: 14, status: /* @__PURE__ */ React.createElement(N.StatusBadge, { status: "ok" }, "Healthy") },
+    { source: "Hausblatt", type: /* @__PURE__ */ React.createElement(N.Chip, null, "Web page"), arrived: 19, read: 6, status: /* @__PURE__ */ React.createElement(N.StatusBadge, { status: "warn" }, "Page layout changed") },
+    { source: "LifeLoop", type: /* @__PURE__ */ React.createElement(N.Chip, null, "Web page"), arrived: 72, read: 1, status: /* @__PURE__ */ React.createElement(N.StatusBadge, { status: "agent" }, "Turned down by agent") }
+  ];
+  return /* @__PURE__ */ React.createElement(N.Card, { padding: "sm", style: { flex: 1 } }, /* @__PURE__ */ React.createElement(N.DataTable, { columns: cols, rows, footer: { source: "All sources", type: "", arrived: 129, read: 21, status: "" } }));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

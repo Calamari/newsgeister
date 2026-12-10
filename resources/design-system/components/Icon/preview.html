@@ -1,0 +1,16 @@
+<!-- @dsCard group="Display" height=150 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Icon preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  const names = ["stream", "sources", "friends", "stats", "agent", "settings", "search", "plus", "check", "warn", "lock", "save", "like", "dislike", "send", "back", "pause", "trash", "shuffle", "open"];
+  return /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: "var(--space-16)" } }, names.map((n) => /* @__PURE__ */ React.createElement("span", { key: n, className: "caption ng-muted", style: { display: "inline-flex", flexDirection: "column", alignItems: "center", gap: "var(--space-6)", width: 56, color: "var(--ink)" } }, /* @__PURE__ */ React.createElement(N.Icon, { name: n }), /* @__PURE__ */ React.createElement("span", { className: "ng-muted" }, n))));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

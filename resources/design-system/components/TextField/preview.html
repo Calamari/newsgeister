@@ -1,0 +1,16 @@
+<!-- @dsCard group="Forms" height=200 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>TextField preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  const [v, setV] = useState("@georg");
+  return /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: "var(--space-14)", flex: 1 } }, /* @__PURE__ */ React.createElement(N.TextField, { label: "Handle", value: v, onChange: (e) => setV(e.target.value), style: { flex: "1 1 200px" } }), /* @__PURE__ */ React.createElement(N.TextField, { label: "Feed or page address", type: "url", placeholder: "https://", hint: "Works with RSS and Atom feeds, and with ordinary news pages." }), /* @__PURE__ */ React.createElement(N.TextField, { label: "Search your sources", hideLabel: true, type: "search", placeholder: "Search your sources" }));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

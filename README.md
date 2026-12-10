@@ -5,6 +5,7 @@ A news and feed aggregator with a social layer: personal ranked stream, AI summa
 - Architecture: [docs/architecture.md](docs/architecture.md)
 - Plan: [docs/planning/plan.md](docs/planning/plan.md)
 - Decisions: [docs/adr/](docs/adr/)
+- Design system: [resources/design-system/](resources/design-system/README.md)
 - UI concepts: [docs/designs/](docs/designs/) (outdated in places, see [docs/planning/design-changes.md](docs/planning/design-changes.md))
 
 ## Getting started

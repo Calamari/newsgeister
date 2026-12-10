@@ -1,0 +1,23 @@
+<!-- @dsCard group="Shell" height=340 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>SideNav preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+const NAV = [
+  { key: "stream", label: "Stream", icon: "stream", href: "#" },
+  { key: "sources", label: "Sources", icon: "sources", href: "#" },
+  { key: "friends", label: "Friends", icon: "friends", href: "#" },
+  { key: "stats", label: "Stats", icon: "stats", href: "#" },
+  { key: "agent", label: "Agent", icon: "agent", href: "#" },
+  { key: "settings", label: "Settings", icon: "settings", href: "#" }
+];
+function Demo() {
+  return /* @__PURE__ */ React.createElement("div", { style: { width: 200 } }, /* @__PURE__ */ React.createElement(N.SideNav, { active: "sources", items: NAV, footer: "Go private, no ads" }));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

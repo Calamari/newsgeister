@@ -1,0 +1,15 @@
+<!-- @dsCard group="Data" height=230 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>FunnelChart preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  return /* @__PURE__ */ React.createElement(N.Card, { style: { flex: 1, maxWidth: 520 } }, /* @__PURE__ */ React.createElement(N.FunnelChart, { steps: [{ label: "Arrived", value: 212 }, { label: "Shown to you", value: 96 }, { label: "Opened", value: 41 }, { label: "Voted", value: 26 }] }));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

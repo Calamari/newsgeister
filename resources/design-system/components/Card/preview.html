@@ -1,0 +1,15 @@
+<!-- @dsCard group="Display" height=150 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Card preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  return /* @__PURE__ */ React.createElement(N.Card, { style: { flex: 1 } }, /* @__PURE__ */ React.createElement("h2", { className: "title-section", style: { margin: 0 } }, "What your votes taught the filter"), /* @__PURE__ */ React.createElement("p", { className: "body ng-soft", style: { margin: "var(--space-6) 0 0" } }, "From 17 likes and 9 dislikes this week."));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

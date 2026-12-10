@@ -1,0 +1,24 @@
+<!-- @dsCard group="Shell" height=460 width=1180 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>AppShell preview</title></head>
+<body>
+<div id="root"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+const NAV = [
+  { key: "stream", label: "Stream", icon: "stream", href: "#" },
+  { key: "sources", label: "Sources", icon: "sources", href: "#" },
+  { key: "friends", label: "Friends", icon: "friends", href: "#" },
+  { key: "stats", label: "Stats", icon: "stats", href: "#" },
+  { key: "agent", label: "Agent", icon: "agent", href: "#" },
+  { key: "settings", label: "Settings", icon: "settings", href: "#" }
+];
+function Demo() {
+  const nav = /* @__PURE__ */ React.createElement(N.SideNav, { active: "stats", items: NAV, footer: "Go private, no ads" });
+  return /* @__PURE__ */ React.createElement(N.AppShell, { handle: "@georg", nav }, /* @__PURE__ */ React.createElement(N.PageHeader, { title: "Stats", subtitle: "Friday 4 to Thursday 10 December", actions: /* @__PURE__ */ React.createElement(N.SegmentedControl, { label: "Period", value: "7", options: [{ value: "7", label: "7 days" }, { value: "30", label: "30 days" }] }) }), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: "var(--space-16)" } }, /* @__PURE__ */ React.createElement(N.StatTile, { label: "Arrived", value: 212, note: "from 6 sources" }), /* @__PURE__ */ React.createElement(N.StatTile, { label: "Read", value: 41, note: "43% of shown" }), /* @__PURE__ */ React.createElement(N.StatTile, { label: "Liked", value: 17, note: "more like this" })));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

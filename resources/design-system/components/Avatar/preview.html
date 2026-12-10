@@ -1,0 +1,15 @@
+<!-- @dsCard group="Display" height=80 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Avatar preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(N.Avatar, { initial: "M", tone: "violet" }), /* @__PURE__ */ React.createElement(N.Avatar, { initial: "J", tone: "accent" }), /* @__PURE__ */ React.createElement(N.Avatar, { initial: "L", tone: "sun" }), /* @__PURE__ */ React.createElement(N.Avatar, { initial: "G", tone: "ink" }), /* @__PURE__ */ React.createElement(N.Avatar, { initial: "L", tone: "sun", size: "sm" }));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

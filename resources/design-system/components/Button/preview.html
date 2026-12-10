@@ -1,0 +1,15 @@
+<!-- @dsCard group="Actions" height=150 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Button preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(N.Button, { variant: "primary", icon: "plus" }, "Add a source"), /* @__PURE__ */ React.createElement(N.Button, null, "Export my data"), /* @__PURE__ */ React.createElement(N.Button, { icon: "agent" }, "Review with the agent"), /* @__PURE__ */ React.createElement(N.Button, { variant: "danger" }, "Delete account"), /* @__PURE__ */ React.createElement(N.Button, { size: "sm", pill: true }, "Too much hype"), /* @__PURE__ */ React.createElement(N.Button, { "aria-pressed": true }, "Applied"));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

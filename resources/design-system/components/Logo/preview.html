@@ -1,0 +1,15 @@
+<!-- @dsCard group="Shell" height=90 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Logo preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(N.Logo, null), /* @__PURE__ */ React.createElement(N.Logo, { wordmark: false, size: 56 }));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+<!-- @dsCard group="Display" height=70 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>StatusBadge preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(N.StatusBadge, { status: "ok" }, "Healthy"), /* @__PURE__ */ React.createElement(N.StatusBadge, { status: "warn" }, "Page layout changed"), /* @__PURE__ */ React.createElement(N.StatusBadge, { status: "agent" }, "Turned down by agent"));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

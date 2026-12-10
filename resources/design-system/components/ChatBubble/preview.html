@@ -1,0 +1,15 @@
+<!-- @dsCard group="Conversation" height=210 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>ChatBubble preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  return /* @__PURE__ */ React.createElement("div", { className: "ng-chat", style: { flex: 1 } }, /* @__PURE__ */ React.createElement(N.ChatBubble, { from: "agent" }, "You opened this from your stream. What is off about it?"), /* @__PURE__ */ React.createElement(N.ChatBubble, { from: "user" }, "It is a listicle with no sources. I do not want this kind of thing."), /* @__PURE__ */ React.createElement(N.ChatBubble, { from: "agent" }, "Understood. The signals agree: facts 22, AI 91."));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

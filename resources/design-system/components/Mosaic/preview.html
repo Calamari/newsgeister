@@ -1,0 +1,25 @@
+<!-- @dsCard group="Stories" height=1280 width=1004 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Mosaic preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+const STORIES = [
+  { id: "a", source: "Stadtbote", time: "06:40", readTime: "4 min read", title: "City council approves night-bus pilot for the northern districts", what: "Six new night lines start as a one-year pilot in spring, running every thirty minutes until 3 a.m. on weekends.", why: 'Your topic "transit", and two friends read this source.', tags: ["Transit", "Local"], facts: 88, hype: 12, ai: 5, palette: "dawn", sunX: 68 },
+  { id: "b", source: "Commit Log", time: "07:15", readTime: "6 min read", title: "Open-source database project ships its long-awaited replication rewrite", what: "Version 9 replaces the old replication layer and promises faster failover.", why: "You liked the last three release notes.", tags: ["Databases", "Open source"], facts: 93, hype: 20, ai: 4, palette: "mint", sunX: 18 },
+  { id: "c", source: "Feldpost Magazin", time: "Yesterday", readTime: "12 min read", title: "How a small-town library became a repair café", what: "A long read about volunteers who fix toasters between the bookshelves.", why: "Liked by @mara and @lea.", tags: ["Long read", "Community"], facts: 71, hype: 15, ai: 3, palette: "lilac", sunX: 40 },
+  { id: "d", source: "Hausblatt", time: "Yesterday", readTime: "5 min read", title: "What the new rental index means for tenants", what: "The updated index changes how comparable rents are calculated.", why: 'Matches your saved topic "housing".', tags: ["Housing", "Explainer"], facts: 79, hype: 25, ai: 9, palette: "harbour", sunX: 76 },
+  { id: "g", source: "Stadtbote", time: "Yesterday", readTime: "3 min read", title: "December timetable brings earlier first trains on two regional lines", what: "Two regional lines start half an hour earlier from mid-December.", why: 'Your topic "transit".', tags: ["Transit", "Rail"], facts: 84, hype: 10, ai: 6, palette: "harbour", sunX: 58 },
+  { id: "e", source: "Volt Weekly", time: "05:50", readTime: "3 min read", title: 'The "revolutionary" battery startup still has no independent test results', what: "A new funding round was announced, lab data remains unpublished.", why: "Shared by @jonas. High hype, so ranked low.", tags: ["Energy", "Startups"], facts: 41, hype: 86, ai: 18, palette: "ember", sunX: 44 },
+  { id: "f", source: "LifeLoop", time: "04:05", readTime: "2 min read", title: "Ten productivity habits that will change your mornings forever", what: "A listicle of familiar advice with no sources.", why: "Likely machine-written.", tags: ["Lifestyle", "Listicle"], facts: 22, hype: 74, ai: 91, palette: "mist", sunX: 24 }
+];
+function Demo() {
+  const [layout, setLayout] = useState(0);
+  return /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement("div", { style: { marginBottom: "var(--space-16)" } }, /* @__PURE__ */ React.createElement(N.Button, { icon: "shuffle", onClick: () => setLayout((layout + 1) % 3) }, "Shuffle layout · ", layout + 1, " of 3")), /* @__PURE__ */ React.createElement(N.Mosaic, { stories: STORIES, layout, tileProps: () => ({ agentHref: "#" }) }));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

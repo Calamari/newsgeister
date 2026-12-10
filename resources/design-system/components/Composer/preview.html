@@ -1,0 +1,16 @@
+<!-- @dsCard group="Conversation" height=200 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Composer preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  const [v, setV] = useState("");
+  return /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(N.Composer, { label: "Message to the agent", value: v, onChange: setV, onSubmit: () => setV(""), placeholder: "Say what is wrong with this kind of story", quickReplies: ["Too much hype", "Looks machine-written", "Not my topic"] }));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

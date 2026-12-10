@@ -1,0 +1,15 @@
+<!-- @dsCard group="Conversation" height=220 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>FriendCard preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(N.FriendCard, { handle: "@mara", initial: "M", tone: "violet", overlap: "9 sources · 3 in common", top: "Feldpost Magazin, Küste Heute, Stadtbote" }), /* @__PURE__ */ React.createElement(N.FriendCard, { handle: "@jonas", initial: "J", tone: "accent", overlap: "7 sources · 3 in common", top: "Volt Weekly, Werkbank Blog, Hausblatt" }));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

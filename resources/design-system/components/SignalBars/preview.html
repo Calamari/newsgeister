@@ -1,0 +1,15 @@
+<!-- @dsCard group="Stories" height=80 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>SignalBars preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  return /* @__PURE__ */ React.createElement("div", { style: { width: 300 } }, /* @__PURE__ */ React.createElement(N.SignalBars, { facts: 88, hype: 12, ai: 5 }));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>
