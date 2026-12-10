@@ -40,7 +40,8 @@ func NewPoliteness(delay time.Duration) *Politeness {
 }
 
 // Acquire waits for host's turn and returns the function that ends it. With
-// maxWait > 0 it gives up after that long with a *BusyError.
+// maxWait > 0 it gives up after that long with a *BusyError, or at once when
+// another caller is already waiting for the host.
 func (p *Politeness) Acquire(ctx context.Context, host string, maxWait time.Duration) (func(), error) {
 	slot := p.slot(host)
 
@@ -52,6 +53,13 @@ func (p *Politeness) Acquire(ctx context.Context, host string, maxWait time.Dura
 	}
 
 	p.mu.Lock()
+	if maxWait > 0 && slot.waiting > 0 {
+		// Someone is already waiting for this host: rather than queue behind
+		// them, let the caller do other work.
+		retry := time.Duration(slot.waiting+1) * max(p.delay, time.Second)
+		p.mu.Unlock()
+		return nil, &BusyError{Host: host, RetryAfter: retry}
+	}
 	slot.waiting++
 	p.mu.Unlock()
 

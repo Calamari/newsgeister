@@ -51,3 +51,33 @@ func TestPolitenessReportsABusyHost(t *testing.T) {
 		t.Errorf("err = %v, want a BusyError with a retry time", err)
 	}
 }
+
+func TestPolitenessDoesNotQueueBehindAnotherWaiter(t *testing.T) {
+	polite := NewPoliteness(0)
+	ctx := context.Background()
+
+	done, err := polite.Acquire(ctx, "a.example", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+
+	waiting := make(chan struct{})
+	go func() {
+		defer close(waiting)
+		if next, err := polite.Acquire(ctx, "a.example", time.Second); err == nil {
+			next()
+		}
+	}()
+	time.Sleep(20 * time.Millisecond)
+
+	start := time.Now()
+	_, err = polite.Acquire(ctx, "a.example", time.Second)
+	var busy *BusyError
+	if !errors.As(err, &busy) || time.Since(start) > 100*time.Millisecond {
+		t.Errorf("err = %v after %s, want an immediate BusyError", err, time.Since(start))
+	}
+
+	done()
+	<-waiting
+}
