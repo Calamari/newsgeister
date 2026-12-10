@@ -5,7 +5,6 @@
 package rank
 
 import (
-	"cmp"
 	"math"
 	"slices"
 	"strings"
@@ -242,15 +241,9 @@ func words(s string) []string {
 	})
 }
 
-// Blocks cuts the stories into blocks of size and orders each block by
-// score, so a block's best story gets its biggest tile.
-func Blocks(stories []Story, size int) [][]Story {
-	var blocks [][]Story
-	for block := range slices.Chunk(stories, size) {
-		block = slices.Clone(block)
-		slices.SortStableFunc(block, func(a, b Story) int { return cmp.Compare(b.Score, a.Score) })
-		blocks = append(blocks, block)
-	}
-
-	return blocks
+// Affinity is a person's leaning towards a source from the sum of their
+// votes on its stories and the number of its stories they opened: a few
+// likes or many opens approach 1, dislikes -1.
+func Affinity(votes, opens int) float64 {
+	return math.Tanh(0.4*float64(votes) + 0.1*float64(opens))
 }

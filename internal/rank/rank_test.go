@@ -158,6 +158,12 @@ func TestWhy(t *testing.T) {
 	}
 }
 
+func TestAffinity(t *testing.T) {
+	if rank.Affinity(0, 0) != 0 || rank.Affinity(3, 0) < 0.8 || rank.Affinity(-3, 0) > -0.8 || rank.Affinity(0, 5) < 0.4 {
+		t.Errorf("affinity: %f %f %f", rank.Affinity(3, 0), rank.Affinity(-3, 0), rank.Affinity(0, 5))
+	}
+}
+
 func TestTasteIsLikesMinusDislikesDecayed(t *testing.T) {
 	taste := rank.Taste([]rank.Vote{
 		{Value: 1, At: now, Embedding: []float32{1, 0, 0}},
@@ -179,17 +185,5 @@ func TestTasteIsLikesMinusDislikesDecayed(t *testing.T) {
 	cancel := []rank.Vote{{Value: 1, At: now, Embedding: []float32{1, 0}}, {Value: -1, At: now, Embedding: []float32{1, 0}}}
 	if rank.Taste(cancel, now, rank.TasteHalfLife) != nil {
 		t.Error("votes that cancel out should give no taste")
-	}
-}
-
-func TestBlocksOrderEachBlockByScore(t *testing.T) {
-	stories := []rank.Story{{Score: 1}, {Score: 3}, {Score: 2}, {Score: 5}}
-	for i := range stories {
-		stories[i].ItemID = int64(i + 1)
-	}
-	blocks := rank.Blocks(stories, 3)
-
-	if len(blocks) != 2 || !slices.Equal(ids(blocks[0]), []int64{2, 3, 1}) || !slices.Equal(ids(blocks[1]), []int64{4}) {
-		t.Errorf("blocks = %v", blocks)
 	}
 }

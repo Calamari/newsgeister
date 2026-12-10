@@ -20,10 +20,14 @@ import (
 	"app/handlers/comingsoon"
 	"app/handlers/devcomponents"
 	"app/handlers/emailverifications"
+	"app/handlers/events"
 	"app/handlers/handles"
+	"app/handlers/itemopens"
 	"app/handlers/passwordlinks"
 	"app/handlers/passwordresets"
 	"app/handlers/registrations"
+	"app/handlers/saved"
+	"app/handlers/saves"
 	"app/handlers/sessions"
 	"app/handlers/settings"
 	"app/handlers/sociallogin"
@@ -33,6 +37,7 @@ import (
 	"app/handlers/stream"
 	"app/handlers/subscriptions"
 	"app/handlers/verifiedemails"
+	"app/handlers/votes"
 	"app/handlers/welcome"
 )
 
@@ -71,6 +76,14 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 		route.Middleware(auth.RequireVerifiedEmail{}).Group(func(route *routing.Router) {
 			route.Get("/stream", stream.Index).Name("home")
+			route.Get("/saved", saved.Index).Name("saved.index")
+			route.Get("/items/{item}/open", itemopens.Show).Name("items.open")
+			route.Put("/items/{item}/vote", votes.Update).Name("items.vote.update").
+				Middleware(middleware.ThrottlePerMinute(120).WithBucket("votes"))
+			route.Put("/items/{item}/save", saves.Update).Name("items.save.update")
+			route.Delete("/items/{item}/save", saves.Destroy).Name("items.save.destroy")
+			route.Post("/events", events.Store).Name("events.store").
+				Middleware(middleware.ThrottlePerMinute(60).WithBucket("events"))
 
 			route.Get("/sources", sources.Index).Name("sources.index")
 			route.Get("/sources/add", sourcediscoveries.Create).Name("sources.add")

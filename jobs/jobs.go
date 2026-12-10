@@ -8,6 +8,8 @@ var All = []any{
 	EnrichItem{},
 	SummarizeItem{},
 	TranslateSummary{},
+	UpdateTaste{},
+	CreateEventPartitions{},
 	RescoreItem{},
 	ShadowScoreItem{},
 	PickEvalSample{},

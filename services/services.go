@@ -31,6 +31,13 @@ type Services struct {
 	// clusters) and writes summaries.
 	Enricher *enrich.Pipeline
 	Eval     Eval
+	Stream   Stream
+}
+
+// Stream holds the settings of the personal stream.
+type Stream struct {
+	// Window is how far back the stream looks for stories.
+	Window time.Duration
 }
 
 // Sweeper holds the settings of the job that re-queues items whose job was
@@ -137,6 +144,9 @@ func New(env *config.Env, app *laravel.App) Services {
 		},
 		Accounts: Accounts{
 			RegistrationOpen: env.Bool("REGISTRATION_OPEN", true),
+		},
+		Stream: Stream{
+			Window: time.Duration(env.Int("STREAM_WINDOW_DAYS", 3)) * 24 * time.Hour,
 		},
 	}
 }
