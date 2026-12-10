@@ -4,7 +4,7 @@ Status: draft, 2026-12-10. Decisions are recorded as ADRs in [`docs/adr/`](adr/)
 
 ## 1. What we are building
 
-A news aggregator with a social layer. Users follow sources (RSS/Atom feeds or plain web pages), get a ranked **Stream**, see per-article **signals** (Facts, Hype, AI on 1–100), an AI summary ("what") and a reason ("why"). Users vote, talk to an **Agent** that turns complaints into switchable **rules**, and see what their **friends** read. Free accounts are public and later carry ads; the paid "Private" plan hides the feed, removes ads and unlocks extras (layouts, Morning PDF).
+A news aggregator with a social layer. Users follow sources (RSS/Atom feeds or plain web pages), get a ranked **Stream**, see per-article **signals** (Facts, Hype, AI on 1–100), an AI summary ("what") and a reason ("why"). Users vote, talk to an **Agent** that turns complaints into switchable **rules**, and **recommend** articles to friends. Reading behaviour is always private; only explicit recommendations are public, on a per-user page ("what @xyz recommends"). Users appear only by pseudonymous handle, never by email. Free accounts later carry ads; the paid plan removes ads and adds the combined "what all your friends recommend" feed and extras (layouts, Morning PDF).
 
 UI concepts: [`docs/designs/`](designs/) (stream, sources, add a source, friends, stats, agent, settings).
 
@@ -16,7 +16,7 @@ UI concepts: [`docs/designs/`](designs/) (stream, sources, add a source, friends
 |---|---|
 | fetch, extract main content, dedup | candidate selection: items from the user's sources |
 | signals: facts, hype, AI (+ confidence) | hard filters: thresholds from Settings, rules from Agent |
-| type + labels (opinion, press_release, funding_announcement, listicle, topics…) | score: embedding similarity, label/topic weights, source affinity, friends |
+| type + labels (opinion, press_release, funding_announcement, listicle, topics…) | score: embedding similarity, label/topic weights, source affinity |
 | "what" summary (cached per language) | "Why?" text built from the score's features |
 | embedding vector | tile size = score bucket |
 
@@ -133,14 +133,13 @@ Ranking at read time ("fan-out on read"): candidates are items from the user's s
 score = w1·cos(item.embedding, user.taste_vector)
       + w2·Σ label/topic weights
       + w3·source_affinity
-      + w4·friend_signal
       − penalties(hype above threshold, …)
 ```
 
 - v0: hand-tuned weights. v1: learn weights (logistic regression / gradient boosting) from votes and opens, a global model with per-user adjustment once a user has enough votes.
 - `user.taste_vector`: decayed average of liked item embeddings minus disliked ones.
 - Hard filters (Settings thresholds, active rules) run before scoring.
-- "Why?" = the top contributing features, rendered from templates ("your topic 'transit', two friends read this source").
+- "Why?" = the top contributing features, rendered from templates ("your topic 'transit'", "you liked the last three release notes"). Friends never influence ranking..
 - Precomputing feeds per user can wait until read-time ranking is too slow.
 
 ### 6.2 Rules (Agent)
@@ -156,22 +155,52 @@ The Agent never filters directly. It proposes rules in a small DSL; the user app
 
 Actions: `hide`, `downrank`, `boost`, `always_show`. Conditions: signal comparisons, labels, type, source, topic. Simulation ("would have hidden 9 of 212 in the last 7 days") runs the rule over stored items. A rule naming a label that doesn't exist yet creates a global label and triggers a backfill classification.
 
-## 7. Social graph and privacy (ADR 0006)
+## 7. Social graph, recommendations and privacy (ADR 0006)
 
-- Friendship is **mutual**: request → accept. Stored as directed edges in `connections(from, to, status)`; friends = both edges `accepted`. A later one-way **follow** is a `kind` column, no migration of existing data.
-- **Block** hides a user everywhere.
-- All cross-user reads go through `internal/policy`. No handler reads another user's subscriptions, reads, likes or comments directly. Side paths ("Read by @mara" on catalogue cards, counts) go through the same policy.
-- Free plan: profile public (sources, reads, likes). Private plan: hidden; friends see what the user actively shares (see open questions for the exact matrix).
-- Reading behaviour can reveal political, religious or health views (GDPR Art. 9). Public visibility needs explicit, informed consent at signup and an easy switch.
+**Identity**: users are shown only by their pseudonymous `@handle`. Email addresses are never shown to other users, and nothing in the UI or API reveals whether an email address has an account.
+
+**What is visible to whom**
+
+| What | Anyone (public) | Friends | Only me |
+|---|---|---|---|
+| My public recommendations: `/@handle/recommends` | ✅ | ✅ | ✅ |
+| Recommendations I send directly to a friend | ❌ | ✅ recipient only | ✅ |
+| My sources, reads, likes, votes, rules, stats | ❌ | ❌ | ✅ |
+| Combined "what all my friends recommend" feed | – | – | ✅ paid plan |
+
+Friends never influence ranking. They show up in a separate "what your friends recommend" section.
+
+**Friendship** is mutual. It is stored as directed edges in `connections(from, to, kind, status)`: friends = both edges `accepted`. A later one-way **follow** is a `kind` value, no migration. `blocked` hides a user everywhere.
+
+**Recommending by email / invite flow**
+
+```
+@georg recommends an item to an email address
+  → invites(token, inviter_id, email_hash, item_id, note, expires_at)
+  → email with the item and a link carrying the token (sender shown as @georg)
+
+recipient signs up via the link     → friendship created at once (both edges accepted),
+                                      recommendation appears in their inbox
+recipient signs up on their own     → pending invites matching their verified email
+  with the same email                 become a friend request + the recommendation in their inbox
+email already has an account        → delivered in-app as friend request + recommendation;
+                                      the sender sees "sent" either way (no account enumeration)
+```
+
+Invites expire (e.g. 30 days) and their email data is then deleted. Sending is rate-limited per user. Recipients can opt out of all further invite emails with one click (global suppression list).
+
+**Policy enforcement**: every cross-user read goes through `internal/policy` (wired into Laravel Go policies). With reading behaviour private, the catalogue shows only anonymous counts ("read by 12 people"), never handles, not even to friends. Counts below a minimum (e.g. 5) are shown as "a few readers", so a single reader cannot be identified.
 
 ## 8. Data model (first cut)
 
 ```
 users(id, handle, display_name, email, plan, locale, timezone, settings jsonb, taste_vector vector, …)
 connections(from_user_id, to_user_id, kind, status, created_at, accepted_at)
+invites(token, inviter_id, email_hash, email_encrypted, item_id, note, expires_at, accepted_by, accepted_at)
+email_suppressions(email_hash, created_at)
 sources(id, kind[rss|atom|page], url, site_url, title, language, extraction_config jsonb,
         health, next_fetch_at, fetch_interval, etag, last_modified, avg_signals jsonb, …)
-subscriptions(user_id, source_id, mode[all|filter|strong_only], topics text[], public bool, paused bool)
+subscriptions(user_id, source_id, mode[all|filter|strong_only], topics text[], paused bool)
 items(id, source_id, url, canonical_url, title, author, published_at, image_url, language,
       state, simhash, cluster_id, reading_minutes, …)
 item_contents(item_id, text, html, extracted_at, extractor_version)          -- large, separate table
@@ -182,7 +211,7 @@ labels(id, key, description, created_by_rule_id)
 rules(id, user_id, name, dsl jsonb, enabled, created_at)
 votes(user_id, item_id, value, reason, created_at)
 saves(user_id, item_id, created_at)
-recommendations(id, from_user_id, item_id, note, created_at) + recommendation_recipients
+recommendations(id, from_user_id, item_id, note, public bool, created_at) + recommendation_recipients(recommendation_id, user_id | invite_token)
 comments(id, recommendation_id, user_id, body, created_at)
 events(user_id, item_id, kind[impression|open|vote|save|share], at, meta) -- partitioned by month
 stats_daily(user_id, day, …)                                               -- rollups for Stats page
@@ -217,11 +246,15 @@ Unknown, so: build for one Postgres server, one web process, a few workers and o
 ## 11. Open questions
 
 1. **Showing stored content**: we store main content to score, dedup, search and re-score. Showing full text in the app or the Morning PDF is redistribution and needs a legal check (German/EU press publishers' right, copyright). Until then: show summary + excerpt + link out. Options: full text only for sources that permit it, or the PDF contains summaries + links.
-2. **Visibility matrix** for private-plan users toward friends (sources? reads? activity?), whether "Read by @x" shows to strangers, and who sees comments on recommendations.
-3. **Invites**: does signing up via an invite link make you friends automatically?
-4. **Friend limit**: a cap keeps "What friends read today" cheap.
-5. **Follow** concept: if it comes, what does a follower see compared to a friend?
-6. **Jev**: confirm pricing, data retention, hosting region and terms on TypeSafe's own docs (jevai.net describes itself as an unofficial community site; Jev is in early access).
-7. **Laravel Go maturity**: version and stability; mitigated by keeping domain logic framework-free.
-8. **Ads**: own slots or a network (consent/tracking implications).
-9. **Paywalled sources**: skip, teaser only, or user's own subscription?
+2. **Invite emails from our server**: in Germany, "tell a friend" emails sent by a service on behalf of a user can count as unsolicited advertising (BGH, I ZR 208/12). Alternative: the user shares the invite link themselves (mail client, messenger), or a legal check of the server-sent variant.
+3. **Public vs. direct recommendations**: is every recommendation public on `/@handle/recommends`, or does the user choose per recommendation ("to @mara only" vs. "public")?
+4. **Comments on recommendations**: who sees them (sender + recipients, or anyone on the public page)? Can strangers comment?
+5. **Free vs. paid** now that nothing is public by default: what exactly does the free user get from friends (direct recommendations in their inbox? each friend's page?), and what does the paid combined feed add?
+6. **Display name**: shown to friends only, or not at all (handle only)?
+7. **Mock-ups** still show the old model ("Friends reading" column, "Your friends read these", "two friends read this source", "Public feed" badge, "Go private"); they need a pass.
+8. **Friend limit**: a cap keeps the friends' feed cheap.
+9. **Follow** concept: if it comes, a follower sees the same as the public (the recommendations page), plus notifications?
+10. **Jev**: confirm pricing, data retention, hosting region and terms on TypeSafe's own docs (jevai.net describes itself as an unofficial community site; Jev is in early access).
+11. **Laravel Go maturity**: version and stability; mitigated by keeping domain logic framework-free.
+12. **Ads**: own slots or a network (consent/tracking implications).
+13. **Paywalled sources**: skip, teaser only, or user's own subscription?

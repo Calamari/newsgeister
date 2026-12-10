@@ -1,15 +1,20 @@
-# ADR 0006: Mutual friendship on directed edges; central visibility policy
+# ADR 0006: Private reading, public recommendations, mutual friends
 
-Status: accepted · 2026-12-10
+Status: accepted · 2026-12-10 (revised the same day: reading is private for everyone)
 
 ## Decision
-- Table `connections(from_user_id, to_user_id, kind, status, created_at, accepted_at)`.
-- Friendship is mutual: A→B `pending`; on accept both A→B and B→A become `accepted` in one transaction. `kind = 'friend'` for now; a one-way `follow` can be added later without migrating data.
-- `blocked` hides a user everywhere (search, "Read by", comments, recommendations).
-- Every cross-user read goes through `internal/policy` (wired into Laravel Go policies). No query exposes another user's sources, reads, likes or comments without it, including counts and "Read by @x".
-- Public visibility on the free plan requires explicit, informed consent at signup (reading behaviour can reveal special-category data under GDPR).
+- **Reading behaviour is private for all plans**: sources, reads, likes, votes, rules and stats are visible only to the user.
+- **Only explicit recommendations are public**, on `/@handle/recommends`. Direct recommendations to a friend are visible to the recipient only.
+- **Pseudonyms only**: users are shown by `@handle`, never by email. The system never reveals whether an email address has an account.
+- **No handles on source cards or the catalogue**, not even for friends. Only anonymous counts, with small counts bucketed ("a few readers").
+- **Friends don't influence ranking.** They appear in a separate "what your friends recommend" section. The combined feed of all friends' recommendations is a paid feature.
+- **Mutual friendship** on directed edges: `connections(from_user_id, to_user_id, kind, status, …)`; friends = both edges `accepted`. A later one-way `follow` is a new `kind`. `blocked` hides a user everywhere.
+- **Invites by recommendation**: recommending to an email address creates an invite token. Signing up via the link makes both friends at once; signing up independently with the same verified email turns pending invites into friend requests. Invites expire and their email data is deleted.
+- Every cross-user read goes through `internal/policy`.
 
 ## Consequences
-+ Follow can be added later cheaply.
-+ One place to audit privacy.
-− Exact visibility matrix for private-plan users toward friends is still open.
++ Much smaller privacy surface: no special-category data (reading habits) is ever public, which simplifies GDPR consent.
++ Ranking stays purely personal and explainable.
+− The free/paid split can no longer be "public vs. private"; paid value moves to the friends feed, no ads and extras.
+− Server-sent invite emails carry legal risk in Germany (unsolicited advertising); see open questions.
+− Mock-ups showing "Friends reading", "Public feed" and "Go private" need a redesign.
