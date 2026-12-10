@@ -20,12 +20,18 @@ import (
 // ErrNoContent means the page had no main content that readability found.
 var ErrNoContent = errors.New("no main content found")
 
+// ErrNotArticle means the page has no article text to read, such as a video,
+// live stream or section page: readability's "probably readerable" check
+// fails. Extracting those yields navigation, which then looks like a
+// duplicate of every other such page.
+var ErrNotArticle = errors.New("no article text (video, live or index page)")
+
 const readabilityModule = "codeberg.org/readeck/go-readability/v2"
 
 // extractorRevision counts changes to our own processing around readability
 // (cleanup, sanitising). Bump it when they change, so items can be
 // re-extracted by version.
-const extractorRevision = 1
+const extractorRevision = 2
 
 // Extraction is the main content of an article page and what we learned
 // about the page on the way.
@@ -57,7 +63,12 @@ func Extract(page []byte, contentType string, pageURL *url.URL) (Extraction, err
 	canonical := canonicalLink(doc, pageURL)
 	language := shortLanguage(htmlLang(doc))
 
-	article, err := readability.FromDocument(doc, pageURL)
+	parser := readability.NewParser()
+	if !parser.CheckDocument(doc) {
+		return Extraction{}, ErrNotArticle
+	}
+
+	article, err := parser.ParseDocument(doc, pageURL)
 	if err != nil {
 		return Extraction{}, err
 	}
@@ -101,7 +112,7 @@ func Extract(page []byte, contentType string, pageURL *url.URL) (Extraction, err
 }
 
 // ExtractorVersion names the readability release and our own revision, e.g.
-// "go-readability v2.1.3 / 1".
+// "go-readability v2.1.3 / 2".
 var ExtractorVersion = sync.OnceValue(func() string {
 	version := "unknown"
 	if info, ok := debug.ReadBuildInfo(); ok {

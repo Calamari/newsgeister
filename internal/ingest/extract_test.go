@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"errors"
 	"net/url"
 	"strings"
 	"testing"
@@ -55,5 +56,15 @@ func TestExtractFailsWithoutContent(t *testing.T) {
 
 	if _, err := Extract([]byte("<html><body></body></html>"), "text/html", pageURL); err == nil {
 		t.Error("an empty page extracted without error")
+	}
+}
+
+func TestExtractRefusesPagesWithoutArticleText(t *testing.T) {
+	page := `<html><head><title>Live</title></head><body><nav>` + strings.Repeat(`<a href="/x">Section</a> `, 80) +
+		`</nav><div class="player">Video</div><p>Watch the evening news live.</p></body></html>`
+	pageURL, _ := url.Parse("https://zeitung.example/live")
+
+	if _, err := Extract([]byte(page), "text/html", pageURL); !errors.Is(err, ErrNotArticle) {
+		t.Errorf("err = %v, want ErrNotArticle", err)
 	}
 }
