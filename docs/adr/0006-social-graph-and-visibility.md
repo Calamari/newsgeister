@@ -1,6 +1,6 @@
 # ADR 0006: Private reading, public recommendations, mutual friends
 
-Status: accepted · 2026-12-10 (revised the same day: reading is private for everyone)
+Status: accepted · 2026-12-10 (revised the same day: reading is private for everyone; free plan recommendations always public, paid can choose)
 
 ## Decision
 - **Reading behaviour is private for all plans**: sources, reads, likes, votes, rules and stats are visible only to the user.
@@ -18,6 +18,6 @@ Status: accepted · 2026-12-10 (revised the same day: reading is private for eve
 + Much smaller privacy surface: no special-category data (reading habits) is ever public, which simplifies GDPR consent.
 + Ranking stays purely personal and explainable.
 − The free/paid split can no longer be "public vs. private"; paid value moves to the friends feed, no ads and extras.
-− Server-sent invite emails are an accepted legal risk in Germany (unsolicited advertising case law); mitigated by personal content only, rate limits and opt-out (architecture §12).
+− Server-sent invite emails are an accepted legal risk in Germany (unsolicited advertising case law); mitigated by personal content only, rate limits and opt-out (architecture §13).
 − An invite email can't be re-sent, because the plain address isn't kept.
 − Mock-ups showing "Friends reading", "Public feed" and "Go private" need a redesign.

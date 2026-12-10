@@ -1,6 +1,6 @@
 # Design changes required by the privacy model
 
-The mock-ups in [`designs/`](designs/) were drawn for an earlier model where free accounts had a public feed. The current model (ADR 0006, architecture §7) is:
+The mock-ups in [`designs/`](designs/) were drawn for an earlier model where free accounts had a public feed. The current model (ADR 0006, architecture §8) is:
 
 - Reading behaviour (sources, reads, likes, votes, rules, stats) is private for everyone.
 - Only recommendations are public, on `/@handle/recommends`. Free: every recommendation is public. Paid: public or recipients-only, chosen per recommendation.

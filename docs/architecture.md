@@ -1,36 +1,64 @@
 # NewsGeister – Architecture
 
-Status: draft, 2026-12-10. Decisions are recorded as ADRs in [`docs/adr/`](adr/). Open questions are at the end.
+Status: draft, 2026-12-10. Decisions are recorded as ADRs in [`adr/`](adr/), the build order in [`plan.md`](plan.md), UI changes to the mock-ups in [`design-changes.md`](design-changes.md). Open questions and accepted risks are at the end.
 
 ## 1. What we are building
 
-A news aggregator with a social layer. Users follow sources (RSS/Atom feeds or plain web pages), get a ranked **Stream**, see per-article **signals** (Facts, Hype, AI on 1–100), an AI summary ("what") and a reason ("why"). Users vote, talk to an **Agent** that turns complaints into switchable **rules**, and **recommend** articles to friends. Reading behaviour is always private; only explicit recommendations are public, on a per-user page ("what @xyz recommends"). Users appear only by pseudonymous handle, never by email. Free accounts later carry ads; the paid plan removes ads and adds the combined "what all your friends recommend" feed and extras (layouts, Morning PDF).
+A news aggregator with a social layer.
 
-UI concepts: [`docs/designs/`](designs/) (stream, sources, add a source, friends, stats, agent, settings).
+- Users follow **sources**: RSS/Atom feeds or plain web pages without a feed, added by URL or picked from a shared **catalogue**.
+- They get a ranked **Stream**. Every article shows an AI summary ("what"), a reason ("why?") and three **signals** on 1–100: **Facts**, **Hype**, **AI**.
+- They vote (👍/👎), save, and talk to an **Agent** that turns "what is wrong with this story" into a **rule** they can switch off again.
+- They **recommend** articles to friends, also by email to people who aren't on NewsGeister yet. Friends are mutual.
+- **Reading behaviour is always private.** Only recommendations are public, on a page per user: `/@handle/recommends`. Users appear only by their unique pseudonymous `@handle`, never by email.
 
-## 2. The one principle that keeps it affordable
+UI concepts: [`designs/`](designs/) (stream, sources, add a source, friends, stats, agent, settings). They predate the privacy model; see [`design-changes.md`](design-changes.md).
+
+## 2. Plans
+
+| | Free | Paid |
+|---|---|---|
+| Stream, sources, signals, summaries, Agent, rules, Stats | ✅ | ✅ |
+| Recommendations sent to you (inbox), each friend's recommendations page | ✅ | ✅ |
+| Your recommendations | always public | public or recipients-only, chosen per recommendation |
+| Combined "what all your friends recommend" feed | – | ✅ |
+| Ads | later | none |
+| Presentation styles (even grid, compact list) | mosaic only | ✅ |
+| Morning digest email | ✅ | ✅ |
+| Morning PDF | – | ✅ |
+
+Entitlements are checked in one place (`internal/domain.Plan`), so plan contents can change without touching features.
+
+## 3. The principle that keeps it affordable
 
 **Expensive work happens once per article. Work per user must be (almost) free.**
 
 | Once per article (models allowed) | Per user × article (no model calls by default) |
 |---|---|
 | fetch, extract main content, dedup | candidate selection: items from the user's sources |
-| signals: facts, hype, AI (+ confidence) | hard filters: thresholds from Settings, rules from Agent |
+| signals: facts, hype, AI (+ confidence) | hard filters: thresholds from Settings, rules from the Agent |
 | type + labels (opinion, press_release, funding_announcement, listicle, topics…) | score: embedding similarity, label/topic weights, source affinity |
 | "what" summary (cached per language) | "Why?" text built from the score's features |
 | embedding vector | tile size = score bucket |
 
-A model call per (user, article) grows with users × articles and is not allowed in the hot path. The only exception: a cheap decision call for *borderline* items against a user's free-text topic, rate-limited and cached (ADR 0003).
+A model call per (user, article) grows with users × articles and is not allowed in the hot path. The one exception: a cheap decision call for *borderline* items against a user's free-text topic, only in an uncertain score band, cached (ADR 0003).
 
 Agent rules that name a *semantic category* ("turn down funding announcements") are normalised to a **global label**. The label is classified once per article, so cost grows with the number of distinct labels, not with users.
 
-## 3. Components
+## 4. Stack and components
+
+- **Go**, one module, three binaries plus a CLI (ADR 0001).
+- **Laravel Go** for the web layer: routing, Inertia with **React + TypeScript + Tailwind**, auth and social login, policies, queues, durable workflows, broadcasting (Reverb), notifications.
+- **PostgreSQL** with **pgvector** for data, job queue and embeddings (ADR 0002).
+- **Object storage** (S3-compatible) for raw HTML, images, PDFs.
+- **Model providers** behind our own gateway: an LLM (summaries, Agent), **Jev** (decisions), an embedding model (ADR 0003).
+- **Stripe** for billing, an email provider for digests and invites.
 
 ```
                     ┌──────────────────────── cmd/web (Laravel Go) ───────────────────────┐
   Browser ─────────▶│ routing, Inertia + React pages, auth, social login, policies,         │
-  (Inertia/React)   │ Stream, Sources, Friends, Stats, Agent chat, Settings, /@handle       │
-                    │ Stripe webhooks, Reverb broadcasting (live stream updates)            │
+  (Inertia/React)   │ Stream, Sources, Friends, Stats, Agent, Settings, /@handle/recommends │
+                    │ admin: source health, eval curation · Stripe webhooks · Reverb        │
                     └───────────────┬──────────────────────────────────────────────────────┘
                                     │  (shared internal/ packages, one Go module)
               ┌─────────────────────┴─────────────────────┐
@@ -42,40 +70,40 @@ Agent rules that name a *semantic category* ("turn down funding announcements") 
   │ RSS/Atom (gofeed), page watching (list extraction), ETag/304,        │──▶│ enrich = Decider (signals, labels)│
   │ per-domain rate limit, robots.txt, backoff, health status            │   │        + LLM (summary)            │
   └──────────────────────────────────────────────────────────────────────┘   │        + embedding                │
-                                                                             │ rule backfills, digests, PDFs,    │
-                    Object storage (S3-compatible)                           │ stats rollups                     │
+                                                                             │ rule backfills, invites, digests, │
+                    Object storage (S3-compatible)                           │ PDFs, stats rollups               │
                     raw HTML (short retention), images, PDFs ◀───────────────┴───────────────────────────────────┘
 
-  External: model providers (LLM, Jev, embeddings) via internal/ai gateway · Stripe · email provider
+  External: model providers (LLM, Jev, embeddings) via internal/ai · Stripe · email provider
 ```
 
-One Go module, three binaries (ADR 0001). The fetcher is its own binary from day one so it can later run on other machines/IPs without a rewrite.
+The fetcher is its own binary from day one so it can later run on other machines and IPs without a rewrite.
 
-### 3.1 Package layout
+### 4.1 Package layout
 
 ```
 cmd/
-  web/        Laravel Go app (HTTP, Inertia pages, auth, broadcasting)
-  worker/     queue consumers + workflows
-  fetcher/    crawler loop
-  eval/       eval runner (CLI)
-internal/
-  domain/     pure Go: Source, Item, Signals, Label, Rule, User, Connection, Plan … (no framework imports)
-  ingest/     discovery, fetching, extraction, dedup
-  ai/         gateway: model registry from config, prompt/rubric versions, cost logging, retries
-    decide/   Decider interface + jev and llm implementations
-  rank/       feature extraction, scoring, "why" reasons
-  rules/      rule DSL: parse, validate, evaluate, simulate ("would have hidden 9 of 212")
-  policy/     visibility: who may see whose sources, reads, likes, comments
-  store/      Postgres repositories (adapters; domain defines the interfaces)
-app/          Laravel Go glue: handlers, jobs, workflows, policies calling internal/policy
-resources/js/ React + TypeScript + Tailwind (Inertia pages)
-internal/evals/ eval set storage + runner comparing scorers (curation UI lives in app/, admin only)
+  web/          Laravel Go app (HTTP, Inertia pages, auth, broadcasting, admin)
+  worker/       queue consumers + workflows
+  fetcher/      crawler loop
+  eval/         eval runner (CLI)
+internal/       ── no Laravel Go imports below this line ──
+  domain/       Source, Item, Signals, Label, Rule, User, Connection, Recommendation, Plan …
+  ingest/       discovery, fetching, extraction, dedup
+  ai/           gateway: model registry from config, prompt/rubric versions, cost logging, retries
+    decide/     Decider interface + jev and llm implementations
+  rank/         features, scoring, "why" reasons
+  rules/        rule DSL: parse, validate, evaluate, simulate
+  policy/       visibility: who may see what of whom
+  evals/        eval set storage, metrics, runs
+  store/        Postgres repositories (adapters; domain defines the interfaces)
+app/            Laravel Go glue: handlers, jobs, workflows, policies calling internal/policy
+resources/js/   React + TypeScript + Tailwind (Inertia pages)
 ```
 
-Rule: `internal/domain`, `rank`, `rules`, `policy`, `ai`, `ingest` must not import Laravel Go. Only `cmd/` and `app/` do. (ADR 0001)
+`internal/*` must not import Laravel Go; only `cmd/` and `app/` do. Framework risk stays in the web layer (ADR 0001).
 
-## 4. Ingest pipeline
+## 5. Ingest pipeline
 
 ```
 source due ─▶ fetch ─▶ new entries ─▶ fetch article ─▶ extract main content ─▶ dedup/cluster ─▶ enrich ─▶ ready
@@ -85,38 +113,38 @@ source due ─▶ fetch ─▶ new entries ─▶ fetch article ─▶ extract m
                                                                                                   embedding
 ```
 
-- **Item state machine** on `items.state`: `discovered → fetched → extracted → enriched → ready` (plus `failed`, `duplicate`). Each step is an idempotent job keyed by item id; a crash simply re-runs the step.
-- **Feeds**: `gofeed`; respect ETag/Last-Modified; interval adapts to how often a source publishes (bounded, e.g. 10 min – 6 h).
-- **Web pages without a feed**: a per-source *extraction config* (list selector, link pattern). When the list extraction breaks, the source goes to `layout_changed`; a repair workflow asks an LLM to propose a new config from the current HTML, validates it against recent known items and applies it automatically or flags it for review.
-- **Main content**: readability-style extraction (`go-shiori/go-readability`), stored as cleaned text + minimal HTML (ADR 0005).
-- **Dedup**: simhash on the text for near-identical copies; embedding distance for "same story, other outlet" → `story_clusters`. The stream shows one item per cluster, preferring a source the user follows.
+- **Item state machine** on `items.state`: `discovered → fetched → extracted → enriched → ready` (plus `failed`, `duplicate`). Each step is an idempotent job keyed by item id; a crash re-runs the step.
+- **Feeds**: `gofeed`; respect ETag/Last-Modified and robots.txt; interval adapts to how often a source publishes (bounded, e.g. 10 min – 6 h); per-domain rate limit.
+- **Web pages without a feed**: a per-source *extraction config* (list selector, link pattern). When list extraction breaks, the source goes to `layout_changed`; a repair workflow asks an LLM to propose a new config from the current HTML, validates it against recently known items, and applies it or flags it for review.
+- **Main content**: readability-style extraction (`go-shiori/go-readability`), stored as clean text + minimal HTML (ADR 0005). Raw HTML goes to object storage for ~30 days for re-extraction.
+- **Dedup**: simhash for near-identical copies; embedding distance for "same story, other outlet" → story clusters. The stream shows one item per cluster, preferring a source the user follows.
 - **Enrichment**: one Decider call returns signals + type + labels; one LLM call writes the summary; one embedding call. Each stores `model` and `rubric_version`, so we can re-score and compare.
-- **Summaries in other languages** are generated lazily on first request per (item, language) and cached.
+- **Summaries in other languages** are generated on first request per (item, language) and cached.
 
-### 4.1 Adding a source (workflow)
+### 5.1 Adding a source
 
-The "Add a source" screen is a durable workflow: discover options (feed autodiscovery, section feeds, page watching) → fetch a few latest items → score them → show "already scored" previews → user confirms → activate. A source already known to the catalogue is shared, not duplicated: `sources` is global, `subscriptions` is per user.
+A durable workflow behind the "Add a source" screen: discover options (feed autodiscovery, section feeds, page watching) → fetch a few latest items → score them → show "already scored" previews → user confirms → activate. `sources` is global and shared through the catalogue; `subscriptions` is per user.
 
-## 5. Signals (ADR 0004)
+## 6. Signals (ADR 0004)
 
 | Signal | Meaning | Stored |
 |---|---|---|
-| **Facts** | Does the article back up what it says? Factual density (numbers, dates, names, quotes) and sourcing (links, attributions, primary sources). Not a truth check. | `facts_density`, `facts_sourcing`, shown as one number, + confidence |
-| **Hype** | Marketing tone of the article's *own voice* (superlatives, sales pitch, no downsides). An article criticising hype scores low. | `hype` + confidence |
+| **Facts** | Does the article back up what it says? Factual density (numbers, dates, names, places, quotes) and sourcing (links, attributions, primary sources). Not a truth check. | `facts_density`, `facts_sourcing` (shown as one number) + confidence |
+| **Hype** | Marketing tone of the article's *own voice*: superlatives, sales pitch, no downsides. An article criticising hype scores low. | `hype` + confidence |
 | **AI** | Likelihood the text was written by AI. | `ai_likelihood` + confidence + `ai_disclosed` |
-| **Type / labels** | `report`, `opinion`, `announcement`, `press_release`, `listicle`, `sponsored`, `funding_announcement`, topics… | `type`, `labels text[]` |
+| **Type / labels** | `report`, `opinion`, `announcement`, `press_release`, `listicle`, `sponsored`, `funding_announcement`, topics… Announcements are a type, not hype. | `type`, `labels text[]` |
 
-AI detection is unreliable on single articles. Below a confidence threshold the UI shows "AI ?" instead of a number, and source-level averages (over the last 20 items) carry more weight than single scores. "Amount of AI" (per paragraph) is deferred.
+AI detection is unreliable on single articles. Below a confidence threshold the UI shows "AI ?" instead of a number, and source averages (last 20 items) carry more weight than single scores. "Amount of AI" (per paragraph) is deferred.
 
-## 6. Decision layer (ADR 0003)
+## 7. Decision layer (ADR 0003)
 
 | Job | Tool | Called |
 |---|---|---|
 | Summary ("what", per language) | LLM, model from config | once per item (+ per extra language) |
-| Signals, type, labels | `Decider` – Jev, with an LLM-with-structured-output implementation as comparison/fallback | once per item; once per item per new global label (backfill 7 days) |
+| Signals, type, labels | `Decider`: Jev, with an LLM-with-structured-output implementation for comparison and fallback | once per item; once per item per new global label (7-day backfill) |
 | Agent chat → rule proposals | LLM with tool calling, output = rule DSL JSON | per chat turn |
-| Personal ranking | own code in `internal/rank` – no API call | per user × candidate, at read time |
-| Borderline free-text topics | `Decider` | only for items in the uncertain score band, cached per (user topic, item) |
+| Personal ranking | own code in `internal/rank`, no API call | per user × candidate, at read time |
+| Borderline free-text topics | `Decider` | only in the uncertain score band, cached per (topic, item) |
 
 ```go
 type Decider interface {
@@ -124,31 +152,28 @@ type Decider interface {
 }
 ```
 
-Model choice is configuration. An eval set decides which implementation and model is used per task, on accuracy and cost.
+All model calls go through `internal/ai`, which logs task, model, tokens, cost and latency to `ai_calls`. Model choice per task is configuration, decided by the eval set.
 
-### 6.0 Eval set, built live
+### 7.1 Eval set, built live
 
-The eval set is not labelled up front. It grows from production: the scorer runs on real articles, and an admin picks articles, corrects their scores and labels, and adds them to the set.
+The eval set is not labelled up front. The scorer runs on real articles; an admin picks articles, corrects scores and labels, and adds them to the set.
 
-**Curation UI** (admin only, in `cmd/web`): a list of scored articles with filters, an article view with the extracted text, and an edit form for facts (density, sourcing), hype, AI, type and labels, plus a note.
+- **Curation UI** (admin only): scored articles with filters, the extracted text, an edit form for facts (density, sourcing), hype, AI, type, labels, and a note.
+- **Candidate sources**, so the set doesn't only hold interesting cases:
+  - a small random daily sample
+  - low scorer confidence
+  - disagreement with a second scorer running in shadow mode on a small share of articles
+  - user feedback: "The score seems wrong" in the Agent, 👎 with a reason
+  - hard cases found by hand (critical articles about hype, verbatim press releases, human-written listicles)
+- **Blind mode**: hides the model's scores until the admin has entered their own.
+- **Snapshot**: each entry keeps the article text as it was scored.
+- **Rubric version** per entry; a rubric change flags entries for review.
+- **Dev / test split** at random (~70/30). Prompts are tuned on *dev* only; *test* compares models.
+- **Runner**: `go run ./cmd/eval --task signals --scorer jev-1.14 --split test` reports error per signal (mean absolute error, share within ±10), label precision/recall, cost and latency, and stores the run.
 
-**Where candidates come from** (to avoid only picking interesting cases):
-- a random daily sample (a few articles), so the set reflects normal traffic
-- low confidence from the scorer
-- disagreement: a second scorer runs in shadow mode on a small share of articles; large differences become candidates
-- user feedback: "The score seems wrong" in the Agent and 👎 with a reason
-- hard cases noticed by hand (critical articles about hype, verbatim press releases, human-written listicles)
+### 7.2 Ranking
 
-**Rules that keep the set useful:**
-- **Blind mode**: the form can hide the model's scores until the admin has entered their own, to avoid anchoring on the model's number.
-- **Snapshot**: an eval entry stores the article text as it was scored (`item_contents` row or a copy), so a later re-extraction doesn't change what was judged.
-- **Rubric version**: each entry records the rubric version it was labelled under; a rubric change flags entries for review.
-- **Dev / test split**: entries are assigned at random (e.g. 70/30). Prompts are tuned against *dev* only; *test* is used to compare models and must not be looked at while tuning, otherwise the scores flatter the prompt.
-- **Runner**: `go run ./cmd/eval --task signals --scorer jev-1.14 --split test` scores all entries, reports error per signal (mean absolute error, and accuracy within ±10), label precision/recall, cost and latency, and stores the run for comparison.
-
-### 6.1 Ranking
-
-Ranking at read time ("fan-out on read"): candidates are items from the user's subscriptions in the last N days (a few hundred rows), one SQL query, scored in Go.
+At read time: candidates are items from the user's subscriptions in the last N days (a few hundred rows), one SQL query, scored in Go.
 
 ```
 score = w1·cos(item.embedding, user.taste_vector)
@@ -157,13 +182,14 @@ score = w1·cos(item.embedding, user.taste_vector)
       − penalties(hype above threshold, …)
 ```
 
-- v0: hand-tuned weights. v1: learn weights (logistic regression / gradient boosting) from votes and opens, a global model with per-user adjustment once a user has enough votes.
-- `user.taste_vector`: decayed average of liked item embeddings minus disliked ones.
-- Hard filters (Settings thresholds, active rules) run before scoring.
-- "Why?" = the top contributing features, rendered from templates ("your topic 'transit'", "you liked the last three release notes"). Friends never influence ranking..
-- Precomputing feeds per user can wait until read-time ranking is too slow.
+- Hard filters (Settings thresholds, active rules) run first.
+- v0: hand-tuned weights. v1: weights learned from votes and opens (logistic regression or gradient boosting), a global model with per-user adjustment once a user has enough votes.
+- `taste_vector`: decayed average of liked item embeddings minus disliked ones.
+- "Why?" = the top contributing features, rendered from templates ("your topic 'transit'", "you liked the last three release notes").
+- **Friends never influence ranking.**
+- Precomputed feeds per user only when read-time ranking gets too slow.
 
-### 6.2 Rules (Agent)
+### 7.3 Rules (Agent)
 
 The Agent never filters directly. It proposes rules in a small DSL; the user applies them; `internal/rules` evaluates them deterministically.
 
@@ -174,135 +200,130 @@ The Agent never filters directly. It proposes rules in a small DSL; the user app
   "action": { "type": "downrank", "factor": 0.3 } }
 ```
 
-Actions: `hide`, `downrank`, `boost`, `always_show`. Conditions: signal comparisons, labels, type, source, topic. Simulation ("would have hidden 9 of 212 in the last 7 days") runs the rule over stored items. A rule naming a label that doesn't exist yet creates a global label and triggers a backfill classification.
+Actions: `hide`, `downrank`, `boost`, `always_show`. Conditions: signal comparisons, labels, type, source, topic. Simulation ("would have hidden 9 of 212 in the last 7 days") runs a rule over stored items. A rule naming a label that doesn't exist yet creates a global label and triggers a backfill.
 
-## 7. Social graph, recommendations and privacy (ADR 0006)
+## 8. Social: identity, friends, recommendations, privacy (ADR 0006)
 
-**Identity**: the `@handle` is the user's pseudonym and the only name other users ever see. It is unique on the platform (case-insensitive) and there is no separate display name. Email addresses are never shown to other users, and nothing in the UI or API reveals whether an email address has an account.
+### 8.1 Identity
 
-Handle rules (defaults, adjustable): 3–30 characters, letters, digits, `_`; reserved words (admin, support, newsgeister, …) blocked; after a rename the old handle stays reserved for 90 days so nobody can take it over and impersonate.
+The `@handle` is the user's pseudonym and the only name other users see. It is unique (case-insensitive); there is no separate display name. Emails are never shown to others, and nothing reveals whether an email address has an account.
 
-**What is visible to whom**
+Handle rules (adjustable): 3–30 characters, letters, digits, `_`; reserved words (admin, support, newsgeister, …) blocked; after a rename the old handle stays reserved for 90 days.
 
-| What | Anyone (public) | Friends | Only me |
+### 8.2 Who sees what
+
+| What | Anyone | Friends | Only me |
 |---|---|---|---|
-| My public recommendations: `/@handle/recommends` | ✅ | ✅ | ✅ |
-| Recommendations sent to a friend, **free plan** | ✅ (always public, also on my page) | ✅ recipient's inbox | ✅ |
-| Recommendations sent to a friend, **paid plan, marked non-public** | ❌ | ✅ recipients only | ✅ |
-| My sources, reads, likes, votes, rules, stats | ❌ | ❌ | ✅ |
-| Combined "what all my friends recommend" feed | – | – | ✅ paid plan |
+| My public recommendations, `/@handle/recommends` | ✅ | ✅ | ✅ |
+| Recommendations sent to a friend, free plan | ✅ (always public) | ✅ recipient's inbox | ✅ |
+| Recommendations sent to a friend, paid, marked recipients-only | ❌ | ✅ recipients only | ✅ |
 | Comments on my public recommendations | ❌ | ✅ all my friends (read and write) | ✅ |
-| Comments on my non-public recommendations (paid) | ❌ | ✅ recipients only | ✅ |
+| Comments on my recipients-only recommendations | ❌ | ✅ recipients only | ✅ |
+| My sources, reads, likes, votes, rules, stats | ❌ | ❌ | ✅ |
+| Combined feed of my friends' recommendations | – | – | ✅ paid |
 
-**Free vs. paid recommendations**: on the free plan every recommendation is public, including ones sent to a specific friend or email address; the send dialog must say so before sending. On the paid plan the user chooses per recommendation: public, or only to the chosen recipients (with a default in Settings).
+- On the free plan the send dialog says "recommendations are public" before sending.
+- A commenter's handle is visible to the recommender's other friends, even if they aren't friends with each other.
+- Catalogue and source cards show only anonymous counts, never handles, not even to friends. Small counts (below ~5) show as "a few readers".
+- Every cross-user read goes through `internal/policy`, wired into Laravel Go policies. Policy tests cover each row of the table above.
 
-Friends never influence ranking. They show up in a separate "what your friends recommend" section.
+### 8.3 Friends
 
-**Comments** belong to a recommendation. On a public recommendation the recommender's friends can read and write them; on a non-public one only its recipients can; strangers on the public page see the recommendation but no comments. A commenter's handle is therefore visible to the recommender's other friends, even if they aren't friends with each other.
+Mutual, stored as directed edges in `connections(from, to, kind, status)`: friends = both edges `accepted`. A later one-way **follow** is a new `kind`, no migration. `blocked` hides a user everywhere.
 
-**Friendship** is mutual. It is stored as directed edges in `connections(from, to, kind, status)`: friends = both edges `accepted`. A later one-way **follow** is a `kind` value, no migration. `blocked` hides a user everywhere.
+**No friend limit.** The friends' recommendation feed is built at read time (`recommendations WHERE from_user_id IN (friends) ORDER BY created_at DESC LIMIT n`, indexed on `(from_user_id, created_at)`); users with very many friends can be switched to a precomputed inbox later without an API change. Abuse is limited by rate (friend requests and invites per day), not by count.
 
-**Recommending by email / invite flow**
+### 8.4 Recommending by email (invites)
 
 ```
 @georg recommends an item to an email address
-  → check email_suppressions (HMAC match) → if opted out: do nothing, still show "sent"
-  → send the email immediately (plain address used only in memory for this send)
+  → check email_suppressions (HMAC) → opted out: send nothing, still show "sent"
+  → send the email now (plain address only in memory for this send)
   → store invites(token, inviter_id, email_hmac, item_id, note, expires_at) – no plain address
 
-recipient signs up via the link     → friendship created at once (both edges accepted),
-                                      recommendation appears in their inbox
-recipient signs up on their own     → pending invites matching their verified email
-  with the same email                 become a friend request + the recommendation in their inbox
-email already has an account        → delivered in-app as friend request + recommendation;
-                                      the sender sees "sent" either way (no account enumeration)
+recipient signs up via the link       → friends at once, recommendation in their inbox
+recipient signs up on their own       → pending invites matching their verified email
+  with the same email                   become a friend request + recommendation in their inbox
+email already has an account          → delivered in-app as friend request + recommendation;
+                                        sender sees "sent" either way (no account enumeration)
 ```
 
-**No friend limit.** Two consequences:
-- The friends' recommendation feed is built at read time: `recommendations WHERE from_user_id IN (friends) ORDER BY created_at DESC LIMIT n`, with an index on `(from_user_id, created_at)`. If users with thousands of friends make this slow, switch them to a precomputed inbox (fan-out on write) without changing the API.
-- Abuse is limited by rate (friend requests and invites per day), not by count.
+- **Content** is personal: sender's `@handle`, the article, the sender's note, one short line about NewsGeister. No marketing copy, one email per invite, no reminders, rate-limited per sender and per recipient.
+- **Opt-out button in every email**: one click, no login, plus a `List-Unsubscribe` one-click header (RFC 8058). The address goes to `email_suppressions`; nothing is sent to it again.
+- **No plain recipient addresses stored**: only `HMAC-SHA256(server_secret, normalized_email)`. A plain hash isn't enough because addresses are guessable. The HMAC matches invites at signup, finds existing accounts, and checks opt-outs.
+- An invite can't be re-sent (the address is gone). Invites expire after ~30 days and are deleted.
 
-**Invite emails** are sent from our server. A personal invitation triggered by one user for one specific person is treated as acceptable. Content rules that keep it a personal message, not advertising:
-- the sender's `@handle`, the recommended article and the sender's own note are the content; no marketing copy beyond a short line about what NewsGeister is
-- one email per invite, no reminders or follow-up sequences
-- rate limits per sender (per day and per recipient)
-- **an opt-out button in every email**: one click, no login, also as a `List-Unsubscribe` one-click header (RFC 8058). It adds the address to `email_suppressions`; no further recommendations or invites are ever sent to it.
-
-**No plain recipient addresses are stored.** Without the recipient's consent we keep only a keyed hash: `HMAC-SHA256(server_secret, normalized_email)`. A plain SHA-256 would not be enough, because email addresses are guessable and could be found by trying lists of addresses; the secret key prevents that. The hash is used to:
-- match pending invites when someone signs up with that verified email
-- find an existing account with that email (computed from `users.email` on lookup)
-- check the opt-out list before sending
-
-Since the plain address isn't kept, an invite email can't be re-sent later. Invites expire (e.g. 30 days) and are then deleted; suppression entries are kept for as long as they are needed to honour the opt-out.
-
-UI changes this model requires in the existing mock-ups are listed in [`design-changes.md`](design-changes.md).
-
-**Policy enforcement**: every cross-user read goes through `internal/policy` (wired into Laravel Go policies). With reading behaviour private, the catalogue shows only anonymous counts ("read by 12 people"), never handles, not even to friends. Counts below a minimum (e.g. 5) are shown as "a few readers", so a single reader cannot be identified.
-
-## 8. Data model (first cut)
+## 9. Data model (first cut)
 
 ```
 users(id, handle citext unique, email, plan, locale, timezone, settings jsonb, taste_vector vector, …)
 connections(from_user_id, to_user_id, kind, status, created_at, accepted_at)
 invites(token, inviter_id, email_hmac, item_id, note, expires_at, accepted_by, accepted_at)
 email_suppressions(email_hmac, opt_out_token, created_at)
+
 sources(id, kind[rss|atom|page], url, site_url, title, language, extraction_config jsonb,
         health, next_fetch_at, fetch_interval, etag, last_modified, avg_signals jsonb, …)
 subscriptions(user_id, source_id, mode[all|filter|strong_only], topics text[], paused bool)
 items(id, source_id, url, canonical_url, title, author, published_at, image_url, language,
       state, simhash, cluster_id, reading_minutes, …)
-item_contents(item_id, text, html, extracted_at, extractor_version)          -- large, separate table
-item_enrichments(item_id, facts_density, facts_sourcing, hype, ai_likelihood, confidences jsonb,
-                 type, labels text[], embedding vector, model, rubric_version, created_at)
+item_contents(item_id, text, html, extracted_at, extractor_version)            -- large, separate table
+item_enrichments(item_id, facts_density, facts_sourcing, hype, ai_likelihood, ai_disclosed,
+                 confidences jsonb, type, labels text[], embedding vector, model, rubric_version, created_at)
 item_summaries(item_id, language, what, model, created_at)
+
 labels(id, key, description, created_by_rule_id)
 rules(id, user_id, name, dsl jsonb, enabled, created_at)
 votes(user_id, item_id, value, reason, created_at)
 saves(user_id, item_id, created_at)
-recommendations(id, from_user_id, item_id, note, public bool, created_at) + recommendation_recipients(recommendation_id, user_id | invite_token)
+
+recommendations(id, from_user_id, item_id, note, public bool, created_at)
+recommendation_recipients(recommendation_id, user_id | invite_token)
 comments(id, recommendation_id, user_id, body, created_at)
-events(user_id, item_id, kind[impression|open|vote|save|share], at, meta) -- partitioned by month
-stats_daily(user_id, day, …)                                               -- rollups for Stats page
-eval_entries(id, item_id, content_snapshot, expected jsonb, rubric_version, split[dev|test], source[random|low_conf|disagreement|user_flag|manual], labelled_by, notes, created_at)
-eval_runs(id, task, scorer, split, metrics jsonb, cost, created_at) + eval_results(run_id, entry_id, predicted jsonb)
+
+events(user_id, item_id, kind[impression|open|vote|save|recommend], at, meta)  -- partitioned by month
+stats_daily(user_id, day, …)                                                   -- rollups for Stats
+
+eval_entries(id, item_id, content_snapshot, expected jsonb, rubric_version, split[dev|test],
+             origin[random|low_conf|disagreement|user_flag|manual], labelled_by, notes, created_at)
+eval_runs(id, task, scorer, split, metrics jsonb, cost, created_at)
+eval_results(run_id, entry_id, predicted jsonb)
 ai_calls(id, task, model, input_tokens, output_tokens, cost, latency_ms, item_id, at)
 ```
 
-`events` is partitioned from day one (impressions grow fastest). `items` and `item_contents` can be partitioned by month later; the schema doesn't block it.
+`events` is partitioned from day one. `items` and `item_contents` can be partitioned by month later.
 
-## 9. Infrastructure
+## 10. Infrastructure and operations
 
-- **PostgreSQL** with `pgvector`. Also hosts the job queue (Laravel Go database driver) so enqueueing happens in the same transaction as the data change.
-- **Object storage** (S3-compatible): raw HTML (short retention, e.g. 30 days, for re-extraction), images, PDFs.
-- **Redis**: optional, later, for cache and broadcasting fan-out.
-- **Hosting**: any Linux server or Laravel Cloud. Fetchers are stateless and can run anywhere that reaches Postgres (or later an internal API).
-- **Observability**: structured logs, error tracking, `ai_calls` cost dashboard per task and model, source health dashboard.
-- **Billing**: `stripe-go`, Stripe Checkout + customer portal, webhooks set `users.plan`.
-- **Email**: Laravel Go notifications for digest and invites.
+- **Hosting**: any Linux server or Laravel Cloud. Fetchers are stateless and can run anywhere that reaches Postgres.
+- **Redis**: only when a measured need appears.
+- **Billing**: `stripe-go`, Stripe Checkout and customer portal; webhooks set `users.plan`.
+- **Email**: Laravel Go notifications; morning digest as a workflow per user, timed to their timezone.
 - **PDF**: Typst or headless Chromium in a worker.
+- **Observability**: structured logs, error tracking, source health dashboard, `ai_calls` cost dashboard per task and model.
+- **GDPR**: data export and account deletion (Settings), consent and privacy notice, Impressum, deletion of expired invites.
 
-## 10. Scale
+## 11. Scale
 
-Unknown, so: build for one Postgres server, one web process, a few workers and one fetcher; keep these paths open:
+Unknown, so: one Postgres server, one web process, a few workers, one fetcher. Paths that stay open:
 
 | Pressure | Next step |
 |---|---|
 | many sources | more fetcher instances (SKIP LOCKED already supports it), different IPs |
-| enrichment backlog | more workers; batch Decider questions per call |
-| slow stream queries | partition items by month, precompute candidate lists, cache |
-| events volume | partitions + rollups, later move raw events to columnar storage |
-| model cost | the `ai_calls` table shows which task to switch to a cheaper model |
+| enrichment backlog | more workers; several Decider questions per call |
+| slow stream queries | partition items by month, precompute candidates, cache |
+| events volume | partitions + rollups, later columnar storage |
+| model cost | `ai_calls` shows which task to move to a cheaper model |
 
-## 11. Open questions
+## 12. Open questions
 
-1. **Showing stored content**: we store main content to score, dedup, search and re-score. Showing full text in the app or the Morning PDF is redistribution and needs a legal check (German/EU press publishers' right, copyright). Until then: show summary + excerpt + link out. Options: full text only for sources that permit it, or the PDF contains summaries + links.
-2. **Free vs. paid, friends side** (assumed, please confirm): free users get direct recommendations in their inbox and can open each friend's recommendations page; paid adds the combined feed of all friends' recommendations, non-public recommendations, no ads, layouts and the Morning PDF.
-3. **Follow** concept: if it comes, a follower sees the same as the public (the recommendations page), plus notifications?
-4. **Jev**: confirm pricing, data retention, hosting region and terms on TypeSafe's own docs (jevai.net describes itself as an unofficial community site; Jev is in early access).
-5. **Laravel Go maturity**: version and stability; mitigated by keeping domain logic framework-free.
-6. **Ads**: own slots or a network (consent/tracking implications).
-7. **Paywalled sources**: skip, teaser only, or user's own subscription?
+1. **Showing stored content**: we store main content for scoring, dedup, search and re-scoring. Showing full text in the app or the Morning PDF is redistribution and needs a legal check (copyright, German/EU press publishers' right). Until then: summary + excerpt + link out.
+2. **Follow**: if it comes, a follower sees what the public sees (recommendations page), plus notifications?
+3. **Jev**: confirm pricing, data retention, hosting region and terms on TypeSafe's own docs (jevai.net calls itself an unofficial community site; Jev is in early access).
+4. **Laravel Go maturity**: version and stability; mitigated by keeping `internal/` framework-free.
+5. **Ads**: own slots or a network (consent and tracking implications).
+6. **Paywalled sources**: skip, teaser only, or the user's own subscription?
 
-## 12. Accepted risks
+## 13. Accepted risks
 
-- **Server-sent invite emails** (§7): German case law has treated "tell a friend" emails sent by a service as unsolicited advertising, even when a user triggered them (BGH, I ZR 208/12). We send personal invitations anyway, with the content rules, rate limits and one-click opt-out above. Revisit if the emails start to look like marketing, or before a growth campaign built on them.
+- **Server-sent invite emails** (§8.4): German case law has treated "tell a friend" emails sent by a service as unsolicited advertising, even when a user triggered them (BGH, I ZR 208/12). We send personal invitations anyway, with personal content only, rate limits and one-click opt-out. Revisit before any growth campaign built on them.
+- **AI likelihood** can be wrong about human authors; shown with confidence, "AI ?" when unsure, and source averages preferred.
