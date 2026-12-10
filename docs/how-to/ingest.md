@@ -22,7 +22,8 @@ The worker takes `queue:work` options, e.g. `go run ./cmd/worker --concurrency=8
 
 - Each step can run again: a job that crashed continues from the item's state. When the raw HTML of a `fetched` item is gone, the item is fetched again.
 - 4xx answers (except 408, 425, 429), robots.txt refusals, pages over 5 MB, non-HTML pages and private addresses fail an item at once. Network and server errors are retried after 30 s, 2 min and 10 min; after the fourth error the item is `failed`.
-- While another request to the same host runs (or the 2 s gap after it), a job waits up to `INGEST_ARTICLE_MAX_WAIT` and then puts itself back on the queue for later. These releases don't count as errors.
+- While another request to the same host runs (or the 2 s gap after it), a job waits up to `INGEST_ARTICLE_MAX_WAIT` and then puts itself back on the queue with a random delay of up to a minute; when another job of the same worker is already waiting for that host, it goes back at once. These releases don't count as errors. The worker log shows them as `released`.
+- Pages without article text (video, live, list pages: readability's "readerable" check fails) fail with `no article text`.
 - Duplicates: same canonical URL in the same source, or a simhash at most 3 bits from a ready item of the last 7 days. Texts under 50 words are never compared.
 - Feed entries older than 7 days (`INGEST_MAX_ENTRY_AGE`) are skipped, so a new source doesn't pull its whole archive.
 
