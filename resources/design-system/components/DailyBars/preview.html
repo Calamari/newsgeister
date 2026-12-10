@@ -1,0 +1,16 @@
+<!-- @dsCard group="Data" height=340 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>DailyBars preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  const days = [["Fri", 34, 7], ["Sat", 22, 3], ["Sun", 28, 5], ["Mon", 36, 8], ["Tue", 31, 6], ["Wed", 29, 6], ["Thu", 32, 6]].map((d) => ({ label: d[0], total: d[1], part: d[2] }));
+  return /* @__PURE__ */ React.createElement(N.Card, { style: { flex: 1, maxWidth: 560 } }, /* @__PURE__ */ React.createElement(N.DailyBars, { days }));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

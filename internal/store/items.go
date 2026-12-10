@@ -1,0 +1,301 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"time"
+
+	"app/internal/domain"
+	"app/internal/ingest"
+)
+
+const itemColumns = `id, source_id, url, canonical_url, guid, title, author, published_at, image_url,
+	language, state, simhash, cluster_id, duplicate_of, reading_minutes, fetched_at, fetched_url,
+	content_type, error, created_at`
+
+// InsertItems inserts each entry as a discovered item unless the source
+// already has its URL or canonical URL.
+func (s *Store) InsertItems(ctx context.Context, sourceID int64, entries []ingest.Entry, now time.Time) ([]int64, error) {
+	var ids []int64
+	for _, e := range entries {
+		var id int64
+		err := s.db(ctx).QueryRowContext(ctx, `
+			insert into items (source_id, url, canonical_url, guid, title, author, published_at,
+				image_url, language, state, created_at, updated_at)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'discovered', $10, $10)
+			on conflict do nothing
+			returning id`,
+			sourceID, e.URL, e.CanonicalURL, text(e.GUID), text(e.Title), text(e.Author), e.PublishedAt,
+			text(e.ImageURL), text(e.Language), now,
+		).Scan(&id)
+		if isNoRows(err) {
+			continue
+		}
+		if err != nil {
+			return ids, err
+		}
+		ids = append(ids, id)
+	}
+
+	return ids, nil
+}
+
+func (s *Store) Item(ctx context.Context, id int64) (domain.Item, error) {
+	row := s.db(ctx).QueryRowContext(ctx, `select `+itemColumns+` from items where id = $1`, id)
+	item, err := scanItem(row)
+	if isNoRows(err) {
+		return item, ingest.ErrNotFound
+	}
+
+	return item, err
+}
+
+// TouchItem records that a job is working on the item, so the sweeper
+// leaves it alone.
+func (s *Store) TouchItem(ctx context.Context, id int64) error {
+	_, err := s.exec(ctx, `update items set updated_at = $2 where id = $1`, id, s.now(ctx))
+
+	return err
+}
+
+// StuckItems claims up to limit unfinished items that no job has touched
+// since before: their job was lost (a push after a commit can fail). It
+// touches them, so that the next sweep doesn't claim them again while their
+// new job waits in the queue.
+func (s *Store) StuckItems(ctx context.Context, before time.Time, limit int) ([]int64, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		update items set updated_at = $2
+		where id in (
+			select id from items
+			where state in ('discovered', 'fetched', 'extracted') and updated_at < $1
+			order by id
+			limit $3
+			for update skip locked
+		)
+		returning id`,
+		before, s.now(ctx), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+
+	return ids, rows.Err()
+}
+
+func (s *Store) MarkFetched(ctx context.Context, id int64, fetchedAt time.Time, finalURL, contentType string) error {
+	_, err := s.exec(ctx, `
+		update items set state = 'fetched', fetched_at = $2, fetched_url = $3, content_type = $4,
+			error = null, updated_at = $5
+		where id = $1 and state = 'discovered'`,
+		id, fetchedAt, text(finalURL), text(contentType), s.now(ctx))
+
+	return err
+}
+
+func (s *Store) ResetToDiscovered(ctx context.Context, id int64) error {
+	_, err := s.exec(ctx, `
+		update items set state = 'discovered', fetched_at = null, updated_at = $2
+		where id = $1 and state = 'fetched'`,
+		id, s.now(ctx))
+
+	return err
+}
+
+func (s *Store) SaveExtraction(ctx context.Context, item domain.Item, content domain.Content) error {
+	_, err := s.exec(ctx, `
+		insert into item_contents (item_id, text, html, extracted_at, extractor_version)
+		values ($1, $2, $3, $4, $5)
+		on conflict (item_id) do update set
+			text = excluded.text, html = excluded.html,
+			extracted_at = excluded.extracted_at, extractor_version = excluded.extractor_version`,
+		content.ItemID, content.Text, content.HTML, content.ExtractedAt, content.ExtractorVersion)
+	if err != nil {
+		return err
+	}
+
+	var simhash any
+	if item.Simhash != nil {
+		simhash = int64(*item.Simhash)
+	}
+	_, err = s.exec(ctx, `
+		update items set
+			state = 'extracted', canonical_url = $2, simhash = $3, reading_minutes = $4,
+			title = $5, author = $6, image_url = $7, language = $8, published_at = $9,
+			error = null, updated_at = $10
+		where id = $1`,
+		item.ID, text(item.CanonicalURL), simhash, item.ReadingMinutes,
+		text(item.Title), text(item.Author), text(item.ImageURL), text(item.Language), item.PublishedAt,
+		s.now(ctx))
+
+	return err
+}
+
+// ItemWithCanonicalURL skips failed items: a page that failed once (a 404
+// while it was being published) mustn't swallow a later link to it.
+func (s *Store) ItemWithCanonicalURL(ctx context.Context, sourceID int64, canonicalURL string, exceptID int64) (int64, error) {
+	var id int64
+	err := s.db(ctx).QueryRowContext(ctx, `
+		select id from items
+		where source_id = $1 and canonical_url = $2 and id <> $3 and state <> 'failed'
+		order by id limit 1`,
+		sourceID, canonicalURL, exceptID,
+	).Scan(&id)
+	if isNoRows(err) {
+		return 0, ingest.ErrNotFound
+	}
+
+	return id, err
+}
+
+// bandLock is the first key of the advisory locks on simhash bands; band k
+// locks (bandLock+k, value).
+const bandLock = 0x53480000
+
+// LockSimhash takes, until the end of the transaction, a lock on each band of
+// hash. Near-copies (up to 3 bits apart) share a band, so their dedup runs one
+// after the other and the second sees the first as ready. Locks are taken in
+// a fixed order, so two transactions can't wait for each other. Beyond 3 bits
+// bands don't help, and one lock serialises all dedup.
+func (s *Store) LockSimhash(ctx context.Context, hash uint64, maxDistance int) error {
+	if maxDistance > 3 {
+		_, err := s.exec(ctx, `select pg_advisory_xact_lock($1, 0)`, bandLock+4)
+		return err
+	}
+
+	for band := range 4 {
+		value := int32(hash >> (48 - 16*band) & 0xffff)
+		if _, err := s.exec(ctx, `select pg_advisory_xact_lock($1, $2)`, bandLock+band, value); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// NearDuplicate finds a ready item of the window whose simhash is at most
+// maxDistance bits away. Up to 3 bits, two such hashes share one of four
+// 16-bit bands, so the band indexes find the few candidates; the
+// materialized CTE keeps the planner from walking the primary key for
+// "order by id limit 1" instead. Beyond 3 bits it compares every item of the
+// window.
+func (s *Store) NearDuplicate(ctx context.Context, item domain.Item, since time.Time, maxDistance int) (int64, error) {
+	if item.Simhash == nil {
+		return 0, ingest.ErrNotFound
+	}
+
+	hash := int64(*item.Simhash)
+	candidates := `
+		select id, simhash from items
+		where (simhash_band0 = ($2::bigint >> 48) & 65535 or simhash_band1 = ($2::bigint >> 32) & 65535
+			or simhash_band2 = ($2::bigint >> 16) & 65535 or simhash_band3 = $2::bigint & 65535)
+			and created_at >= $3 and state in ('ready', 'enriched') and id <> $1`
+	if maxDistance > 3 {
+		candidates = `
+		select id, simhash from items
+		where simhash is not null and created_at >= $3 and state in ('ready', 'enriched') and id <> $1`
+	}
+
+	var id int64
+	err := s.db(ctx).QueryRowContext(ctx, `
+		with candidates as materialized (`+candidates+`)
+		select id from candidates
+		where bit_count((simhash # $2::bigint)::bit(64)) <= $4
+		order by id
+		limit 1`,
+		item.ID, hash, since, maxDistance,
+	).Scan(&id)
+	if isNoRows(err) {
+		return 0, ingest.ErrNotFound
+	}
+
+	return id, err
+}
+
+func (s *Store) MarkReady(ctx context.Context, id int64) error {
+	_, err := s.exec(ctx, `
+		update items set state = 'ready', cluster_id = coalesce(cluster_id, id), error = null, updated_at = $2
+		where id = $1`,
+		id, s.now(ctx))
+
+	return err
+}
+
+// MarkDuplicate joins the cluster of the original: its cluster_id, or the
+// original itself while it has none yet. Items that had joined this item's
+// cluster move along, so clusters don't split into chains.
+func (s *Store) MarkDuplicate(ctx context.Context, id, originalID int64) error {
+	_, err := s.exec(ctx, `
+		with root as (select coalesce(cluster_id, id) as id from items where id = $2)
+		update items set state = 'duplicate', duplicate_of = $2, cluster_id = (select id from root),
+			error = null, updated_at = $3
+		where id = $1`,
+		id, originalID, s.now(ctx))
+	if err != nil {
+		return err
+	}
+
+	_, err = s.exec(ctx, `
+		update items set cluster_id = (select cluster_id from items where id = $1), updated_at = $2
+		where cluster_id = $1 and id <> $1`,
+		id, s.now(ctx))
+
+	return err
+}
+
+// MarkFailed fails an item that hasn't finished; a ready or duplicate item
+// keeps its state.
+func (s *Store) MarkFailed(ctx context.Context, id int64, message string) error {
+	_, err := s.exec(ctx, `
+		update items set state = 'failed', error = $2, updated_at = $3
+		where id = $1 and state not in ('ready', 'enriched', 'duplicate')`,
+		id, message, s.now(ctx))
+
+	return err
+}
+
+func scanItem(row scanner) (domain.Item, error) {
+	var (
+		item                                         domain.Item
+		state                                        string
+		canonical, guid, title, author, image, lang  sql.NullString
+		fetchedURL, contentType, errMsg              sql.NullString
+		publishedAt, fetchedAt                       sql.NullTime
+		simhash, clusterID, duplicateOf, readingMins sql.NullInt64
+	)
+	err := row.Scan(&item.ID, &item.SourceID, &item.URL, &canonical, &guid, &title, &author, &publishedAt,
+		&image, &lang, &state, &simhash, &clusterID, &duplicateOf, &readingMins, &fetchedAt, &fetchedURL, &contentType, &errMsg, &item.CreatedAt)
+	if err != nil {
+		return item, err
+	}
+
+	item.CanonicalURL = nullString(canonical)
+	item.GUID = nullString(guid)
+	item.Title = nullString(title)
+	item.Author = nullString(author)
+	item.PublishedAt = nullTime(publishedAt)
+	item.ImageURL = nullString(image)
+	item.Language = nullString(lang)
+	item.State = domain.ItemState(state)
+	if simhash.Valid {
+		hash := uint64(simhash.Int64)
+		item.Simhash = &hash
+	}
+	item.ClusterID = nullInt(clusterID)
+	item.DuplicateOf = nullInt(duplicateOf)
+	item.ReadingMinutes = int(readingMins.Int64)
+	item.FetchedAt = nullTime(fetchedAt)
+	item.FetchedURL = nullString(fetchedURL)
+	item.ContentType = nullString(contentType)
+	item.Error = nullString(errMsg)
+
+	return item, nil
+}

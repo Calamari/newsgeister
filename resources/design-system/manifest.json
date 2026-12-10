@@ -1,0 +1,238 @@
+{
+  "manifestVersion": 3,
+  "name": "NewsGeister",
+  "namespace": "NewsGeister",
+  "files": [
+    "assets/Logos/README.md",
+    "components/AppShell/README.md",
+    "components/Avatar/README.md",
+    "components/Button/README.md",
+    "components/Card/README.md",
+    "components/ChatBubble/README.md",
+    "components/Checkbox/README.md",
+    "components/Chip/README.md",
+    "components/Comment/README.md",
+    "components/Composer/README.md",
+    "components/CoverArt/README.md",
+    "components/DailyBars/README.md",
+    "components/DataTable/README.md",
+    "components/FriendCard/README.md",
+    "components/FunnelChart/README.md",
+    "components/Icon/README.md",
+    "components/IconButton/README.md",
+    "components/Logo/README.md",
+    "components/Mosaic/README.md",
+    "components/OptionCard/README.md",
+    "components/PageHeader/README.md",
+    "components/ProposalOption/README.md",
+    "components/SegmentedControl/README.md",
+    "components/SelectField/README.md",
+    "components/SideNav/README.md",
+    "components/SignalBars/README.md",
+    "components/SignalCompare/README.md",
+    "components/Slider/README.md",
+    "components/StatTile/README.md",
+    "components/StatusBadge/README.md",
+    "components/StoryTile/README.md",
+    "components/TextField/README.md",
+    "components/bundle.css",
+    "components/bundle.js",
+    "components/index.d.ts",
+    "tokens.css"
+  ],
+  "libraries": [
+    {
+      "name": "react",
+      "version": "18",
+      "global": "React"
+    },
+    {
+      "name": "react-dom",
+      "version": "18",
+      "global": "ReactDOM"
+    }
+  ],
+  "components": [
+    {
+      "name": "AppShell",
+      "group": "Shell",
+      "summary": "The frame of every signed-in screen: header with the logo and the person's handle, sidebar on the left, the screen in main."
+    },
+    {
+      "name": "SideNav",
+      "group": "Shell",
+      "summary": "The main navigation: one row per area, icon then label, the current area on surface-sunken."
+    },
+    {
+      "name": "PageHeader",
+      "group": "Shell",
+      "summary": "The title block at the top of a screen: the h1 in title-page, one line of context in ink-muted, actions on the right."
+    },
+    {
+      "name": "Logo",
+      "group": "Shell",
+      "summary": "The ghost in accent reading an open newspaper, followed by the lowercase wordmark \"newsgeister\" in the wordmark style."
+    },
+    {
+      "name": "Button",
+      "group": "Actions",
+      "summary": "A labelled action."
+    },
+    {
+      "name": "IconButton",
+      "group": "Actions",
+      "summary": "A 44px square button with an icon only."
+    },
+    {
+      "name": "SegmentedControl",
+      "group": "Actions",
+      "summary": "Two to four mutually exclusive views of the same content, such as a period or a filter."
+    },
+    {
+      "name": "TextField",
+      "group": "Forms",
+      "summary": "A labelled single-line input, 46px high, with a control-border outline."
+    },
+    {
+      "name": "SelectField",
+      "group": "Forms",
+      "summary": "A labelled native select with the same shape as TextField."
+    },
+    {
+      "name": "Checkbox",
+      "group": "Forms",
+      "summary": "A setting that is on or off, with its label and an optional second line."
+    },
+    {
+      "name": "OptionCard",
+      "group": "Forms",
+      "summary": "One choice in a small set where each choice needs a sentence of explanation."
+    },
+    {
+      "name": "Slider",
+      "group": "Forms",
+      "summary": "A threshold from 1 to 100 with its current value shown on the right."
+    },
+    {
+      "name": "Card",
+      "group": "Display",
+      "summary": "The white surface that groups related content: surface fill, 1px line border, radius-xl corners, no shadow."
+    },
+    {
+      "name": "Chip",
+      "group": "Display",
+      "summary": "A small label: topic tags, counts, feed types and the marker for paid features."
+    },
+    {
+      "name": "Avatar",
+      "group": "Display",
+      "summary": "A person as a coloured disc with their initial."
+    },
+    {
+      "name": "StatusBadge",
+      "group": "Display",
+      "summary": "The state of a source: an icon and a word in a status colour."
+    },
+    {
+      "name": "Icon",
+      "group": "Display",
+      "summary": "The icon set: 20 line icons on a 16-unit grid with a 1.5 stroke and round ends, drawn in the current text colour."
+    },
+    {
+      "name": "SignalBars",
+      "group": "Stories",
+      "summary": "The three scores of a story, Facts, Hype and AI, each from 1 to 100, as a labelled number over a thin bar."
+    },
+    {
+      "name": "CoverArt",
+      "group": "Stories",
+      "summary": "The picture of a story: the article's own og:image when it has one, and a generated placeholder (a flat sky, a sun and two hills in one of six palettes) when i…"
+    },
+    {
+      "name": "StoryTile",
+      "group": "Stories",
+      "summary": "One story in the stream: source line, title, the \"what\", tags, signals, the \"why\" and the actions."
+    },
+    {
+      "name": "Mosaic",
+      "group": "Stories",
+      "summary": "The stream layout: up to seven stories on a six-column grid in tiles of different sizes, the best match largest."
+    },
+    {
+      "name": "StatTile",
+      "group": "Data",
+      "summary": "One headline number with its label above and a short note below."
+    },
+    {
+      "name": "FunnelChart",
+      "group": "Data",
+      "summary": "Steps of one flow as horizontal bars, each with its count and its share of the first step."
+    },
+    {
+      "name": "DailyBars",
+      "group": "Data",
+      "summary": "A part inside a total per day: stories read (accent) inside stories arrived (chart-context)."
+    },
+    {
+      "name": "SignalCompare",
+      "group": "Data",
+      "summary": "For each signal, a bar for one group and a dark tick for a reference group, with both numbers written out."
+    },
+    {
+      "name": "DataTable",
+      "group": "Data",
+      "summary": "A plain table for records: sources, per-source statistics."
+    },
+    {
+      "name": "ChatBubble",
+      "group": "Conversation",
+      "summary": "One message in the agent conversation."
+    },
+    {
+      "name": "ProposalOption",
+      "group": "Conversation",
+      "summary": "One concrete change the agent offers, with what it would do and what it would have changed, and a button to apply it."
+    },
+    {
+      "name": "Composer",
+      "group": "Conversation",
+      "summary": "The input at the bottom of the agent conversation: optional quick answers, a text field and a send button."
+    },
+    {
+      "name": "Comment",
+      "group": "Conversation",
+      "summary": "One comment under a recommended story: small avatar, handle, then the text on the same line."
+    },
+    {
+      "name": "FriendCard",
+      "group": "Conversation",
+      "summary": "A friend at a glance: avatar, handle, how many sources you share, what they read most, and a link to their feed."
+    }
+  ],
+  "assetGroups": [
+    {
+      "name": "Logos",
+      "tile": "l",
+      "order": [
+        "newsgeister-mark.svg"
+      ],
+      "files": [
+        {
+          "path": "assets/Logos/newsgeister-mark.svg",
+          "id": "83e28be1d78b454757d8af7b87ae379c"
+        }
+      ]
+    }
+  ],
+  "storage": {
+    "files": {
+      "assets/Logos/newsgeister-mark.svg": {
+        "store": "blob",
+        "id": "83e28be1d78b454757d8af7b87ae379c",
+        "bytes": 1050,
+        "type": "image/svg+xml"
+      }
+    },
+    "blobBytesUsed": 1050
+  }
+}

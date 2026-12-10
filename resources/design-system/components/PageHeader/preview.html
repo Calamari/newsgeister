@@ -1,0 +1,15 @@
+<!-- @dsCard group="Shell" height=110 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>PageHeader preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  return /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(N.PageHeader, { title: "Sources", subtitle: "6 sources · 212 stories in the last 7 days", actions: /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(N.TextField, { label: "Search your sources", hideLabel: true, type: "search", placeholder: "Search your sources" }), /* @__PURE__ */ React.createElement(N.Button, { variant: "primary", icon: "plus" }, "Add a source")) }));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

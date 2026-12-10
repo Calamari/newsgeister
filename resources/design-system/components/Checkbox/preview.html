@@ -1,0 +1,17 @@
+<!-- @dsCard group="Forms" height=170 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Checkbox preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  const [a, setA] = useState(true);
+  return /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(N.Checkbox, { label: "Show friends which stories I liked", checked: a, onChange: (e) => setA(e.target.checked) }), /* @__PURE__ */ React.createElement(N.Checkbox, { label: "Turn down funding announcements", description: "Made 2 December · hid 11 stories since", checked: true, onChange: () => {
+  } }));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

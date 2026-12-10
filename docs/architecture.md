@@ -51,7 +51,7 @@ Agent rules that name a *semantic category* ("turn down funding announcements") 
 - **Laravel Go** for the web layer: routing, Inertia with **React + TypeScript + Tailwind**, auth and social login, policies, queues, durable workflows, broadcasting (Reverb), notifications.
 - **PostgreSQL** with **pgvector** for data, job queue and embeddings (ADR 0002).
 - **Object storage** (S3-compatible) for raw HTML, images, PDFs.
-- **Model providers** behind our own gateway: an LLM (summaries, Agent), **Jev** (decisions), an embedding model (ADR 0003).
+- **Model providers** behind our own gateway: an LLM (summaries, Agent), **Laya** (self-hosted decision model, runs as its own container), an embedding model (ADR 0003, ADR 0007).
 - **Stripe** for billing, an email provider for digests and invites.
 
 ```
@@ -74,7 +74,7 @@ Agent rules that name a *semantic category* ("turn down funding announcements") 
                     Object storage (S3-compatible)                           │ PDFs, stats rollups               │
                     raw HTML (short retention), images, PDFs ◀───────────────┴───────────────────────────────────┘
 
-  External: model providers (LLM, Jev, embeddings) via internal/ai · Stripe · email provider
+  Laya container (decisions, HTTP) · External: LLM, embeddings via internal/ai · Stripe · email provider
 ```
 
 The fetcher is its own binary from day one so it can later run on other machines and IPs without a rewrite.
@@ -91,16 +91,16 @@ internal/       ── no Laravel Go imports below this line ──
   domain/       Source, Item, Signals, Label, Rule, User, Connection, Recommendation, Plan …
   ingest/       discovery, fetching, extraction, dedup
   ai/           gateway: model registry from config, prompt/rubric versions, cost logging, retries
-    decide/     Decider interface + jev and llm implementations
+    decide/     Decider interface + laya and llm implementations
   rank/         features, scoring, "why" reasons
   rules/        rule DSL: parse, validate, evaluate, simulate
   policy/       visibility: who may see what of whom
   evals/        eval set storage, metrics, runs
-  store/        Postgres repositories (adapters; domain defines the interfaces)
+  store/        Postgres repositories (adapters for the interfaces their consumers define, e.g. ingest.Store)
 main.go, bootstrap/, routes/, handlers/, jobs/, commands/, models/, …
                 Laravel Go glue at the module root, as the framework expects
                 (the Go module is named `app`; there is no app/ directory)
-resources/js/   React + TypeScript + Tailwind (Inertia pages)
+resources/js/   React + TypeScript (Inertia pages), built from resources/design-system
 ```
 
 `internal/*` must not import Laravel Go; only `cmd/` and the glue packages at the root do. `scripts/check-internal-imports.sh` enforces this in CI. Framework risk stays in the web layer (ADR 0001). `cmd/worker`, `cmd/fetcher` and `cmd/eval` are thin entries into framework commands (`queue:work`, `fetcher:run`, `eval:run`), so they get config, database, logging and signal handling from the framework.
@@ -116,10 +116,10 @@ source due ─▶ fetch ─▶ new entries ─▶ fetch article ─▶ extract m
 ```
 
 - **Item state machine** on `items.state`: `discovered → fetched → extracted → enriched → ready` (plus `failed`, `duplicate`). Each step is an idempotent job keyed by item id; a crash re-runs the step.
-- **Feeds**: `gofeed`; respect ETag/Last-Modified and robots.txt; interval adapts to how often a source publishes (bounded, e.g. 10 min – 6 h); per-domain rate limit.
+- **Feeds**: `gofeed`; respect ETag/Last-Modified and robots.txt (RFC 9309, `grobotstxt`); interval adapts to how often a source publishes (half the mean gap of the latest ten entries, bounded 10 min – 6 h); failures back off exponentially from 10 min and turn a source `failing` after 5 in a row. Per host: one request at a time and at least 2 s between requests, across all fetcher and worker processes (a turn per host in `host_turns`, claimed with one conditional upsert; a dead process's turn runs out after 3× the request timeout). Redirects are followed one hop at a time, each with its robots.txt check, SSRF check and its host's turn. The fetcher claims due sources by setting a lease on `next_fetch_at` (`FOR UPDATE SKIP LOCKED`), so several fetchers can run side by side. How-to: `docs/how-to/ingest.md`.
 - **Web pages without a feed** (after launch; feeds only until then): a per-source *extraction config* (list selector, link pattern). When list extraction breaks, the source goes to `layout_changed`; a repair workflow asks an LLM to propose a new config from the current HTML, validates it against recently known items, and applies it or flags it for review.
-- **Main content**: readability-style extraction (`go-shiori/go-readability`), stored as clean text + minimal HTML (ADR 0005). Raw HTML goes to object storage for ~30 days for re-extraction.
-- **Dedup**: simhash for near-identical copies; embedding distance for "same story, other outlet" → story clusters. The stream shows one item per cluster, preferring a source the user follows.
+- **Main content**: readability-style extraction (`codeberg.org/readeck/go-readability`, the maintained successor of `go-shiori/go-readability`), stored as clean text + minimal HTML sanitised with `bluemonday` (ADR 0005). Raw HTML goes to object storage under `raw/YYYY/MM/DD/<item_id>.html` for 30 days (configurable) for re-extraction.
+- **Dedup**: canonical URL (tracking parameters stripped, `rel=canonical` honoured) per source, then a 64-bit simhash over the article's words: an item within 3 bits of a ready item from the last 7 days becomes `duplicate` with `duplicate_of` set to the original and `cluster_id` to the original's cluster (texts under 50 words are not compared). Candidates come from four indexed 16-bit simhash bands (within 3 bits, two hashes share one); dedup holds advisory locks on the item's bands, so near-copies processed at once are deduplicated one after the other. Later: embedding distance for "same story, other outlet" → story clusters. The stream shows one item per cluster, preferring a source the user follows.
 - **Enrichment**: one Decider call returns signals + type + labels; one LLM call writes the summary; one embedding call. Each stores `model` and `rubric_version`, so we can re-score and compare.
 - **Summaries in other languages** are generated on first request per (item, language) and cached.
 
@@ -143,7 +143,7 @@ AI detection is unreliable on single articles. Below a confidence threshold the 
 | Job | Tool | Called |
 |---|---|---|
 | Summary ("what", per language) | LLM, model from config | once per item (+ per extra language) |
-| Signals, type, labels | `Decider`: Jev, with an LLM-with-structured-output implementation for comparison and fallback | once per item; once per item per new global label (7-day backfill) |
+| Signals, type, labels | `Decider`: Laya (self-hosted), with an LLM-with-structured-output implementation for comparison and fallback | once per item; once per item per new global label (7-day backfill) |
 | Agent chat → rule proposals | LLM with tool calling, output = rule DSL JSON | per chat turn |
 | Personal ranking | own code in `internal/rank`, no API call | per user × candidate, at read time |
 | Borderline free-text topics | `Decider` | only in the uncertain score band, cached per (topic, item) |
@@ -171,7 +171,7 @@ The eval set is not labelled up front. The scorer runs on real articles; an admi
 - **Snapshot**: each entry keeps the article text as it was scored.
 - **Rubric version** per entry; a rubric change flags entries for review.
 - **Dev / test split** at random (~70/30). Prompts are tuned on *dev* only; *test* compares models.
-- **Runner**: `go run ./cmd/eval --task signals --scorer jev-1.14 --split test` reports error per signal (mean absolute error, share within ±10), label precision/recall, cost and latency, and stores the run.
+- **Runner**: `go run ./cmd/eval --task signals --scorer laya-multilingual --split test` reports error per signal (mean absolute error, share within ±10), label precision/recall, cost and latency, and stores the run.
 
 ### 7.2 Ranking
 
@@ -264,10 +264,15 @@ invites(token, inviter_id, email_hmac, item_id, note, expires_at, accepted_by, a
 email_suppressions(email_hmac, opt_out_token, created_at)
 
 sources(id, kind[rss|atom|page], url, site_url, title, language, extraction_config jsonb,
-        health, next_fetch_at, fetch_interval, etag, last_modified, avg_signals jsonb, …)
+        health, next_fetch_at, fetch_interval, etag, last_modified, last_fetched_at,
+        consecutive_failures, last_error, avg_signals jsonb, …)
 subscriptions(user_id, source_id, mode[all|filter|strong_only], topics text[], paused bool)
-items(id, source_id, url, canonical_url, title, author, published_at, image_url, language,
-      state, simhash, cluster_id, reading_minutes, …)
+items(id, source_id, url, canonical_url, guid, title, author, published_at, image_url, language,
+      state, simhash, simhash_band0..3, cluster_id, duplicate_of, reading_minutes, fetched_at,
+      fetched_url, content_type, error, …)
+      -- unique (source_id, canonical_url); simhash_band0..3 are generated 16-bit slices of
+      -- simhash, each indexed, for the near-duplicate lookup
+host_turns(host, token, held_until, free_at)                                     -- politeness across processes
 item_contents(item_id, text, html, extracted_at, extractor_version)            -- large, separate table
 item_enrichments(item_id, facts_density, facts_sourcing, hype, ai_likelihood, ai_disclosed,
                  confidences jsonb, type, labels text[], embedding vector, model, rubric_version, created_at)
@@ -319,12 +324,15 @@ Unknown, so: one Postgres server, one web process, a few workers, one fetcher. P
 
 ## 12. Open questions
 
-1. **Showing stored content**: we store main content for scoring, dedup, search and re-scoring. Showing full text in the app or the Morning PDF is redistribution and needs a legal check (copyright, German/EU press publishers' right). Until then: summary + excerpt + link out.
-2. **Follow**: if it comes, a follower sees what the public sees (recommendations page), plus notifications?
-3. **Jev**: confirm pricing, data retention, hosting region and terms on TypeSafe's own docs (jevai.net calls itself an unofficial community site; Jev is in early access).
+1. **Laya quality on German** and which engine to use (classic multilingual encoder vs. the newer LLM-reader engine): decided by the eval set in phase 2. Production hosting: CPU server sizing.
+
+2. **Showing stored content**: we store main content for scoring, dedup, search and re-scoring. Showing full text in the app or the Morning PDF is redistribution and needs a legal check (copyright, German/EU press publishers' right). Until then: summary + excerpt + link out.
+3. **Follow**: if it comes, a follower sees what the public sees (recommendations page), plus notifications?
 4. **Laravel Go maturity**: version and stability; mitigated by keeping `internal/` framework-free.
 5. **Ads**: own slots or a network (consent and tracking implications).
 6. **Paywalled sources**: skip, teaser only, or the user's own subscription?
+
+7. **Text-and-data-mining reservations** (§44b UrhG): several German publishers reserve their content against text and data mining (robots.txt, TDM-Rep headers). Whether scoring and LLM summaries of their articles fall under that needs a legal check before launch; technically we can honour such reservations per source.
 
 ## 13. Accepted risks
 

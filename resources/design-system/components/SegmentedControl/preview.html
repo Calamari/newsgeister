@@ -1,0 +1,16 @@
+<!-- @dsCard group="Actions" height=84 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>SegmentedControl preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  const [v, setV] = useState("7");
+  return /* @__PURE__ */ React.createElement(N.SegmentedControl, { label: "Period", value: v, onChange: setV, options: [{ value: "7", label: "7 days" }, { value: "30", label: "30 days" }, { value: "all", label: "All time" }] });
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

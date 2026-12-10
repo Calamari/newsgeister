@@ -1,0 +1,72 @@
+/* Our own components (resources/js/components). Same rules as bundle.css: every
+   colour, space and radius is a token from tokens.css, type comes from the
+   type-style classes, no shadows except the focus ring. */
+
+.app-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-20);
+}
+.app-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-20);
+    align-items: stretch;
+}
+.app-row > .ng-card {
+    flex: 1 1 320px;
+}
+
+.app-cardhead {
+    margin: 0 0 var(--space-16);
+    color: var(--ink);
+}
+
+.app-link {
+    color: var(--ink);
+    text-decoration: none;
+    border-radius: var(--radius-sm);
+    overflow-wrap: anywhere;
+}
+.app-link:hover {
+    color: var(--accent);
+}
+.app-link:focus-visible {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    box-shadow: var(--focus-ring);
+}
+
+.app-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: var(--space-16) var(--space-24);
+    margin: 0;
+}
+.app-facts > div {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+}
+.app-facts dt {
+    color: var(--ink-muted);
+}
+.app-facts dd {
+    margin: 0;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+}
+
+.app-lines {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+}
+
+.app-empty {
+    margin: 0;
+    padding: var(--space-20);
+    color: var(--ink-muted);
+}

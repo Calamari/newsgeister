@@ -1,0 +1,663 @@
+import {
+    AppShell,
+    Avatar,
+    Button,
+    Card,
+    ChatBubble,
+    Checkbox,
+    Chip,
+    Comment,
+    Composer,
+    CoverArt,
+    DailyBars,
+    DataTable,
+    FriendCard,
+    FunnelChart,
+    Icon,
+    IconButton,
+    Logo,
+    Mosaic,
+    OptionCard,
+    PageHeader,
+    ProposalOption,
+    SegmentedControl,
+    SelectField,
+    SideNav,
+    SignalBars,
+    SignalCompare,
+    Slider,
+    StatTile,
+    StatusBadge,
+    StoryTile,
+    TextField,
+} from '@ds';
+import type { IconName, SignalCompareRow, Story } from '@ds';
+import { Head } from '@inertiajs/react';
+import { useState } from 'react';
+import type { ReactNode } from 'react';
+
+import { AdminShell } from '../../components/AdminShell';
+import { FactList } from '../../components/FactList';
+import { CardHeading, Lines, Row, Stack } from '../../components/Layout';
+import { Notice } from '../../components/Notice';
+import { HealthStatus, ItemStatus } from '../../components/SourceStatus';
+import { TextLink } from '../../components/TextLink';
+
+/*
+ * The component library at a glance: every design system component and every
+ * component of our own in resources/js/components, with a few variants each.
+ * Served at /dev/components while APP_ENV is local. Add each new component here.
+ */
+
+const icons: IconName[] = [
+    'like',
+    'dislike',
+    'save',
+    'agent',
+    'plus',
+    'check',
+    'pause',
+    'trash',
+    'send',
+    'back',
+    'warn',
+    'search',
+    'stream',
+    'sources',
+    'friends',
+    'stats',
+    'settings',
+    'lock',
+    'shuffle',
+    'open',
+];
+
+const stories: Story[] = [
+    {
+        id: 's1',
+        source: 'Stadtbote',
+        time: '06:40',
+        readTime: '4 min read',
+        title: 'The city council votes for a night bus network',
+        what: 'Six new night lines start in spring, paid for by a higher parking fee in the centre.',
+        why: 'Your topic transit, and two friends read this source.',
+        tags: ['Transit', 'City'],
+        facts: 82,
+        hype: 18,
+        ai: 9,
+        palette: 'dawn',
+        sunX: 30,
+        href: '#',
+    },
+    {
+        id: 's2',
+        source: 'Tech Weekly',
+        time: '07:15',
+        readTime: '6 min read',
+        title: 'A new chip promises twice the battery life',
+        what: 'The maker shows lab numbers; independent tests are not out yet.',
+        why: 'High hype, so ranked low.',
+        tags: ['Hardware'],
+        facts: 41,
+        hype: 77,
+        ai: 22,
+        palette: 'lilac',
+        sunX: 70,
+        href: '#',
+    },
+    {
+        id: 's3',
+        source: 'Klimareport',
+        time: '08:02',
+        readTime: '3 min read',
+        title: 'Spring arrives eleven days earlier than in 1990',
+        what: 'Long-term records from 300 stations show the shift across the country.',
+        why: 'Your topic climate.',
+        facts: 90,
+        hype: 12,
+        ai: 5,
+        palette: 'mint',
+        sunX: 55,
+        href: '#',
+    },
+    {
+        id: 's4',
+        source: 'Hafenzeitung',
+        time: '09:30',
+        readTime: '2 min read',
+        title: 'Ferry timetable changes for the summer',
+        what: 'Two more crossings in the evening from June.',
+        why: 'You read this source often.',
+        facts: 75,
+        hype: 10,
+        ai: 14,
+        palette: 'harbour',
+        sunX: 20,
+        href: '#',
+    },
+    {
+        id: 's5',
+        source: 'Kulturseite',
+        time: '10:10',
+        readTime: '5 min read',
+        title: 'The old cinema reopens with a film festival',
+        what: 'A week of restored classics, with talks after each screening.',
+        why: 'A friend saved this.',
+        facts: 68,
+        hype: 30,
+        ai: 8,
+        palette: 'ember',
+        sunX: 80,
+        href: '#',
+    },
+    {
+        id: 's6',
+        source: 'Wirtschaft heute',
+        time: '11:45',
+        readTime: '7 min read',
+        title: 'Rents rise more slowly than last year',
+        what: 'The index grew by 3.1 percent, down from 5.4.',
+        why: 'Your topic housing.',
+        facts: 85,
+        hype: 20,
+        ai: 11,
+        palette: 'mist',
+        sunX: 45,
+        href: '#',
+    },
+    {
+        id: 's7',
+        source: 'Sportblatt',
+        time: '12:20',
+        readTime: '3 min read',
+        title: 'The local club signs a new coach',
+        what: 'She coached the youth team for six years.',
+        why: 'Your topic football.',
+        facts: 72,
+        hype: 35,
+        ai: 6,
+        palette: 'dawn',
+        sunX: 60,
+        href: '#',
+    },
+];
+
+function Group({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+    return (
+        <section id={id} className="app-stack">
+            <h2 className="title-page">{title}</h2>
+            {children}
+        </section>
+    );
+}
+
+/** One component with its variants side by side, or one under the other with `column`. */
+function Sample({ name, column, children }: { name: string; column?: boolean; children: ReactNode }) {
+    return (
+        <Card>
+            <CardHeading as="h3">{name}</CardHeading>
+            <div className={column ? 'ng-preview ng-preview--col' : 'ng-preview'}>{children}</div>
+        </Card>
+    );
+}
+
+function Forms() {
+    const [segment, setSegment] = useState('7');
+    const [address, setAddress] = useState('');
+    const [order, setOrder] = useState('match');
+    const [liked, setLiked] = useState(true);
+    const [visibility, setVisibility] = useState('public');
+    const [facts, setFacts] = useState(40);
+
+    return (
+        <>
+            <Sample name="SegmentedControl">
+                <SegmentedControl
+                    label="Period"
+                    value={segment}
+                    onChange={setSegment}
+                    options={[
+                        { value: '7', label: '7 days' },
+                        { value: '30', label: '30 days' },
+                        { value: '90', label: '90 days' },
+                    ]}
+                />
+            </Sample>
+            <Sample name="TextField" column>
+                <TextField
+                    label="Address"
+                    placeholder="https://"
+                    value={address}
+                    onChange={(event) => setAddress(event.target.value)}
+                    hint="A feed or the front page of a site."
+                />
+                <TextField label="Search sources" hideLabel placeholder="Search" />
+                <TextField label="Disabled" value="@mara" disabled readOnly />
+            </Sample>
+            <Sample name="SelectField">
+                <SelectField
+                    label="Order"
+                    value={order}
+                    onChange={(event) => setOrder(event.target.value)}
+                    options={[
+                        { value: 'match', label: 'Best match' },
+                        { value: 'time', label: 'Newest first' },
+                        { value: 'source', label: 'By source' },
+                    ]}
+                />
+            </Sample>
+            <Sample name="Checkbox" column>
+                <Checkbox
+                    label="Show friends which stories I liked"
+                    checked={liked}
+                    onChange={(event) => setLiked(event.target.checked)}
+                />
+                <Checkbox label="Hide stories about celebrities" description="Made on 3 May" defaultChecked />
+            </Sample>
+            <Sample name="OptionCard" column>
+                <OptionCard
+                    name="visibility"
+                    title="Public feed"
+                    description="Friends see what you read and like."
+                    selected={visibility === 'public'}
+                    onSelect={() => setVisibility('public')}
+                />
+                <OptionCard
+                    name="visibility"
+                    title="Private feed"
+                    description="Nobody sees what you read."
+                    selected={visibility === 'private'}
+                    onSelect={() => setVisibility('private')}
+                />
+                <OptionCard name="visibility" title="Shared with a group" description="Pick who sees it." locked />
+            </Sample>
+            <Sample name="Slider" column>
+                <Slider label="Facts at least" value={facts} onChange={setFacts} />
+            </Sample>
+        </>
+    );
+}
+
+function Charts() {
+    const [rows, setRows] = useState<SignalCompareRow[]>([
+        { signal: 'facts', value: 74, reference: 58, preference: 40 },
+        { signal: 'hype', value: 21, reference: 39, preference: 60 },
+        { signal: 'ai', value: 12, reference: 18, preference: 50 },
+    ]);
+
+    return (
+        <>
+            <Sample name="StatTile" column>
+                <Row>
+                    <StatTile label="Stories arrived" value="1,284" />
+                    <StatTile label="Shown to you" value="552" note="43% of arrived" />
+                    <StatTile label="Opened" value="96" note="17% of shown" />
+                </Row>
+            </Sample>
+            <Sample name="FunnelChart" column>
+                <FunnelChart
+                    steps={[
+                        { label: 'Arrived', value: 1284 },
+                        { label: 'Shown to you', value: 552 },
+                        { label: 'Opened', value: 96 },
+                        { label: 'Voted', value: 31 },
+                    ]}
+                />
+            </Sample>
+            <Sample name="DailyBars" column>
+                <DailyBars
+                    totalLabel="Arrived"
+                    partLabel="Read"
+                    days={['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((label, i) => ({
+                        label,
+                        total: 160 + ((i * 37) % 90),
+                        part: 10 + ((i * 13) % 25),
+                    }))}
+                />
+            </Sample>
+            <Sample name="SignalCompare" column>
+                <SignalCompare
+                    valueLabel="you read"
+                    referenceLabel="all arrivals"
+                    rows={rows.map((row) => ({ ...row, preference: undefined }))}
+                />
+                <SignalCompare
+                    valueLabel="you read"
+                    referenceLabel="all arrivals"
+                    rows={rows}
+                    onPreferenceChange={(signal, value) =>
+                        setRows((current) =>
+                            current.map((row) => (row.signal === signal ? { ...row, preference: value } : row)),
+                        )
+                    }
+                />
+            </Sample>
+            <Sample name="DataTable" column>
+                <DataTable
+                    columns={[
+                        { key: 'source', label: 'Source', width: 40 },
+                        { key: 'stories', label: 'Stories', align: 'right' },
+                        { key: 'read', label: 'Read', align: 'right' },
+                        { key: 'status', label: 'Status' },
+                    ]}
+                    rows={[
+                        {
+                            source: 'Stadtbote',
+                            stories: 212,
+                            read: 31,
+                            status: <StatusBadge status="ok">Healthy</StatusBadge>,
+                        },
+                        {
+                            source: 'Tech Weekly',
+                            stories: 96,
+                            read: 4,
+                            status: <StatusBadge status="warn">Failing</StatusBadge>,
+                        },
+                    ]}
+                    footer={{ source: 'Total', stories: 308, read: 35, status: '' }}
+                />
+            </Sample>
+        </>
+    );
+}
+
+function Conversation() {
+    const [message, setMessage] = useState('');
+    const [applied, setApplied] = useState(false);
+
+    return (
+        <>
+            <Sample name="ChatBubble" column>
+                <div className="ng-chat">
+                    <ChatBubble from="agent">You marked this story as too much hype. Shall I change a rule?</ChatBubble>
+                    <ChatBubble from="user">Yes, for this source only.</ChatBubble>
+                </div>
+            </Sample>
+            <Sample name="ProposalOption" column>
+                <ProposalOption
+                    title="Lower the hype limit for Tech Weekly"
+                    description="Hide stories from Tech Weekly with hype above 60."
+                    effect="Would have hidden 9 of 96 stories last week."
+                    applied={applied}
+                    onApply={() => setApplied(!applied)}
+                />
+                <ProposalOption title="Only this story" description="Hide this story." applied />
+            </Sample>
+            <Sample name="Composer" column>
+                <Composer
+                    label="Message to the agent"
+                    value={message}
+                    onChange={setMessage}
+                    onSubmit={() => setMessage('')}
+                    placeholder="Tell the agent what bothers you"
+                    quickReplies={['Too much hype', 'Not my topic', 'Seen it before']}
+                />
+            </Sample>
+            <Sample name="Comment" column>
+                <Comment who="@mara" initial="M" tone="violet">
+                    The second half is the interesting part.
+                </Comment>
+                <Comment who="@jonas" initial="J" tone="sun">
+                    Agreed.
+                </Comment>
+            </Sample>
+            <Sample name="FriendCard" column>
+                <Row>
+                    <FriendCard
+                        handle="@mara"
+                        initial="M"
+                        tone="violet"
+                        overlap="9 sources · 3 in common"
+                        top="Stadtbote, Klimareport"
+                        href="#"
+                    />
+                    <FriendCard
+                        handle="@jonas"
+                        initial="J"
+                        tone="sun"
+                        overlap="4 sources · 1 in common"
+                        top="Sportblatt"
+                    />
+                </Row>
+            </Sample>
+        </>
+    );
+}
+
+function StoriesGroup() {
+    const [saved, setSaved] = useState(false);
+
+    return (
+        <>
+            <Sample name="SignalBars">
+                <SignalBars facts={82} hype={18} ai={9} />
+                <SignalBars facts={41} hype={77} ai={22} />
+            </Sample>
+            <Sample name="CoverArt" column>
+                <Row>
+                    {(['dawn', 'mint', 'lilac', 'harbour', 'ember', 'mist'] as const).map((palette, i) => (
+                        <Card key={palette} padding="none">
+                            <CoverArt palette={palette} sunX={15 + i * 14} height="120px" />
+                        </Card>
+                    ))}
+                </Row>
+            </Sample>
+            <Sample name="StoryTile" column>
+                {(['feature', 'tall', 'side', 'small', 'text'] as const).map((variant, i) => (
+                    <StoryTile
+                        key={variant}
+                        story={stories[i]}
+                        variant={variant}
+                        saved={variant === 'feature' && saved}
+                        onSave={() => setSaved(!saved)}
+                        agentHref="#"
+                    />
+                ))}
+            </Sample>
+            <Sample name="Mosaic" column>
+                {([0, 1, 2] as const).map((layout) => (
+                    <Mosaic key={layout} layout={layout} stories={stories} />
+                ))}
+            </Sample>
+        </>
+    );
+}
+
+export default function Components() {
+    const [pressed, setPressed] = useState(true);
+    const navItems = [
+        { key: 'stream', label: 'Stream', icon: 'stream' as const, href: '#' },
+        { key: 'sources', label: 'Sources', icon: 'sources' as const, href: '#' },
+        { key: 'friends', label: 'Friends', icon: 'friends' as const, href: '#' },
+        { key: 'stats', label: 'Stats', icon: 'stats' as const, href: '#' },
+        { key: 'agent', label: 'Agent', icon: 'agent' as const, href: '#' },
+        { key: 'settings', label: 'Settings', icon: 'settings' as const, href: '#' },
+    ];
+
+    return (
+        <div className="ng-shell">
+            <Head title="Components" />
+            <div className="ng-shell__inner app-stack">
+                <header className="ng-shell__header">
+                    <Logo />
+                    <div className="ng-shell__user table">
+                        <span className="ng-shell__vis">Local only</span>
+                    </div>
+                </header>
+                <PageHeader
+                    title="Components"
+                    subtitle="The design system components (core, product, charts, layout), then our own from resources/js/components."
+                />
+
+                <Group id="core" title="Core">
+                    <Sample name="Logo">
+                        <Logo />
+                        <Logo size={40} />
+                        <Logo wordmark={false} />
+                    </Sample>
+                    <Sample name="Button">
+                        <Button>Cancel</Button>
+                        <Button variant="primary">Save changes</Button>
+                        <Button variant="danger" icon="trash">
+                            Delete account
+                        </Button>
+                        <Button size="sm" icon="plus">
+                            Add a source
+                        </Button>
+                        <Button pill>Not my topic</Button>
+                        <Button href="#">A link as a button</Button>
+                        <Button disabled>Disabled</Button>
+                    </Sample>
+                    <Sample name="IconButton">
+                        <IconButton icon="save" label="Save" />
+                        <IconButton
+                            icon="like"
+                            label="Like: more like this"
+                            pressed={pressed}
+                            onClick={() => setPressed(!pressed)}
+                        />
+                        <IconButton icon="search" label="Search" variant="outline" />
+                        <IconButton icon="open" label="Open" href="#" />
+                    </Sample>
+                    <Forms />
+                    <Sample name="Card" column>
+                        <Row>
+                            <Card>
+                                <CardHeading as="h3">Padding md</CardHeading>
+                                <p className="body ng-muted">The default.</p>
+                            </Card>
+                            <Card padding="sm">
+                                <p className="body ng-muted">Padding sm</p>
+                            </Card>
+                        </Row>
+                    </Sample>
+                    <Sample name="Chip">
+                        <Chip>Transit</Chip>
+                        <Chip tone="accent">New</Chip>
+                        <Chip tone="lock">Private plan</Chip>
+                    </Sample>
+                    <Sample name="Avatar">
+                        {(['accent', 'violet', 'sun', 'ink'] as const).map((tone) => (
+                            <Avatar key={tone} initial={tone[0].toUpperCase()} tone={tone} />
+                        ))}
+                        <Avatar initial="M" tone="violet" size="sm" />
+                    </Sample>
+                    <Sample name="StatusBadge">
+                        <StatusBadge status="ok">Healthy</StatusBadge>
+                        <StatusBadge status="warn">Failing</StatusBadge>
+                        <StatusBadge status="agent">Agent rule</StatusBadge>
+                    </Sample>
+                    <Sample name="Icon">
+                        {icons.map((name) => (
+                            <span key={name} title={name}>
+                                <Icon name={name} />
+                            </span>
+                        ))}
+                    </Sample>
+                </Group>
+
+                <Group id="product" title="Product">
+                    <StoriesGroup />
+                    <Conversation />
+                </Group>
+
+                <Group id="charts" title="Charts">
+                    <Charts />
+                </Group>
+
+                <Group id="layout" title="Layout">
+                    <Sample name="PageHeader" column>
+                        <PageHeader title="Sources" subtitle="6 sources · 212 stories in the last 7 days" />
+                        <PageHeader
+                            title="Stream"
+                            subtitle="Sorted by match"
+                            actions={<Button icon="shuffle">Shuffle</Button>}
+                        />
+                    </Sample>
+                    <Sample name="SideNav">
+                        <SideNav items={navItems} active="sources" footer="Private plan" />
+                    </Sample>
+                    <Sample name="AppShell" column>
+                        <AppShell
+                            handle="@mara"
+                            visibility="Private feed"
+                            nav={<SideNav items={navItems} active="stream" />}
+                        >
+                            <PageHeader
+                                title="Stream"
+                                subtitle="An AppShell inside this page, so it shows at full height."
+                            />
+                        </AppShell>
+                    </Sample>
+                </Group>
+
+                <Group id="own" title="Our own components">
+                    <Sample name="Stack and Row (Layout)" column>
+                        <Stack>
+                            <Row>
+                                <StatTile label="Items" value="1,070" />
+                                <StatTile label="Ready" value="988" />
+                            </Row>
+                            <Row>
+                                <Card>
+                                    <p className="body">A card in a row</p>
+                                </Card>
+                                <Card>
+                                    <p className="body">Another card</p>
+                                </Card>
+                            </Row>
+                        </Stack>
+                    </Sample>
+                    <Sample name="CardHeading (Layout)">
+                        <Card>
+                            <CardHeading>Latest items</CardHeading>
+                            <p className="body ng-muted">Content under the heading.</p>
+                        </Card>
+                    </Sample>
+                    <Sample name="Lines (Layout)">
+                        <Lines>
+                            <TextLink href="#">Süddeutsche Topthemen</TextLink>
+                            <span className="meta ng-muted">https://rss.sueddeutsche.de/rss/Topthemen</span>
+                        </Lines>
+                    </Sample>
+                    <Sample name="TextLink">
+                        <TextLink href="/dev/components">Inside the app</TextLink>
+                        <TextLink href="https://example.com" external>
+                            Leaves the app
+                        </TextLink>
+                    </Sample>
+                    <Sample name="FactList" column>
+                        <FactList
+                            facts={[
+                                { label: 'Kind', value: 'RSS' },
+                                { label: 'Language', value: 'de' },
+                                { label: 'Interval', value: '45 min' },
+                                { label: 'Health', value: <HealthStatus value="ok" /> },
+                            ]}
+                        />
+                    </Sample>
+                    <Sample name="Notice" column>
+                        <Notice>Queued: the fetcher picks this source up in its next round.</Notice>
+                        <Notice status="warn">Last error: HTTP 403 Forbidden</Notice>
+                    </Sample>
+                    <Sample name="HealthStatus and ItemStatus (SourceStatus)">
+                        <HealthStatus value="ok" />
+                        <HealthStatus value="failing" />
+                        <HealthStatus value="paused" />
+                        <HealthStatus value="layout_changed" />
+                        <ItemStatus value="discovered" />
+                        <ItemStatus value="extracted" />
+                        <ItemStatus value="ready" />
+                        <ItemStatus value="failed" />
+                        <ItemStatus value="duplicate" />
+                    </Sample>
+                    <Sample name="AdminShell" column>
+                        <AdminShell title="Components">
+                            <PageHeader title="Sources" subtitle="The frame of the /admin screens." />
+                        </AdminShell>
+                    </Sample>
+                </Group>
+            </div>
+        </div>
+    );
+}

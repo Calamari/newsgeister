@@ -13,4 +13,7 @@ var All = []db.Migration{
 	{Name: "2026_12_10_000004_create_item_enrichments_table", Run: createItemEnrichmentsTable},
 	{Name: "2026_12_10_000005_create_item_summaries_table", Run: createItemSummariesTable},
 	{Name: "2026_12_10_000006_create_ai_calls_table", Run: createAICallsTable},
+	{Name: "2026_12_11_000000_add_ingest_columns", Run: addIngestColumns},
+	{Name: "2026_12_12_000000_create_host_turns_table", Run: createHostTurnsTable},
+	{Name: "2026_12_12_000001_add_simhash_bands_to_items", Run: addSimhashBandsToItems},
 }

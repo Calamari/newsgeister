@@ -1,0 +1,15 @@
+<!-- @dsCard group="Data" height=140 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>StatTile preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(N.StatTile, { label: "Arrived", value: 212, note: "from 6 sources" }), /* @__PURE__ */ React.createElement(N.StatTile, { label: "Shown to you", value: 96, note: "45% passed your filter" }), /* @__PURE__ */ React.createElement(N.StatTile, { label: "Read", value: 41, note: "43% of shown" }));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+<!-- @dsCard group="Conversation" height=290 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>ProposalOption preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  const [n, setN] = useState(0);
+  const opts = [
+    ["Hide this kind of story everywhere", "New rule: hide stories with AI above 80 and facts below 40, from any source.", "Would have hidden 9 of the 212 stories from the last 7 days."],
+    ["Only turn down LifeLoop", "Keep the source, but show its stories only when they are a strong match.", "LifeLoop sent 72 stories last week. You read 1."]
+  ];
+  return /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: "var(--space-10)", flex: 1 } }, opts.map((o, i) => /* @__PURE__ */ React.createElement(N.ProposalOption, { key: i, title: o[0], description: o[1], effect: o[2], applied: n === i + 1, onApply: () => setN(n === i + 1 ? 0 : i + 1) })));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

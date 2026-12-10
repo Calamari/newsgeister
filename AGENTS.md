@@ -1,12 +1,15 @@
 # NewsGeister
 
-A news and feed aggregator with a social layer, built as a full-stack Laravel for Go application with an Inertia + React + TypeScript + Tailwind frontend.
+A news and feed aggregator with a social layer, built as a full-stack Laravel for Go application with an Inertia + React + TypeScript frontend built from the NewsGeister design system (`resources/design-system/`).
 
 ## Project rules
 
 - Read `docs/architecture.md` before larger changes (§4.1 package layout, §9 data model). Where it differs from the Laravel Go template conventions below (e.g. `internal/`, `store/` repositories), the architecture wins.
 - Nothing under `internal/` may import Laravel Go (`go.laravel.com`), directly or through app packages such as `app/models` (ADR 0001). The root packages (`handlers/`, `jobs/`, `commands/`, …) adapt `internal/` to the framework. `make lint` and CI check this with `scripts/check-internal-imports.sh`.
 - Prefer existing packages over our own code: an official Laravel Go package first (e.g. the framework's auth and social login), then a well-used, maintained community package, and our own code only when neither fits. Note why when writing our own; a notable choice gets an ADR.
+- UI: build every screen from the NewsGeister design system in `resources/design-system/` (read its `README.md` first, then the component READMEs in `components/*/README.md` and `api/`). Components come from `resources/design-system/components/src`, every colour, space, radius and type style from `tokens.css` / `tokens.json` (CSS variables and type classes). No hex values, font sizes or pixel radii in screens, no second accent, no shadows; don't style screens with Tailwind colour or spacing utilities. Keep the design system files unchanged (they are the source of truth); when no component fits, compose from existing ones, and if a new component is unavoidable, build it in the same style in `resources/js/components/` and list it in the phase result file for review.
+- Every new component (design system or our own) must be added to the component library page `/dev/components` (`resources/js/pages/Dev/Components.tsx`, local only; `make components`). Import design system components from `@ds`; our own components keep their CSS in `resources/css/components.css` with tokens only.
+- The design system's README predates the privacy model: friends never influence ranking and reading is private (ADR 0006, `docs/planning/design-changes.md`). For visuals the design system wins; for behaviour and content the architecture and design-changes docs win.
 - Docs: write concise how-to and troubleshooting docs in `docs/` (`docs/how-to/`, `docs/troubleshooting.md`). Planning goes in `docs/planning/`, architecture decisions in `docs/adr/`.
 - Git: Conventional Commits (`feat:`, `fix:`, `docs:`, `build:`, `ci:`, `chore:` …). A PR or merge description concisely describes only what that branch contains.
 

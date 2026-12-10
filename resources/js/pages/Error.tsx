@@ -1,3 +1,6 @@
+import { Card, Logo } from '@ds';
+import { Head } from '@inertiajs/react';
+
 interface Props {
     error: {
         status: number;
@@ -7,15 +10,17 @@ interface Props {
 
 export default function Error({ error }: Props) {
     return (
-        <>
-            <div className="flex min-h-screen items-center justify-center bg-white px-6 text-[#1b1b18]">
-                <main className="flex items-center gap-4 text-[#706f6c]">
-                    <span className="border-r border-[#1b1b18]/10 pr-4 text-lg font-medium text-[#1b1b18]">
-                        {error.status}
-                    </span>
-                    <p className="text-sm">{error.message}</p>
-                </main>
+        <div className="ng-shell">
+            <Head title={`${error.status}`} />
+            <div className="ng-shell__inner app-stack">
+                <header className="ng-shell__header">
+                    <Logo />
+                </header>
+                <Card>
+                    <h1 className="title-page app-cardhead">{error.status}</h1>
+                    <p className="body ng-muted">{error.message}</p>
+                </Card>
             </div>
-        </>
+        </div>
     );
 }

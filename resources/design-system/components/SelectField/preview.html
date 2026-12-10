@@ -1,0 +1,16 @@
+<!-- @dsCard group="Forms" height=110 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>SelectField preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  const [v, setV] = useState("two");
+  return /* @__PURE__ */ React.createElement("div", { style: { width: 280 } }, /* @__PURE__ */ React.createElement(N.SelectField, { label: "Summary length", value: v, onChange: (e) => setV(e.target.value), options: [{ value: "two", label: "What and why, two lines" }, { value: "para", label: "One paragraph" }] }));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

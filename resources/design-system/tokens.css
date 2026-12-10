@@ -1,0 +1,221 @@
+/* NewsGeister — generated from tokens.json */
+:root, [data-theme="day"] {
+  --ground: #f3f5fa; /* Page background behind everything. Never put body text boxes of another colour on it except `surface`. */
+  --surface: #ffffff; /* Cards, story tiles, inputs, secondary buttons, table bodies. Sits on `ground`. */
+  --surface-sunken: #e6eaf5; /* Neutral chips, the active nav item, agent chat bubbles, tracks behind comparison bars. Sits on `surface` or `ground`. */
+  --line: #d5dbec; /* Card and tile borders, the header rule, signal-bar tracks, secondary button borders. */
+  --line-soft: var(--surface-sunken); /* Dividers between rows inside a card and between table rows. */
+  --control-border: #7c87b0; /* Borders of text inputs and selects (3.5:1 on `surface`). Also the hover fill of context bars in charts. */
+  --ink: #141b3c; /* Headings, titles, values and all primary text on `ground`, `surface` and `surface-sunken` (13.9:1 or more). */
+  --ink-soft: #3d466e; /* Body copy, summaries and inactive nav labels on `ground`, `surface` and `surface-sunken` (7.5:1 or more). */
+  --ink-muted: #56608a; /* Meta lines, captions, table headers and hints on `ground`, `surface` and `surface-sunken` (5:1 or more). Never below 12px. */
+  --accent: #0e7c5a; /* The one brand colour: primary buttons, selected and pressed states, the ghost mark, link hover, the `Why?` label. As text on `surface` 5.2:1, on `ground` 4.75:1. */
+  --on-accent: #ffffff; /* Text and icons on an `accent` fill (5.2:1). */
+  --signal-facts: var(--accent); /* The Facts signal bar. Always shown with the word Facts and its number. */
+  --signal-hype: #e0612f; /* The Hype signal bar. A mark colour only, never text. Always shown with the word Hype and its number. */
+  --signal-ai: #6b55d9; /* The AI signal bar and the violet avatar. As a fill it carries `on-accent` text (5.3:1). Always shown with the word AI and its number. */
+  --chart-context: #9aa6cc; /* The context total behind a highlighted part in charts (stories arrived behind stories read). Low contrast on purpose: its value is always written next to it. */
+  --status-ok: #0b5a42; /* Text and icon of a healthy status, with the word (for example Healthy). 8.2:1 on `surface`. */
+  --status-warn: #8a4b00; /* Text and icon of a warning status, with the word. 6.8:1 on `surface`. */
+  --danger: #b3261e; /* Text and border of destructive buttons only (Delete account). 6.5:1 on `surface`. */
+  --sun: #ffd27a; /* The warm avatar fill and the sun in generated cover art. Carries `ink` text. */
+  --focus: var(--ink); /* Keyboard focus ring colour. See the `focus-ring` shadow. */
+  --cover-dawn-sky: #cfe0ff; /* CoverArt palette `dawn`: the sky. Cover art is decoration behind no text. */
+  --cover-dawn-sun: #ffd27a; /* CoverArt palette `dawn`: the sun disc. */
+  --cover-dawn-near: #a9c3f5; /* CoverArt palette `dawn`: the nearer hill. */
+  --cover-dawn-far: #86a6e8; /* CoverArt palette `dawn`: the farther hill. */
+  --cover-mint-sky: #cdefe3; /* CoverArt palette `mint`: the sky. Cover art is decoration behind no text. */
+  --cover-mint-sun: #ffffff; /* CoverArt palette `mint`: the sun disc. */
+  --cover-mint-near: #9ddcc6; /* CoverArt palette `mint`: the nearer hill. */
+  --cover-mint-far: #6fc4a8; /* CoverArt palette `mint`: the farther hill. */
+  --cover-lilac-sky: #e2daff; /* CoverArt palette `lilac`: the sky. Cover art is decoration behind no text. */
+  --cover-lilac-sun: #ffd9c9; /* CoverArt palette `lilac`: the sun disc. */
+  --cover-lilac-near: #c3b5f5; /* CoverArt palette `lilac`: the nearer hill. */
+  --cover-lilac-far: #a593ea; /* CoverArt palette `lilac`: the farther hill. */
+  --cover-harbour-sky: #d3e8f8; /* CoverArt palette `harbour`: the sky. Cover art is decoration behind no text. */
+  --cover-harbour-sun: #ffd27a; /* CoverArt palette `harbour`: the sun disc. */
+  --cover-harbour-near: #a8cdeb; /* CoverArt palette `harbour`: the nearer hill. */
+  --cover-harbour-far: #82b4dd; /* CoverArt palette `harbour`: the farther hill. */
+  --cover-ember-sky: #ffdcd2; /* CoverArt palette `ember`: the sky. Cover art is decoration behind no text. */
+  --cover-ember-sun: #ff9b7a; /* CoverArt palette `ember`: the sun disc. */
+  --cover-ember-near: #f5b7a6; /* CoverArt palette `ember`: the nearer hill. */
+  --cover-ember-far: #eb967f; /* CoverArt palette `ember`: the farther hill. */
+  --cover-mist-sky: #e3e5ee; /* CoverArt palette `mist`: the sky. Cover art is decoration behind no text. */
+  --cover-mist-sun: #ffffff; /* CoverArt palette `mist`: the sun disc. */
+  --cover-mist-near: #c7cbdb; /* CoverArt palette `mist`: the nearer hill. */
+  --cover-mist-far: #aeb3c8; /* CoverArt palette `mist`: the farther hill. */
+  --focus-ring: 0 0 0 2px #f3f5fa, 0 0 0 4px #141b3c; /* Keyboard focus on every interactive element: a 2px gap in the ground colour, then a 2px `focus` ring. The only shadow in the system. */
+  --mark-gap: 0 0 0 2px #ffffff; /* A 2px surface gap around a chart mark that sits on another mark. */
+}
+:root {
+  --space-4: 4px; /* Gap between nav items, inner gap of a segmented control. */
+  --space-6: 6px; /* Gap between chips, label to field. */
+  --space-8: 8px; /* Gap between small buttons, icon to label. */
+  --space-10: 10px; /* Vertical rhythm inside a tile, gap between action buttons. */
+  --space-12: 12px; /* Gap between form rows, nav icon to label, padding of table cells. */
+  --space-14: 14px; /* Gap between the three signal bars, between chat messages. */
+  --space-16: 16px; /* Gap between StatTiles, padding of small cards. */
+  --space-18: 18px; /* Horizontal padding inside story tiles and friend cards. */
+  --space-20: 20px; /* Card padding, gap between cards and tiles. The default gap. */
+  --space-24: 24px; /* Top padding of the screen below the header. */
+  --space-28: 28px; /* Space between major blocks on a screen. */
+  --space-32: 32px; /* Page side padding, gap between sidebar and main. */
+  --space-40: 40px; /* Bottom padding of the page. */
+  --radius-bar: 2px; /* Signal bars and their tracks. */
+  --radius-mark: 4px; /* The data end of chart bars. The baseline end stays square. */
+  --radius-sm: 8px; /* Buttons inside a segmented control, the Public feed chip. */
+  --radius-md: 10px; /* Nav items and icon buttons. */
+  --radius-lg: 12px; /* Buttons, inputs, selects, chips, option cards, chat composer. */
+  --radius-xl: 16px; /* Cards and story tiles. Chat bubbles use it on three corners and `radius-mark` on the speaker's corner. */
+  --radius-pill: 20px; /* Quick-answer buttons only (half of their 40px height). */
+  --control-md: 44px; /* Height of buttons and icon buttons. The minimum touch target. */
+  --control-sm: 40px; /* Height of buttons inside a segmented control and of quick answers. */
+  --field: 46px; /* Height of inputs, selects and nav items. */
+  --avatar-md: 40px; /* Default avatar. */
+  --avatar-sm: 28px; /* Avatar in a comment. */
+  --icon: 18px; /* Default icon box. Icons are drawn on a 16-unit grid with a 1.5 stroke. */
+  --shell-max: 1216px; /* Maximum content width of the app shell. */
+  --sidebar: 180px; /* Width of the sidebar on wide screens. */
+  --mosaic-row: 270px; /* Minimum height of one mosaic row. */
+  --cover-sun: 46px; /* Diameter of the sun disc in CoverArt. */
+  --bar-thick: 22px; /* Thickness of funnel bars. */
+  --bar-mid: 12px; /* Thickness of signal comparison bars. */
+  --chart-plot: 180px; /* Height of the plot area of the daily bars chart. */
+  --font-sans: Lexend, system-ui, sans-serif;
+  --text-display: 600 66px/1.06 var(--font-sans); /* Landing page headline only. One per page. */
+  --text-title-page: 600 30px/1.2 var(--font-sans); /* The h1 of an app screen: Stream, Stats, Sources. */
+  --text-title-section: 500 18px/1.3 var(--font-sans); /* Card and section headings inside a screen. */
+  --text-kpi: 600 32px/1.25 var(--font-sans); /* The number in a StatTile. */
+  --text-wordmark: 600 20px/1.2 var(--font-sans); /* The lowercase newsgeister wordmark next to the ghost. Nothing else. */
+  --text-tile-title-xl: 500 26px/1.28 var(--font-sans); /* Title of the feature tile in the mosaic. */
+  --text-tile-title-lg: 500 19px/1.28 var(--font-sans); /* Title of tall and side tiles, and of stories in recommendation cards. */
+  --text-tile-title-md: 500 17px/1.28 var(--font-sans); /* Title of text-only tiles. */
+  --text-tile-title-sm: 500 16px/1.28 var(--font-sans); /* Title of small tiles with a cover strip. */
+  --text-body: 300 15px/1.55 var(--font-sans); /* Default body copy and summaries. Colour `ink-soft`. */
+  --text-body-strong: 500 15px/1.45 var(--font-sans); /* Names, handles and option titles inside body copy. */
+  --text-nav: 400 15px/1.3 var(--font-sans); /* Sidebar navigation labels. */
+  --text-button: 400 14px/1.2 var(--font-sans); /* Button labels. Primary buttons use weight 500. */
+  --text-table: 300 14px/1.4 var(--font-sans); /* Table cells. */
+  --text-label: 400 13px/1.4 var(--font-sans); /* Field labels. Colour `ink-soft`. */
+  --text-meta: 300 13px/1.5 var(--font-sans); /* Source, time and read-time lines, hints. Colour `ink-muted`. */
+  --text-caption: 400 12px/1.4 var(--font-sans); /* Chips, signal labels, table headers, chart labels. The smallest size allowed. */
+}
+.display {
+  font-family: var(--font-sans);
+  font-size: 66px;
+  line-height: 1.06;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.title-page {
+  font-family: var(--font-sans);
+  font-size: 30px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.title-section {
+  font-family: var(--font-sans);
+  font-size: 18px;
+  line-height: 1.3;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.kpi {
+  font-family: var(--font-sans);
+  font-size: 32px;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.wordmark {
+  font-family: var(--font-sans);
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.tile-title-xl {
+  font-family: var(--font-sans);
+  font-size: 26px;
+  line-height: 1.28;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.tile-title-lg {
+  font-family: var(--font-sans);
+  font-size: 19px;
+  line-height: 1.28;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.tile-title-md {
+  font-family: var(--font-sans);
+  font-size: 17px;
+  line-height: 1.28;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.tile-title-sm {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.28;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.body {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.55;
+  font-weight: 300;
+  letter-spacing: 0;
+}
+.body-strong {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.45;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.nav {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.3;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.button {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.2;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.table {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 300;
+  letter-spacing: 0;
+}
+.label {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.meta {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 300;
+  letter-spacing: 0;
+}
+.caption {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 400;
+  letter-spacing: 0;
+}

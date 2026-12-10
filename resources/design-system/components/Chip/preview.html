@@ -1,0 +1,15 @@
+<!-- @dsCard group="Display" height=70 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Chip preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(N.Chip, { tone: "accent" }, "Transit"), /* @__PURE__ */ React.createElement(N.Chip, null, "Local"), /* @__PURE__ */ React.createElement(N.Chip, null, "RSS"), /* @__PURE__ */ React.createElement(N.Chip, { tone: "lock" }, "Private plan"));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

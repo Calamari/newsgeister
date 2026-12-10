@@ -1,0 +1,64 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NewsGeister</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--ground); color: var(--ink); font-family: var(--font-sans); overflow: hidden; }
+  .cover { position: relative; height: 288px; overflow: hidden; }
+  .art { position: absolute; top: 0; left: 480px; width: 480px; height: 288px; overflow: hidden; }
+  .art svg { display: block; }
+  .accent { fill: var(--accent); }
+  .deep { fill: var(--ink); }
+  .ai { fill: var(--signal-ai); }
+  .hype { fill: var(--signal-hype); }
+  .tint { fill: var(--cover-dawn-sky); }
+  .tile { rx: var(--radius-xl); }
+  .bar { fill: var(--ground); rx: var(--radius-bar); }
+  .bar.on-tint { fill: var(--ink); }
+  .words { position: absolute; left: var(--space-32); bottom: var(--space-28); max-width: 440px; }
+  .name { margin: 0; font-size: 64px; line-height: .95; font-weight: 600; letter-spacing: -.02em; color: var(--ink); }
+  .tag { margin: var(--space-8) 0 0 2px; font-size: 14px; line-height: 20px; font-weight: 300; color: var(--ink-muted); }
+</style>
+</head>
+<body>
+<div class="cover">
+<div class="art" aria-hidden="true">
+<svg viewBox="0 0 480 288" width="480" height="288">
+<!--
+  blocks      accent 208x180 bled off the top (the brand, largest) · cover-dawn-sky 260x110 bled off the right (the tint) · signal-hype 208x120 bled off the bottom · ink 120x110 and signal-ai 120x110 bled off the top: about 37% of 960x288
+  arrangement a flush mosaic like the stream itself: one feature tile, a wide tile and three small ones on space-20 gutters, bleeding off three edges
+  pattern     the literal motif, from "The three signals are always called Facts, Hype and AI, in that order": triplets of signal bars cut into the tiles in ground (ink on the tint), 15 bars
+  scales      gutters space-20; tile corners radius-xl; bars space-4 high with radius-bar ends, space-14 apart; insets space-16
+-->
+<rect class="accent tile" x="16" y="-16" width="208" height="180" rx="16"/>
+<rect class="deep tile" x="244" y="-16" width="120" height="110" rx="16"/>
+<rect class="ai tile" x="384" y="-16" width="120" height="110" rx="16"/>
+<rect class="tint tile" x="244" y="114" width="260" height="110" rx="16"/>
+<rect class="hype tile" x="16" y="184" width="208" height="120" rx="16"/>
+<rect class="bar" x="32" y="136" width="48" height="4" rx="2"/>
+<rect class="bar" x="94" y="136" width="14" height="4" rx="2"/>
+<rect class="bar" x="156" y="136" width="8" height="4" rx="2"/>
+<rect class="bar" x="260" y="66" width="24" height="4" rx="2"/>
+<rect class="bar" x="298" y="66" width="10" height="4" rx="2"/>
+<rect class="bar" x="322" y="66" width="6" height="4" rx="2"/>
+<rect class="bar" x="400" y="66" width="8" height="4" rx="2"/>
+<rect class="bar" x="424" y="66" width="20" height="4" rx="2"/>
+<rect class="bar" x="448" y="66" width="24" height="4" rx="2"/>
+<rect class="bar on-tint" x="260" y="196" width="56" height="4" rx="2"/>
+<rect class="bar on-tint" x="336" y="196" width="18" height="4" rx="2"/>
+<rect class="bar on-tint" x="412" y="196" width="10" height="4" rx="2"/>
+<rect class="bar" x="32" y="260" width="16" height="4" rx="2"/>
+<rect class="bar" x="94" y="260" width="44" height="4" rx="2"/>
+<rect class="bar" x="156" y="260" width="12" height="4" rx="2"/>
+</svg>
+</div>
+<div class="words">
+<h1 class="name">NewsGeister</h1>
+<p class="tag">A quiet stream for a loud internet.</p>
+</div>
+</div>
+</body>
+</html>

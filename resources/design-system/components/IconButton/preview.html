@@ -1,0 +1,16 @@
+<!-- @dsCard group="Actions" height=80 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>IconButton preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  const [liked, setLiked] = useState(true);
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(N.IconButton, { icon: "save", label: "Save for later", pressed: false }), /* @__PURE__ */ React.createElement(N.IconButton, { icon: "like", label: "Like: more like this", pressed: liked, onClick: () => setLiked(!liked) }), /* @__PURE__ */ React.createElement(N.IconButton, { icon: "dislike", label: "Dislike: less like this", pressed: false }), /* @__PURE__ */ React.createElement(N.IconButton, { icon: "agent", label: "Tell the agent what is wrong with this story" }), /* @__PURE__ */ React.createElement(N.IconButton, { icon: "trash", label: "Remove Stadtbote", variant: "outline" }));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

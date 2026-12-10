@@ -5,8 +5,8 @@ BINARIES := web worker fetcher eval
 RUN := scripts/run.sh
 
 .DEFAULT_GOAL := help
-.PHONY: help setup start stop logs psql dev web worker fetcher scoring eval \
-	migrate migrate-fresh db-reset test lint check-internal build
+.PHONY: help setup start stop logs psql dev web components worker fetcher scheduler fetch-once scoring eval \
+	migrate migrate-fresh db-reset seed test lint check-internal build
 
 help: ## List the make targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -34,11 +34,24 @@ dev: ## Run web server, queue worker and Vite dev server with reload
 web: ## Run only the web server (no reload; build assets with `npm run build` first)
 	$(RUN) web go run ./cmd/web
 
+components: ## Build assets, start the web server and print the component library URL
+	@grep -q '^APP_ENV=local' .env || { echo "/dev/components needs APP_ENV=local in .env"; exit 1; }
+	docker compose up -d --wait postgres
+	npm run build
+	@echo "Component library: $$(grep '^APP_URL=' .env | cut -d= -f2-)/dev/components"
+	$(RUN) web go run ./cmd/web
+
 worker: ## Run the queue worker
 	$(RUN) worker go run ./cmd/worker
 
-fetcher: ## Run the feed fetcher (stub until phase 1)
+fetcher: ## Run the feed fetcher: polls due sources until stopped
 	$(RUN) fetcher go run ./cmd/fetcher
+
+scheduler: ## Run the scheduler (raw HTML pruning, re-queueing items whose job was lost)
+	$(RUN) scheduler go run . schedule:work
+
+fetch-once: ## Fetch every due source once, queue new items, then exit
+	go run ./cmd/fetcher --once
 
 scoring: ## Run the scoring side (phase 0: just the worker)
 	@echo "Scoring/enrichment arrives in phase 2 as queue jobs. For now this starts the queue worker."
@@ -54,6 +67,9 @@ migrate-fresh: ## Drop all tables and run every migration (dev data is lost)
 	go run . migrate:fresh
 
 db-reset: migrate-fresh ## Same as migrate-fresh
+
+seed: ## Load the seed sources (database/seeders/data/sources.json)
+	go run . db:seed sources
 
 test: ## Run all tests: Go (needs `make start`) and frontend type check
 	go test ./...

@@ -1,0 +1,17 @@
+<!-- @dsCard group="Data" height=520 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>SignalCompare preview</title></head>
+<body>
+<div id="root" class="ng-preview"></div>
+<script>
+var N = window.NewsGeister, useState = React.useState;
+function Demo() {
+  const [prefs, setPrefs] = useState({ facts: 30, hype: 70, ai: 85 });
+  const data = [{ signal: "facts", value: 81, reference: 62 }, { signal: "hype", value: 22, reference: 41 }, { signal: "ai", value: 8, reference: 24 }];
+  return /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: "var(--space-20)", flex: 1, alignItems: "flex-start" } }, /* @__PURE__ */ React.createElement(N.Card, { style: { flex: "1 1 380px", maxWidth: 520 } }, /* @__PURE__ */ React.createElement("h2", { className: "title-section", style: { margin: "0 0 var(--space-16)" } }, "What you read and everything that arrived"), /* @__PURE__ */ React.createElement(N.SignalCompare, { rows: data })), /* @__PURE__ */ React.createElement(N.Card, { style: { flex: "1 1 380px", maxWidth: 520 } }, /* @__PURE__ */ React.createElement("h2", { className: "title-section", style: { margin: "0 0 var(--space-16)" } }, "Drag a handle to set your own limit"), /* @__PURE__ */ React.createElement(N.SignalCompare, { rows: data.map((r) => ({ ...r, preference: prefs[r.signal] })), onPreferenceChange: (signal, value) => setPrefs({ ...prefs, [signal]: value }) }), /* @__PURE__ */ React.createElement("p", { className: "meta ng-muted", style: { margin: "var(--space-20) 0 0" } }, "A story needs facts of at least ", prefs.facts, ", is ranked lower once hype passes ", prefs.hype, " and disappears when AI passes ", prefs.ai, ".")));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(Demo, null));
+</script>
+</body>
+</html>

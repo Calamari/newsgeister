@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stops the app processes started through scripts/run.sh (make dev, worker,
-# fetcher, scoring), then the docker compose services.
+# fetcher, scheduler, scoring), then the docker compose services.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

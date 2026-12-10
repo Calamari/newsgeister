@@ -1,0 +1,38 @@
+export type Health = 'ok' | 'failing' | 'paused' | 'layout_changed';
+
+export type ItemState = 'discovered' | 'fetched' | 'extracted' | 'enriched' | 'ready' | 'failed' | 'duplicate';
+
+export interface SourceSummary {
+    id: number;
+    title: string;
+    url: string;
+    siteUrl: string;
+    kind: string;
+    language: string;
+    health: Health;
+    lastFetchedAt: string | null;
+    lastError: string;
+    nextFetchAt: string | null;
+    fetchIntervalSeconds: number;
+    consecutiveFailures: number;
+    /** Items created in the window (windowDays) and in the last 24 h; the
+     * state counts below cover the window too. */
+    itemsInWindow: number;
+    itemsLast24h: number;
+    itemsReady: number;
+    itemsFailed: number;
+    itemsDuplicate: number;
+    itemsPending: number;
+}
+
+export interface ItemSummary {
+    id: number;
+    title: string;
+    url: string;
+    state: ItemState;
+    publishedAt: string | null;
+    createdAt: string;
+    readingMinutes: number;
+    duplicateOf: number | null;
+    error: string;
+}
