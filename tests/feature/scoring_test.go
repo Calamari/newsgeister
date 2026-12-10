@@ -108,7 +108,7 @@ func TestTheBackfillQueuesItemsWithoutScores(t *testing.T) {
 }
 
 func TestWithAnAnthropicKeyTheLLMScoresAndLayaShadows(t *testing.T) {
-	client := tests.New(t, adminCredentials, laraveltest.Env(map[string]string{
+	client := tests.New(t, laraveltest.Env(map[string]string{
 		"ANTHROPIC_API_KEY": "test-key", "SIGNALS_SHADOW_SHARE": "1",
 	}))
 	site := newsSite(t)
@@ -120,7 +120,7 @@ func TestWithAnAnthropicKeyTheLLMScoresAndLayaShadows(t *testing.T) {
 	client.AssertDatabaseHas("item_scores", db.Values{"scorer": "laya-multilingual"})
 	client.AssertDatabaseMissing("item_enrichments", db.Values{"scorer": "laya-multilingual"})
 	client.AssertDatabaseHas("item_enrichments", db.Values{"scorer": "llm-sonnet"})
-	admin := client.WithHeader("Authorization", basicAuth("admin", "secret"))
+	admin := asAdmin(client)
 	admin.Get("/admin/eval?list=disagreement").AssertOK().
 		AssertProp("activeScorer", "llm-sonnet").
 		AssertProp("shadowScorer", "laya-multilingual").
@@ -130,7 +130,7 @@ func TestWithAnAnthropicKeyTheLLMScoresAndLayaShadows(t *testing.T) {
 }
 
 func TestStoredDisagreementsStayListedWithoutAShadowScorer(t *testing.T) {
-	client := tests.New(t, adminCredentials, laraveltest.Env(map[string]string{
+	client := tests.New(t, laraveltest.Env(map[string]string{
 		"ANTHROPIC_API_KEY": "test-key", "SIGNALS_SHADOW_SHARE": "1",
 	}))
 	site := newsSite(t)
@@ -139,7 +139,7 @@ func TestStoredDisagreementsStayListedWithoutAShadowScorer(t *testing.T) {
 
 	services.From(client.Context()).Enricher.Shadow = nil
 
-	client.WithHeader("Authorization", basicAuth("admin", "secret")).Get("/admin/eval?list=disagreement").AssertOK().
+	asAdmin(client).Get("/admin/eval?list=disagreement").AssertOK().
 		AssertProp("shadowScorer", "").
 		AssertInertiaMatches(func(props *webtest.JSON) {
 			props.Count("candidates", 2).Etc()

@@ -13,6 +13,7 @@ const (
 	TaskSignals       = "signals"
 	TaskSignalsShadow = "signals_shadow"
 	TaskSummary       = "summary"
+	TaskTranslation   = "translation"
 	TaskEmbedding     = "embedding"
 )
 
@@ -184,6 +185,23 @@ func (c *Config) ResolveScorers(llm bool) {
 		shadow.Scorer = NoScorer
 	}
 	c.Tasks[TaskSignals], c.Tasks[TaskSignalsShadow] = signals, shadow
+}
+
+// TasteModel is the embedding model when its first 256 dimensions, on their
+// own, are an embedding too (trained so, "Matryoshka"), as the stream's
+// taste similarity needs (the generated column taste_embedding). The
+// embedding task's nested_256_models parameter lists those models. For any
+// other model it is empty, and the stream ranks without taste.
+func (c Config) TasteModel() string {
+	route := c.Tasks[TaskEmbedding]
+	models, _ := route.Params["nested_256_models"].([]any)
+	for _, m := range models {
+		if m == route.Model {
+			return route.Model
+		}
+	}
+
+	return ""
 }
 
 // Scorer returns the route of the named scorer.

@@ -20,6 +20,7 @@ import (
 	"app/internal/ai/rubric"
 	"app/internal/evals"
 	"app/internal/store"
+	"app/models"
 	"app/services"
 )
 
@@ -169,7 +170,7 @@ func Store(r *web.Request) *web.Response {
 		RubricVersion: rubric.Version,
 		Split:         split,
 		Origin:        form.Origin,
-		LabelledBy:    s.Admin.User,
+		LabelledBy:    models.CurrentUser(r).Handle,
 		Notes:         form.notes(),
 	}
 	id, err := s.Store.CreateEvalEntry(r, entry)

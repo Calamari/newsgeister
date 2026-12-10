@@ -15,8 +15,6 @@ import (
 )
 
 var env = map[string]string{
-	"ADMIN_PASSWORD":       "",
-	"ADMIN_USER":           "",
 	"APP_ENV":              "testing",
 	"AI_FAKE":              "true",
 	"APP_DEBUG":            "true",
@@ -82,6 +80,19 @@ func NewCommitting(t testing.TB, with ...laraveltest.Option) *laraveltest.Client
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	return client
+}
+
+// NewOn is New on the database at databaseURL, migrated and without the
+// test transaction, for benchmarks with data of their own.
+func NewOn(t testing.TB, databaseURL string, with ...laraveltest.Option) *laraveltest.Client {
+	t.Helper()
+	vars := maps.Clone(env)
+	vars["DATABASE_URL"] = databaseURL
+	with = append([]laraveltest.Option{laraveltest.Env(vars), laraveltest.FakeDisk("local")}, with...)
+	client := laraveltest.New(t, bootstrap.Options(), with...)
+	client.Command("migrate --force").AssertSuccessful()
 
 	return client
 }

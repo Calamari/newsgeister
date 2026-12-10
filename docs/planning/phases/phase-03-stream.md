@@ -54,3 +54,10 @@ Read first: `AGENTS.md`, `docs/architecture.md` (§2, §3, §5.1, §7.2, §8.1, 
 - `make lint`, `make test`, frontend build pass; clean-checkout test run passes.
 - Smoke: a user signs up, subscribes to the seed feeds, and the stream shows real scored stories with summaries where available; screenshots of Stream, Sources, Add a source and Settings at 1440 px and 390 px width (Playwright, deviceScaleFactor 2) in `docs/planning/results/phase-03/`.
 - `docs/how-to/accounts.md` and `docs/how-to/stream.md`; troubleshooting updated.
+
+## Carried over from phase 2
+- **Items can be `ready` without signals.** This happens when the scorer was unavailable, or when the answer was unusable and no fallback ran (route `review`). Such items still show in the stream: the Settings thresholds hide or downrank only on signals that exist. `SignalBars` show the "not scored yet" state, using the design system's empty or placeholder treatment. Show the AI value as "AI ?" when its confidence is below the threshold (architecture §6).
+- **Summaries can be missing.** With no Anthropic key, or while the summary job is pending, the tile shows a trimmed excerpt of the feed description or the article. Translations go through the `internal/ai` gateway as their own task and are switched off without a key. They never fake output.
+- **No vector index is required.** Phase 2 dropped HNSW. Taste similarity is computed exactly over the user's candidate set (recent items of their subscriptions). Measure it at 50k items and a few hundred candidates per user. Add an index only if the 150 ms p95 target needs one, and record the reason.
+- **Scoring is slow with Laya** (about 20 s per article). The Add-a-source preview shows the latest stories at once and fills in their signals as scoring finishes. A new source's first items are queued ahead of the backfill.
+- **Laya is not part of `make start`.** Tests and CI must not need Laya or any provider key.

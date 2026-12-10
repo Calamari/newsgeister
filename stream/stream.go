@@ -1,0 +1,244 @@
+// Package stream builds a person's stream for a visit: it ranks the
+// candidates once per visit (internal/rank), keeps that order in the cache
+// so "Show more" and the actions don't reshuffle it, and turns a block of it
+// into tiles.
+package stream
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"go.laravel.com/cache"
+	"go.laravel.com/db"
+	"go.laravel.com/web"
+
+	"app/internal/rank"
+	"app/internal/store"
+	"app/jobs"
+	"app/models"
+	"app/services"
+)
+
+const (
+	// BlockSize is the number of tiles in one Mosaic block.
+	BlockSize = 7
+	// MaxStories caps a visit's stream: fifty blocks.
+	MaxStories = 50 * BlockSize
+	// VisitGap is the pause after which the next look at the stream is a
+	// new visit.
+	VisitGap = 30 * time.Minute
+	// AffinityWindow is how far back votes and opens count for a source.
+	AffinityWindow = 90 * 24 * time.Hour
+	// PerSource is the most stories of one source in a block, as long as
+	// other sources have stories left.
+	PerSource = 2
+)
+
+// Entry is a story's place in a visit's stream. Cluster is the story's
+// cluster, or its own id without one.
+type Entry struct {
+	ID      int64  `json:"id"`
+	Cluster int64  `json:"cluster"`
+	Why     string `json:"why"`
+	Read    bool   `json:"read"`
+}
+
+// Ranking is a visit's stream, in block order: unread stories first.
+type Ranking struct {
+	Entries []Entry `json:"entries"`
+	// Total counts the stories that passed the filters, Unread those not yet
+	// opened or shown in an earlier visit, before the MaxStories cap.
+	Total  int `json:"total"`
+	Unread int `json:"unread"`
+	// Skip is the number of blocks served before the ranking was made: a
+	// ranking made for "Show more" leaves out the stories already shown and
+	// starts at block Skip.
+	Skip int `json:"skip"`
+}
+
+// Blocks is how many blocks the visit's stream has, counting skipped ones.
+func (r Ranking) Blocks() int {
+	return r.Skip + (len(r.Entries)+BlockSize-1)/BlockSize
+}
+
+// Block returns the entries of the block with index i, from 0.
+func (r Ranking) Block(i int) []Entry {
+	i -= r.Skip
+	if i < 0 || i*BlockSize >= len(r.Entries) {
+		return nil
+	}
+
+	return r.Entries[i*BlockSize : min(len(r.Entries), (i+1)*BlockSize)]
+}
+
+// Page is a block of the stream, served in a visit.
+type Page struct {
+	Entries []Entry
+	HasMore bool
+	Total   int
+	Unread  int
+}
+
+// Serve returns block page (from 1) of the person's stream and records its
+// stories as shown in the visit.
+//
+// A visit's ranking is cached under the visit, so two devices each keep
+// their own. When it is gone on "Show more" (it expired, or Forget dropped
+// it after a change to subscriptions or settings), the rest is ranked anew
+// without the stories already shown in the visit; the first block always
+// starts a full ranking.
+func Serve(r *web.Request, user *models.User, page int) (Page, error) {
+	v := currentVisit(r, page == 1)
+	if page == 1 {
+		v.Shown = nil
+	}
+	key, err := cacheKey(r, user.ID, v.Start)
+	if err != nil {
+		return Page{}, err
+	}
+	ranking, ok, err := cache.Get[Ranking](r, key)
+	if err != nil {
+		return Page{}, err
+	}
+	if !ok || (page == 1 && ranking.Skip > 0) {
+		if ranking, err = Rank(r, user, v.Start, v.Shown); err != nil {
+			return Page{}, err
+		}
+		ranking.Skip = page - 1
+		if err := cache.Put(r, key, ranking, 2*VisitGap); err != nil {
+			return Page{}, err
+		}
+	}
+
+	entries := ranking.Block(page - 1)
+	for _, e := range entries {
+		if !slices.Contains(v.Shown, e.Cluster) {
+			v.Shown = append(v.Shown, e.Cluster)
+		}
+	}
+	r.Session().Put(visitKey, v)
+
+	return Page{Entries: entries, HasMore: page < ranking.Blocks(), Total: ranking.Total, Unread: ranking.Unread}, nil
+}
+
+func generationKey(userID int64) string {
+	return fmt.Sprintf("stream.generation:%d", userID)
+}
+
+func cacheKey(ctx context.Context, userID int64, visit time.Time) (string, error) {
+	generation, _, err := cache.Get[int64](ctx, generationKey(userID))
+
+	return fmt.Sprintf("stream:%d:%d:%d", userID, visit.UnixMicro(), generation), err
+}
+
+// Forget drops the person's cached rankings on all their devices, so that
+// changed subscriptions or settings apply on their next look at the stream,
+// within the visit.
+func Forget(ctx context.Context, userID int64) error {
+	_, err := cache.IncrementOrAdd(ctx, generationKey(userID), 1, 7*24*time.Hour)
+
+	return err
+}
+
+// Rank ranks the person's stream for a visit that started at visit, leaving
+// out the clusters already shown in it. Only stories published by the start
+// of the visit count, so that a ranking made later in the visit continues
+// the earlier one.
+func Rank(ctx context.Context, user *models.User, visit time.Time, shown []int64) (Ranking, error) {
+	svc := services.From(ctx)
+	settings := user.StreamSettings()
+	since := visit.Add(-svc.Stream.Window)
+
+	limits, w := rank.LimitsOf(settings), rank.DefaultWeights
+
+	// The person's affinities and read stories are read while the
+	// candidates query runs.
+	var affinities map[int64]store.SourceAffinity
+	var read map[int64]bool
+	var affinitiesErr, readErr error
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		affinities, affinitiesErr = svc.Store.SourceAffinities(db.Concurrent(ctx), user.ID, visit.Add(-AffinityWindow))
+	})
+	wg.Go(func() { read, readErr = svc.Store.ReadClusters(db.Concurrent(ctx), user.ID, since, visit) })
+	candidates, err := svc.Store.StreamCandidates(db.Concurrent(ctx), user.ID, store.CandidateQuery{
+		Since: since, Until: visit, Language: settings.SummaryLanguage,
+		Limits: limits, Weights: w, TasteModel: svc.Stream.TasteModel,
+	})
+	wg.Wait()
+	if err := errors.Join(err, affinitiesErr, readErr); err != nil {
+		return Ranking{}, err
+	}
+
+	if len(shown) > 0 {
+		skip := make(map[int64]bool, len(shown))
+		for _, cluster := range shown {
+			skip[cluster] = true
+		}
+		candidates = slices.DeleteFunc(candidates, func(c rank.Candidate) bool { return skip[c.ClusterID] })
+	}
+	for i := range candidates {
+		a := affinities[candidates[i].SourceID]
+		candidates[i].Affinity, candidates[i].Opens = a.Affinity, a.Opens
+	}
+
+	stories := rank.Rank(candidates, limits, w, visit)
+	unread := make([]rank.Story, 0, len(stories))
+	var seen []rank.Story
+	for _, s := range stories {
+		if read[s.ClusterID] {
+			seen = append(seen, s)
+		} else {
+			unread = append(unread, s)
+		}
+	}
+	ranking := Ranking{Total: len(stories), Unread: len(unread), Entries: []Entry{}}
+
+	// Mix keeps both parts in score order as far as the source mix allows,
+	// so a block's best story comes first and gets its biggest tile; only
+	// the block where they meet puts the unread ones first.
+	for _, s := range rank.Mix([][]rank.Story{unread, seen}, BlockSize, PerSource, MaxStories) {
+		ranking.Entries = append(ranking.Entries, Entry{ID: s.ItemID, Cluster: s.ClusterID, Why: rank.Why(s, w), Read: read[s.ClusterID]})
+	}
+
+	return ranking, nil
+}
+
+// Story is a tile of the stream.
+type Story struct {
+	store.StreamStory
+	Why  string `json:"why"`
+	Read bool   `json:"read"`
+}
+
+// Stories turns entries into tiles, and queues the translation of summaries
+// that aren't in the person's language yet.
+func Stories(ctx context.Context, user *models.User, entries []Entry) ([]Story, error) {
+	svc := services.From(ctx)
+	language := user.StreamSettings().SummaryLanguage
+	ids := make([]int64, len(entries))
+	byID := make(map[int64]Entry, len(entries))
+	for i, e := range entries {
+		ids[i], byID[e.ID] = e.ID, e
+	}
+	tiles, err := svc.Store.StreamStories(ctx, user.ID, ids, language)
+	if err != nil {
+		return nil, err
+	}
+
+	stories := make([]Story, len(tiles))
+	for i, t := range tiles {
+		stories[i] = Story{StreamStory: t, Why: byID[t.ID].Why, Read: byID[t.ID].Read}
+		if t.WhatKind == store.WhatOriginal && svc.Enricher.Translator != nil {
+			if err := jobs.QueueTranslation(ctx, t.ID, language); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	return stories, nil
+}

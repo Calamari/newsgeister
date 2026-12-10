@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5"
+	"log/slog"
 	"net/url"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 
+	"app/internal/ai"
 	"app/internal/ai/enrich"
 	"app/internal/ingest"
 	"app/internal/store"
@@ -24,13 +27,23 @@ type Services struct {
 	Store     *store.Store
 	RawHTML   *RawHTML
 	Processor *ingest.Processor
-	Admin     Admin
 	Sweeper   Sweeper
+	Accounts  Accounts
 	AI        *AI
 	// Enricher takes items from extracted to ready (signals, embedding,
 	// clusters) and writes summaries.
 	Enricher *enrich.Pipeline
 	Eval     Eval
+	Stream   Stream
+}
+
+// Stream holds the settings of the personal stream.
+type Stream struct {
+	// Window is how far back the stream looks for stories.
+	Window time.Duration
+	// TasteModel is the embedding model the taste is compared in, empty
+	// when the configured model can't be cut to 256 dimensions.
+	TasteModel string
 }
 
 // Sweeper holds the settings of the job that re-queues items whose job was
@@ -60,11 +73,11 @@ type Fetcher struct {
 	Idle time.Duration
 }
 
-// Admin holds the HTTP Basic credentials for /admin until phase 3 brings
-// admin users. Without both, /admin answers 404.
-type Admin struct {
-	User     string
-	Password string
+// Accounts holds the sign-up settings.
+type Accounts struct {
+	// RegistrationOpen lets anyone sign up; without it, sign-up pages say
+	// that sign-up is closed (a later invite-only mode starts here).
+	RegistrationOpen bool
 }
 
 func New(env *config.Env, app *laravel.App) Services {
@@ -94,6 +107,7 @@ func New(env *config.Env, app *laravel.App) Services {
 	}
 
 	st := store.New(func(ctx context.Context) store.DB { return db.From(ctx) }, date.Now)
+	st.Raw = rawConnection
 	client := ingest.NewClient(cfg, st)
 	raw := &RawHTML{
 		Disk:      rawHTMLDisk(env, app.Config().Filesystems.Disks),
@@ -135,11 +149,49 @@ func New(env *config.Env, app *laravel.App) Services {
 			EnrichAfter: duration("ITEM_ENRICH_SWEEP_AFTER", 6*time.Hour),
 			Limit:       1000,
 		},
-		Admin: Admin{
-			User:     env.String("ADMIN_USER", ""),
-			Password: env.String("ADMIN_PASSWORD", ""),
+		Accounts: Accounts{
+			RegistrationOpen: env.Bool("REGISTRATION_OPEN", true),
+		},
+		Stream: Stream{
+			Window:     time.Duration(env.Int("STREAM_WINDOW_DAYS", 3)) * 24 * time.Hour,
+			TasteModel: tasteModel(models.Config),
 		},
 	}
+}
+
+// rawConnection runs fn on a pgx connection of the pool, outside any
+// transaction (a query inside one, a test's too, must use its connection).
+// Queries on it skip the framework's query log.
+func rawConnection(ctx context.Context, fn func(conn *pgx.Conn) error) error {
+	d := db.From(ctx)
+	if d.InTransaction() || d.Pool() == nil {
+		return store.ErrNoRaw
+	}
+	conn, err := d.Pool().Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	return conn.Raw(func(driverConn any) error {
+		// The framework's driver wraps stdlib.Conn and keeps its Conn method.
+		c, ok := driverConn.(interface{ Conn() *pgx.Conn })
+		if !ok {
+			return store.ErrNoRaw
+		}
+
+		return fn(c.Conn())
+	})
+}
+
+func tasteModel(cfg ai.Config) string {
+	model := cfg.TasteModel()
+	if model == "" {
+		slog.Warn("Taste similarity is off: the embedding model isn't listed as keeping its meaning in its first 256 dimensions (nested_256_models).",
+			"model", cfg.Tasks[ai.TaskEmbedding].Model)
+	}
+
+	return model
 }
 
 func parseProxy(value string) (*url.URL, error) {

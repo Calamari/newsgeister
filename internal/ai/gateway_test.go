@@ -224,3 +224,20 @@ func TestAutoPicksTheLLMWithAKeyAndLayaWithout(t *testing.T) {
 		}
 	}
 }
+
+func TestTasteNeedsAnEmbeddingModelWithNestedDimensions(t *testing.T) {
+	cfg, err := ai.LoadConfig("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.TasteModel(); got == "" || got != cfg.Tasks[ai.TaskEmbedding].Model {
+		t.Errorf("taste model = %q, want the default embedding model", got)
+	}
+
+	route := cfg.Tasks[ai.TaskEmbedding]
+	route.Model = "some-other-embedding"
+	cfg.Tasks[ai.TaskEmbedding] = route
+	if got := cfg.TasteModel(); got != "" {
+		t.Errorf("taste model = %q for a model without nested dimensions, want none", got)
+	}
+}

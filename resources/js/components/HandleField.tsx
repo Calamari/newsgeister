@@ -1,0 +1,72 @@
+import { TextField } from '@ds';
+import { useEffect, useState } from 'react';
+
+interface Props {
+    /** The handle the field starts with, e.g. the current one in Settings. */
+    initial?: string;
+    /** A server error for the field, shown instead of the live check. */
+    error?: string;
+    /** Extra words under the field, before the live check. */
+    hint?: string;
+    /** Called with every change, for forms that keep their data in state. */
+    onValueChange?: (value: string) => void;
+}
+
+interface Availability {
+    handle: string;
+    available: boolean;
+    message: string;
+}
+
+/**
+ * The handle field: a TextField named `handle` that asks the server, while
+ * someone types, whether the handle is free, and says so in its hint.
+ */
+export function HandleField({ initial = '', error, hint, onValueChange }: Props) {
+    const [value, setValue] = useState(initial);
+    const [check, setCheck] = useState<Availability | null>(null);
+    const handle = value.trim().replace(/^@/, '').toLowerCase();
+
+    useEffect(() => {
+        if (handle === '' || handle === initial) {
+            setCheck(null);
+            return;
+        }
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => {
+            fetch(`/handles/${encodeURIComponent(handle)}`, {
+                headers: { Accept: 'application/json' },
+                signal: controller.signal,
+            })
+                .then((response) => (response.ok ? (response.json() as Promise<Availability>) : null))
+                .then((result) => setCheck(result))
+                .catch(() => undefined);
+        }, 300);
+
+        return () => {
+            window.clearTimeout(timer);
+            controller.abort();
+        };
+    }, [handle, initial]);
+
+    const live = check && check.handle === handle ? check.message : '';
+    const message = error ?? (live || hint || '3 to 30 letters, digits or _. This is how others see you.');
+
+    return (
+        <TextField
+            label="Handle"
+            name="handle"
+            value={value}
+            onChange={(event) => {
+                setValue(event.target.value);
+                onValueChange?.(event.target.value);
+            }}
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+            aria-invalid={error || (check && check.handle === handle && !check.available) ? true : undefined}
+            hint={message}
+        />
+    );
+}

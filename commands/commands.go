@@ -8,4 +8,5 @@ var All = []laravel.Command{
 	&RunFetcher{},
 	&RunEval{},
 	&ScoringBackfill{},
+	&MakeAdmin{},
 }

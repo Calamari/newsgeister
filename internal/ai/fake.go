@@ -54,3 +54,12 @@ func (FakeSummarizer) Model() string { return "fake" }
 func (FakeSummarizer) Summarize(_ context.Context, title, _, language string) (string, error) {
 	return "[" + language + "] " + title, nil
 }
+
+// FakeTranslator marks the text with the language. For tests only.
+type FakeTranslator struct{}
+
+func (FakeTranslator) Model() string { return "fake" }
+
+func (FakeTranslator) Translate(_ context.Context, text, language string) (string, error) {
+	return "[" + language + "] " + text, nil
+}

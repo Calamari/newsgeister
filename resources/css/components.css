@@ -122,3 +122,177 @@
     flex: 1 1 320px;
     min-width: 0;
 }
+
+.app-guestnav {
+    display: flex;
+    gap: var(--space-20);
+}
+.app-guest {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-20);
+    max-width: calc(var(--sidebar) * 3);
+    margin: 0 auto;
+    padding-top: var(--space-40);
+}
+.app-guest--wide {
+    max-width: var(--shell-max);
+}
+.app-guest p {
+    margin: 0;
+}
+
+.app-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-12);
+}
+
+.app-hero {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-20);
+    padding-bottom: var(--space-28);
+}
+.app-hero__title {
+    margin: 0;
+    max-width: calc(var(--sidebar) * 4);
+    color: var(--ink);
+    overflow-wrap: anywhere;
+}
+.app-hero__text {
+    max-width: calc(var(--sidebar) * 3);
+}
+
+.app-signout {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    cursor: pointer;
+}
+.app-underline {
+    text-decoration: underline;
+}
+.app-sidenav {
+    display: flex;
+    flex: 1 1 var(--sidebar);
+    min-width: 0;
+}
+.app-menu {
+    display: none;
+}
+
+/*
+ * Narrow screens. 720px is the design system's own breakpoint, where its
+ * Mosaic turns into one column (bundle.css); media queries can't read a
+ * token, so it is repeated here.
+ */
+@media (max-width: 720px) {
+    .app-menu {
+        display: inline-flex;
+    }
+    .app-sidenav:not(.app-sidenav--open) {
+        display: none;
+    }
+    /* In one column a side tile puts its picture on top, like a tall tile. */
+    .app-tile--side {
+        flex-direction: column;
+    }
+    .app-tile--side .ng-cover--side {
+        width: auto;
+        aspect-ratio: 5 / 2;
+    }
+}
+
+.app-columns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-20);
+    align-items: flex-start;
+}
+.app-columns > * {
+    flex: 1 1 320px;
+    min-width: 0;
+}
+
+.app-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: var(--space-12);
+}
+
+.app-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-4);
+}
+.app-break {
+    overflow-wrap: anywhere;
+}
+.app-flush {
+    margin-bottom: var(--space-4);
+}
+.app-stack--tight {
+    gap: var(--space-12);
+}
+.app-stack p,
+.app-lines p {
+    margin: 0;
+}
+.app-cardtop {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: var(--space-12);
+}
+.app-cardtop > .app-cardhead {
+    margin: 0;
+}
+.app-dashed {
+    border-style: dashed;
+}
+
+.app-columns > .app-columns__main {
+    flex: 2 1 420px;
+}
+.app-back {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-6);
+    color: var(--ink-soft);
+}
+.app-previews,
+.app-picks {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.app-preview,
+.app-pick {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-12) var(--space-20);
+    padding: var(--space-14) 0;
+    border-top: 1px solid var(--line-soft);
+}
+.app-preview > .app-lines {
+    flex: 1 1 260px;
+}
+.app-preview__signals {
+    flex: 0 1 240px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+.app-pick > .app-lines {
+    flex: 1 1 0;
+}
+.app-more {
+    display: flex;
+    justify-content: center;
+}

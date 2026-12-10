@@ -20,6 +20,8 @@ type DB interface {
 type Store struct {
 	db  func(ctx context.Context) DB
 	now func(ctx context.Context) time.Time
+	// Raw, when set, gives queries that read many rows a pgx connection.
+	Raw Raw
 }
 
 // New returns a store that runs each query on db(ctx) and stamps rows with

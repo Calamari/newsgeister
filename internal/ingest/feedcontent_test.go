@@ -40,3 +40,16 @@ func TestALinkOnlyEntryIsTooShortToStandIn(t *testing.T) {
 		t.Errorf("err = %v, want ErrNoFeedContent", err)
 	}
 }
+
+func TestExcerpt(t *testing.T) {
+	got := ingest.Excerpt("<p>The council <b>postponed</b> its vote.</p><p>Objections came from two districts.</p>", 40)
+	if got != "The council postponed its vote…" {
+		t.Errorf("Excerpt = %q", got)
+	}
+	if got := ingest.Excerpt("Short.", 40); got != "Short." {
+		t.Errorf("Excerpt = %q", got)
+	}
+	if got := ingest.Excerpt("", 40); got != "" {
+		t.Errorf("Excerpt of nothing = %q", got)
+	}
+}

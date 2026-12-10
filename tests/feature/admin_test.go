@@ -1,58 +1,62 @@
 package feature_test
 
 import (
-	"encoding/base64"
 	"fmt"
-	"net/http"
 	"testing"
 
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/webtest"
 
+	"app/database/factories"
 	"app/tests"
 )
 
-var adminCredentials = laraveltest.Env(map[string]string{"ADMIN_USER": "admin", "ADMIN_PASSWORD": "secret"})
+// asAdmin returns client signed in as an admin.
+func asAdmin(client *laraveltest.Client) *laraveltest.Client {
+	admin := client.Create(factories.User.State(factories.Admin))
 
-func basicAuth(user, password string) string {
-	return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+password))
+	return client.ActingAs(&admin)
 }
 
-func TestTheAdminAreaDoesNotExistWithoutCredentials(t *testing.T) {
+func TestTheAdminAreaAsksGuestsToSignIn(t *testing.T) {
 	client := tests.New(t)
 
-	client.Get("/admin/sources").AssertNotFound()
-	client.WithHeader("Authorization", basicAuth("", "")).Get("/admin/sources").AssertNotFound()
+	client.Get("/admin/sources").AssertRedirect("/login")
 }
 
-func TestTheAdminAreaAsksForCredentials(t *testing.T) {
-	client := tests.New(t, adminCredentials)
+func TestTheAdminAreaDoesNotExistForReaders(t *testing.T) {
+	client := tests.New(t)
+	reader := client.Create(factories.User)
 
-	client.Get("/admin/sources").AssertUnauthorized().AssertHeaderContains("WWW-Authenticate", "Basic")
-	client.WithHeader("Authorization", basicAuth("admin", "wrong")).Get("/admin/sources").AssertUnauthorized()
+	client.ActingAs(&reader).Get("/admin/sources").AssertNotFound()
+	client.ActingAs(&reader).Get("/admin/eval").AssertNotFound()
 }
 
-func TestWrongAdminCredentialsAreRateLimited(t *testing.T) {
-	client := tests.New(t, adminCredentials)
-	guesser := client.WithHeader("Authorization", basicAuth("admin", "guess"))
+func TestAdminsOpenTheAdminArea(t *testing.T) {
+	asAdmin(tests.New(t)).Get("/admin/sources").AssertOK().AssertInertia("Admin/Sources/Index")
+}
 
-	for range 5 {
-		guesser.Get("/admin/sources").AssertUnauthorized()
-	}
-	guesser.Get("/admin/sources").AssertStatus(http.StatusTooManyRequests)
-	client.WithHeader("Authorization", basicAuth("admin", "secret")).Get("/admin/sources").AssertStatus(http.StatusTooManyRequests)
+func TestTheMakeAdminCommandGivesAndTakesAccess(t *testing.T) {
+	client := tests.New(t)
+	reader := client.Create(factories.User)
+
+	client.Command("users:make-admin @" + reader.Handle).AssertSuccessful()
+	client.AssertDatabaseHas("users", db.Values{"id": reader.ID, "is_admin": true})
+	client.Command("users:make-admin --revoke " + reader.Handle).AssertSuccessful()
+	client.AssertDatabaseHas("users", db.Values{"id": reader.ID, "is_admin": false})
+	client.Command("users:make-admin nobody_here").AssertFailed()
 }
 
 func TestAnAdminURLWithANonNumericIDIsNotFound(t *testing.T) {
-	admin := tests.New(t, adminCredentials).WithHeader("Authorization", basicAuth("admin", "secret"))
+	admin := asAdmin(tests.New(t))
 
 	admin.Get("/admin/sources/feeds").AssertNotFound()
 	admin.Post("/admin/sources/feeds/fetches", nil).AssertNotFound()
 }
 
 func TestTheAdminCountsCoverTheLastSevenDays(t *testing.T) {
-	client := tests.New(t, adminCredentials)
+	client := tests.New(t)
 	ctx := client.Context()
 	sourceID := addSource(t, client, "https://news.example/feed.xml")
 	insertItem(t, ctx, sourceID, itemRow{state: "ready"})
@@ -61,7 +65,7 @@ func TestTheAdminCountsCoverTheLastSevenDays(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	client.WithHeader("Authorization", basicAuth("admin", "secret")).Get("/admin/sources").
+	asAdmin(client).Get("/admin/sources").
 		AssertProp("windowDays", 7).
 		AssertInertiaMatches(func(props *webtest.JSON) {
 			props.First("sources", func(source *webtest.JSON) {
@@ -71,11 +75,11 @@ func TestTheAdminCountsCoverTheLastSevenDays(t *testing.T) {
 }
 
 func TestAdminsSeeTheSourcesAndTheirItems(t *testing.T) {
-	client := tests.New(t, adminCredentials)
+	client := tests.New(t)
 	site := newsSite(t)
 	sourceID := addSource(t, client, site.URL+"/feed.xml")
 	client.Command("fetcher:run --once").AssertSuccessful()
-	admin := client.WithHeader("Authorization", basicAuth("admin", "secret"))
+	admin := asAdmin(client)
 
 	admin.Get("/admin/sources").AssertOK().AssertInertia("Admin/Sources/Index").
 		AssertInertiaMatches(func(props *webtest.JSON) {
@@ -99,14 +103,14 @@ func TestAdminsSeeTheSourcesAndTheirItems(t *testing.T) {
 }
 
 func TestAdminsCanFetchASourceNow(t *testing.T) {
-	client := tests.New(t, adminCredentials)
+	client := tests.New(t)
 	sourceID := addSource(t, client, "https://news.example/feed.xml")
 	ctx := client.Context()
 	if _, err := db.From(ctx).ExecContext(ctx, "update sources set next_fetch_at = now() + interval '5 hours'"); err != nil {
 		t.Fatal(err)
 	}
 
-	client.WithHeader("Authorization", basicAuth("admin", "secret")).
+	asAdmin(client).
 		Post(fmt.Sprintf("/admin/sources/%d/fetches", sourceID), nil).
 		AssertRedirect(fmt.Sprintf("/admin/sources/%d", sourceID)).
 		AssertFlash("toast", "Queued: the fetcher picks this source up in its next round.")

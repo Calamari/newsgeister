@@ -27,7 +27,10 @@ import (
 type testSite struct {
 	*httptest.Server
 	notModified atomic.Int32
+	hits        atomic.Int32
 }
+
+func (s *testSite) requests() int { return int(s.hits.Load()) }
 
 // newsSite serves a feed (with an ETag) with three articles: two different
 // stories and a copy of the first under another address.
@@ -36,6 +39,7 @@ func newsSite(t *testing.T) *testSite {
 
 	pages := map[string]string{
 		"/robots.txt":     "User-agent: *\nAllow: /\n",
+		"/":               `<html><head><title>Test Gazette</title><link rel="alternate" type="application/rss+xml" href="/feed.xml"></head><body></body></html>`,
 		"/articles/one":   article("Night buses are coming", busStory),
 		"/articles/two":   article("Spring arrives earlier", springStory),
 		"/articles/three": article("Night buses: the plan", busStory),
@@ -43,6 +47,7 @@ func newsSite(t *testing.T) *testSite {
 
 	site := &testSite{}
 	site.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		site.hits.Add(1)
 		if r.URL.Path == "/feed.xml" {
 			if r.Header.Get("If-None-Match") == `"v1"` {
 				site.notModified.Add(1)

@@ -18,7 +18,7 @@ make seed      # the seed news feeds
 make dev       # web on http://127.0.0.1:8000, queue worker, Vite; reloads on changes
 ```
 
-To collect articles, run `make fetcher` (or `make fetch-once`) next to it; see `docs/how-to/ingest.md`. `make dev` runs only the ingest worker: run `make scoring` next to it for signals, embeddings and summaries (`docs/how-to/scoring.md`, keys `VOYAGE_API_KEY` and `ANTHROPIC_API_KEY`). The admin pages are at http://127.0.0.1:8000/admin/sources. They answer 404 until you set `ADMIN_USER` and `ADMIN_PASSWORD` in `.env` to credentials of your own (they are empty in `.env.example` on purpose); then the browser asks for them.
+To collect articles, run `make fetcher` (or `make fetch-once`) next to it; see `docs/how-to/ingest.md`. `make dev` runs one worker for account mail, discovery and ingest: run `make scoring` next to it for signals, embeddings and summaries (`docs/how-to/scoring.md`, keys `VOYAGE_API_KEY` and `ANTHROPIC_API_KEY`). The admin pages are at http://127.0.0.1:8000/admin/sources. They are for signed-in admins: sign up at http://127.0.0.1:8000/register, open the verification link that the queue worker writes to its log (`log` mailer), then run `laravel users:make-admin <handle>` (see `docs/how-to/accounts.md`).
 
 `make help` lists every target. `make stop` stops the app processes started through make (`dev`, `web`, `worker`, `fetcher`, `scoring`) and then the containers.
 
@@ -52,11 +52,31 @@ All four are thin entries into the same Laravel Go app (`cmd/`), so they read th
 | Run | What it does |
 | --- | --- |
 | `make web` / `go run ./cmd/web` | Serves the app (no reload; run `npm run build` first, or use `make dev`) |
-| `make worker` / `go run ./cmd/worker` | Queue worker (`queue:work`, `default` queue: ingest); accepts its options, e.g. `--concurrency=4`, `--queue=default,enrich`, `--stop-when-empty` |
+| `make worker` / `go run ./cmd/worker` | Queue worker (`queue:work`). Without `--queue` it works every queue, in this order: `mail`, `discovery`, `reading`, `default` (ingest), `enrich-preview`, `enrich`, `summaries`, `shadow`. `make dev` runs the same worker. Accepts the `queue:work` options, e.g. `--concurrency=4`, `--queue=default,enrich`, `--stop-when-empty` |
 | `make fetcher` / `go run ./cmd/fetcher` | Feed fetcher loop; `make fetch-once` (`--once`) polls every due feed once and exits |
-| `make scoring` | Two workers: `enrich` (signals, embeddings, clusters), and `summaries,shadow`; needs `make laya` |
+| `make scoring` | Two more workers for scoring alone: `enrich-preview,enrich` (signals, embeddings, clusters) and `summaries,shadow`; needs `make laya`. Useful when a backlog of scoring would keep the one worker busy |
 | `make score-backfill` | Queues scoring for items without it (`SINCE=7d`, `SCORER=name`); `go run . scoring:backfill --failed` re-runs failed enrichments |
 | `make eval` / `go run ./cmd/eval` | Eval runner (`SCORER=… SPLIT=dev`); see `docs/how-to/eval.md` |
+
+### Queues
+
+| Queue | Jobs | Why it has its own |
+| --- | --- | --- |
+| `mail` | verification, reset and email-change links | a sign-up must not wait behind ingest |
+| `discovery` | "Add a source": discovery and the preview items' fetch | the person waits on the page |
+| `reading` | taste update after a vote | the next visit should already use it |
+| `default` | ingest: fetch and extract an article | |
+| `enrich-preview` | scoring of preview items | the person waits for the preview |
+| `enrich`, `summaries`, `shadow` | scoring, embeddings, summaries and translations, shadow scores | can take hours behind a slow model |
+
+A worker takes its queues strictly in the order given, so a long scoring backlog never holds up the queues before it, but one busy worker still works one job at a time.
+
+In production run at least two kinds of worker:
+
+1. `worker --queue=mail,discovery,reading,default,enrich-preview --concurrency=4`: everything a person waits for, and ingest.
+2. `worker --queue=enrich-preview,enrich,summaries,shadow` with the concurrency the scoring model allows (Laya: 1 per instance).
+
+Every queue must be in some worker's list: a queue nobody works just fills up.
 
 To check the queue end to end: `go run . queue:ping`, then `go run ./cmd/worker --stop-when-empty` logs `Queue ping received.`
 

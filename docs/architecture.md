@@ -193,6 +193,7 @@ score = w1·cos(item.embedding, user.taste_vector)
 - "Why?" = the top contributing features, rendered from templates ("your topic 'transit'", "you liked the last three release notes").
 - **Friends never influence ranking.**
 - Precomputed feeds per user only when read-time ranking gets too slow.
+- v0 as built (phase 3): weights, filters, visits and "unread" in `docs/how-to/stream.md`. Taste similarity uses the first 256 embedding dimensions (`halfvec`), which keeps 50,000 candidates within the 150 ms target without a vector index.
 
 ### 7.3 Rules (Agent)
 
@@ -261,7 +262,9 @@ email already has an account          → delivered in-app as friend request + r
 ## 9. Data model (first cut)
 
 ```
-users(id, handle citext unique, email, plan, locale, timezone, settings jsonb, taste_vector vector, …)
+users(id, handle citext unique, email, password, provider, provider_id, is_admin, plan, settings jsonb, …)
+handle_reservations(handle citext, user_id, reserved_until)                    -- old handles, 90 days
+user_tastes(user_id, vector vector(1024), votes, updated_at)                    -- the taste vector
 connections(from_user_id, to_user_id, kind, status, created_at, accepted_at)
 invites(token, inviter_id, email_hmac, item_id, note, expires_at, accepted_by, accepted_at)
 email_suppressions(email_hmac, opt_out_token, created_at)
@@ -269,7 +272,8 @@ email_suppressions(email_hmac, opt_out_token, created_at)
 sources(id, kind[rss|atom|page], url, site_url, title, language, extraction_config jsonb,
         health, next_fetch_at, fetch_interval, etag, last_modified, last_fetched_at,
         consecutive_failures, last_error, avg_signals jsonb, …)
-subscriptions(user_id, source_id, mode[all|filter|strong_only], topics text[], paused bool)
+subscriptions(user_id, source_id, mode[filter|strong_only], topics text[], paused bool, activated_at)
+source_discoveries(id, user_id, url, status[pending|done|failed], error, options jsonb)  -- Add a source
 items(id, source_id, url, canonical_url, guid, title, author, published_at, image_url, language,
       state, simhash, simhash_band0..3, cluster_id, duplicate_of, reading_minutes, fetched_at,
       fetched_url, content_type, feed_content, content_origin[page|feed], error,
@@ -282,9 +286,11 @@ host_turns(host, token, held_until, free_at)                                    
 item_contents(item_id, text, html, extracted_at, extractor_version)            -- large, separate table
 item_enrichments(item_id, scorer, facts_density, facts_sourcing, hype, ai_likelihood, ai_disclosed,
                  confidences jsonb, type, labels text[], model, rubric_version,
-                 embedding vector(1024), embedding_model, created_at, updated_at)
+                 embedding vector(1024), embedding_model, created_at, updated_at,
+                 taste_embedding halfvec(256), facts, ai_confidence)
       -- the active scorer's values (null after a scorer gave no usable answer and no
-      -- fallback could) and the embedding; what the app reads
+      -- fallback could) and the embedding; what the app reads. The last three are
+      -- generated columns for the stream (docs/how-to/stream.md)
 item_scores(id, item_id, scorer, model, rubric_version, facts_density, facts_sourcing, hype,
             ai_likelihood, ai_disclosed, type, labels text[], confidences jsonb, min_confidence,
             route[auto|review], raw jsonb, latency_ms, truncated, error, created_at)
@@ -294,14 +300,14 @@ item_summaries(item_id, language, what, model, created_at)
 
 labels(id, key, description, created_by_rule_id, created_at)
 rules(id, user_id, name, dsl jsonb, enabled, created_at)
-votes(user_id, item_id, value, reason, created_at)
+votes(user_id, item_id, value[-1|1], reason, created_at, updated_at)
 saves(user_id, item_id, created_at)
 
 recommendations(id, from_user_id, item_id, note, public bool, created_at)
 recommendation_recipients(recommendation_id, user_id | invite_token)
 comments(id, recommendation_id, user_id, body, created_at)
 
-events(user_id, item_id, kind[impression|open|vote|save|recommend], at, meta)  -- partitioned by month
+events(user_id, item_id, kind[impression|open|vote|save|unsave|recommend], at, meta)  -- partitioned by month
 stats_daily(user_id, day, …)                                                   -- rollups for Stats
 
 eval_entries(id, item_id, title, source_title, url, language, content_snapshot, expected jsonb,

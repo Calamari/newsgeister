@@ -21,7 +21,7 @@ func (s *Store) ClaimDueSources(ctx context.Context, now, leaseUntil time.Time, 
 		update sources set next_fetch_at = $2, updated_at = $1
 		where id in (
 			select id from sources
-			where health <> 'paused' and kind in ('rss', 'atom')
+			where health <> 'paused' and kind in ('rss', 'atom') and activated_at is not null
 				and (next_fetch_at is null or next_fetch_at <= $1)
 			order by next_fetch_at nulls first, id
 			limit $3
@@ -87,15 +87,17 @@ type SeedSource struct {
 	SiteURL  string
 }
 
-// UpsertSource adds a seed source, or updates its title, kind, language and
+// UpsertSource adds a seed source (activated, so it is fetched and in the
+// catalogue), or updates its title, kind, language and
 // site URL when its URL is already known. Fetch state stays untouched.
 func (s *Store) UpsertSource(ctx context.Context, seed SeedSource) error {
 	now := s.now(ctx)
 	_, err := s.exec(ctx, `
-		insert into sources (kind, url, title, language, site_url, health, created_at, updated_at)
-		values ($1, $2, nullif($3, ''), nullif($4, ''), nullif($5, ''), 'ok', $6, $6)
+		insert into sources (kind, url, title, language, site_url, health, created_at, updated_at, activated_at)
+		values ($1, $2, nullif($3, ''), nullif($4, ''), nullif($5, ''), 'ok', $6, $6, $6)
 		on conflict (url) do update set
 			kind = excluded.kind, title = excluded.title, language = excluded.language,
+			activated_at = coalesce(sources.activated_at, excluded.activated_at),
 			site_url = coalesce(excluded.site_url, sources.site_url), updated_at = excluded.updated_at`,
 		string(seed.Kind), seed.URL, seed.Title, seed.Language, seed.SiteURL, now)
 
