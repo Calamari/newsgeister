@@ -15,7 +15,11 @@
         "embedding": {
             "provider": "voyage",
             "model": "voyage-4",
-            "params": { "dimensions": 1024, "max_chars": 24000, "nested_256_models": ["voyage-4", "voyage-4-large", "voyage-4-lite", "voyage-3.5", "voyage-3.5-lite"] }
+            "params": {
+                "dimensions": 1024,
+                "max_chars": 24000,
+                "nested_256_models": ["voyage-4", "voyage-4-large", "voyage-4-lite", "voyage-3.5", "voyage-3.5-lite"]
+            }
         }
     },
     "scorers": {
