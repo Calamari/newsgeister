@@ -84,7 +84,7 @@ func TestStreamBenchmark(t *testing.T) {
 		return len(candidates)
 	})
 	measure("scoring in Go", 40, func() int {
-		return len(rank.Rank(candidates, rank.LimitsOf(settings), rank.DefaultWeights, now))
+		return len(rank.Rank(candidates, rank.LimitsOf(settings), rank.DefaultWeights, nil, now))
 	})
 	measure("affinities and read items", 40, func() int {
 		affinities, err := svc.Store.SourceAffinities(ctx, userID, now.Add(-stream.AffinityWindow))

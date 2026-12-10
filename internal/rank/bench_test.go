@@ -34,6 +34,6 @@ func BenchmarkRank(b *testing.B) {
 	}
 	b.ResetTimer()
 	for b.Loop() {
-		rank.Rank(candidates, limits, rank.DefaultWeights, now)
+		rank.Rank(candidates, limits, rank.DefaultWeights, nil, now)
 	}
 }

@@ -186,7 +186,7 @@ func Rank(ctx context.Context, user *models.User, visit time.Time, shown []int64
 		candidates[i].Affinity, candidates[i].Opens = a.Affinity, a.Opens
 	}
 
-	stories := rank.Rank(candidates, limits, w, visit)
+	stories := rank.Rank(candidates, limits, w, nil, visit)
 	unread := make([]rank.Story, 0, len(stories))
 	var seen []rank.Story
 	for _, s := range stories {
