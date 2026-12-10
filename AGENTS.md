@@ -1,6 +1,14 @@
-# Laravel for Go Application
+# NewsGeister
 
-This is a full-stack Laravel for Go application with an Inertia + React + TypeScript + Tailwind frontend.
+A news and feed aggregator with a social layer, built as a full-stack Laravel for Go application with an Inertia + React + TypeScript + Tailwind frontend.
+
+## Project rules
+
+- Read `docs/architecture.md` before larger changes (§4.1 package layout, §9 data model). Where it differs from the Laravel Go template conventions below (e.g. `internal/`, `store/` repositories), the architecture wins.
+- Nothing under `internal/` may import Laravel Go (`go.laravel.com`), directly or through app packages such as `app/models` (ADR 0001). The root packages (`handlers/`, `jobs/`, `commands/`, …) adapt `internal/` to the framework. `make lint` and CI check this with `scripts/check-internal-imports.sh`.
+- Prefer existing packages over our own code: an official Laravel Go package first (e.g. the framework's auth and social login), then a well-used, maintained community package, and our own code only when neither fits. Note why when writing our own; a notable choice gets an ADR.
+- Docs: write concise how-to and troubleshooting docs in `docs/` (`docs/how-to/`, `docs/troubleshooting.md`). Planning goes in `docs/planning/`, architecture decisions in `docs/adr/`.
+- Git: Conventional Commits (`feat:`, `fix:`, `docs:`, `build:`, `ci:`, `chore:` …). A PR or merge description concisely describes only what that branch contains.
 
 ## Project Layout
 
@@ -15,9 +23,13 @@ This is a full-stack Laravel for Go application with an Inertia + React + TypeSc
 - `database/` — Migrations, seeders, and factories.
 - `resources/js/pages/` — Inertia React page components.
 - `tests/feature/` — Feature and direct component tests using `tests.New(t)`.
+- `cmd/` — Binaries: `web` (serves), `worker` (`queue:work`), `fetcher` (`fetcher:run`), `eval` (`eval:run`). Thin entries into the same app; `main.go` at the root is the web entry the `laravel` CLI builds.
+- `internal/` — Framework-free domain and core logic (`domain`, `ingest`, `ai`, `ai/decide`, `rank`, `rules`, `policy`, `evals`, `store`).
+- `docker-compose.yml`, `Makefile` — Local services (Postgres + pgvector, MinIO, Mailpit) and developer commands (`make help`).
 
 ## Commands
 
+- Start services: `make start` (needed by the tests; host ports are set in `.env`)
 - Run tests: `go test ./...` (filter by name, e.g. `go test ./tests/feature -run Posts`)
 - Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `go run . <command>` if the `laravel` CLI is not installed
 - Vet Go: `go vet ./...`
@@ -36,7 +48,7 @@ This is a full-stack Laravel for Go application with an Inertia + React + TypeSc
 
 ## Skills
 
-Load the relevant skill under `.agents/skills/` when working on these areas:
+Load the relevant skill under `.agents/skills/` when working on these areas (`.claude/skills` links to the same directory for Claude Code):
 
 - `writing-laravel-go-apps` — Locating version-matched framework docs, application structure, resource handlers, action functions, and Go style.
 - `database-and-models` — Models, queries, relationships, forward-only migrations, schema builder, and factories.
