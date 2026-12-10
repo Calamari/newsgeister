@@ -1,0 +1,241 @@
+[
+    {
+        "title": "tagesschau",
+        "url": "https://www.tagesschau.de/index~rss2.xml",
+        "site_url": "https://www.tagesschau.de",
+        "kind": "rss",
+        "language": "de",
+        "category": "news",
+        "origin": "suggested"
+    },
+    {
+        "title": "ZDFheute Nachrichten",
+        "url": "https://www.zdf.de/rss/zdf/nachrichten",
+        "site_url": "https://www.zdf.de/nachrichten",
+        "kind": "rss",
+        "language": "de",
+        "category": "news",
+        "origin": "owner"
+    },
+    {
+        "title": "Deutschlandfunk Nachrichten",
+        "url": "https://www.deutschlandfunk.de/nachrichten-100.rss",
+        "site_url": "https://www.deutschlandfunk.de",
+        "kind": "rss",
+        "language": "de",
+        "category": "news",
+        "origin": "suggested"
+    },
+    {
+        "title": "SPIEGEL Schlagzeilen",
+        "url": "https://www.spiegel.de/schlagzeilen/index.rss",
+        "site_url": "https://www.spiegel.de",
+        "kind": "rss",
+        "language": "de",
+        "category": "news",
+        "origin": "suggested"
+    },
+    {
+        "title": "FAZ aktuell",
+        "url": "https://www.faz.net/rss/aktuell/",
+        "site_url": "https://www.faz.net",
+        "kind": "rss",
+        "language": "de",
+        "category": "news",
+        "origin": "suggested"
+    },
+    {
+        "title": "Süddeutsche Topthemen",
+        "url": "https://rss.sueddeutsche.de/rss/Topthemen",
+        "site_url": "https://www.sueddeutsche.de",
+        "kind": "rss",
+        "language": "de",
+        "category": "news",
+        "origin": "suggested"
+    },
+    {
+        "title": "taz",
+        "url": "https://taz.de/!p4608;rss/",
+        "site_url": "https://taz.de",
+        "kind": "rss",
+        "language": "de",
+        "category": "news",
+        "origin": "suggested"
+    },
+    {
+        "title": "heise online",
+        "url": "https://www.heise.de/rss/heise-atom.xml",
+        "site_url": "https://www.heise.de",
+        "kind": "atom",
+        "language": "de",
+        "category": "tech",
+        "origin": "suggested"
+    },
+    {
+        "title": "Golem.de",
+        "url": "https://rss.golem.de/rss.php?feed=ATOM1.0",
+        "site_url": "https://www.golem.de",
+        "kind": "atom",
+        "language": "de",
+        "category": "tech",
+        "origin": "suggested"
+    },
+    {
+        "title": "t3n",
+        "url": "https://t3n.de/rss.xml",
+        "site_url": "https://t3n.de",
+        "kind": "rss",
+        "language": "de",
+        "category": "tech",
+        "origin": "suggested",
+        "hype_heavy": true
+    },
+    {
+        "title": "Übermedien",
+        "url": "https://uebermedien.de/feed/",
+        "site_url": "https://uebermedien.de",
+        "kind": "rss",
+        "language": "de",
+        "category": "media",
+        "origin": "suggested"
+    },
+    {
+        "title": "The New York Times",
+        "url": "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml",
+        "site_url": "https://www.nytimes.com",
+        "kind": "rss",
+        "language": "en",
+        "category": "news",
+        "origin": "owner"
+    },
+    {
+        "title": "The Guardian World",
+        "url": "https://www.theguardian.com/world/rss",
+        "site_url": "https://www.theguardian.com/world",
+        "kind": "rss",
+        "language": "en",
+        "category": "news",
+        "origin": "suggested"
+    },
+    {
+        "title": "BBC News",
+        "url": "https://feeds.bbci.co.uk/news/rss.xml",
+        "site_url": "https://www.bbc.co.uk/news",
+        "kind": "rss",
+        "language": "en",
+        "category": "news",
+        "origin": "suggested"
+    },
+    {
+        "title": "NPR News",
+        "url": "https://feeds.npr.org/1001/rss.xml",
+        "site_url": "https://www.npr.org",
+        "kind": "rss",
+        "language": "en",
+        "category": "news",
+        "origin": "suggested"
+    },
+    {
+        "title": "Al Jazeera",
+        "url": "https://www.aljazeera.com/xml/rss/all.xml",
+        "site_url": "https://www.aljazeera.com",
+        "kind": "rss",
+        "language": "en",
+        "category": "news",
+        "origin": "suggested"
+    },
+    {
+        "title": "Ars Technica",
+        "url": "https://feeds.arstechnica.com/arstechnica/index",
+        "site_url": "https://arstechnica.com",
+        "kind": "rss",
+        "language": "en",
+        "category": "tech",
+        "origin": "suggested"
+    },
+    {
+        "title": "The Verge",
+        "url": "https://www.theverge.com/rss/index.xml",
+        "site_url": "https://www.theverge.com",
+        "kind": "atom",
+        "language": "en",
+        "category": "tech",
+        "origin": "suggested",
+        "hype_heavy": true
+    },
+    {
+        "title": "TechCrunch",
+        "url": "https://techcrunch.com/feed/",
+        "site_url": "https://techcrunch.com",
+        "kind": "rss",
+        "language": "en",
+        "category": "tech",
+        "origin": "suggested",
+        "hype_heavy": true
+    },
+    {
+        "title": "WIRED",
+        "url": "https://www.wired.com/feed/rss",
+        "site_url": "https://www.wired.com",
+        "kind": "rss",
+        "language": "en",
+        "category": "tech",
+        "origin": "suggested"
+    },
+    {
+        "title": "LWN.net headlines",
+        "url": "https://lwn.net/headlines/rss",
+        "site_url": "https://lwn.net",
+        "kind": "rss",
+        "language": "en",
+        "category": "tech",
+        "origin": "suggested"
+    },
+    {
+        "title": "Simon Willison's Weblog",
+        "url": "https://simonwillison.net/atom/everything/",
+        "site_url": "https://simonwillison.net",
+        "kind": "atom",
+        "language": "en",
+        "category": "tech",
+        "origin": "suggested"
+    },
+    {
+        "title": "Hacker News front page (daily)",
+        "url": "https://hackernewsrss.com/feed.xml",
+        "site_url": "https://news.ycombinator.com",
+        "kind": "rss",
+        "language": "en",
+        "category": "tech",
+        "origin": "owner"
+    },
+    {
+        "title": "TLDR Tech",
+        "url": "https://tldr.tech/api/rss/tech",
+        "site_url": "https://tldr.tech",
+        "kind": "rss",
+        "language": "en",
+        "category": "tech",
+        "origin": "owner",
+        "hype_heavy": true
+    },
+    {
+        "title": "Product Hunt",
+        "url": "https://www.producthunt.com/feed",
+        "site_url": "https://www.producthunt.com",
+        "kind": "atom",
+        "language": "en",
+        "category": "tech",
+        "origin": "suggested",
+        "hype_heavy": true
+    },
+    {
+        "title": "Nature",
+        "url": "https://www.nature.com/nature.rss",
+        "site_url": "https://www.nature.com",
+        "kind": "rss",
+        "language": "en",
+        "category": "science",
+        "origin": "suggested"
+    }
+]
