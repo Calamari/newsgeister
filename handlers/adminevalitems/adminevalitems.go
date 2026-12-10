@@ -55,12 +55,24 @@ func Show(r *web.Request) *web.Response {
 	if blind {
 		item.Scores = nil
 	}
+	// The entry just saved is shown next to the scorers' values.
+	var savedSignals *rubric.Signals
+	if options.Saved != 0 {
+		entry, err := s.Store.EvalEntry(r, options.Saved)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return web.Fail(err)
+		}
+		if err == nil && entry.ItemID != nil && *entry.ItemID == item.ID {
+			savedSignals = &entry.Expected
+		}
+	}
 
 	return inertia.Render("Admin/Eval/Item", inertia.Props{
 		"item":          item,
 		"origin":        origin,
 		"blind":         blind,
 		"saved":         options.Saved,
+		"savedSignals":  savedSignals,
 		"activeScorer":  s.Enricher.Scorer.Name(),
 		"shadowScorer":  admineval.ShadowScorer(s),
 		"rubricVersion": rubric.Version,

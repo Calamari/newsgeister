@@ -8,13 +8,14 @@ import { CardHeading, Row } from '../../../components/Layout';
 import { RubricFields } from '../../../components/RubricFields';
 import { SignalsTable } from '../../../components/SignalsTable';
 import { TextLink } from '../../../components/TextLink';
-import type { CurationItem, RubricForm, ScoreView } from '../../../types/eval';
+import type { CurationItem, RubricForm, ScoreView, Signals } from '../../../types/eval';
 
 interface Props {
     item: CurationItem;
     origin: string;
     blind: boolean;
     saved: number;
+    savedSignals: Signals | null;
     activeScorer: string;
     shadowScorer: string;
     rubricVersion: string;
@@ -27,7 +28,17 @@ function bars(score: ScoreView) {
     return <SignalBars facts={facts} hype={score.hype ?? 1} ai={score.ai_likelihood ?? 1} />;
 }
 
-export default function Item({ item, origin, blind, saved, activeScorer, shadowScorer, rubricVersion, form }: Props) {
+export default function Item({
+    item,
+    origin,
+    blind,
+    saved,
+    savedSignals,
+    activeScorer,
+    shadowScorer,
+    rubricVersion,
+    form,
+}: Props) {
     const title = item.title || item.url;
     const active = item.scores?.find((s) => s.scorer === activeScorer);
     const visit = (options: Record<string, string | number>) =>
@@ -94,11 +105,16 @@ export default function Item({ item, origin, blind, saved, activeScorer, shadowS
                                     <StatusBadge status="warn">A scorer routed this article to review</StatusBadge>
                                 )}
                                 <SignalsTable
-                                    columns={item.scores.map((s) => ({
-                                        label: `${s.scorer}${s.scorer === shadowScorer ? ' (shadow)' : ''}`,
-                                        signals: s,
-                                        confidences: s.confidences,
-                                    }))}
+                                    columns={[
+                                        ...(savedSignals
+                                            ? [{ label: `Your entry #${saved}`, signals: savedSignals }]
+                                            : []),
+                                        ...item.scores.map((s) => ({
+                                            label: `${s.scorer}${s.scorer === shadowScorer ? ' (shadow)' : ''}`,
+                                            signals: s,
+                                            confidences: s.confidences,
+                                        })),
+                                    ]}
                                 />
                             </div>
                         ) : (
@@ -112,7 +128,7 @@ export default function Item({ item, origin, blind, saved, activeScorer, shadowS
                         {saved > 0 ? (
                             <div className="app-stack">
                                 <p className="body">
-                                    Saved as entry #{saved}. Compare your values with the scorers' above.
+                                    Saved as entry #{saved}. Your values are next to the scorers' above.
                                 </p>
                                 <Button href={`/admin/eval/entries/${saved}/edit`}>Edit the entry</Button>
                             </div>

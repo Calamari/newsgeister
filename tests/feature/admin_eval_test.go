@@ -99,7 +99,7 @@ func TestAnAdminLabelsAnArticleBlindAndThenSeesTheScores(t *testing.T) {
 		t.Errorf("expected = %s, want %s", expected, want)
 	}
 
-	admin.Get(fmt.Sprintf("%s?saved=%d", item, entryID)).AssertOK().AssertProp("blind", false)
+	admin.Get(fmt.Sprintf("%s?saved=%d", item, entryID)).AssertOK().AssertProp("blind", false).AssertProp("savedSignals.hype", 10)
 	admin.Get("/admin/eval/entries").AssertOK().AssertInertia("Admin/Eval/Entries/Index").
 		AssertInertiaMatches(func(props *webtest.JSON) {
 			props.Count("entries", 1).Etc()
