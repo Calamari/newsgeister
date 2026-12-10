@@ -23,6 +23,18 @@ type Services struct {
 	RawHTML   *RawHTML
 	Processor *ingest.Processor
 	Admin     Admin
+	Sweeper   Sweeper
+}
+
+// Sweeper holds the settings of the job that re-queues items whose job was
+// lost.
+type Sweeper struct {
+	// After is how long an unfinished item goes untouched before it counts
+	// as lost. It must exceed the longest wait of a queued item job (its
+	// backoff, a busy host's release, the staggered start after a fetch).
+	After time.Duration
+	// Limit is how many items one sweep re-queues.
+	Limit int
 }
 
 // Fetcher holds the settings of the fetcher loop (cmd/fetcher).
@@ -95,6 +107,10 @@ func New(env *config.Env, app *laravel.App) Services {
 			Raw:         raw,
 			Transaction: db.Transaction,
 			Now:         date.Now,
+		},
+		Sweeper: Sweeper{
+			After: duration("ITEM_SWEEP_AFTER", 15*time.Minute),
+			Limit: 1000,
 		},
 		Admin: Admin{
 			User:     env.String("ADMIN_USER", ""),

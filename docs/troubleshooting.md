@@ -26,7 +26,7 @@ Laravel Go (v0.3.0) has no SMTP mailer; `MAIL_MAILER=log` writes emails to the a
 
 ## `make stop` didn't stop a process
 
-`make stop` only knows processes started through `make dev`, `web`, `worker`, `fetcher` or `scoring` (their process groups are recorded in `storage/framework/pids/`). Stop anything else with Ctrl+C.
+`make stop` only knows processes started through `make dev`, `web`, `worker`, `fetcher`, `scheduler` or `scoring` (their process groups are recorded in `storage/framework/pids/`). Stop anything else with Ctrl+C.
 
 ## Raw HTML uploads fail with `InvalidAccessKeyId` or `SignatureDoesNotMatch`
 

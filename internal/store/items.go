@@ -50,6 +50,47 @@ func (s *Store) Item(ctx context.Context, id int64) (domain.Item, error) {
 	return item, err
 }
 
+// TouchItem records that a job is working on the item, so the sweeper
+// leaves it alone.
+func (s *Store) TouchItem(ctx context.Context, id int64) error {
+	_, err := s.exec(ctx, `update items set updated_at = $2 where id = $1`, id, s.now(ctx))
+
+	return err
+}
+
+// StuckItems claims up to limit unfinished items that no job has touched
+// since before: their job was lost (a push after a commit can fail). It
+// touches them, so that the next sweep doesn't claim them again while their
+// new job waits in the queue.
+func (s *Store) StuckItems(ctx context.Context, before time.Time, limit int) ([]int64, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		update items set updated_at = $2
+		where id in (
+			select id from items
+			where state in ('discovered', 'fetched', 'extracted') and updated_at < $1
+			order by id
+			limit $3
+			for update skip locked
+		)
+		returning id`,
+		before, s.now(ctx), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+
+	return ids, rows.Err()
+}
+
 func (s *Store) MarkFetched(ctx context.Context, id int64, fetchedAt time.Time, finalURL, contentType string) error {
 	_, err := s.exec(ctx, `
 		update items set state = 'fetched', fetched_at = $2, fetched_url = $3, content_type = $4,

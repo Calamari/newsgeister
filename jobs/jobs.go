@@ -4,4 +4,5 @@ var All = []any{
 	Ping{},
 	ProcessItem{},
 	PruneRawHTML{},
+	SweepItems{},
 }

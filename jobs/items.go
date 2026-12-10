@@ -3,9 +3,12 @@ package jobs
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"math/rand/v2"
 	"time"
 
+	"go.laravel.com/date"
+	"go.laravel.com/db"
 	"go.laravel.com/queue"
 
 	"app/internal/ingest"
@@ -81,4 +84,25 @@ func (PruneRawHTML) Handle(ctx context.Context) error {
 	_, err := services.From(ctx).RawHTML.Prune(ctx)
 
 	return err
+}
+
+// SweepItems re-queues items whose job was lost: unfinished, and untouched by
+// any job for services.Sweeper.After. ProcessItem continues from the item's
+// state, so an item that still had a job is only processed once more.
+type SweepItems struct{}
+
+func (SweepItems) JobName() string { return "items.sweep" }
+
+func (SweepItems) Handle(ctx context.Context) error {
+	s := services.From(ctx)
+
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		ids, err := s.Store.StuckItems(ctx, date.Now(ctx).Add(-s.Sweeper.After), s.Sweeper.Limit)
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		slog.InfoContext(ctx, "Re-queued items whose job was lost.", "items", len(ids))
+
+		return EnqueueItems(ctx, ids, 0)
+	})
 }

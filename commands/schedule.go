@@ -12,4 +12,5 @@ func Schedule(ctx context.Context, s *schedule.Schedule) {
 	s.Command("inspire").Hourly()
 
 	s.Job(jobs.PruneRawHTML{}).DailyAt("03:17").OnOneRunner()
+	s.Job(jobs.SweepItems{}).EveryFiveMinutes().OnOneRunner()
 }

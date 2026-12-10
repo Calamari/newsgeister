@@ -104,3 +104,33 @@ func TestHostTurnsAreKeptInTheDatabase(t *testing.T) {
 		t.Errorf("TakeTurn after the turn = %v, %s; want a wait of the host delay", taken, freeIn)
 	}
 }
+
+func TestTheSweeperRequeuesItemsWhoseJobWasLost(t *testing.T) {
+	client := tests.New(t, laraveltest.Queue("database"))
+	site := newsSite(t)
+	addSource(t, client, site.URL+"/feed.xml")
+	client.Command("fetcher:run --once").AssertSuccessful()
+
+	ctx := client.Context()
+	// The jobs are lost, and one item was last worked on 20 minutes ago.
+	_, err := db.Exec(ctx, `delete from jobs`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lost int64
+	err = db.From(ctx).QueryRowContext(ctx, `
+		update items set updated_at = now() - interval '20 minutes'
+		where id = (select min(id) from items) returning id`).Scan(&lost)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client.Attempt(jobs.SweepItems{}).AssertSucceeded()
+	client.AssertDatabaseCount("jobs", 1)
+
+	client.Attempt(jobs.SweepItems{}).AssertSucceeded()
+	client.AssertDatabaseCount("jobs", 1)
+
+	client.Command("queue:work --stop-when-empty").AssertSuccessful()
+	client.AssertDatabaseHas("items", db.Values{"id": lost, "state": "ready"})
+}

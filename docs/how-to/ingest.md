@@ -23,11 +23,12 @@ The worker takes `queue:work` options, e.g. `go run ./cmd/worker --concurrency=8
 - Each step can run again: a job that crashed continues from the item's state. When the raw HTML of a `fetched` item is gone, the item is fetched again.
 - 4xx answers (except 408, 425, 429), robots.txt refusals, pages over 5 MB, non-HTML pages and private addresses fail an item at once. Network and server errors are retried after 30 s, 2 min and 10 min; after the fourth error the item is `failed`.
 - While another request to the same host runs (or the 2 s gap after it), a job waits up to `INGEST_ARTICLE_MAX_WAIT` and then puts itself back on the queue with a random delay of up to a minute; when another job of the same worker is already waiting for that host, it goes back at once. These releases don't count as errors. The worker log shows them as `released`.
+- A lost job (its push after the database commit failed, or a queue was wiped) leaves an item unfinished. The `items.sweep` job re-queues unfinished items that no job has touched for `ITEM_SWEEP_AFTER` (15 min), every 5 minutes. Every attempt of an item's job touches the item, so items that are only waiting for a busy host are left alone.
 - Pages without article text (video, live, list pages: readability's "readerable" check fails) fail with `no article text`.
 - Duplicates: same canonical URL in the same source, or a simhash at most 3 bits from a ready item of the last 7 days. Texts under 50 words are never compared.
 - Feed entries older than 7 days (`INGEST_MAX_ENTRY_AGE`) are skipped, so a new source doesn't pull its whole archive.
 
-Raw HTML lives on the `RAW_HTML_DISK` disk (MinIO locally) under `raw/YYYY/MM/DD/<item_id>.html`. The `raw-html.prune` job deletes day folders older than `RAW_HTML_RETENTION_DAYS` every night at 03:17 (scheduler: `go run . schedule:work`).
+Raw HTML lives on the `RAW_HTML_DISK` disk (MinIO locally) under `raw/YYYY/MM/DD/<item_id>.html`. The `raw-html.prune` job deletes day folders older than `RAW_HTML_RETENTION_DAYS` every night at 03:17. Both scheduled jobs need the scheduler: `make scheduler` (`go run . schedule:work`).
 
 ## Sources
 
@@ -58,7 +59,8 @@ All in `.env` (see `.env.example`):
 | `INGEST_HTTP_PROXY` | unset | Send feed and article requests through this proxy. `HTTPS_PROXY` / `HTTP_PROXY` are ignored on purpose (see troubleshooting) |
 | `FETCHER_CONCURRENCY` / `FETCHER_BATCH_SIZE` | `4` / `10` | Feeds fetched at once / claimed per batch |
 | `FETCHER_LEASE` / `FETCHER_IDLE` | `10m` / `15s` | Claim lease / pause when nothing is due |
-| `RAW_HTML_DISK` / `RAW_HTML_RETENTION_DAYS` | `s3` / `30` | Where raw HTML goes and for how long |
+| `RAW_HTML_DISK` / `RAW_HTML_RETENTION_DAYS` | `s3` / `30` | Where raw HTML goes and for how long. The app doesn't start when the disk doesn't exist (`s3` needs `AWS_BUCKET`) |
+| `ITEM_SWEEP_AFTER` | `15m` | Unfinished items untouched this long are re-queued |
 | `ADMIN_USER` / `ADMIN_PASSWORD` | unset | Basic auth for `/admin`; unset means `/admin` is a 404 |
 
 ## Look at the data

@@ -5,7 +5,7 @@ BINARIES := web worker fetcher eval
 RUN := scripts/run.sh
 
 .DEFAULT_GOAL := help
-.PHONY: help setup start stop logs psql dev web components worker fetcher fetch-once scoring eval \
+.PHONY: help setup start stop logs psql dev web components worker fetcher scheduler fetch-once scoring eval \
 	migrate migrate-fresh db-reset seed test lint check-internal build
 
 help: ## List the make targets
@@ -46,6 +46,9 @@ worker: ## Run the queue worker
 
 fetcher: ## Run the feed fetcher: polls due sources until stopped
 	$(RUN) fetcher go run ./cmd/fetcher
+
+scheduler: ## Run the scheduler (raw HTML pruning, re-queueing items whose job was lost)
+	$(RUN) scheduler go run . schedule:work
 
 fetch-once: ## Fetch every due source once, queue new items, then exit
 	go run ./cmd/fetcher --once

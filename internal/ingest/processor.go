@@ -40,6 +40,11 @@ func (p *Processor) Process(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
+	if !item.State.Finished() {
+		if err := p.Store.TouchItem(ctx, id); err != nil {
+			return err
+		}
+	}
 
 	err = p.advance(ctx, item)
 	if err != nil && IsPermanent(err) {

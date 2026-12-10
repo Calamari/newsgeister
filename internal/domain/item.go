@@ -17,6 +17,16 @@ const (
 	StateDuplicate  ItemState = "duplicate"
 )
 
+// Finished reports whether ingest is done with an item in this state.
+func (s ItemState) Finished() bool {
+	switch s {
+	case StateDiscovered, StateFetched, StateExtracted:
+		return false
+	default:
+		return true
+	}
+}
+
 // Item is one article of a source.
 type Item struct {
 	ID             int64

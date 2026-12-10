@@ -24,6 +24,8 @@ type Store interface {
 	InsertItems(ctx context.Context, sourceID int64, entries []Entry, now time.Time) ([]int64, error)
 
 	Item(ctx context.Context, id int64) (domain.Item, error)
+	// TouchItem marks the item as being worked on now.
+	TouchItem(ctx context.Context, id int64) error
 	// MarkFetched records that the item's page, which ended up at finalURL
 	// with contentType, is stored as raw HTML.
 	MarkFetched(ctx context.Context, id int64, fetchedAt time.Time, finalURL, contentType string) error
