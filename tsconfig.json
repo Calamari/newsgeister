@@ -12,7 +12,8 @@
         "forceConsistentCasingInFileNames": true,
         "types": ["vite/client", "node"],
         "paths": {
-            "@/*": ["./resources/js/*"]
+            "@/*": ["./resources/js/*"],
+            "@ds": ["./resources/design-system/components/src/index.ts"]
         }
     },
     "include": ["resources/js/**/*.ts", "resources/js/**/*.tsx", "vite.config.ts"]

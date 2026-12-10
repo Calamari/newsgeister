@@ -1,3 +1,4 @@
+import '../../css/welcome.css';
 import { Head } from '@inertiajs/react';
 
 import { GoArtwork } from '../welcome/artwork';
