@@ -165,9 +165,7 @@ function Found({ discovery, preview, limits }: { discovery: Discovery; preview: 
                                 <Button type="submit" variant="primary" icon="plus" disabled={processing}>
                                     Add to my sources
                                 </Button>
-                                <Link className="ng-btn button ng-btn--secondary" href="/sources">
-                                    Cancel
-                                </Link>
+                                <Button href="/sources">Cancel</Button>
                             </div>
                         </div>
                     )}
