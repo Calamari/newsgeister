@@ -3,6 +3,7 @@ package decide
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -42,10 +43,33 @@ func (l *LLM) Decide(ctx context.Context, state string, questions []Question) (D
 		slog.InfoContext(ctx, "Article text trimmed for the LLM decider.", "scorer", l.Scorer, "chars", len(state))
 	}
 
-	var reply ai.Reply
+	// A refusal won't change on a second try; a cut-off or malformed answer
+	// might. ErrUnusable lets the pipeline turn to another decider.
+	var err error
+	for try := 0; try < 2; try++ {
+		var decision Decision
+		decision, err = l.ask(ctx, state, questions)
+		if err == nil {
+			decision.Truncated = trimmed
+			return decision, nil
+		}
+		if !errors.Is(err, ai.ErrMaxTokens) && !errors.Is(err, errMalformed) {
+			break
+		}
+	}
+	if errors.Is(err, ai.ErrRefused) || errors.Is(err, ai.ErrMaxTokens) || errors.Is(err, errMalformed) {
+		return Decision{}, fmt.Errorf("%w: %w", ErrUnusable, err)
+	}
+
+	return Decision{}, err
+}
+
+// ask makes one call. The answer is parsed inside the gateway call, so a
+// malformed answer is logged as that call's error.
+func (l *LLM) ask(ctx context.Context, state string, questions []Question) (Decision, error) {
+	var decision Decision
 	err := l.Gateway.Do(ctx, l.Task, "anthropic", l.Model, func(ctx context.Context) (ai.Usage, error) {
-		var err error
-		reply, err = l.Client.Send(ctx, ai.Message{
+		reply, err := l.Client.Send(ctx, ai.Message{
 			Model:     l.Model,
 			System:    llmSystem,
 			Prompt:    llmPrompt(state, questions),
@@ -53,16 +77,17 @@ func (l *LLM) Decide(ctx context.Context, state string, questions []Question) (D
 			Effort:    l.Effort,
 			Schema:    Schema(questions),
 		})
+		if err != nil {
+			return reply.Usage, err
+		}
+		decision, err = ParseLLM([]byte(reply.Text), questions, l.MinConfidence)
+		if err != nil {
+			err = fmt.Errorf("%w: %w", errMalformed, err)
+		}
 
 		return reply.Usage, err
 	})
-	if err != nil {
-		return Decision{}, err
-	}
-
-	decision, err := ParseLLM([]byte(reply.Text), questions, l.MinConfidence)
 	decision.Model = l.Model
-	decision.Truncated = trimmed
 
 	return decision, err
 }

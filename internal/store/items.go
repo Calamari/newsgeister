@@ -286,6 +286,44 @@ func (s *Store) MarkFailed(ctx context.Context, id int64, message string) error 
 	return err
 }
 
+// MarkEnrichmentFailed fails an item whose enrichment ran out of retries,
+// marked so that `scoring:backfill --failed` can run it again.
+func (s *Store) MarkEnrichmentFailed(ctx context.Context, id int64, message string) error {
+	_, err := s.exec(ctx, `
+		update items set state = 'failed', failed_step = 'enrichment', error = $2, updated_at = $3
+		where id = $1 and state in ('extracted', 'enriched')`,
+		id, message, s.now(ctx))
+
+	return err
+}
+
+// RetryFailedEnrichments puts items created since `since` whose enrichment
+// failed back to extracted and returns them, for the enrich queue.
+func (s *Store) RetryFailedEnrichments(ctx context.Context, since time.Time, limit int) ([]int64, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		update items set state = 'extracted', failed_step = null, error = null, updated_at = $3
+		where id in (
+			select id from items where state = 'failed' and failed_step = 'enrichment' and created_at >= $1
+			order by id limit $2)
+		returning id`,
+		since, limit, s.now(ctx))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+
+	return ids, rows.Err()
+}
+
 func scanItem(row scanner) (domain.Item, error) {
 	var (
 		item                                         domain.Item

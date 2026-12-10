@@ -86,7 +86,8 @@ func newAI(env *config.Env, appEnv config.Environment, st *store.Store) *AI {
 
 	// The SDK is built from ANTHROPIC_API_KEY and ANTHROPIC_API_BASE only:
 	// ANTHROPIC_BASE_URL is left to whoever set it.
-	if key := env.String("ANTHROPIC_API_KEY", ""); key != "" {
+	key := env.String("ANTHROPIC_API_KEY", "")
+	if key != "" {
 		a.Anthropic = ai.NewAnthropic(key, env.String("ANTHROPIC_API_BASE", ai.DefaultAnthropicBase), &http.Client{})
 	} else if !a.Fake {
 		a.Gateway.Disabled["anthropic"] = "ANTHROPIC_API_KEY is not set"
@@ -97,6 +98,9 @@ func newAI(env *config.Env, appEnv config.Environment, st *store.Store) *AI {
 	for provider, reason := range a.Gateway.Disabled {
 		slog.Warn("AI provider disabled: its tasks are skipped.", "provider", provider, "reason", reason)
 	}
+
+	a.Config.ResolveScorers(key != "")
+	slog.Debug("Signals scorers.", "active", a.Config.Tasks[ai.TaskSignals].Scorer, "shadow", a.Config.Tasks[ai.TaskSignalsShadow].Scorer)
 
 	return a
 }
@@ -121,6 +125,9 @@ func (a *AI) Decider(name, task string) (decide.Decider, error) {
 		}
 		route = ai.Route{Provider: "laya", Model: engine, Params: a.Config.Scorers["laya-multilingual"].Params}
 	}
+	if route.Provider == "anthropic" && a.Anthropic == nil {
+		return nil, fmt.Errorf("scorer %s: %w (ANTHROPIC_API_KEY is not set)", name, ai.ErrDisabled)
+	}
 	if a.Fake {
 		return decide.Fake{Scorer: name, Gateway: a.Gateway, Task: task}, nil
 	}
@@ -140,9 +147,6 @@ func (a *AI) Decider(name, task string) (decide.Decider, error) {
 			MaxTokens:     route.Int("max_len", 0),
 		}, nil
 	case "anthropic":
-		if a.Anthropic == nil {
-			return nil, fmt.Errorf("scorer %s: %w (ANTHROPIC_API_KEY is not set)", name, ai.ErrDisabled)
-		}
 		return &decide.LLM{
 			Scorer:        name,
 			Task:          task,
@@ -183,10 +187,17 @@ func (a *AI) Summarizer() ai.Summarizer {
 	return &ai.ClaudeSummarizer{Gateway: a.Gateway, Client: a.Anthropic, Route: route}
 }
 
-// Pipeline builds the enrichment pipeline from the configured scorers. A
-// shadow scorer that can't be built (no API key) is left out.
+// Pipeline builds the enrichment pipeline from the configured scorers
+// (resolved from "auto" by newAI). An active scorer whose provider has no
+// key stays in place, disabled, so items wait for it; a shadow or fallback
+// scorer that can't run is left out.
 func (a *AI) Pipeline(st *store.Store, threshold float64, window time.Duration) (*enrich.Pipeline, error) {
-	scorer, err := a.Decider(a.Config.Tasks[ai.TaskSignals].Scorer, ai.TaskSignals)
+	signals := a.Config.Tasks[ai.TaskSignals]
+	scorer, err := a.Decider(signals.Scorer, ai.TaskSignals)
+	if errors.Is(err, ai.ErrDisabled) {
+		slog.Warn("The signals scorer is disabled: items wait for enrichment until it can run.", "scorer", signals.Scorer, "error", err)
+		scorer, err = decide.Disabled{Scorer: signals.Scorer, Reason: err.Error()}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -198,9 +209,12 @@ func (a *AI) Pipeline(st *store.Store, threshold float64, window time.Duration) 
 		ClusterThreshold: threshold,
 		ClusterWindow:    window,
 	}
+	if signals.Fallback != "" && signals.Fallback != signals.Scorer {
+		p.Fallback, _ = a.Decider(signals.Fallback, ai.TaskSignals)
+	}
 
 	shadow := a.Config.Tasks[ai.TaskSignalsShadow]
-	if shadow.Scorer != "" && shadow.Scorer != "none" && shadow.Share > 0 {
+	if shadow.Scorer != "" && shadow.Scorer != ai.NoScorer && shadow.Scorer != signals.Scorer && shadow.Share > 0 {
 		if p.Shadow, err = a.Decider(shadow.Scorer, ai.TaskSignalsShadow); err == nil {
 			p.ShadowShare = shadow.Share
 		}

@@ -5,6 +5,8 @@ import (
 	"sync"
 
 	"github.com/pemistahl/lingua-go"
+
+	"app/internal/ai"
 )
 
 // detector knows the languages our sources write in and their neighbours.
@@ -23,9 +25,7 @@ var detector = sync.OnceValue(func() lingua.LanguageDetector {
 // DetectLanguage returns the ISO 639-1 code of text's language, or "" when
 // it can't tell.
 func DetectLanguage(text string) string {
-	if len(text) > 4000 {
-		text = text[:4000]
-	}
+	text, _ = ai.Trim(text, 4000)
 	language, ok := detector().DetectLanguageOf(text)
 	if !ok {
 		return ""

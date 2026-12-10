@@ -191,3 +191,36 @@ func TestARateLimitWithoutRetryAfterWaitsLonger(t *testing.T) {
 		t.Errorf("failed attempt = %+v, want no tokens and no cost", log.calls[0])
 	}
 }
+
+func TestAutoPicksTheLLMWithAKeyAndLayaWithout(t *testing.T) {
+	cases := []struct {
+		signals, shadow string
+		llm             bool
+		active, shadows string
+	}{
+		{"auto", "auto", true, "llm-sonnet", "laya-multilingual"},
+		{"auto", "auto", false, "laya-multilingual", "none"},
+		{"laya-multilingual", "auto", true, "laya-multilingual", "llm-sonnet"},
+		{"llm-haiku", "auto", true, "llm-haiku", "laya-multilingual"},
+		{"llm-sonnet", "auto", false, "llm-sonnet", "none"},
+		{"auto", "none", true, "llm-sonnet", "none"},
+		{"auto", "llm-sonnet", true, "llm-sonnet", "none"},
+	}
+	for _, c := range cases {
+		cfg, err := ai.LoadConfig("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Tasks[ai.TaskSignals] = ai.Route{Scorer: c.signals}
+		cfg.Tasks[ai.TaskSignalsShadow] = ai.Route{Scorer: c.shadow}
+
+		cfg.ResolveScorers(c.llm)
+
+		if got := cfg.Tasks[ai.TaskSignals].Scorer; got != c.active {
+			t.Errorf("%+v: active = %s", c, got)
+		}
+		if got := cfg.Tasks[ai.TaskSignalsShadow].Scorer; got != c.shadows {
+			t.Errorf("%+v: shadow = %s", c, got)
+		}
+	}
+}

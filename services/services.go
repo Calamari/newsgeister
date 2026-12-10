@@ -102,7 +102,7 @@ func New(env *config.Env, app *laravel.App) Services {
 
 	models := newAI(env, app.Config().App.Env, st)
 	enricher, err := models.Pipeline(st,
-		env.Value("CLUSTER_THRESHOLD", 0.92, parseShare),
+		env.Value("CLUSTER_THRESHOLD", 0.85, parseShare),
 		duration("CLUSTER_WINDOW", 48*time.Hour))
 	if err != nil {
 		panic(fmt.Errorf("SIGNALS_SCORER: %w", err))

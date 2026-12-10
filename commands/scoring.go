@@ -17,22 +17,25 @@ import (
 )
 
 // ScoringBackfill queues scoring for items that lack it: items from before
-// phase 2 (signals, embedding, cluster), or a second scorer's scores.
+// phase 2 (signals, embedding, cluster), a second scorer's scores, or (with
+// --failed) items whose enrichment ran out of retries.
 type ScoringBackfill struct {
 	since  string
 	scorer string
 	limit  int
+	failed bool
 }
 
 func (*ScoringBackfill) Name() string { return "scoring:backfill" }
 func (*ScoringBackfill) Description() string {
-	return "Queue scoring for items without scores (--since=7d, --scorer=name)"
+	return "Queue scoring for items without scores (--since=7d, --scorer=name, --failed)"
 }
 
 func (b *ScoringBackfill) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&b.since, "since", "7d", "Items created within this long ago, e.g. 7d or 36h")
 	flags.StringVar(&b.scorer, "scorer", "", "Scorer to score with (default: the active one)")
 	flags.IntVar(&b.limit, "limit", 10000, "Queue at most this many items")
+	flags.BoolVar(&b.failed, "failed", false, "Re-run items whose enrichment failed after all retries")
 }
 
 func (b *ScoringBackfill) Run(ctx context.Context, c *console.Console) error {
@@ -41,6 +44,20 @@ func (b *ScoringBackfill) Run(ctx context.Context, c *console.Console) error {
 	if err != nil {
 		return err
 	}
+	if b.failed {
+		ids, err := s.Store.RetryFailedEnrichments(ctx, date.Now(ctx).Add(-age), b.limit)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if _, err := queue.Dispatch(ctx, jobs.EnrichItem{ItemID: id}); err != nil {
+				return err
+			}
+		}
+		c.Successf("Queued %d failed items for enrichment again. Run `make scoring` to work through them.", len(ids))
+		return nil
+	}
+
 	active := s.Enricher.Scorer.Name()
 	scorer := b.scorer
 	if scorer == "" {

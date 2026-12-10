@@ -84,6 +84,47 @@ func (s *Store) HasScore(ctx context.Context, id int64, scorer, rubricVersion st
 	return exists, err
 }
 
+func (s *Store) StoredScore(ctx context.Context, id int64, scorer, rubricVersion string) (enrich.Score, bool, error) {
+	var (
+		score                                 enrich.Score
+		density, sourcing, hype, aiLikelihood sql.NullInt64
+		disclosed                             sql.NullBool
+		kind, failure                         sql.NullString
+		labels, confidences                   []byte
+		minConfidence                         sql.NullFloat64
+		latency                               sql.NullInt64
+	)
+	err := s.db(ctx).QueryRowContext(ctx, `
+		select scorer, model, rubric_version, facts_density, facts_sourcing, hype, ai_likelihood, ai_disclosed, type,
+			to_jsonb(labels), confidences, min_confidence, route, raw, latency_ms, truncated, error
+		from item_scores where item_id = $1 and scorer = $2 and rubric_version = $3`,
+		id, scorer, rubricVersion,
+	).Scan(&score.Scorer, &score.Model, &score.RubricVersion, &density, &sourcing, &hype, &aiLikelihood, &disclosed, &kind,
+		&labels, &confidences, &minConfidence, &score.Route, &score.Raw, &latency, &score.Truncated, &failure)
+	if isNoRows(err) {
+		return score, false, nil
+	}
+	if err != nil {
+		return score, false, err
+	}
+	score.FactsDensity, score.FactsSourcing, score.Hype, score.AILikelihood = intOf(density), intOf(sourcing), intOf(hype), intOf(aiLikelihood)
+	if disclosed.Valid {
+		score.AIDisclosed = &disclosed.Bool
+	}
+	score.Type = kind.String
+	score.MinConfidence = minConfidence.Float64
+	score.Latency = time.Duration(latency.Int64) * time.Millisecond
+	score.Error = failure.String
+	if err := json.Unmarshal(labels, &score.Labels); err != nil {
+		return score, false, err
+	}
+	if err := json.Unmarshal(confidences, &score.Confidences); err != nil {
+		return score, false, err
+	}
+
+	return score, true, nil
+}
+
 func (s *Store) SaveScore(ctx context.Context, id int64, score enrich.Score) error {
 	confidences, err := json.Marshal(score.Confidences)
 	if err != nil {
@@ -95,17 +136,19 @@ func (s *Store) SaveScore(ctx context.Context, id int64, score enrich.Score) err
 	}
 	_, err = s.exec(ctx, `
 		insert into item_scores (item_id, scorer, model, rubric_version, facts_density, facts_sourcing, hype,
-			ai_likelihood, ai_disclosed, type, labels, confidences, min_confidence, route, raw, latency_ms, created_at)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+			ai_likelihood, ai_disclosed, type, labels, confidences, min_confidence, route, raw, latency_ms, created_at,
+			truncated, error)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 		on conflict (item_id, scorer, rubric_version) do update set
 			model = excluded.model, facts_density = excluded.facts_density, facts_sourcing = excluded.facts_sourcing,
 			hype = excluded.hype, ai_likelihood = excluded.ai_likelihood, ai_disclosed = excluded.ai_disclosed,
 			type = excluded.type, labels = excluded.labels, confidences = excluded.confidences,
 			min_confidence = excluded.min_confidence, route = excluded.route, raw = excluded.raw,
-			latency_ms = excluded.latency_ms, created_at = excluded.created_at`,
+			latency_ms = excluded.latency_ms, created_at = excluded.created_at, truncated = excluded.truncated,
+			error = excluded.error`,
 		id, score.Scorer, score.Model, score.RubricVersion, score.FactsDensity, score.FactsSourcing, score.Hype,
 		score.AILikelihood, score.AIDisclosed, text(score.Type), labelsArg(score.Labels), confidences,
-		score.MinConfidence, score.Route, raw, score.Latency.Milliseconds(), s.now(ctx))
+		minConfidence(score), score.Route, raw, latencyMS(score.Latency), s.now(ctx), score.Truncated, text(score.Error))
 
 	return err
 }
@@ -157,20 +200,27 @@ func (s *Store) SaveEmbedding(ctx context.Context, id int64, model string, vecto
 	return err
 }
 
-// Neighbours uses the HNSW index: the window filter applies to the nearest
-// candidates it returns, which is enough at a few thousand items a day.
-func (s *Store) Neighbours(ctx context.Context, id int64, from, to time.Time, limit int) ([]enrich.Neighbour, error) {
+// Neighbours compares the item with every embedded item of another source
+// in the time window, exactly: the window holds a few thousand items, and
+// an HNSW index would return its nearest candidates before the window and
+// source filters, missing matches. The materialized CTE keeps the planner
+// from ordering by an index.
+func (s *Store) Neighbours(ctx context.Context, id, sourceID int64, from, to time.Time, limit int) ([]enrich.Neighbour, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		with target as (select embedding, embedding_model from item_enrichments where item_id = $1)
-		select i.id, coalesce(i.cluster_id, i.id), i.source_id, 1 - (e.embedding <=> t.embedding)
-		from target t
-		join item_enrichments e on e.embedding_model = t.embedding_model
-		join items i on i.id = e.item_id
-		where e.item_id <> $1 and i.state in ('enriched', 'ready')
-			and coalesce(i.published_at, i.created_at) between $2 and $3
-		order by e.embedding <=> t.embedding
-		limit $4`,
-		id, from, to, limit)
+		with target as (select embedding, embedding_model from item_enrichments where item_id = $1),
+		candidates as materialized (
+			select i.id, coalesce(i.cluster_id, i.id) as cluster_id, i.source_id, e.embedding <=> t.embedding as distance
+			from target t
+			join item_enrichments e on e.embedding_model = t.embedding_model
+			join items i on i.id = e.item_id
+			where e.item_id <> $1 and i.source_id <> $2 and i.state in ('enriched', 'ready')
+				and coalesce(i.published_at, i.created_at) between $3 and $4
+				and e.embedding is not null
+		)
+		select id, cluster_id, source_id, 1 - distance from candidates
+		order by distance
+		limit $5`,
+		id, sourceID, from, to, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -212,8 +262,8 @@ func (s *Store) UpdateSourceAverages(ctx context.Context, sourceID int64) error 
 				'hype', round(avg(e.hype)),
 				'ai_likelihood', round(avg(e.ai_likelihood)))
 			from (
-				select e.* from item_enrichments e join items i on i.id = e.item_id
-				where i.source_id = $1 and e.scorer is not null and i.state in ('enriched', 'ready')
+				select e.* from items i join item_enrichments e on e.item_id = i.id
+				where i.source_id = $1 and i.state in ('enriched', 'ready') and e.facts_density is not null
 				order by coalesce(i.published_at, i.created_at) desc
 				limit 20
 			) e)
@@ -241,6 +291,24 @@ func (s *Store) SaveSummary(ctx context.Context, id int64, language, summary, mo
 		id, language, summary, model, s.now(ctx))
 
 	return err
+}
+
+// minConfidence is null for a score without answers.
+func minConfidence(score enrich.Score) *float64 {
+	if score.Error != "" || len(score.Confidences) == 0 {
+		return nil
+	}
+
+	return &score.MinConfidence
+}
+
+func latencyMS(d time.Duration) *int64 {
+	if d == 0 {
+		return nil
+	}
+	ms := d.Milliseconds()
+
+	return &ms
 }
 
 // labelsArg binds labels as a text[]; pgx encodes a []string as an array.

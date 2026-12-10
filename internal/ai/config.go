@@ -35,7 +35,9 @@ type Config struct {
 // instead of a provider and model; Share is the share of items a shadow
 // scorer sees.
 type Route struct {
-	Scorer   string         `json:"scorer,omitempty"`
+	Scorer string `json:"scorer,omitempty"`
+	// Fallback is the scorer asked when Scorer gives no usable answer.
+	Fallback string         `json:"fallback,omitempty"`
 	Share    float64        `json:"share,omitempty"`
 	Provider string         `json:"provider,omitempty"`
 	Model    string         `json:"model,omitempty"`
@@ -141,6 +143,47 @@ func merge[V any](into, from map[string]V) {
 	for k, v := range from {
 		into[k] = v
 	}
+}
+
+// Scorer choices that aren't scorer names.
+const (
+	// AutoScorer picks by the providers that have keys.
+	AutoScorer = "auto"
+	// NoScorer turns the shadow scorer off.
+	NoScorer = "none"
+)
+
+// The scorers "auto" chooses between.
+const (
+	LLMScorer  = "llm-sonnet"
+	LayaScorer = "laya-multilingual"
+)
+
+// ResolveScorers replaces "auto": with an Anthropic key the LLM scorer is
+// active and Laya its shadow, without one Laya is active and no shadow
+// runs. An auto shadow is the other of the two, next to an explicit active
+// scorer, and only when the LLM can run.
+func (c *Config) ResolveScorers(llm bool) {
+	signals, shadow := c.Tasks[TaskSignals], c.Tasks[TaskSignalsShadow]
+	if signals.Scorer == AutoScorer || signals.Scorer == "" {
+		signals.Scorer = LayaScorer
+		if llm {
+			signals.Scorer = LLMScorer
+		}
+	}
+	if shadow.Scorer == AutoScorer || shadow.Scorer == "" {
+		shadow.Scorer = NoScorer
+		if llm {
+			shadow.Scorer = LLMScorer
+			if c.Scorers[signals.Scorer].Provider == "anthropic" {
+				shadow.Scorer = LayaScorer
+			}
+		}
+	}
+	if shadow.Scorer == signals.Scorer {
+		shadow.Scorer = NoScorer
+	}
+	c.Tasks[TaskSignals], c.Tasks[TaskSignalsShadow] = signals, shadow
 }
 
 // Scorer returns the route of the named scorer.

@@ -3,10 +3,12 @@ package decide_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -172,6 +174,38 @@ func TestTheLLMDeciderSendsTheSchemaAndReadsTheAnswer(t *testing.T) {
 	}
 	if d.Answers["facts_density"].Level != 3 || d.Answers["type"].Choice != "report" || d.Model != "claude-sonnet-5-5" {
 		t.Errorf("decision = %+v", d)
+	}
+}
+
+func TestAnLLMRefusalOrRepeatedMalformedAnswerIsUnusable(t *testing.T) {
+	var calls atomic.Int32
+	answer := func(stop, text string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			content, _ := json.Marshal(text)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-5-5",
+				"content":[{"type":"text","text":`+string(content)+`}],"stop_reason":"`+stop+`","usage":{"input_tokens":900,"output_tokens":80}}`)
+		}))
+	}
+	llm := func(url string) *decide.LLM {
+		return &decide.LLM{Scorer: "llm-sonnet", Task: "signals", Gateway: gateway(t), Client: ai.NewAnthropic("k", url, nil),
+			Model: "claude-sonnet-5-5", MaxTokens: 1000}
+	}
+
+	refused := answer("refusal", "")
+	defer refused.Close()
+	_, err := llm(refused.URL).Decide(context.Background(), "text", questions)
+	if !errors.Is(err, decide.ErrUnusable) || !errors.Is(err, ai.ErrRefused) || calls.Load() != 1 {
+		t.Errorf("refusal: err = %v after %d calls, want ErrUnusable after one", err, calls.Load())
+	}
+
+	calls.Store(0)
+	malformed := answer("end_turn", "I'd rate it a 3.")
+	defer malformed.Close()
+	_, err = llm(malformed.URL).Decide(context.Background(), "text", questions)
+	if !errors.Is(err, decide.ErrUnusable) || calls.Load() != 2 {
+		t.Errorf("malformed: err = %v after %d calls, want ErrUnusable after a second try", err, calls.Load())
 	}
 }
 

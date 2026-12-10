@@ -3,7 +3,17 @@ package decide
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+
+	"app/internal/ai"
 )
+
+// ErrUnusable is returned when a decider answered but the answer can't be
+// used: a refusal, or an answer that was cut off or malformed twice.
+var ErrUnusable = errors.New("no usable answer")
+
+var errMalformed = errors.New("malformed answer")
 
 // Kind is the type of a question.
 type Kind string
@@ -71,6 +81,20 @@ type Decision struct {
 	Raw json.RawMessage
 	// Truncated is set when the decider read only part of the text.
 	Truncated bool
+}
+
+// Disabled stands in for a scorer whose provider isn't configured, such as
+// an LLM scorer without an API key: every decision is ai.ErrDisabled, so
+// items wait instead of getting made-up values.
+type Disabled struct {
+	Scorer string
+	Reason string
+}
+
+func (d Disabled) Name() string { return d.Scorer }
+
+func (d Disabled) Decide(context.Context, string, []Question) (Decision, error) {
+	return Decision{}, fmt.Errorf("%s: %w (%s)", d.Scorer, ai.ErrDisabled, d.Reason)
 }
 
 // Decider answers questions about a text (architecture §7).

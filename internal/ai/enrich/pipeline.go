@@ -32,14 +32,18 @@ type Article struct {
 	At time.Time
 }
 
-// Score is one scorer's result for an item.
+// Score is one scorer's result for an item. A score with an Error records
+// that the scorer gave no usable answer (a refusal): it has no values and
+// routes the item to review.
 type Score struct {
 	Scorer        string
 	Model         string
 	RubricVersion string
 	rubric.Scored
-	Raw     []byte
-	Latency time.Duration
+	Raw       []byte
+	Latency   time.Duration
+	Truncated bool
+	Error     string
 }
 
 // Store is the database side of enrichment; internal/store implements it.
@@ -47,7 +51,8 @@ type Store interface {
 	Article(ctx context.Context, id int64) (Article, error)
 	Labels(ctx context.Context) ([]rubric.Label, error)
 	SetLanguage(ctx context.Context, id int64, language string) error
-	HasScore(ctx context.Context, id int64, scorer, rubricVersion string) (bool, error)
+	// StoredScore returns a scorer's stored result for the rubric version.
+	StoredScore(ctx context.Context, id int64, scorer, rubricVersion string) (Score, bool, error)
 	// SaveScore upserts a scorer's result into item_scores.
 	SaveScore(ctx context.Context, id int64, score Score) error
 	// SaveSignals makes score the item's active values (item_enrichments)
@@ -55,9 +60,9 @@ type Store interface {
 	SaveSignals(ctx context.Context, id int64, score Score) error
 	HasEmbedding(ctx context.Context, id int64, model string) (bool, error)
 	SaveEmbedding(ctx context.Context, id int64, model string, vector []float32) error
-	// Neighbours returns the items nearest to id's embedding from the time
-	// window, most similar first.
-	Neighbours(ctx context.Context, id int64, from, to time.Time, limit int) ([]Neighbour, error)
+	// Neighbours returns the items of other sources nearest to id's
+	// embedding from the time window, most similar first.
+	Neighbours(ctx context.Context, id, sourceID int64, from, to time.Time, limit int) ([]Neighbour, error)
 	// JoinCluster moves the item, and the items that had joined its
 	// cluster, into clusterID.
 	JoinCluster(ctx context.Context, id, clusterID int64) error
@@ -68,13 +73,17 @@ type Store interface {
 	SaveSummary(ctx context.Context, id int64, language, text, model string) error
 }
 
-// Pipeline enriches items. Every step checks what is already stored, so a
-// retry after a failure redoes only what is missing.
+// Pipeline enriches items. Every step reads what is already stored, so a
+// retry after a failure redoes only what is missing and repeats the cheap
+// writes that may not have happened.
 type Pipeline struct {
 	Store  Store
 	Scorer decide.Decider
-	// Shadow scores ShadowShare of the items too, for the eval candidates;
-	// nil turns it off.
+	// Fallback scores an item whose Scorer gave no usable answer (an LLM
+	// refusal); nil leaves such items without signals, routed to review.
+	Fallback decide.Decider
+	// Shadow scores ShadowShare of the items too, for the eval candidates,
+	// in a job of its own (ShadowScore); nil turns it off.
 	Shadow      decide.Decider
 	ShadowShare float64
 	Embedder    ai.Embedder
@@ -86,75 +95,124 @@ type Pipeline struct {
 	ClusterWindow    time.Duration
 }
 
+// Next says which follow-up jobs an enriched item needs.
+type Next struct {
+	Summary bool
+	Shadow  bool
+}
+
 // Enrich takes item id from extracted to ready. A ready item from before
-// scoring existed gets what it lacks (the backfill). It reports whether the
-// item still needs a summary in its language.
-func (p *Pipeline) Enrich(ctx context.Context, id int64) (bool, error) {
+// scoring existed gets what it lacks (the backfill).
+func (p *Pipeline) Enrich(ctx context.Context, id int64) (Next, error) {
 	article, err := p.Store.Article(ctx, id)
 	if errors.Is(err, ErrNotFound) {
-		return false, nil
+		return Next{}, nil
 	}
 	if err != nil {
-		return false, err
+		return Next{}, err
 	}
 	switch article.State {
 	case domain.StateExtracted, domain.StateEnriched, domain.StateReady:
 	default:
-		return false, nil
+		return Next{}, nil
 	}
 	ctx = ai.WithItem(ctx, id)
 
 	if language := DetectLanguage(article.Title + "\n" + article.Text); language != "" && language != article.Language {
 		article.Language = language
 		if err := p.Store.SetLanguage(ctx, id, language); err != nil {
-			return false, err
+			return Next{}, err
 		}
 	}
 
 	if err := p.signals(ctx, article); err != nil {
-		return false, err
-	}
-	if p.Shadow != nil && InShare(id, p.ShadowShare) {
-		if _, err := p.score(ctx, article, p.Shadow); err != nil && !errors.Is(err, ai.ErrDisabled) {
-			slog.WarnContext(ctx, "Shadow scoring failed.", "item", id, "scorer", p.Shadow.Name(), "error", err)
-		}
+		return Next{}, err
 	}
 	if err := p.embed(ctx, article); err != nil {
-		return false, err
+		return Next{}, err
 	}
 	if err := p.Store.MarkReady(ctx, id); err != nil {
-		return false, err
+		return Next{}, err
 	}
 	if err := p.Store.UpdateSourceAverages(ctx, article.SourceID); err != nil {
-		return false, err
+		return Next{}, err
 	}
 
-	return p.needsSummary(ctx, id, article.Language)
+	var next Next
+	if p.Shadow != nil && InShare(id, p.ShadowShare) {
+		_, done, err := p.Store.StoredScore(ctx, id, p.Shadow.Name(), rubric.Version)
+		if err != nil {
+			return next, err
+		}
+		next.Shadow = !done
+	}
+	next.Summary, err = p.needsSummary(ctx, id, article.Language)
+
+	return next, err
 }
 
+// signals stores the active scorer's values. The score is asked for only
+// once; making it the item's signals is repeated on a retry, since the job
+// may have stopped between the two writes.
 func (p *Pipeline) signals(ctx context.Context, article Article) error {
-	scored, err := p.score(ctx, article, p.Scorer)
-	if err != nil || scored == nil {
+	score, err := p.score(ctx, article, p.Scorer)
+	if errors.Is(err, decide.ErrUnusable) {
+		score, err = p.unusable(ctx, article, err)
+	}
+	if err != nil {
 		return err
 	}
 
-	return p.Store.SaveSignals(ctx, article.ID, *scored)
+	return p.Store.SaveSignals(ctx, article.ID, score)
 }
 
-// score asks decider unless its score for this rubric is stored; it returns
-// nil then.
-func (p *Pipeline) score(ctx context.Context, article Article, decider decide.Decider) (*Score, error) {
-	done, err := p.Store.HasScore(ctx, article.ID, decider.Name(), rubric.Version)
-	if err != nil || done {
-		return nil, err
+// unusable records that the scorer gave no usable answer and turns to the
+// fallback scorer. Without one, the item keeps no values and goes to review.
+func (p *Pipeline) unusable(ctx context.Context, article Article, cause error) (Score, error) {
+	failed := Score{
+		Scorer:        p.Scorer.Name(),
+		RubricVersion: rubric.Version,
+		Scored:        rubric.Scored{Confidences: map[string]float64{}, Route: decide.RouteReview},
+		Error:         cause.Error(),
+	}
+	if err := p.Store.SaveScore(ctx, article.ID, failed); err != nil {
+		return Score{}, err
+	}
+	if p.Fallback == nil || p.Fallback.Name() == p.Scorer.Name() {
+		slog.WarnContext(ctx, "No usable signals; the item goes to review without them.", "item", article.ID, "scorer", p.Scorer.Name(), "error", cause)
+		return failed, nil
+	}
+
+	slog.WarnContext(ctx, "No usable signals; asking the fallback scorer.", "item", article.ID, "scorer", p.Scorer.Name(), "fallback", p.Fallback.Name(), "error", cause)
+	score, err := p.score(ctx, article, p.Fallback)
+	if errors.Is(err, decide.ErrUnusable) || errors.Is(err, ai.ErrDisabled) {
+		slog.WarnContext(ctx, "The fallback scorer has no answer either; the item goes to review.", "item", article.ID, "error", err)
+		return failed, nil
+	}
+
+	return score, err
+}
+
+// score returns decider's stored score for the current rubric, or asks the
+// decider and stores its answer. A stored failure is ErrUnusable again.
+func (p *Pipeline) score(ctx context.Context, article Article, decider decide.Decider) (Score, error) {
+	stored, done, err := p.Store.StoredScore(ctx, article.ID, decider.Name(), rubric.Version)
+	if err != nil {
+		return Score{}, err
+	}
+	if done {
+		if stored.Error != "" {
+			return stored, fmt.Errorf("%s: %w (stored: %s)", decider.Name(), decide.ErrUnusable, stored.Error)
+		}
+		return stored, nil
 	}
 
 	score, err := Rate(ctx, p.Store, decider, article.Title, article.Text)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", decider.Name(), err)
+		return Score{}, fmt.Errorf("%s: %w", decider.Name(), err)
 	}
 
-	return &score, p.Store.SaveScore(ctx, article.ID, score)
+	return score, p.Store.SaveScore(ctx, article.ID, score)
 }
 
 // Rate asks decider the rubric's questions about an article.
@@ -179,6 +237,7 @@ func Rate(ctx context.Context, labels interface {
 		Scored:        rubric.Map(decision, list),
 		Raw:           decision.Raw,
 		Latency:       time.Since(started),
+		Truncated:     decision.Truncated,
 	}, nil
 }
 
@@ -187,25 +246,32 @@ func State(title, text string) string {
 	return strings.TrimSpace(title + "\n\n" + text)
 }
 
+// embed stores the item's embedding and clusters the item. Clustering runs
+// again on a retry of an item that isn't ready yet, since the job may have
+// stopped right after the embedding was stored.
 func (p *Pipeline) embed(ctx context.Context, article Article) error {
 	done, err := p.Store.HasEmbedding(ctx, article.ID, p.Embedder.Model())
-	if err != nil || done {
-		return err
-	}
-
-	vector, err := p.Embedder.Embed(ctx, State(article.Title, article.Text))
 	if err != nil {
-		return fmt.Errorf("embedding: %w", err)
-	}
-	if err := p.Store.SaveEmbedding(ctx, article.ID, p.Embedder.Model(), vector); err != nil {
 		return err
+	}
+	if !done {
+		vector, err := p.Embedder.Embed(ctx, State(article.Title, article.Text))
+		if err != nil {
+			return fmt.Errorf("embedding: %w", err)
+		}
+		if err := p.Store.SaveEmbedding(ctx, article.ID, p.Embedder.Model(), vector); err != nil {
+			return err
+		}
+	} else if article.State == domain.StateReady {
+		return nil
 	}
 
 	return p.cluster(ctx, article)
 }
 
 func (p *Pipeline) cluster(ctx context.Context, article Article) error {
-	neighbours, err := p.Store.Neighbours(ctx, article.ID, article.At.Add(-p.ClusterWindow), article.At.Add(p.ClusterWindow), 10)
+	neighbours, err := p.Store.Neighbours(ctx, article.ID, article.SourceID,
+		article.At.Add(-p.ClusterWindow), article.At.Add(p.ClusterWindow), 10)
 	if err != nil {
 		return err
 	}
@@ -266,29 +332,35 @@ func summaryLanguage(language string) string {
 	return language
 }
 
-// Rescore scores an item with decider again for the current rubric, as the
-// active scorer when active is set. It skips items that have that score.
-func (p *Pipeline) Rescore(ctx context.Context, id int64, decider decide.Decider, active bool) (bool, error) {
+// Rescore stores decider's score of an item for the current rubric, unless
+// it has one. It doesn't change the item's signals: the active scorer's
+// scores come from Enrich.
+func (p *Pipeline) Rescore(ctx context.Context, id int64, decider decide.Decider) error {
 	article, err := p.Store.Article(ctx, id)
 	if errors.Is(err, ErrNotFound) {
-		return false, nil
+		return nil
 	}
 	if err != nil {
-		return false, err
+		return err
 	}
 
-	scored, err := p.score(ai.WithItem(ctx, id), article, decider)
-	if err != nil || scored == nil {
-		return false, err
-	}
-	if active {
-		if err := p.Store.SaveSignals(ctx, id, *scored); err != nil {
-			return true, err
-		}
-		return true, p.Store.UpdateSourceAverages(ctx, article.SourceID)
+	_, err = p.score(ai.WithItem(ctx, id), article, decider)
+	if errors.Is(err, decide.ErrUnusable) {
+		failed := Score{Scorer: decider.Name(), RubricVersion: rubric.Version, Error: err.Error(),
+			Scored: rubric.Scored{Confidences: map[string]float64{}, Route: decide.RouteReview}}
+		return p.Store.SaveScore(ctx, id, failed)
 	}
 
-	return true, nil
+	return err
+}
+
+// ShadowScore scores an item with the shadow scorer, for comparison only.
+func (p *Pipeline) ShadowScore(ctx context.Context, id int64) error {
+	if p.Shadow == nil {
+		return nil
+	}
+
+	return p.Rescore(ctx, id, p.Shadow)
 }
 
 // InShare picks a stable share of items: the same item is always in or out.

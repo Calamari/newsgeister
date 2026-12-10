@@ -12,6 +12,7 @@ import (
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/webtest"
 
+	"app/services"
 	"app/tests"
 )
 
@@ -106,18 +107,40 @@ func TestTheBackfillQueuesItemsWithoutScores(t *testing.T) {
 	client.Command("scoring:backfill --scorer=no-such-scorer").AssertFailed()
 }
 
-func TestTheShadowScorerScoresASharedItemWithoutChangingItsSignals(t *testing.T) {
-	client := tests.New(t, adminCredentials, laraveltest.Env(map[string]string{"SIGNALS_SHADOW_SHARE": "1"}))
+func TestWithAnAnthropicKeyTheLLMScoresAndLayaShadows(t *testing.T) {
+	client := tests.New(t, adminCredentials, laraveltest.Env(map[string]string{
+		"ANTHROPIC_API_KEY": "test-key", "SIGNALS_SHADOW_SHARE": "1",
+	}))
 	site := newsSite(t)
 	addSource(t, client, site.URL+"/feed.xml")
 
 	client.Command("fetcher:run --once").AssertSuccessful()
 
-	client.AssertDatabaseHas("item_scores", db.Values{"scorer": "llm-sonnet"})
 	client.AssertDatabaseCount("item_scores", 4)
-	client.AssertDatabaseMissing("item_enrichments", db.Values{"scorer": "llm-sonnet"})
+	client.AssertDatabaseHas("item_scores", db.Values{"scorer": "laya-multilingual"})
+	client.AssertDatabaseMissing("item_enrichments", db.Values{"scorer": "laya-multilingual"})
+	client.AssertDatabaseHas("item_enrichments", db.Values{"scorer": "llm-sonnet"})
+	admin := client.WithHeader("Authorization", basicAuth("admin", "secret"))
+	admin.Get("/admin/eval?list=disagreement").AssertOK().
+		AssertProp("activeScorer", "llm-sonnet").
+		AssertProp("shadowScorer", "laya-multilingual").
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Count("candidates", 2).Etc()
+		})
+}
+
+func TestStoredDisagreementsStayListedWithoutAShadowScorer(t *testing.T) {
+	client := tests.New(t, adminCredentials, laraveltest.Env(map[string]string{
+		"ANTHROPIC_API_KEY": "test-key", "SIGNALS_SHADOW_SHARE": "1",
+	}))
+	site := newsSite(t)
+	addSource(t, client, site.URL+"/feed.xml")
+	client.Command("fetcher:run --once").AssertSuccessful()
+
+	services.From(client.Context()).Enricher.Shadow = nil
+
 	client.WithHeader("Authorization", basicAuth("admin", "secret")).Get("/admin/eval?list=disagreement").AssertOK().
-		AssertProp("shadowScorer", "llm-sonnet").
+		AssertProp("shadowScorer", "").
 		AssertInertiaMatches(func(props *webtest.JSON) {
 			props.Count("candidates", 2).Etc()
 		})
