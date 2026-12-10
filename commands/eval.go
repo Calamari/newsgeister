@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 
@@ -55,6 +56,10 @@ func (r *RunEval) Run(ctx context.Context, c *console.Console) error {
 
 	runner := &evals.Runner{Store: s.Store, Now: date.Now}
 	run, err := runner.Run(ctx, decider, r.split)
+	if errors.Is(err, evals.ErrNoEntries) {
+		c.Warnf("No eval entries in the %s split for rubric %s yet: add some on /admin/eval.", r.split, rubric.Version)
+		return nil
+	}
 	if err != nil {
 		return err
 	}

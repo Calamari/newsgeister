@@ -2,7 +2,7 @@ package evals
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -73,13 +73,16 @@ type Runner struct {
 
 // Run scores every entry of split for the current rubric with decider,
 // stores the run and its results, and returns it.
+// ErrNoEntries means the split has no entries for the current rubric.
+var ErrNoEntries = errors.New("no eval entries")
+
 func (r *Runner) Run(ctx context.Context, decider decide.Decider, split string) (Run, error) {
 	entries, err := r.Store.EvalEntries(ctx, split, rubric.Version)
 	if err != nil {
 		return Run{}, err
 	}
 	if len(entries) == 0 {
-		return Run{}, fmt.Errorf("no eval entries in split %q for rubric %s", split, rubric.Version)
+		return Run{}, ErrNoEntries
 	}
 	labels, err := r.Store.Labels(ctx)
 	if err != nil {

@@ -154,6 +154,8 @@ func TestAnAdminEditsAndDeletesAnEntry(t *testing.T) {
 
 func TestAnEvalRunScoresTheEntriesAndShowsItsMetrics(t *testing.T) {
 	client, admin, id := curationClient(t)
+	client.Command("eval:run --split all").AssertSuccessful().AssertErrorOutputContains("No eval entries")
+	client.AssertDatabaseCount("eval_runs", 0)
 	for range 3 {
 		admin.PostJSON("/admin/eval/entries", entryForm(id)).AssertOK()
 	}
