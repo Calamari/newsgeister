@@ -28,6 +28,10 @@ Laravel Go (v0.3.0) has no SMTP mailer; `MAIL_MAILER=log` writes emails to the a
 
 `make stop` only knows processes started through `make dev`, `web`, `worker`, `fetcher`, `scheduler` or `scoring` (their process groups are recorded in `storage/framework/pids/`). Stop anything else with Ctrl+C.
 
+## The app stops at startup with `config: AWS_BUCKET is required` or `RAW_HTML_DISK is set to …`
+
+Article HTML goes to the disk `RAW_HTML_DISK` names (default `s3`), and the app refuses to start when that disk doesn't exist, rather than failing every item later. The `s3` disk exists only when `AWS_BUCKET` is set: copy the `AWS_*` lines from `.env.example` (MinIO locally), or point `RAW_HTML_DISK` at another disk such as `local`. The tests use a faked `local` disk and need neither.
+
 ## Raw HTML uploads fail with `InvalidAccessKeyId` or `SignatureDoesNotMatch`
 
 Variables in your shell win over `.env`. Some sandboxes and CI runners export `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (for example with the value `proxy-injected`), which then replace the MinIO keys from `.env`. Run the app without them: `env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY make worker`, or unset them in that shell.
