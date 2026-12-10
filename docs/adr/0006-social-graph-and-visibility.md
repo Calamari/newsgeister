@@ -11,6 +11,7 @@ Status: accepted · 2026-12-10 (revised the same day: reading is private for eve
 - **Comments on a recommendation** are visible to, and can be written by, all friends of the recommender; never to strangers on the public page.
 - **Mutual friendship** on directed edges: `connections(from_user_id, to_user_id, kind, status, …)`; friends = both edges `accepted`. A later one-way `follow` is a new `kind`. `blocked` hides a user everywhere.
 - **Invites by recommendation**: recommending to an email address creates an invite token. Signing up via the link makes both friends at once; signing up independently with the same verified email turns pending invites into friend requests. Invites expire and their email data is deleted.
+- **No friend limit**; abuse is limited by rate (requests and invites per day).
 - Every cross-user read goes through `internal/policy`.
 
 ## Consequences

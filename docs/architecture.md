@@ -190,6 +190,10 @@ email already has an account        → delivered in-app as friend request + rec
                                       the sender sees "sent" either way (no account enumeration)
 ```
 
+**No friend limit.** Two consequences:
+- The friends' recommendation feed is built at read time: `recommendations WHERE from_user_id IN (friends) ORDER BY created_at DESC LIMIT n`, with an index on `(from_user_id, created_at)`. If users with thousands of friends make this slow, switch them to a precomputed inbox (fan-out on write) without changing the API.
+- Abuse is limited by rate (friend requests and invites per day), not by count.
+
 Invites expire (e.g. 30 days) and their email data is then deleted. Sending is rate-limited per user. Recipients can opt out of all further invite emails with one click (global suppression list).
 
 **Policy enforcement**: every cross-user read goes through `internal/policy` (wired into Laravel Go policies). With reading behaviour private, the catalogue shows only anonymous counts ("read by 12 people"), never handles, not even to friends. Counts below a minimum (e.g. 5) are shown as "a few readers", so a single reader cannot be identified.
@@ -254,9 +258,8 @@ Unknown, so: build for one Postgres server, one web process, a few workers and o
 4. **Free vs. paid** now that nothing is public by default: what exactly does the free user get from friends (direct recommendations in their inbox? each friend's page?), and what does the paid combined feed add?
 5. **Display name**: shown to friends only, or not at all (handle only)?
 6. **Mock-ups** still show the old model ("Friends reading" column, "Your friends read these", "two friends read this source", "Public feed" badge, "Go private"); they need a pass.
-7. **Friend limit**: a cap keeps the friends' feed cheap.
-8. **Follow** concept: if it comes, a follower sees the same as the public (the recommendations page), plus notifications?
-9. **Jev**: confirm pricing, data retention, hosting region and terms on TypeSafe's own docs (jevai.net describes itself as an unofficial community site; Jev is in early access).
-10. **Laravel Go maturity**: version and stability; mitigated by keeping domain logic framework-free.
-11. **Ads**: own slots or a network (consent/tracking implications).
-12. **Paywalled sources**: skip, teaser only, or user's own subscription?
+7. **Follow** concept: if it comes, a follower sees the same as the public (the recommendations page), plus notifications?
+8. **Jev**: confirm pricing, data retention, hosting region and terms on TypeSafe's own docs (jevai.net describes itself as an unofficial community site; Jev is in early access).
+9. **Laravel Go maturity**: version and stability; mitigated by keeping domain logic framework-free.
+10. **Ads**: own slots or a network (consent/tracking implications).
+11. **Paywalled sources**: skip, teaser only, or user's own subscription?
