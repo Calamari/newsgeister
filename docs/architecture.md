@@ -25,7 +25,7 @@ UI concepts: [`designs/`](designs/) (stream, sources, add a source, friends, sta
 | Ads | later | none |
 | Presentation styles (even grid, compact list) | mosaic only | ✅ |
 | Morning digest email | ✅ | ✅ |
-| Morning PDF | – | ✅ |
+| Morning PDF (later) | – | ✅ |
 
 Entitlements are checked in one place (`internal/domain.Plan`), so plan contents can change without touching features.
 
@@ -115,7 +115,7 @@ source due ─▶ fetch ─▶ new entries ─▶ fetch article ─▶ extract m
 
 - **Item state machine** on `items.state`: `discovered → fetched → extracted → enriched → ready` (plus `failed`, `duplicate`). Each step is an idempotent job keyed by item id; a crash re-runs the step.
 - **Feeds**: `gofeed`; respect ETag/Last-Modified and robots.txt; interval adapts to how often a source publishes (bounded, e.g. 10 min – 6 h); per-domain rate limit.
-- **Web pages without a feed**: a per-source *extraction config* (list selector, link pattern). When list extraction breaks, the source goes to `layout_changed`; a repair workflow asks an LLM to propose a new config from the current HTML, validates it against recently known items, and applies it or flags it for review.
+- **Web pages without a feed** (after launch; feeds only until then): a per-source *extraction config* (list selector, link pattern). When list extraction breaks, the source goes to `layout_changed`; a repair workflow asks an LLM to propose a new config from the current HTML, validates it against recently known items, and applies it or flags it for review.
 - **Main content**: readability-style extraction (`go-shiori/go-readability`), stored as clean text + minimal HTML (ADR 0005). Raw HTML goes to object storage for ~30 days for re-extraction.
 - **Dedup**: simhash for near-identical copies; embedding distance for "same story, other outlet" → story clusters. The stream shows one item per cluster, preferring a source the user follows.
 - **Enrichment**: one Decider call returns signals + type + labels; one LLM call writes the summary; one embedding call. Each stores `model` and `rubric_version`, so we can re-score and compare.

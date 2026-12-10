@@ -2,7 +2,7 @@
 
 Status: draft for review, 2026-12-10. Architecture: [`architecture.md`](architecture.md).
 
-The order follows one idea: **get real articles flowing and scored early.** The eval set is built from production articles, and every later feature (stream, rules, recommendations) needs scored articles. So ingest and scoring come first, then a stream you use yourself every day, then the Agent, then social, then money.
+The order follows one idea: **get real articles flowing and scored early.** The eval set is built from production articles, and every later feature (stream, rules, recommendations) needs scored articles. So ingest and scoring come first, then a stream you use yourself every day, then the Agent, then social, then money. Until launch, sources are **feeds only** (RSS/Atom); web pages without a feed come after launch readiness.
 
 Sizes are relative: **S** = days, **M** = one to two weeks, **L** = several weeks, for one developer working with a coding agent.
 
@@ -55,7 +55,7 @@ Goal: every article has signals, type, labels, summary and embedding; you can bu
 Goal: a single user can sign up, add sources and read a ranked stream.
 
 - [ ] Auth: registration, email verification, login, social login; unique handle (rules in architecture §8.1).
-- [ ] Subscriptions; Add-a-source workflow with feed discovery and scored previews; catalogue with anonymous counts.
+- [ ] Subscriptions; Add-a-source workflow with feed discovery (feeds only, no page watching yet) and scored previews; catalogue with anonymous counts.
 - [ ] Stream page (mosaic tiles), signals, summary, "Why?", 👍/👎, save; events for impressions and opens.
 - [ ] Ranking v0 (hand-tuned weights), taste vector, Settings thresholds as hard filters.
 - [ ] Settings: profile, ranking thresholds, summary language and length.
@@ -87,16 +87,7 @@ Goal: friends, recommendations and invites, with the privacy model enforced by t
 
 **Done when** you and a few test users use it, and the policy tests cover every visibility case.
 
-## Phase 6 – Web pages without a feed · M
-
-Goal: sources without RSS work and repair themselves.
-
-- [ ] Page watching with extraction configs; "watch this page" option in Add a source.
-- [ ] Detect `layout_changed`; LLM repair workflow with validation and admin review.
-
-**Done when** a handful of feedless sources run for two weeks with at most review clicks, no code changes.
-
-## Phase 7 – Plans and billing · M
+## Phase 6 – Plans and billing · M
 
 Goal: the paid plan exists and its features work.
 
@@ -108,16 +99,15 @@ Goal: the paid plan exists and its features work.
 
 **Your input needed:** price.
 
-## Phase 8 – Digest and Morning PDF · M
+## Phase 7 – Morning digest · S
 
-Goal: the morning email and, for paid users, the PDF.
+Goal: the morning email with the top stories.
 
-- [ ] Morning digest workflow per user and timezone; email template.
-- [ ] Morning PDF (Typst or Chromium) with linked table of contents.
+- [ ] Morning digest workflow per user and timezone; email template; on/off and time in Settings.
 
-**Your input needed:** the legal check on showing full text (open question 1). Without it, the PDF holds summaries + links only.
+**Done when** the digest arrives at the chosen time in the user's timezone, with the same ranking as the stream.
 
-## Phase 9 – Launch readiness · M
+## Phase 8 – Launch readiness · M
 
 - [ ] Privacy policy, Impressum, terms; consent at signup.
 - [ ] Data export and account deletion; deletion of expired invites.
@@ -125,8 +115,18 @@ Goal: the morning email and, for paid users, the PDF.
 - [ ] Backups and restore test, monitoring, alerting, error tracking.
 - [ ] Load check with realistic source and user numbers.
 
+## Phase 9 – Web pages without a feed · M
+
+Goal: sources without RSS work and repair themselves. Comes after launch readiness on purpose: feeds only until then, so the rest of the system can be tested on clean, predictable input.
+
+- [ ] Page watching with extraction configs; "watch this page" option in Add a source.
+- [ ] Detect `layout_changed`; LLM repair workflow with validation and admin review.
+
+**Done when** a handful of feedless sources run for two weeks with at most review clicks, no code changes.
+
 ## Later
 
+- Morning PDF (paid; needs the legal check on showing full text, open question 1, otherwise summaries + links only)
 - Ads (open question 5)
 - Follow (open question 2)
 - Learned ranker v1 from votes
@@ -138,7 +138,7 @@ Goal: the morning email and, for paid users, the PDF.
 
 ## Things to check in this plan
 
-1. Is the order right for you? The main alternative: social (phase 5) before the Agent (phase 4), if friends and invites matter more for early growth than rules.
+1. Is the order right for you? The main alternative: social (phase 5) before the Agent (phase 4), if friends and invites matter more for early growth than rules. (Already changed: web pages without a feed moved after launch readiness, Morning PDF moved to later.)
 2. Is phase 3's bar, that you use it daily for two weeks, the right gate before building social?
 3. Do you want a closed beta with a few friends between phases 5 and 7, before billing?
 4. Anything from your intro or the mock-ups that isn't in any phase?
