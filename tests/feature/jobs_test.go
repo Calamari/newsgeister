@@ -19,8 +19,9 @@ func TestPruningDeletesRawHTMLPastItsRetention(t *testing.T) {
 	client := tests.New(t, laraveltest.Env(map[string]string{"RAW_HTML_RETENTION_DAYS": "30"}))
 	ctx := client.Context()
 	old := fmt.Sprintf("raw/%s/1.html", time.Now().AddDate(0, 0, -40).Format("2006/01/02"))
+	lastYear := fmt.Sprintf("raw/%s/3.html", time.Now().AddDate(-1, 0, 0).Format("2006/01/02"))
 	recent := fmt.Sprintf("raw/%s/2.html", time.Now().AddDate(0, 0, -3).Format("2006/01/02"))
-	for _, key := range []string{old, recent} {
+	for _, key := range []string{old, lastYear, recent} {
 		if err := storage.Use("local").Put(ctx, key, []byte("<html></html>")); err != nil {
 			t.Fatal(err)
 		}
@@ -28,7 +29,7 @@ func TestPruningDeletesRawHTMLPastItsRetention(t *testing.T) {
 
 	client.Attempt(jobs.PruneRawHTML{}).AssertSucceeded()
 
-	client.Disk("local").AssertMissing(old).AssertExists(recent)
+	client.Disk("local").AssertMissing(old).AssertMissing(lastYear).AssertExists(recent)
 }
 
 func TestAJobForADeletedItemDoesNothing(t *testing.T) {

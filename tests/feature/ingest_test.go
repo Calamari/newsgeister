@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,9 +22,16 @@ import (
 	"app/tests"
 )
 
-// newsSite serves a feed with three articles: two different stories and a
-// copy of the first under another address.
-func newsSite(t *testing.T) *httptest.Server {
+// testSite is a news site served by httptest that counts the 304 answers to
+// conditional requests for its feed.
+type testSite struct {
+	*httptest.Server
+	notModified atomic.Int32
+}
+
+// newsSite serves a feed (with an ETag) with three articles: two different
+// stories and a copy of the first under another address.
+func newsSite(t *testing.T) *testSite {
 	t.Helper()
 
 	pages := map[string]string{
@@ -33,11 +41,16 @@ func newsSite(t *testing.T) *httptest.Server {
 		"/articles/three": article("Night buses: the plan", busStory),
 	}
 
-	var site *httptest.Server
-	site = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/feed.xml":
+	site := &testSite{}
+	site.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/feed.xml" {
+			if r.Header.Get("If-None-Match") == `"v1"` {
+				site.notModified.Add(1)
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
 			w.Header().Set("Content-Type", "application/rss+xml")
+			w.Header().Set("ETag", `"v1"`)
 			fmt.Fprint(w, feed(site.URL))
 			return
 		}
@@ -159,8 +172,11 @@ func TestTheFetcherAndWorkerTakeFeedEntriesToReadyItems(t *testing.T) {
 		t.Errorf("the copy points to %d (cluster %d), want the original %d", copyOf, cluster, original)
 	}
 
-	now := time.Now().UTC()
-	client.Disk("local").AssertExists(fmt.Sprintf("raw/%s/%d.html", now.Format("2006/01/02"), original))
+	var fetchedAt time.Time
+	if err := db.From(ctx).QueryRowContext(ctx, "select fetched_at from items where id = $1", original).Scan(&fetchedAt); err != nil {
+		t.Fatal(err)
+	}
+	client.Disk("local").AssertExists(ingest.RawKey(original, fetchedAt))
 }
 
 func TestAnUnchangedFeedIsNotProcessedAgain(t *testing.T) {
@@ -176,6 +192,10 @@ func TestAnUnchangedFeedIsNotProcessedAgain(t *testing.T) {
 	client.Command("fetcher:run --once").AssertSuccessful().AssertErrorOutputContains("0 new items")
 
 	client.AssertDatabaseCount("items", 3)
+	client.AssertDatabaseHas("sources", db.Values{"id": sourceID, "etag": `"v1"`, "consecutive_failures": 0})
+	if n := site.notModified.Load(); n != 1 {
+		t.Errorf("the feed answered 304 %d times, want once for the second fetch", n)
+	}
 }
 
 func TestAFailingFeedBacksOffAndRecordsTheError(t *testing.T) {

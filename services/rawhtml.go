@@ -26,22 +26,39 @@ func (r *RawHTML) Get(ctx context.Context, key string) ([]byte, error) {
 }
 
 // Prune deletes the day directories older than Retention and returns how
-// many it deleted.
+// many it deleted. It lists raw/ one level at a time (years, months of an
+// old enough year, days of an old enough month), since a recursive listing
+// of an S3 bucket reads every object.
 func (r *RawHTML) Prune(ctx context.Context) (int, error) {
 	disk := storage.Use(r.Disk)
 	cutoff := date.Now(ctx).UTC().Add(-r.Retention)
 
 	var expired []string
-	for dir, err := range disk.AllDirectories(ctx, "raw") {
+	years, err := directories(ctx, disk, "raw")
+	if err != nil {
+		return 0, err
+	}
+	for _, year := range years {
+		if !startsBefore(year, "2006", cutoff) {
+			continue
+		}
+		months, err := directories(ctx, disk, year)
 		if err != nil {
 			return 0, err
 		}
-		day, err := time.Parse("2006/01/02", strings.TrimPrefix(strings.Trim(dir, "/"), "raw/"))
-		if err != nil {
-			continue
-		}
-		if day.AddDate(0, 0, 1).Before(cutoff) {
-			expired = append(expired, dir)
+		for _, month := range months {
+			if !startsBefore(month, "2006/01", cutoff) {
+				continue
+			}
+			days, err := directories(ctx, disk, month)
+			if err != nil {
+				return 0, err
+			}
+			for _, day := range days {
+				if t, ok := dayOf(day, "2006/01/02"); ok && t.AddDate(0, 0, 1).Before(cutoff) {
+					expired = append(expired, day)
+				}
+			}
 		}
 	}
 
@@ -52,4 +69,30 @@ func (r *RawHTML) Prune(ctx context.Context) (int, error) {
 	}
 
 	return len(expired), nil
+}
+
+func directories(ctx context.Context, disk *storage.Disk, dir string) ([]string, error) {
+	var dirs []string
+	for path, err := range disk.Directories(ctx, dir) {
+		if err != nil {
+			return nil, err
+		}
+		dirs = append(dirs, strings.Trim(path, "/"))
+	}
+
+	return dirs, nil
+}
+
+// startsBefore reports whether the period a directory such as raw/2026/12
+// stands for starts before t.
+func startsBefore(dir, layout string, t time.Time) bool {
+	start, ok := dayOf(dir, layout)
+
+	return ok && start.Before(t)
+}
+
+func dayOf(dir, layout string) (time.Time, bool) {
+	t, err := time.Parse(layout, strings.TrimPrefix(dir, "raw/"))
+
+	return t, err == nil
 }
