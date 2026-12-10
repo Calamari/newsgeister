@@ -25,4 +25,5 @@ var All = []db.Migration{
 	{Name: "2026_12_15_000001_create_subscriptions_table", Run: createSubscriptionsTable},
 	{Name: "2026_12_15_000002_create_reading_tables", Run: createReadingTables},
 	{Name: "2026_12_15_000003_add_ranking_columns", Run: addRankingColumns},
+	{Name: "2026_12_16_000000_add_pending_email", Run: addPendingEmail},
 }

@@ -1,5 +1,6 @@
 import { Button, Card, Checkbox, OptionCard, PageHeader, SelectField, Slider, TextField } from '@ds';
 import { useForm } from '@inertiajs/react';
+import { useEffect } from 'react';
 import type { FormEvent } from 'react';
 
 import { HandleField } from '../../components/HandleField';
@@ -8,7 +9,6 @@ import { UserShell } from '../../components/UserShell';
 
 interface Settings {
     handle: string;
-    email: string;
     factsMin: number;
     hypeMax: number;
     aiMax: number;
@@ -17,7 +17,16 @@ interface Settings {
     summaryLength: string;
 }
 
+interface EmailCheck {
+    password: boolean;
+    provider?: string;
+    confirmed: boolean;
+}
+
 interface Props {
+    email: string;
+    pendingEmail: string | null;
+    emailCheck: EmailCheck;
     settings: Settings;
     languages: { value: string; label: string }[];
     plan: string;
@@ -28,7 +37,9 @@ const lengths = [
     { value: 'what_and_why', label: 'What and why, two lines' },
 ];
 
-export default function Show({ settings, languages, plan }: Props) {
+const providerNames: Record<string, string> = { google: 'Google', github: 'GitHub', microsoft: 'Microsoft' };
+
+export default function Show({ email, pendingEmail, emailCheck, settings, languages, plan }: Props) {
     const form = useForm<Settings>(settings);
 
     function submit(event: FormEvent) {
@@ -59,15 +70,7 @@ export default function Show({ settings, languages, plan }: Props) {
                                     hint="Others see only your handle. After a change, the old one stays yours for 90 days."
                                     onValueChange={(value) => form.setData('handle', value)}
                                 />
-                                <TextField
-                                    label="Email"
-                                    name="email"
-                                    type="email"
-                                    autoComplete="email"
-                                    value={form.data.email}
-                                    onChange={(event) => form.setData('email', event.target.value)}
-                                    hint={form.errors.email ?? 'Never shown to other people.'}
-                                />
+                                <EmailFields email={email} pendingEmail={pendingEmail} check={emailCheck} />
                             </div>
                         </Card>
                         <Card id="plan">
@@ -150,6 +153,94 @@ export default function Show({ settings, languages, plan }: Props) {
                     </div>
                 </div>
             </form>
+            {/* The email fields sit in the settings form's layout but belong to this one (their form attribute). */}
+            <EmailForm />
         </UserShell>
+    );
+}
+
+const EMAIL_FORM = 'email-change';
+
+function EmailForm() {
+    return <form id={EMAIL_FORM} hidden />;
+}
+
+/** The email and how to change it: a link goes to the new address, the current one stays until it is opened. */
+function EmailFields({
+    email,
+    pendingEmail,
+    check,
+}: {
+    email: string;
+    pendingEmail: string | null;
+    check: EmailCheck;
+}) {
+    const change = useForm({ email: '', current_password: '' });
+    const provider = providerNames[check.provider ?? ''] ?? 'your provider';
+
+    function submit(event: Event) {
+        event.preventDefault();
+        change.post('/settings/email', { preserveScroll: true, onSuccess: () => change.reset() });
+    }
+
+    useEffect(() => {
+        const element = document.getElementById(EMAIL_FORM);
+        element?.addEventListener('submit', submit);
+        return () => element?.removeEventListener('submit', submit);
+    });
+
+    return (
+        <div className="app-stack">
+            <p className="body ng-soft">
+                Email: <span className="body-strong">{email}</span>. Never shown to other people.
+                {pendingEmail && (
+                    <>
+                        {' '}
+                        We&apos;ve sent a link to <span className="body-strong">{pendingEmail}</span>; your address
+                        changes when you open it.
+                    </>
+                )}
+            </p>
+            <TextField
+                label="New email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                form={EMAIL_FORM}
+                value={change.data.email}
+                onChange={(event) => change.setData('email', event.target.value)}
+                hint={change.errors.email}
+            />
+            {check.password ? (
+                <TextField
+                    label="Current password"
+                    name="current_password"
+                    type="password"
+                    autoComplete="current-password"
+                    form={EMAIL_FORM}
+                    value={change.data.current_password}
+                    onChange={(event) => change.setData('current_password', event.target.value)}
+                    hint={change.errors.current_password ?? 'We ask for it before your email changes.'}
+                />
+            ) : (
+                !check.confirmed && (
+                    <p className="meta ng-muted">
+                        Your account has no password, so sign in with {provider} again first.{' '}
+                        <a className="app-link" href="/settings/email/confirmation">
+                            Sign in with {provider}
+                        </a>
+                    </p>
+                )
+            )}
+            <div>
+                <Button
+                    type="submit"
+                    form={EMAIL_FORM}
+                    disabled={change.processing || (!check.password && !check.confirmed)}
+                >
+                    Change email
+                </Button>
+            </div>
+        </div>
     );
 }

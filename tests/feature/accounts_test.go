@@ -31,19 +31,47 @@ func TestPeopleSignUpWithAHandleAndVerifyTheirEmail(t *testing.T) {
 
 	client.Post("/register", signUp("Night_Owl", "Owl@Example.com")).AssertRedirect("/email/verify")
 	client.AssertDatabaseHas("users", db.Values{"handle": "night_owl", "email": "owl@example.com", "email_verified_at": nil})
-
-	client.Get("/stream").AssertRedirect("/email/verify")
-	client.Get("/email/verify").AssertOK().AssertInertia("Auth/VerifyEmail").AssertProp("auth.user.handle", "night_owl")
+	client.Get("/email/verify").AssertOK().AssertInertia("Auth/VerifyEmail").AssertProp("email", "owl@example.com")
 
 	sent := emails.Queued[auth.VerificationEmail]()
 	if len(sent) != 1 || sent[0].Queue != accounts.MailQueue {
 		t.Fatalf("queued %d verification emails (%+v), want one on the mail queue", len(sent), sent)
 	}
-	link, _ := url.Parse(sent[0].Mailable.URL)
-	// The stream they tried first is where the link takes them.
-	client.Get(link.RequestURI()).AssertRedirect("/stream")
 
+	// Nobody is signed in until they open the link and sign in.
+	link, _ := url.Parse(sent[0].Mailable.URL)
+	client.Get(link.RequestURI()).AssertRedirect("/login")
+	client.Post("/login", url.Values{"email": {"owl@example.com"}, "password": {"correct horse battery"}}).
+		AssertRedirect(link.RequestURI())
+	client.Get(link.RequestURI()).AssertRedirect("/sources")
 	client.Get("/stream").AssertOK().AssertInertia("Stream/Index")
+}
+
+func TestSigningUpWithATakenEmailGivesNothingAway(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	client.Create(factories.User, func(u *models.User) { u.Email = "kim@example.com" })
+
+	taken := client.Post("/register", signUp("kim_again", "Kim@Example.com"))
+	taken.AssertRedirect("/email/verify")
+	client.Get("/email/verify").AssertOK().AssertInertia("Auth/VerifyEmail").AssertProp("email", "kim@example.com")
+	client.Post("/email/verification-notification", nil).AssertFlash("toast", "We've sent you a new link.")
+
+	client.AssertDatabaseCount("users", 1)
+	client.AssertDatabaseMissing("users", db.Values{"handle": "kim_again"})
+	if sent := emails.Queued[auth.VerificationEmail](); len(sent) != 0 {
+		t.Errorf("queued %d verification emails for a taken address", len(sent))
+	}
+	notes := emails.Queued[accounts.AddressInUse]()
+	if len(notes) != 1 || notes[0].Queue != accounts.MailQueue {
+		t.Fatalf("queued %d notes to the owner, want one on the mail queue", len(notes))
+	}
+
+	// A second try within the hour doesn't mail the owner again.
+	client.Post("/register", signUp("kim_third", "kim@example.com")).AssertRedirect("/email/verify")
+	if notes := emails.Queued[accounts.AddressInUse](); len(notes) != 1 {
+		t.Errorf("queued %d notes, want still one", len(notes))
+	}
 }
 
 func TestTheSharedUserNeverCarriesTheEmail(t *testing.T) {
@@ -104,13 +132,16 @@ func TestTheOwnerMayTakeTheirOldHandleBack(t *testing.T) {
 	client := tests.New(t)
 	user := client.Create(factories.User, func(u *models.User) { u.Handle = "first_name" })
 	settings := map[string]any{
-		"handle": "second_name", "email": user.Email, "factsMin": 30, "hypeMax": 70, "aiMax": 85,
+		"handle": "second_name", "factsMin": 30, "hypeMax": 70, "aiMax": 85,
 		"summaryLanguage": "en", "summaryLength": "what",
 	}
 
 	client.ActingAs(&user).PutJSON("/settings", settings).AssertRedirect("/settings")
 	settings["handle"] = "first_name"
 	user, _ = model.Find[models.User](client.Context(), user.ID)
+	client.ActingAs(&user).PutJSON("/settings", settings).AssertInvalidMessage("handle", "You can change your handle once a day.")
+
+	client.Travel(25 * time.Hour)
 	client.ActingAs(&user).PutJSON("/settings", settings).AssertRedirect("/settings")
 	client.AssertDatabaseHas("users", db.Values{"id": user.ID, "handle": "first_name"})
 	client.AssertDatabaseHas("handle_reservations", db.Values{"handle": "second_name", "user_id": user.ID})

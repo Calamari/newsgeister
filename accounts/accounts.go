@@ -86,8 +86,9 @@ type NewAccount struct {
 	ProviderID *string
 }
 
-// Create creates the account with the default settings. A handle or email
-// that someone took meanwhile is a validation error on its field.
+// Create creates the account with the default settings. A handle someone
+// took meanwhile is a validation error; an email that has an account is
+// ErrEmailTaken, which callers must not show as such.
 func Create(ctx context.Context, a NewAccount) (*models.User, error) {
 	user := models.User{
 		Handle:          domain.NormalizeHandle(a.Handle),
@@ -108,7 +109,7 @@ func Create(ctx context.Context, a NewAccount) (*models.User, error) {
 		if lookupErr == nil && taken {
 			return nil, invalid("handle", ErrHandleTaken.Error())
 		}
-		return nil, invalid("email", "This email can't be used. Sign in, or reset your password.")
+		return nil, ErrEmailTaken
 	}
 	if err != nil {
 		return nil, err
@@ -116,6 +117,9 @@ func Create(ctx context.Context, a NewAccount) (*models.User, error) {
 
 	return &user, nil
 }
+
+// RenameEvery is how often a person may change their handle.
+const RenameEvery = 24 * time.Hour
 
 // Rename gives the user a new handle and keeps the old one reserved for them
 // for domain.HandleReservedFor.
@@ -126,6 +130,18 @@ func Rename(ctx context.Context, user *models.User, handle string) error {
 	}
 	if err := CheckHandle(ctx, handle, user.ID); err != nil {
 		return handleError(err)
+	}
+	// Every rename holds the old handle for HandleReservedFor, so renaming
+	// at will could hold many.
+	renamedRecently, err := db.Table("handle_reservations").
+		WhereEq("user_id", user.ID).
+		Where("reserved_until", ">", date.Now(ctx).Add(domain.HandleReservedFor-RenameEvery)).
+		Exists(ctx)
+	if err != nil {
+		return err
+	}
+	if renamedRecently {
+		return invalid("handle", "You can change your handle once a day.")
 	}
 	old := user.Handle
 
@@ -178,18 +194,4 @@ func SocialProviders(ctx context.Context) []social.Provider {
 	}
 
 	return providers
-}
-
-// ChangeEmail sets a new email, which has to be verified again.
-func ChangeEmail(ctx context.Context, user *models.User, email string) error {
-	if email == user.Email {
-		return nil
-	}
-
-	err := model.Update(ctx, user, db.Values{"email": email, "email_verified_at": nil})
-	if db.IsUniqueViolation(err) {
-		return invalid("email", "This email can't be used.")
-	}
-
-	return err
 }

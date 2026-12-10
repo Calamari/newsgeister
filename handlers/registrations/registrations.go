@@ -3,7 +3,8 @@
 package registrations
 
 import (
-	"go.laravel.com/auth"
+	"errors"
+
 	"go.laravel.com/hash"
 	"go.laravel.com/inertia"
 	"go.laravel.com/validation"
@@ -11,6 +12,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/accounts"
+	"app/models"
 	"app/services"
 )
 
@@ -35,6 +37,10 @@ func Create(r *web.Request) *web.Response {
 	})
 }
 
+// Store answers the same whether or not the email already has an account,
+// so sign-up can't tell anyone which addresses do: the owner of a taken
+// address gets a note instead of a link, and nobody is signed in until they
+// open the link and sign in.
 func Store(r *web.Request) *web.Response {
 	if !services.From(r).Accounts.RegistrationOpen {
 		return web.Redirect("/register")
@@ -50,18 +56,26 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	user, err := accounts.Create(r, accounts.NewAccount{Handle: form.Handle, Email: form.Email, Password: &hashed})
+	signUp := accounts.SignUp{Email: form.Email}
+	taken, err := accounts.EmailInUse(r, form.Email)
+	if err == nil && !taken {
+		var user *models.User
+		user, err = accounts.Create(r, accounts.NewAccount{Handle: form.Handle, Email: form.Email, Password: &hashed})
+		if err == nil {
+			signUp.UserID = user.ID
+			err = accounts.SendVerificationLink(r, user)
+		}
+		taken = errors.Is(err, accounts.ErrEmailTaken)
+	}
+	if taken {
+		err = accounts.NotifyAddressInUse(r, form.Email, "create an account")
+	}
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	if err := auth.Login(r, user, false); err != nil {
-		return web.Fail(err)
-	}
-
-	if err := accounts.SendVerificationLink(r, user); err != nil {
-		return web.Fail(err)
-	}
+	r.Session().Regenerate()
+	r.Session().Put(accounts.SignUpKey, signUp)
 
 	return web.RedirectRoute("verification.notice")
 }

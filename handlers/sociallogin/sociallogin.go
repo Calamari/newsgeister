@@ -17,6 +17,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
+	"app/accounts"
 	"app/models"
 	"app/services"
 )
@@ -44,6 +45,9 @@ func Callback(r *web.Request) *web.Response {
 	}
 	if err != nil {
 		return web.Fail(err)
+	}
+	if current := models.CurrentUser(r); current != nil {
+		return confirm(r, current, profile)
 	}
 
 	user, err := findUser(r, profile)
@@ -73,6 +77,22 @@ func Callback(r *web.Request) *web.Response {
 	r.Session().Put(PendingKey, Pending{Provider: profile.Provider, ID: profile.ID, Email: strings.ToLower(email), Nickname: profile.Nickname})
 
 	return web.RedirectRoute("social-signup.create")
+}
+
+// confirm records that a signed-in person without a password signed in with
+// their provider again (socialconfirmations.Create), when the profile is the
+// one their account is linked to.
+func confirm(r *web.Request, user *models.User, profile *social.Profile) *web.Response {
+	_, confirming := r.Session().Pull[bool](accounts.SocialConfirmingKey)
+	if confirming && user.Provider != nil && *user.Provider == profile.Provider &&
+		user.ProviderID != nil && *user.ProviderID == profile.ID {
+		r.Session().Put(accounts.SocialConfirmedKey, date.Now(r))
+		inertia.Flash(r, "toast", "Confirmed. You can change your email now.")
+	} else if confirming {
+		inertia.Flash(r, "toast", "That wasn't the account you signed up with.")
+	}
+
+	return web.RedirectRoute("settings.show")
 }
 
 // findUser returns the account linked to the profile, or the account with the

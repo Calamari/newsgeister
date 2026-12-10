@@ -19,7 +19,6 @@ import (
 
 type Form struct {
 	Handle            string `json:"handle" transform:"lowercase"`
-	Email             string `json:"email" transform:"lowercase"`
 	FactsMin          int    `json:"factsMin"`
 	HypeMax           int    `json:"hypeMax"`
 	AIMax             int    `json:"aiMax"`
@@ -36,7 +35,6 @@ func (f *Form) Rules() validation.Rules {
 
 	return validation.For(f,
 		rule.Field(&f.Handle, rule.Required),
-		rule.Field(&f.Email, rule.Required, rule.Email, rule.Max(255)),
 		rule.Field(&f.FactsMin, rule.Required, rule.Between(1, 100)),
 		rule.Field(&f.HypeMax, rule.Required, rule.Between(1, 100)),
 		rule.Field(&f.AIMax, rule.Required, rule.Between(1, 100)),
@@ -50,9 +48,11 @@ func Show(r *web.Request) *web.Response {
 	s := user.StreamSettings()
 
 	return inertia.Render("Settings/Show", inertia.Props{
+		"email":            user.Email,
+		"pendingEmail":     user.PendingEmail,
+		"emailCheck":       accounts.EmailCheckFor(r, user),
 		"settings": Form{
 			Handle:            user.Handle,
-			Email:             user.Email,
 			FactsMin:          s.FactsMin,
 			HypeMax:           s.HypeMax,
 			AIMax:             s.AIMax,
@@ -76,9 +76,6 @@ func Update(r *web.Request) *web.Response {
 		if err := accounts.Rename(ctx, user, form.Handle); err != nil {
 			return err
 		}
-		if err := accounts.ChangeEmail(ctx, user, form.Email); err != nil {
-			return err
-		}
 
 		settings := domain.Settings{
 			FactsMin:            form.FactsMin,
@@ -96,15 +93,6 @@ func Update(r *web.Request) *web.Response {
 	}
 	if err != nil {
 		return web.Fail(err)
-	}
-
-	if !user.HasVerifiedEmail() {
-		if err := accounts.SendVerificationLink(r, user); err != nil {
-			return web.Fail(err)
-		}
-		inertia.Flash(r, "toast", "Saved. We've sent a link to your new email; open it to keep reading.")
-
-		return web.RedirectRoute("verification.notice")
 	}
 
 	inertia.Flash(r, "toast", "Your settings are saved.")

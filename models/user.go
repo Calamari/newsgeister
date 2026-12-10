@@ -20,6 +20,7 @@ type User struct {
 	ID              int64                    `json:"id"`
 	Handle          string                   `json:"handle"`
 	Email           string                   `json:"-"`
+	PendingEmail    *string                  `json:"-"`
 	EmailVerifiedAt *time.Time               `json:"-"`
 	Password        *string                  `json:"-"`
 	RememberToken   *string                  `json:"-"`

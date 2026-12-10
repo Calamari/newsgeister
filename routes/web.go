@@ -19,6 +19,7 @@ import (
 	"app/handlers/adminsources"
 	"app/handlers/comingsoon"
 	"app/handlers/devcomponents"
+	"app/handlers/emailchanges"
 	"app/handlers/emailverifications"
 	"app/handlers/events"
 	"app/handlers/handles"
@@ -30,6 +31,7 @@ import (
 	"app/handlers/saves"
 	"app/handlers/sessions"
 	"app/handlers/settings"
+	"app/handlers/socialconfirmations"
 	"app/handlers/sociallogin"
 	"app/handlers/socialsignups"
 	"app/handlers/sourcediscoveries"
@@ -45,6 +47,17 @@ func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/", welcome.Show).Name("welcome")
 	route.Get("/handles/{handle}", handles.Show).
 		Middleware(middleware.ThrottlePerMinute(60).WithBucket("handles")).Name("handles.show")
+	// Signed in or not: a signed-in person may come back from their provider
+	// to confirm an email change, and the "check your email" page and its
+	// email change link work before anyone is signed in.
+	route.Get("/auth/{provider}/callback", sociallogin.Callback).
+		Middleware(middleware.ThrottlePerMinute(20).WithBucket("social-callback")).Name("social.callback")
+	route.Get("/email/verify", emailverifications.Show).Name("verification.notice")
+	route.Post("/email/verification-notification", emailverifications.Store).
+		Middleware(middleware.ThrottlePerMinute(6).WithBucket("verification-resend")).Name("verification.send")
+	route.Get("/settings/email/{user}/{hash}", emailchanges.Show).
+		Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(6).WithBucket("email-changes")).
+		Name("email-changes.show")
 
 	route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(route *routing.Router) {
 		route.Get("/login", sessions.Create).Name("login")
@@ -59,8 +72,6 @@ func Web(route *routing.Router, cfg *config.Config) {
 			Middleware(middleware.ThrottlePerMinute(10).WithBucket("password-resets"))
 
 		route.Get("/auth/{provider}/redirect", sociallogin.Redirect).Name("social.redirect")
-		route.Get("/auth/{provider}/callback", sociallogin.Callback).
-			Middleware(middleware.ThrottlePerMinute(20).WithBucket("social-callback")).Name("social.callback")
 		route.Get("/signup/handle", socialsignups.Create).Name("social-signup.create")
 		route.Post("/signup/handle", socialsignups.Store).Middleware(middleware.ThrottlePerMinute(10).WithBucket("social-signup"))
 	})
@@ -68,9 +79,14 @@ func Web(route *routing.Router, cfg *config.Config) {
 	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 		route.Post("/logout", sessions.Destroy).Name("logout")
 
-		route.Get("/email/verify", emailverifications.Show).Name("verification.notice")
-		route.Post("/email/verification-notification", emailverifications.Store).
-			Middleware(middleware.ThrottlePerMinute(6).WithBucket("verification-resend")).Name("verification.send")
+		// Settings stay open before the email is verified, so a mistyped
+		// address can be corrected.
+		route.Get("/settings", settings.Show).Name("settings.show")
+		route.Put("/settings", settings.Update).Name("settings.update").
+			Middleware(middleware.ThrottlePerMinute(10).WithBucket("settings"))
+		route.Post("/settings/email", emailchanges.Store).Name("email-changes.store").
+			Middleware(middleware.ThrottlePerMinute(5).WithBucket("email-change-requests"))
+		route.Get("/settings/email/confirmation", socialconfirmations.Create).Name("social-confirmations.create")
 		route.Get("/email/verify/{id}/{hash}", verifiedemails.Show).
 			Middleware(middleware.ThrottlePerMinute(6).WithBucket("verification-verify")).Name("verification.verify")
 
@@ -96,8 +112,6 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Get("/stats", comingsoon.Stats).Name("stats")
 			route.Get("/agent", comingsoon.Agent).Name("agent")
 
-			route.Get("/settings", settings.Show).Name("settings.show")
-			route.Put("/settings", settings.Update).Name("settings.update")
 		})
 
 		route.Prefix("/admin").Name("admin.").Middleware(admin.Admins{}).Group(func(route *routing.Router) {
