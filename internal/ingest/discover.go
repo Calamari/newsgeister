@@ -27,8 +27,14 @@ type FeedOption struct {
 	StoriesPerWeek *int
 }
 
-// maxFeedOptions caps the section feeds offered for one page.
-const maxFeedOptions = 6
+// maxFeedOptions caps the section feeds offered for one page. A discovery
+// fetches at most maxCandidates feed addresses, on the page's own host and
+// at most maxOtherHosts others, so a page can't make us fan out.
+const (
+	maxFeedOptions = 6
+	maxCandidates  = 10
+	maxOtherHosts  = 2
+)
 
 // commonFeedPaths are tried on the site's root when a page links no feed.
 var commonFeedPaths = []string{"/feed", "/rss", "/feed.xml", "/rss.xml", "/atom.xml", "/index.xml"}
@@ -51,7 +57,7 @@ func (c *Client) Discover(ctx context.Context, rawURL string, now time.Time) ([]
 		return []FeedOption{newFeedOption(res.URL.String(), feed, now)}, nil
 	}
 
-	candidates := alternateFeeds(res.URL, res.Body)
+	candidates := limitCandidates(res.URL, alternateFeeds(res.URL, res.Body))
 	stopAtFirst := false
 	if len(candidates) == 0 {
 		stopAtFirst = true
@@ -91,6 +97,31 @@ func (c *Client) Discover(ctx context.Context, rawURL string, now time.Time) ([]
 	}
 
 	return options, nil
+}
+
+// limitCandidates keeps, in order, the first maxCandidates feed addresses
+// on the page's host or on one of the first maxOtherHosts other hosts.
+func limitCandidates(page *url.URL, candidates []string) []string {
+	var kept, others []string
+	for _, candidate := range candidates {
+		u, err := url.Parse(candidate)
+		if err != nil {
+			continue
+		}
+		host := strings.ToLower(u.Host)
+		if host != strings.ToLower(page.Host) && !slices.Contains(others, host) {
+			if len(others) == maxOtherHosts {
+				continue
+			}
+			others = append(others, host)
+		}
+		kept = append(kept, candidate)
+		if len(kept) == maxCandidates {
+			break
+		}
+	}
+
+	return kept
 }
 
 func isHTTPStatus(err error) bool {

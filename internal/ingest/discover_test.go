@@ -6,6 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -109,5 +113,48 @@ func TestDiscoverFindsNothingOnASiteWithoutFeeds(t *testing.T) {
 	_, err := testClient().Discover(context.Background(), server.URL+"/", time.Now())
 	if !errors.Is(err, ErrNoFeed) {
 		t.Errorf("err = %v, want ErrNoFeed", err)
+	}
+}
+
+func TestDiscoverTriesOnlyAFewOfTheFeedsAPageLinks(t *testing.T) {
+	var feedRequests atomic.Int64
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			feedRequests.Add(1)
+			http.NotFound(w, r)
+			return
+		}
+		var b strings.Builder
+		b.WriteString("<html><head>")
+		for i := range 200 {
+			fmt.Fprintf(&b, `<link rel="alternate" type="application/rss+xml" href="/f%d.xml">`, i)
+		}
+		b.WriteString("</head><body>hi</body></html>")
+		fmt.Fprint(w, b.String())
+	})
+	site := httptest.NewServer(mux)
+	t.Cleanup(site.Close)
+
+	_, err := testClient().Discover(context.Background(), site.URL+"/", time.Now())
+	if !errors.Is(err, ErrNoFeed) {
+		t.Fatalf("err = %v, want ErrNoFeed", err)
+	}
+	if n := feedRequests.Load(); n != maxCandidates {
+		t.Errorf("feed requests = %d, want %d", n, maxCandidates)
+	}
+}
+
+func TestDiscoveryCandidatesStayOnAFewHosts(t *testing.T) {
+	page, _ := url.Parse("https://coast.example/news")
+	links := []string{
+		"https://a.example/1", "https://coast.example/1", "https://b.example/1",
+		"https://c.example/1", "https://a.example/2", "https://coast.example/2",
+	}
+	got := limitCandidates(page, links)
+	want := []string{"https://a.example/1", "https://coast.example/1", "https://b.example/1", "https://a.example/2", "https://coast.example/2"}
+	if !slices.Equal(got, want) {
+		t.Errorf("candidates = %v, want %v", got, want)
 	}
 }
