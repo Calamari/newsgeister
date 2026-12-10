@@ -11,7 +11,8 @@
 
 ```shell
 make setup     # .env from .env.example with a new APP_KEY, npm packages
-make start     # Postgres + pgvector, MinIO, Mailpit, Laya (the first start builds Laya: see below)
+make start     # Postgres + pgvector, MinIO, Mailpit
+make laya      # only for scoring: the Laya decision server (the first start builds it: see below)
 make migrate
 make seed      # the seed news feeds
 make dev       # web on http://127.0.0.1:8000, queue worker, Vite; reloads on changes
@@ -32,11 +33,11 @@ Host ports are set in `.env` (`FORWARD_*_PORT`) and avoid the usual defaults. If
 | MinIO console | 9101 | http://127.0.0.1:9101, user `newsgeister` / `newsgeister-secret` |
 | Mailpit SMTP | 1125 | Not used yet: Laravel Go has no SMTP mailer, mail goes to the log (`MAIL_MAILER=log`) |
 | Mailpit UI | 8125 | http://127.0.0.1:8125 |
-| Laya | 8706 | `LAYA_URL`; decision model for the signals (`docs/how-to/scoring.md`) |
+| Laya | 8706 | `LAYA_URL`; decision model for the signals (`docs/how-to/scoring.md`); started by `make laya` only |
 
 `make logs` follows the container logs. Data lives in the `newsgeister_postgres`, `newsgeister_minio` and `newsgeister_laya_models` volumes; `docker compose down -v` deletes them.
 
-The first `make start` builds the Laya image from its upstream repository: it downloads about 1 GB (Python, CPU torch) and takes a few minutes; the image is about 3.1 GB. Laya then downloads its checkpoint (about 680 MB) into its volume before it reports healthy, which is why `make start` waits up to 20 minutes the first time. Then set `LAYA_HF_OFFLINE=1`. The tests don't need Laya.
+Laya is in the compose profile `laya`: `make start` leaves it out, `make laya` builds and starts it. The first `make laya` builds the image from its upstream repository: it downloads about 1 GB (Python, CPU torch) and takes a few minutes; the image is about 3.1 GB. Laya then downloads its checkpoint (about 680 MB) into its volume before it reports healthy, which is why `make laya` waits up to 20 minutes the first time. Then set `LAYA_HF_OFFLINE=1`. The tests and CI don't need Laya.
 
 ## Database
 
@@ -53,8 +54,8 @@ All four are thin entries into the same Laravel Go app (`cmd/`), so they read th
 | `make web` / `go run ./cmd/web` | Serves the app (no reload; run `npm run build` first, or use `make dev`) |
 | `make worker` / `go run ./cmd/worker` | Queue worker (`queue:work`, `default` queue: ingest); accepts its options, e.g. `--concurrency=4`, `--queue=default,enrich`, `--stop-when-empty` |
 | `make fetcher` / `go run ./cmd/fetcher` | Feed fetcher loop; `make fetch-once` (`--once`) polls every due feed once and exits |
-| `make scoring` | Worker for the `enrich` and `summaries` queues (signals, embeddings, clusters, summaries) |
-| `make score-backfill` | Queues scoring for items without it (`SINCE=7d`, `SCORER=name`) |
+| `make scoring` | Two workers: `enrich` (signals, embeddings, clusters), and `summaries,shadow`; needs `make laya` |
+| `make score-backfill` | Queues scoring for items without it (`SINCE=7d`, `SCORER=name`); `go run . scoring:backfill --failed` re-runs failed enrichments |
 | `make eval` / `go run ./cmd/eval` | Eval runner (`SCORER=… SPLIT=dev`); see `docs/how-to/eval.md` |
 
 To check the queue end to end: `go run . queue:ping`, then `go run ./cmd/worker --stop-when-empty` logs `Queue ping received.`

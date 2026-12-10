@@ -66,7 +66,11 @@ The URL no longer serves RSS or Atom (often an HTML page after a redesign). Open
 
 ## `AI provider disabled: its tasks are skipped` at start
 
-A key is missing. `ANTHROPIC_API_KEY` missing: no summaries, no LLM scorers or shadow scoring; items still become `ready`. `VOYAGE_API_KEY` missing: enrichment fails items with `enrichment: embedding: … provider disabled`, so set it before running `make scoring`. See `docs/how-to/scoring.md`.
+A key is missing. `ANTHROPIC_API_KEY` missing: no summaries, no LLM scorers or shadow scoring; Laya scores (`SIGNALS_SCORER=auto`) and items still become `ready`. `VOYAGE_API_KEY` missing: items wait in `enriched` (signals, no embedding) until you set it; the sweeper queues them again after `ITEM_ENRICH_SWEEP_AFTER` (6 h), or run `make score-backfill`. See `docs/how-to/scoring.md`.
+
+## `The signals scorer is disabled` at start; items stay `extracted`
+
+`SIGNALS_SCORER` names an LLM scorer (`llm-sonnet`, `llm-haiku`) but `ANTHROPIC_API_KEY` isn't set. Items wait instead of getting values from another scorer. Set the key, or set `SIGNALS_SCORER=auto` (Laya without a key), restart `make scoring` and run `make score-backfill`.
 
 ## Voyage answers `401` or the key "isn't set" in the Claude Code cloud environment
 
@@ -74,7 +78,7 @@ There the network proxy adds the Voyage key to requests to `api.voyageai.com`; t
 
 ## Voyage answers `429` with "You have not yet added your payment method"
 
-A Voyage account without a payment method has reduced limits (3 requests and 10,000 tokens per minute). The gateway waits and retries (`internal/ai/defaults.json`, provider `voyage`), and the enrichment job retries for 6 hours, so items get through, slowly. Add a payment method in the Voyage dashboard for the normal limits.
+A Voyage account without a payment method has reduced limits (3 requests and 10,000 tokens per minute). The gateway waits and retries (`internal/ai/defaults.json`, provider `voyage`: 20 s doubling after a 429 without `Retry-After`), and the enrichment job retries for 6 hours, so items get through, slowly. Add a payment method in the Voyage dashboard for the normal limits.
 
 ## Summaries or LLM scorers call the wrong address
 
@@ -88,10 +92,18 @@ Behind a TLS-inspecting proxy, `pip` inside the build doesn't trust the proxy's 
 
 A request without a checkpoint name lets Laya pick one by language, which may be one that isn't loaded, and offline it fails. Our client always sends `model` (`LAYA_ENGINE`, default `multilingual`). If you call Laya by hand, send `"model": "multilingual"`. With `LAYA_HF_OFFLINE=1` the container never downloads; leave it at `0` until the first start has filled the `laya_models` volume.
 
+## Laya isn't running after `make start`
+
+Laya is in the compose profile `laya` and has its own target: `make laya`. `make start`, the tests and CI don't need it.
+
 ## Laya is slow or enrichment jobs time out
 
-Laya on CPU answers one request at a time, about 20–30 s per article. The gateway sends it one request at a time per process (`internal/ai/defaults.json`, provider `laya`, concurrency 1); several worker processes against one Laya make requests wait past the 60 s timeout, so run one `make scoring`. More `LAYA_THREADS` (up to the number of cores) helps; so does a smaller `max_len` for the scorer (see `docs/how-to/scoring.md`), at the cost of reading less of each article.
+Laya on CPU answers one request at a time, about 20–30 s per article. The gateway sends it one request at a time per process (`internal/ai/defaults.json`, provider `laya`, concurrency 1); more worker processes against one Laya make requests wait past the 60 s timeout, so run one `make scoring` (its two workers rarely ask Laya at the same time: the shadow worker asks Laya only when the LLM scores). More `LAYA_THREADS` (up to the number of cores) helps; so does a smaller `max_len` for the scorer (see `docs/how-to/scoring.md`), at the cost of reading less of each article.
 
 ## Items stay `enriched`
 
-They have signals but no embedding yet: the `make scoring` worker isn't running, or the embedding calls are being retried (rate limits). Items from before phase 2 need `make score-backfill`.
+They have signals but no embedding yet: the `make scoring` worker isn't running, the embedding calls are being retried (rate limits), or `VOYAGE_API_KEY` isn't set. Items from before phase 2 need `make score-backfill`.
+
+## Items are `failed` with `enrichment: …`
+
+Their job ran out of retries (6 hours), for example while Laya was down. Fix the cause, then `go run . scoring:backfill --failed` (items of the last 7 days; `--since=30d` for more) and `make scoring`. The items keep what was already stored.

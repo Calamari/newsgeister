@@ -21,6 +21,7 @@ Read first: `AGENTS.md`, `docs/architecture.md` §3, §5, §6, §7 (incl. §7.1 
 - `internal/ai/decide`: `Decider` interface (architecture §7) with implementations `laya` (HTTP client to the container) and `llm` (Anthropic with structured output / tool use). Answers carry value + confidence; Laya's `route`, `prediction_set` and `abstain` are kept.
 - Start with the classic **multilingual** checkpoint (German + English). Make the engine/checkpoint configurable so the eval can compare it with the LLM-reader engine later.
 - `make laya` builds/starts it; `make start` includes it (document first-start download size and time).
+  - *Changed after the phase 2 review (coordinator): Laya is in a compose profile; `make start` no longer builds or starts it, `make laya` does, and `make scoring` needs it. Tests and CI don't.*
 
 ### 3. Rubric v1 (ADR 0004)
 - Questions per article, versioned as `rubric_version = "v1"` in code (`internal/ai/rubric`):
