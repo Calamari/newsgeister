@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -55,15 +56,19 @@ type Message struct {
 	Schema map[string]any
 }
 
-// Reply is the model's text answer and its token use.
+// Reply is the model's text answer and its token use. Usage is empty when
+// no answer arrived (an HTTP error), so the call is logged without tokens.
 type Reply struct {
-	Text         string
-	InputTokens  int
-	OutputTokens int
+	Text  string
+	Usage Usage
 }
 
 // ErrRefused is returned when the model declined to answer.
 var ErrRefused = errors.New("the model declined to answer")
+
+// ErrMaxTokens is returned when the answer was cut off at max_tokens.
+// Thinking counts against max_tokens, so a short answer needs room too.
+var ErrMaxTokens = errors.New("the answer was cut off at max_tokens")
 
 // Send makes one Messages API call.
 func (a *Anthropic) Send(ctx context.Context, m Message) (Reply, error) {
@@ -87,12 +92,12 @@ func (a *Anthropic) Send(ctx context.Context, m Message) (Reply, error) {
 		return Reply{}, statusError(err)
 	}
 
-	reply := Reply{InputTokens: int(res.Usage.InputTokens), OutputTokens: int(res.Usage.OutputTokens)}
+	reply := Reply{Usage: Tokens(int(res.Usage.InputTokens), int(res.Usage.OutputTokens))}
 	switch res.StopReason {
 	case anthropic.StopReasonRefusal:
 		return reply, ErrRefused
 	case anthropic.StopReasonMaxTokens:
-		return reply, errors.New("anthropic: the answer was cut off at max_tokens")
+		return reply, fmt.Errorf("anthropic: %w (%d): raise the task's max_tokens", ErrMaxTokens, m.MaxTokens)
 	}
 
 	var text strings.Builder
@@ -121,9 +126,14 @@ func statusError(err error) error {
 	return status
 }
 
+// retryAfter reads a Retry-After header: seconds or an HTTP date.
 func retryAfter(value string) time.Duration {
-	if seconds, err := strconv.Atoi(strings.TrimSpace(value)); err == nil && seconds > 0 {
+	value = strings.TrimSpace(value)
+	if seconds, err := strconv.Atoi(value); err == nil && seconds > 0 {
 		return time.Duration(seconds) * time.Second
+	}
+	if at, err := http.ParseTime(value); err == nil {
+		return max(time.Until(at), 0)
 	}
 
 	return 0

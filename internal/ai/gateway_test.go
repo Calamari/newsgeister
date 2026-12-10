@@ -168,3 +168,26 @@ func TestAConfigFileOverridesTheDefaults(t *testing.T) {
 		t.Error("an unknown scorer has a route")
 	}
 }
+
+func TestARateLimitWithoutRetryAfterWaitsLonger(t *testing.T) {
+	g, log, waits := testGateway(t)
+	attempts := 0
+
+	err := g.Do(context.Background(), "embedding", "voyage", "voyage-4", func(context.Context) (ai.Usage, error) {
+		attempts++
+		if attempts == 1 {
+			return ai.Usage{}, &ai.StatusError{Provider: "voyage", StatusCode: 429}
+		}
+		return ai.Tokens(10, 0), nil
+	})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(*waits) != 1 || (*waits)[0] < 20*time.Second || (*waits)[0] > 30*time.Second {
+		t.Errorf("waits = %v, want 20–30 s (Voyage's rate_limit_backoff with jitter)", *waits)
+	}
+	if log.calls[0].InputTokens != nil || log.calls[0].Cost != nil {
+		t.Errorf("failed attempt = %+v, want no tokens and no cost", log.calls[0])
+	}
+}

@@ -33,10 +33,13 @@ func (e *VoyageEmbedder) Model() string { return e.Route.Model }
 // Dimensions is the configured vector size.
 func (e *VoyageEmbedder) Dimensions() int { return e.Route.Int("dimensions", 1024) }
 
+// Embed embeds the start of text: max_chars (24,000 by default) keeps a
+// long page within the model's input and the rate limit's tokens.
 func (e *VoyageEmbedder) Embed(ctx context.Context, text string) ([]float32, error) {
+	input, _ := Trim(text, e.Route.Int("max_chars", 24000))
 	var vector []float32
 	err := e.Gateway.Do(ctx, TaskEmbedding, e.Route.Provider, e.Route.Model, func(ctx context.Context) (Usage, error) {
-		out, err := e.Client.Embed(ctx, e.Route.Model, []string{text}, e.Dimensions())
+		out, err := e.Client.Embed(ctx, e.Route.Model, []string{input}, e.Dimensions())
 		if err != nil {
 			return Usage{}, err
 		}
@@ -73,12 +76,12 @@ func (s *ClaudeSummarizer) Summarize(ctx context.Context, title, text, language 
 			Model:     s.Route.Model,
 			System:    summarySystem,
 			Prompt:    prompt,
-			MaxTokens: s.Route.Int("max_tokens", 400),
+			MaxTokens: s.Route.Int("max_tokens", 1500),
 			Effort:    s.Route.String("effort", ""),
 		})
 		summary = reply.Text
 
-		return Tokens(reply.InputTokens, reply.OutputTokens), err
+		return reply.Usage, err
 	})
 	if err == nil && summary == "" {
 		err = fmt.Errorf("%s returned an empty summary", s.Route.Model)

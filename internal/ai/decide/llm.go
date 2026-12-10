@@ -54,7 +54,7 @@ func (l *LLM) Decide(ctx context.Context, state string, questions []Question) (D
 			Schema:    Schema(questions),
 		})
 
-		return ai.Tokens(reply.InputTokens, reply.OutputTokens), err
+		return reply.Usage, err
 	})
 	if err != nil {
 		return Decision{}, err

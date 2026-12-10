@@ -80,6 +80,9 @@ type ProviderSettings struct {
 	Retries int `json:"retries"`
 	// Backoff is the wait before the first retry; it doubles after each.
 	Backoff Duration `json:"backoff"`
+	// RateLimitBackoff, when set, replaces Backoff after a 429 without a
+	// Retry-After: a per-minute limit isn't over in a few seconds.
+	RateLimitBackoff Duration `json:"rate_limit_backoff,omitempty"`
 }
 
 // Price is US dollars per million input and output tokens.

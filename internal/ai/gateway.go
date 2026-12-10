@@ -122,16 +122,20 @@ func (g *Gateway) Do(ctx context.Context, task, provider, model string, fn func(
 		}
 	}
 
-	backoff := time.Duration(settings.Backoff)
 	for attempt := 0; ; attempt++ {
 		usage, err := g.attempt(ctx, task, provider, model, settings, fn)
 		if err == nil || attempt >= settings.Retries || !Retryable(ctx, err) {
 			return err
 		}
 
-		wait := backoff<<attempt + rand.N(backoff/2+1)
+		backoff := time.Duration(settings.Backoff)
 		var status *StatusError
-		if errors.As(err, &status) && status.RetryAfter > wait {
+		isStatus := errors.As(err, &status)
+		if isStatus && status.StatusCode == http.StatusTooManyRequests && status.RetryAfter == 0 && settings.RateLimitBackoff > 0 {
+			backoff = time.Duration(settings.RateLimitBackoff)
+		}
+		wait := backoff<<attempt + rand.N(backoff/2+1)
+		if isStatus && status.RetryAfter > wait {
 			wait = status.RetryAfter
 		}
 		slog.DebugContext(ctx, "AI call failed; retrying.", "task", task, "provider", provider, "error", err, "wait", wait, "usage", usage)

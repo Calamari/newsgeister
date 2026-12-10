@@ -5,9 +5,9 @@
         "summary": {
             "provider": "anthropic",
             "model": "claude-haiku-5-5",
-            "params": { "max_tokens": 400, "effort": "low" }
+            "params": { "max_tokens": 1500, "effort": "low" }
         },
-        "embedding": { "provider": "voyage", "model": "voyage-4", "params": { "dimensions": 1024 } }
+        "embedding": { "provider": "voyage", "model": "voyage-4", "params": { "dimensions": 1024, "max_chars": 24000 } }
     },
     "scorers": {
         "laya-multilingual": {
@@ -18,17 +18,17 @@
         "llm-sonnet": {
             "provider": "anthropic",
             "model": "claude-sonnet-5-5",
-            "params": { "max_tokens": 4000, "effort": "low", "max_chars": 24000 }
+            "params": { "max_tokens": 8000, "effort": "low", "max_chars": 24000 }
         },
         "llm-haiku": {
             "provider": "anthropic",
             "model": "claude-haiku-5-5",
-            "params": { "max_tokens": 4000, "effort": "low", "max_chars": 24000 }
+            "params": { "max_tokens": 8000, "effort": "low", "max_chars": 24000 }
         }
     },
     "providers": {
         "anthropic": { "timeout": "90s", "concurrency": 4, "retries": 3, "backoff": "2s" },
-        "voyage": { "timeout": "30s", "concurrency": 2, "retries": 3, "backoff": "5s" },
+        "voyage": { "timeout": "30s", "concurrency": 2, "retries": 3, "backoff": "5s", "rate_limit_backoff": "20s" },
         "laya": { "timeout": "60s", "concurrency": 1, "retries": 2, "backoff": "1s" },
         "fake": { "timeout": "5s", "concurrency": 8, "retries": 2, "backoff": "1ms" }
     },

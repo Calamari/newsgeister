@@ -149,7 +149,7 @@ func (a *AI) Decider(name, task string) (decide.Decider, error) {
 			Gateway:       a.Gateway,
 			Client:        a.Anthropic,
 			Model:         route.Model,
-			MaxTokens:     route.Int("max_tokens", 4000),
+			MaxTokens:     route.Int("max_tokens", 8000),
 			Effort:        route.String("effort", ""),
 			MaxChars:      route.Int("max_chars", 24000),
 			MinConfidence: route.Float("min_confidence", 0.5),
