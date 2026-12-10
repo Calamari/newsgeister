@@ -61,14 +61,38 @@ func (r Ranking) Block(i int) []Entry {
 	return r.Entries[i*BlockSize : min(len(r.Entries), (i+1)*BlockSize)]
 }
 
+type visitRanking struct {
+	Visit   int64   `json:"visit"`
+	Ranking Ranking `json:"ranking"`
+}
+
+func cacheKey(userID int64) string {
+	return fmt.Sprintf("stream:%d", userID)
+}
+
 // ForVisit returns the visit's ranking from the cache, ranking it first if
 // needed. A visit is identified by its start.
 func ForVisit(ctx context.Context, user *models.User, visit time.Time) (Ranking, error) {
-	key := fmt.Sprintf("stream:%d:%d", user.ID, visit.Unix())
+	cached, ok, err := cache.Get[visitRanking](ctx, cacheKey(user.ID))
+	if err != nil {
+		return Ranking{}, err
+	}
+	if ok && cached.Visit == visit.Unix() {
+		return cached.Ranking, nil
+	}
 
-	return cache.Remember(ctx, key, 2*VisitGap, func(ctx context.Context) (Ranking, error) {
-		return Rank(ctx, user, visit)
-	})
+	ranking, err := Rank(ctx, user, visit)
+	if err != nil {
+		return Ranking{}, err
+	}
+
+	return ranking, cache.Put(ctx, cacheKey(user.ID), visitRanking{visit.Unix(), ranking}, 2*VisitGap)
+}
+
+// Forget drops the person's cached ranking, so that changed subscriptions
+// or settings apply on their next look at the stream, within the visit.
+func Forget(ctx context.Context, userID int64) error {
+	return cache.Forget(ctx, cacheKey(userID))
 }
 
 // Rank ranks the person's stream for a visit that started at visit.

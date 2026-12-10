@@ -236,8 +236,8 @@ func TestTheStreamFollowsTheSettings(t *testing.T) {
 	reader.PutJSON("/settings", form).AssertRedirect("/settings")
 
 	// The test client keeps the user it was given; the app reads it afresh.
+	// Changed settings apply within the visit.
 	user, _ = model.Find[models.User](client.Context(), user.ID)
-	client.Travel(time.Hour)
 	client.ActingAs(&user).Get("/stream").AssertProp("total", 1).AssertProp("showWhyEverywhere", false)
 }
 
@@ -426,7 +426,18 @@ func TestAnEmptyStreamPointsToSources(t *testing.T) {
 	client := tests.New(t)
 	user := client.Create(factories.User)
 
-	client.ActingAs(&user).Get("/stream").AssertOK().AssertProp("sources", 0).AssertProp("total", 0).AssertProp("blocks", []any{})
+	reader := client.ActingAs(&user)
+	reader.Get("/stream").AssertOK().AssertProp("sources", 0).AssertProp("total", 0).AssertProp("blocks", []any{})
+
+	// Following a source fills the stream within the same visit.
+	bote := streamSource(t, client, "Stadtbote")
+	addStory(t, client, fixtureStory{Source: bote, Title: "Night bus", Facts: 80, Hype: 10, AI: 5})
+	reader.PostJSON("/subscriptions", map[string]any{"sourceId": bote}).AssertRedirect("/sources")
+	reader.Get("/stream").AssertProp("total", 1)
+
+	reader.PatchJSON(fmt.Sprintf("/subscriptions/%d", bote), map[string]any{"paused": true})
+	reader.Get("/stream").AssertProp("total", 0)
+
 	client.Get("/stream").AssertRedirect("/login")
 }
 

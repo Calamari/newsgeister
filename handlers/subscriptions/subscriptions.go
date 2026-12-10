@@ -18,6 +18,7 @@ import (
 	"app/internal/store"
 	"app/models"
 	"app/services"
+	"app/stream"
 )
 
 const maxTopics = 10
@@ -72,6 +73,9 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if err := stream.Forget(r, user.ID); err != nil {
+		return web.Fail(err)
+	}
 
 	source, err := st.SourceRowFor(r, user.ID, form.SourceID, date.Now(r))
 	if err != nil {
@@ -100,9 +104,13 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = services.From(r).Store.PauseSubscription(r, models.CurrentUser(r).ID, sourceID, form.Paused)
+	userID := models.CurrentUser(r).ID
+	err = services.From(r).Store.PauseSubscription(r, userID, sourceID, form.Paused)
 	if errors.Is(err, ingest.ErrNotFound) {
 		return web.Abort(http.StatusNotFound)
+	}
+	if err == nil {
+		err = stream.Forget(r, userID)
 	}
 	if err != nil {
 		return web.Fail(err)
@@ -117,9 +125,13 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)
 	}
 
-	err = services.From(r).Store.Unsubscribe(r, models.CurrentUser(r).ID, sourceID)
+	userID := models.CurrentUser(r).ID
+	err = services.From(r).Store.Unsubscribe(r, userID, sourceID)
 	if errors.Is(err, ingest.ErrNotFound) {
 		return web.Abort(http.StatusNotFound)
+	}
+	if err == nil {
+		err = stream.Forget(r, userID)
 	}
 	if err != nil {
 		return web.Fail(err)

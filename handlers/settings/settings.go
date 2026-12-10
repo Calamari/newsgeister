@@ -14,6 +14,7 @@ import (
 	"app/accounts"
 	"app/internal/domain"
 	"app/models"
+	"app/stream"
 )
 
 type Form struct {
@@ -90,6 +91,9 @@ func Update(r *web.Request) *web.Response {
 
 		return model.Update(ctx, user, db.Values{"settings": db.JSON[domain.Settings]{V: settings}})
 	})
+	if err == nil {
+		err = stream.Forget(r, user.ID)
+	}
 	if err != nil {
 		return web.Fail(err)
 	}

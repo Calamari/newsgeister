@@ -43,7 +43,7 @@ Similarity uses the first 256 of the 1024 embedding dimensions, normalised and s
 
 ## Visits, unread and Show more
 
-- A **visit** starts when the stream's first page is opened after 30 minutes without stream activity (page loads, Show more, impressions). The ranking is computed once per visit and cached for an hour, so Show more continues the same order while new stories wait for the next visit.
+- A **visit** starts when the stream's first page is opened after 30 minutes without stream activity (page loads, Show more, impressions). The ranking is computed once per visit and cached for an hour, so Show more continues the same order while new stories wait for the next visit. Changing subscriptions or Settings drops the cached ranking, so the change shows on the next look at the stream.
 - **Unread** = never opened and not shown (an impression) before the current visit started. Stories shown during this visit stay unread until the next visit. The header shows "N of M unread".
 - **Show more** loads the next block of seven into the page (the URL stays `/stream`).
 

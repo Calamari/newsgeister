@@ -119,7 +119,7 @@ Their job ran out of retries (6 hours), for example while Laya was down. Fix the
 ## The stream is empty or shows nothing new
 
 - Empty: the stream only shows `ready` stories of your active subscriptions from the last `STREAM_WINDOW_DAYS` (3). Check that the workers and the fetcher run (`docs/how-to/scoring.md`) and that the subscriptions aren't paused. A subscription set to "Only strong matches" shows nothing until it has topics or you have liked a few stories.
-- Nothing new: the order is fixed for a visit, so "Show more" doesn't jump. New stories appear when you come back after 30 minutes away (`docs/how-to/stream.md`).
+- Nothing new: the order is fixed for a visit, so "Show more" doesn't jump. New stories appear when you come back after 30 minutes away, or right after you change your sources or Settings (`docs/how-to/stream.md`).
 
 ## Tiles show summaries in another language or excerpts
 
