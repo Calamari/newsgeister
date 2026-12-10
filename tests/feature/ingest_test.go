@@ -123,7 +123,7 @@ func itemStates(t *testing.T, ctx context.Context) map[string]string {
 }
 
 func TestTheFetcherAndWorkerTakeFeedEntriesToReadyItems(t *testing.T) {
-	client := tests.New(t, laraveltest.Queue("database"), laraveltest.FakeDisk("s3"))
+	client := tests.New(t, laraveltest.Queue("database"))
 	site := newsSite(t, nil)
 	sourceID := addSource(t, client, site.URL+"/feed.xml")
 
@@ -161,11 +161,11 @@ func TestTheFetcherAndWorkerTakeFeedEntriesToReadyItems(t *testing.T) {
 	}
 
 	now := time.Now().UTC()
-	client.Disk("s3").AssertExists(fmt.Sprintf("raw/%s/%d.html", now.Format("2006/01/02"), original))
+	client.Disk("local").AssertExists(fmt.Sprintf("raw/%s/%d.html", now.Format("2006/01/02"), original))
 }
 
 func TestAnUnchangedFeedIsNotProcessedAgain(t *testing.T) {
-	client := tests.New(t, laraveltest.FakeDisk("s3"))
+	client := tests.New(t)
 	site := newsSite(t, nil)
 	sourceID := addSource(t, client, site.URL+"/feed.xml")
 
@@ -210,7 +210,7 @@ func TestAFailingFeedBacksOffAndRecordsTheError(t *testing.T) {
 }
 
 func TestArticlesThatCannotBeFetchedFailWithTheirError(t *testing.T) {
-	client := tests.New(t, laraveltest.FakeDisk("s3"))
+	client := tests.New(t)
 	var site *httptest.Server
 	site = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/feed.xml" {

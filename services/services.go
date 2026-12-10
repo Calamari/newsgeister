@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	laravel "go.laravel.com"
@@ -70,7 +71,7 @@ func New(env *config.Env, app *laravel.App) Services {
 	client := ingest.NewClient(cfg)
 	st := store.New(func(ctx context.Context) store.DB { return db.From(ctx) }, date.Now)
 	raw := &RawHTML{
-		Disk:      env.String("RAW_HTML_DISK", "s3"),
+		Disk:      rawHTMLDisk(env, app.Config().Filesystems.Disks),
 		Retention: time.Duration(env.Int("RAW_HTML_RETENTION_DAYS", 30)) * 24 * time.Hour,
 	}
 
@@ -97,6 +98,23 @@ func New(env *config.Env, app *laravel.App) Services {
 			Password: env.String("ADMIN_PASSWORD", ""),
 		},
 	}
+}
+
+// rawHTMLDisk reads RAW_HTML_DISK and stops the app at startup when the disk
+// doesn't exist, rather than failing every item later. The default disk, s3,
+// exists only when AWS_BUCKET is set.
+func rawHTMLDisk(env *config.Env, disks map[string]config.Disk) string {
+	disk := env.Value("RAW_HTML_DISK", "s3", func(name string) (string, error) {
+		if _, ok := disks[name]; !ok {
+			return "", errors.New("names no storage disk (s3 exists only when AWS_BUCKET is set)")
+		}
+		return name, nil
+	})
+	if _, ok := disks[disk]; !ok {
+		env.Require("AWS_BUCKET")
+	}
+
+	return disk
 }
 
 func From(ctx context.Context) *Services {

@@ -25,6 +25,9 @@ jobs:
         env:
             # Tests create numbered copies of this database (newsgeister_test_1, ...).
             DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/newsgeister
+            # The app refuses to start without the raw HTML disk (s3). Nothing
+            # here writes to it; the tests use a faked local disk.
+            AWS_BUCKET: newsgeister
         steps:
             - uses: actions/checkout@v7
             - uses: actions/setup-go@v7

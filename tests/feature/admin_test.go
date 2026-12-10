@@ -33,7 +33,7 @@ func TestTheAdminAreaAsksForCredentials(t *testing.T) {
 }
 
 func TestAdminsSeeTheSourcesAndTheirItems(t *testing.T) {
-	client := tests.New(t, adminCredentials, laraveltest.FakeDisk("s3"))
+	client := tests.New(t, adminCredentials)
 	site := newsSite(t, nil)
 	sourceID := addSource(t, client, site.URL+"/feed.xml")
 	client.Command("fetcher:run --once").AssertSuccessful()
