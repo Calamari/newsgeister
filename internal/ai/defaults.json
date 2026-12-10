@@ -12,7 +12,11 @@
             "model": "claude-haiku-5-5",
             "params": { "max_tokens": 1000, "effort": "low" }
         },
-        "embedding": { "provider": "voyage", "model": "voyage-4", "params": { "dimensions": 1024, "max_chars": 24000 } }
+        "embedding": {
+            "provider": "voyage",
+            "model": "voyage-4",
+            "params": { "dimensions": 1024, "max_chars": 24000, "nested_256_models": ["voyage-4", "voyage-4-large", "voyage-4-lite", "voyage-3.5", "voyage-3.5-lite"] }
+        }
     },
     "scorers": {
         "laya-multilingual": {
