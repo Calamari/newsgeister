@@ -3,11 +3,13 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/pgvector/pgvector-go"
 
 	"app/internal/domain"
@@ -56,73 +58,144 @@ func (s *Store) StreamCandidates(ctx context.Context, userID int64, q CandidateQ
 		return nil, err
 	}
 
+	// The subscriptions go in as lists rather than a join: all of them,
+	// those with topics (whose titles and labels are matched), and the
+	// "only strong matches" ones without topics (whose stories need to be
+	// close to the taste).
+	sources, topical, strongOnly := []int64{}, []int64{}, []int64{}
+	for id, sub := range subs {
+		sources = append(sources, id)
+		if len(sub.topics) > 0 {
+			topical = append(topical, id)
+		} else if sub.mode == rank.ModeStrongOnly {
+			strongOnly = append(strongOnly, id)
+		}
+	}
+
 	// The fence (offset 0) computes each row's similarity once, for the
 	// filter and the result. Signals come packed in one integer and the
 	// title with the labels in one text: with tens of thousands of rows,
 	// every column scanned costs milliseconds.
-	rows, err := s.db(ctx).QueryContext(ctx, `
-		with taste as materialized (
-			select l2_normalize(subvector(vector, 1, 256))::halfvec(256) as vector from user_tastes
-			where user_id = $1 and vector_dims(vector) >= 256 and $8 <> ''
-		)
-		select id, source_id, cluster_id, case when topical then title || chr(30) || labels else '' end,
-			coalesce(facts, 1023) | (coalesce(hype, 1023) << 10) | (coalesce(ai, 1023) << 20)
-				| ((ai_trust < $5)::int << 30),
-			similarity, published_at
-		from (
-			select i.id, i.source_id, coalesce(i.cluster_id, i.id) as cluster_id, sub.mode, sub.topical,
-				coalesce(i.title, '') as title, coalesce(array_to_string(e.labels, chr(31)), '') as labels,
-				e.facts, e.hype, e.ai_likelihood as ai, `+aiTrust+` as ai_trust,
-				case when e.embedding_model = $8 then 1 - (e.taste_embedding <=> (select vector from taste)) end as similarity,
-				coalesce(i.published_at, i.created_at) as published_at
-			from (select source_id, mode, cardinality(topics) > 0 as topical from subscriptions where user_id = $1 and not paused) sub
-			join items i on i.source_id = sub.source_id
-				and coalesce(i.published_at, i.created_at) >= $2 and coalesce(i.published_at, i.created_at) <= $7
-			left join item_enrichments e on e.item_id = i.id
-			where i.state = 'ready'
-			offset 0
-		) c
-		where coalesce(facts >= $3, true) and (coalesce(ai <= $4, true) or ai_trust < $5)
-			and (mode <> 'strong_only' or topical or coalesce(similarity >= $6, false))`,
-		userID, q.Since.UTC(), q.Limits.FactsMin, q.Limits.AIMax, domain.AIConfidenceMin, q.Weights.StrongSimilarity,
-		q.Until.UTC(), q.TasteModel)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
+	//
+	// The query is planned for its window every time (customPlan): the
+	// generic plan of a prepared statement can't use the statistics of the
+	// window and guesses a few hundred rows instead of tens of thousands.
+	//
 	// Doubling, not append's slower growth for large slices: a stream can
 	// have tens of thousands of candidates, and copying them added up.
 	candidates := make([]rank.Candidate, 0, 1024)
-	for rows.Next() {
-		if len(candidates) == cap(candidates) {
-			candidates = slices.Grow(candidates, len(candidates))
-		}
+	err = s.scanMany(ctx, func(rows rowScanner) error {
 		var c rank.Candidate
 		var text string
 		var signals int64
-		var similarity sql.NullFloat64
+		var similarity *float64
 		if err := rows.Scan(&c.ItemID, &c.SourceID, &c.ClusterID, &text, &signals, &similarity, &c.PublishedAt); err != nil {
-			return nil, err
+			return err
 		}
 		sub := subs[c.SourceID]
 		c.Source, c.Mode, c.Topics = sub.name, sub.mode, sub.topics
 		title, labels, _ := strings.Cut(text, "\x1e")
 		c.Text, c.Labels = title, splitList(labels)
 		// One allocation for the values the candidate points to, not four.
-		v := &packed{similarity: similarity.Float64}
+		v := &packed{}
 		c.Signals = v.unpack(signals)
-		if similarity.Valid {
+		if similarity != nil {
+			v.similarity = *similarity
 			c.Similarity = &v.similarity
 		}
+		if len(candidates) == cap(candidates) {
+			candidates = slices.Grow(candidates, len(candidates))
+		}
 		candidates = append(candidates, c)
-	}
-	if err := rows.Err(); err != nil {
+
+		return nil
+	}, `
+		with taste as materialized (
+			select l2_normalize(subvector(vector, 1, 256))::halfvec(256) as vector from user_tastes
+			where user_id = $1 and vector_dims(vector) >= 256 and $8 <> ''
+		)
+		select id, source_id, cluster_id, text,
+			coalesce(facts, 1023) | (coalesce(hype, 1023) << 10) | (coalesce(ai, 1023) << 20)
+				| ((ai_trust < $5)::int << 30),
+			similarity, published_at
+		from (
+			select i.id, i.source_id, coalesce(i.cluster_id, i.id) as cluster_id,
+				case when i.source_id = any($10::bigint[])
+					then coalesce(i.title, '') || chr(30) || coalesce(array_to_string(e.labels, chr(31)), '') else '' end as text,
+				e.facts, e.hype, e.ai_likelihood as ai, `+aiTrust+` as ai_trust,
+				case when e.embedding_model = $8 then 1 - (e.taste_embedding <=> (select vector from taste)) end as similarity,
+				coalesce(i.published_at, i.created_at) as published_at
+			from items i
+			left join item_enrichments e on e.item_id = i.id
+			where i.source_id = any($9::bigint[]) and i.state = 'ready'
+				and coalesce(i.published_at, i.created_at) >= $2 and coalesce(i.published_at, i.created_at) <= $7
+			offset 0
+		) c
+		where coalesce(facts >= $3, true) and (coalesce(ai <= $4, true) or ai_trust < $5)
+			and (source_id <> all($11::bigint[]) or coalesce(similarity >= $6, false))`,
+		customPlan, userID, q.Since.UTC(), q.Limits.FactsMin, q.Limits.AIMax, domain.AIConfidenceMin, q.Weights.StrongSimilarity,
+		q.Until.UTC(), q.TasteModel, sources, topical, strongOnly)
+	if err != nil {
 		return nil, err
 	}
 
 	return candidates, s.addSummaries(ctx, candidates, q.Language)
 }
+
+// rowScanner is what scanMany's callback reads a row with.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+// Raw runs fn on a connection of its own from the pool, or returns
+// ErrNoRaw (inside a transaction, which all queries must use). pgx scans
+// rows several times faster than database/sql.
+type Raw func(ctx context.Context, fn func(conn *pgx.Conn) error) error
+
+// ErrNoRaw is Raw's answer when the query has to go through database/sql.
+var ErrNoRaw = errors.New("no raw connection")
+
+// scanMany runs a query that returns many rows and calls scan for each, on
+// a raw pgx connection when the store has one.
+func (s *Store) scanMany(ctx context.Context, scan func(rows rowScanner) error, query string, args ...any) error {
+	if s.Raw != nil {
+		err := s.Raw(ctx, func(conn *pgx.Conn) error {
+			rows, err := conn.Query(ctx, query, args...)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				if err := scan(rows); err != nil {
+					return err
+				}
+			}
+
+			return rows.Err()
+		})
+		if !errors.Is(err, ErrNoRaw) {
+			return err
+		}
+	}
+
+	rows, err := s.db(ctx).QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := scan(rows); err != nil {
+			return err
+		}
+	}
+
+	return rows.Err()
+}
+
+// customPlan, as a query's first argument, has PostgreSQL plan it with its
+// arguments each time rather than reuse a generic plan (pgx runs it as an
+// unnamed statement).
+const customPlan = pgx.QueryExecModeExec
 
 // packed holds a candidate's signals and similarity, unpacked from the
 // candidates query.
@@ -261,9 +334,11 @@ func (s *Store) SourceAffinities(ctx context.Context, userID int64, since time.T
 // unread until the next.
 func (s *Store) ReadClusters(ctx context.Context, userID int64, since, before time.Time) (map[int64]bool, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		select distinct coalesce(i.cluster_id, i.id) from events ev join items i on i.id = ev.item_id
-		where ev.user_id = $1 and ev.at >= $2
-			and (ev.kind = 'open' or (ev.kind = 'impression' and ev.at < $3))`,
+		select distinct (select coalesce(i.cluster_id, i.id) from items i where i.id = ev.item_id)
+		from (
+			select distinct item_id from events
+			where user_id = $1 and at >= $2 and (kind = 'open' or (kind = 'impression' and at < $3))
+		) ev`,
 		userID, since.UTC(), before.UTC())
 	if err != nil {
 		return nil, err

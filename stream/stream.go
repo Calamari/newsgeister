@@ -6,11 +6,14 @@ package stream
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"go.laravel.com/cache"
+	"go.laravel.com/db"
 	"go.laravel.com/web"
 
 	"app/internal/rank"
@@ -151,31 +154,49 @@ func Rank(ctx context.Context, user *models.User, visit time.Time, shown []int64
 	since := visit.Add(-svc.Stream.Window)
 
 	limits, w := rank.LimitsOf(settings), rank.DefaultWeights
-	candidates, err := svc.Store.StreamCandidates(ctx, user.ID, store.CandidateQuery{
+
+	// The person's affinities and read stories are read while the
+	// candidates query runs.
+	var affinities map[int64]store.SourceAffinity
+	var read map[int64]bool
+	var affinitiesErr, readErr error
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		affinities, affinitiesErr = svc.Store.SourceAffinities(db.Concurrent(ctx), user.ID, visit.Add(-AffinityWindow))
+	})
+	wg.Go(func() { read, readErr = svc.Store.ReadClusters(db.Concurrent(ctx), user.ID, since, visit) })
+	candidates, err := svc.Store.StreamCandidates(db.Concurrent(ctx), user.ID, store.CandidateQuery{
 		Since: since, Until: visit, Language: settings.SummaryLanguage,
 		Limits: limits, Weights: w, TasteModel: svc.Stream.TasteModel,
 	})
-	if err != nil {
+	wg.Wait()
+	if err := errors.Join(err, affinitiesErr, readErr); err != nil {
 		return Ranking{}, err
 	}
-	candidates = slices.DeleteFunc(candidates, func(c rank.Candidate) bool { return slices.Contains(shown, c.ClusterID) })
-	affinities, err := svc.Store.SourceAffinities(ctx, user.ID, visit.Add(-AffinityWindow))
-	if err != nil {
-		return Ranking{}, err
+
+	if len(shown) > 0 {
+		skip := make(map[int64]bool, len(shown))
+		for _, cluster := range shown {
+			skip[cluster] = true
+		}
+		candidates = slices.DeleteFunc(candidates, func(c rank.Candidate) bool { return skip[c.ClusterID] })
 	}
 	for i := range candidates {
 		a := affinities[candidates[i].SourceID]
 		candidates[i].Affinity, candidates[i].Opens = a.Affinity, a.Opens
 	}
-	read, err := svc.Store.ReadClusters(ctx, user.ID, since, visit)
-	if err != nil {
-		return Ranking{}, err
-	}
 
 	stories := rank.Rank(candidates, limits, w, visit)
-	unread := slices.DeleteFunc(slices.Clone(stories), func(s rank.Story) bool { return read[s.ClusterID] })
-	seen := slices.DeleteFunc(stories, func(s rank.Story) bool { return !read[s.ClusterID] })
-	ranking := Ranking{Total: len(unread) + len(seen), Unread: len(unread), Entries: []Entry{}}
+	unread := make([]rank.Story, 0, len(stories))
+	var seen []rank.Story
+	for _, s := range stories {
+		if read[s.ClusterID] {
+			seen = append(seen, s)
+		} else {
+			unread = append(unread, s)
+		}
+	}
+	ranking := Ranking{Total: len(stories), Unread: len(unread), Entries: []Entry{}}
 
 	// Mix keeps both parts in score order as far as the source mix allows,
 	// so a block's best story comes first and gets its biggest tile; only

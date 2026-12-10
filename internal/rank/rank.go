@@ -196,7 +196,7 @@ func Rank(candidates []Candidate, l Limits, w Weights, now time.Time) []Story {
 		stories = append(stories, story)
 	}
 
-	slices.SortFunc(stories, func(a, b Story) int { return order(&a, &b) })
+	stories = sorted(stories)
 	for i := range stories {
 		s := &stories[i]
 		s.Features.HypeLowered = s.Features.HighHype && i > 0 && s.Score+w.Hype > stories[i-1].Score
@@ -261,6 +261,37 @@ func Mix(parts [][]Story, size, perSource, limit int) []Story {
 
 // order puts the higher score first, then the newer story, then the higher
 // id, so that the order is always the same.
+// sorted returns the stories in order. It sorts small keys and moves each
+// story once: sorting the stories themselves moved them around a lot.
+func sorted(stories []Story) []Story {
+	type key struct {
+		score     float64
+		published int64
+		id        int64
+		at        int
+	}
+	keys := make([]key, len(stories))
+	for i, s := range stories {
+		keys[i] = key{s.Score, s.PublishedAt.UnixNano(), s.ItemID, i}
+	}
+	slices.SortFunc(keys, func(a, b key) int {
+		if c := cmp.Compare(b.score, a.score); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.published, a.published); c != 0 {
+			return c
+		}
+
+		return cmp.Compare(b.id, a.id)
+	})
+	out := make([]Story, len(stories))
+	for i, k := range keys {
+		out[i] = stories[k.at]
+	}
+
+	return out
+}
+
 func order(a, b *Story) int {
 	if c := cmp.Compare(b.Score, a.Score); c != 0 {
 		return c

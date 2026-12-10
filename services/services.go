@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5"
 	"log/slog"
 	"net/url"
 	"time"
@@ -106,6 +107,7 @@ func New(env *config.Env, app *laravel.App) Services {
 	}
 
 	st := store.New(func(ctx context.Context) store.DB { return db.From(ctx) }, date.Now)
+	st.Raw = rawConnection
 	client := ingest.NewClient(cfg, st)
 	raw := &RawHTML{
 		Disk:      rawHTMLDisk(env, app.Config().Filesystems.Disks),
@@ -155,6 +157,31 @@ func New(env *config.Env, app *laravel.App) Services {
 			TasteModel: tasteModel(models.Config),
 		},
 	}
+}
+
+// rawConnection runs fn on a pgx connection of the pool, outside any
+// transaction (a query inside one, a test's too, must use its connection).
+// Queries on it skip the framework's query log.
+func rawConnection(ctx context.Context, fn func(conn *pgx.Conn) error) error {
+	d := db.From(ctx)
+	if d.InTransaction() || d.Pool() == nil {
+		return store.ErrNoRaw
+	}
+	conn, err := d.Pool().Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	return conn.Raw(func(driverConn any) error {
+		// The framework's driver wraps stdlib.Conn and keeps its Conn method.
+		c, ok := driverConn.(interface{ Conn() *pgx.Conn })
+		if !ok {
+			return store.ErrNoRaw
+		}
+
+		return fn(c.Conn())
+	})
 }
 
 func tasteModel(cfg ai.Config) string {
