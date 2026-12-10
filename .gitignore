@@ -12,10 +12,12 @@
 /.zed
 /app
 /app.exe
+/bin
 /bootstrap/ssr
 /node_modules
 /public/build
 /public/hot
 /storage/framework/air
 /storage/framework/air-queue
+/storage/framework/pids
 Thumbs.db

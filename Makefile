@@ -1,0 +1,74 @@
+# NewsGeister developer commands. Run `make help` for the list.
+# How-to: docs/how-to/local-setup.md
+
+BINARIES := web worker fetcher eval
+RUN := scripts/run.sh
+
+.DEFAULT_GOAL := help
+.PHONY: help setup start stop logs psql dev web worker fetcher scoring eval \
+	migrate migrate-fresh db-reset test lint check-internal build
+
+help: ## List the make targets
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+setup: ## First-time setup: .env with an app key, npm packages
+	@test -f .env || (cp .env.example .env && go run . key:generate)
+	npm ci --no-audit --no-fund
+
+start: ## Start the docker containers (Postgres, MinIO, Mailpit)
+	docker compose up -d --wait postgres minio mailpit
+	docker compose up minio-setup
+
+stop: ## Stop app processes started via make, then the containers
+	scripts/stop.sh
+
+logs: ## Follow the container logs
+	docker compose logs -f
+
+psql: ## Open a psql shell on the dev database
+	docker compose exec postgres psql -U postgres newsgeister
+
+dev: ## Run web server, queue worker and Vite dev server with reload
+	$(RUN) dev sh -c 'if command -v laravel >/dev/null; then laravel dev; else npm run dev; fi'
+
+web: ## Run only the web server (no reload; build assets with `npm run build` first)
+	$(RUN) web go run ./cmd/web
+
+worker: ## Run the queue worker
+	$(RUN) worker go run ./cmd/worker
+
+fetcher: ## Run the feed fetcher (stub until phase 1)
+	$(RUN) fetcher go run ./cmd/fetcher
+
+scoring: ## Run the scoring side (phase 0: just the worker)
+	@echo "Scoring/enrichment arrives in phase 2 as queue jobs. For now this starts the queue worker."
+	$(RUN) scoring go run ./cmd/worker
+
+eval: ## Run the eval runner (stub until phase 2)
+	go run ./cmd/eval
+
+migrate: ## Run pending migrations
+	go run . migrate
+
+migrate-fresh: ## Drop all tables and run every migration (dev data is lost)
+	go run . migrate:fresh
+
+db-reset: migrate-fresh ## Same as migrate-fresh
+
+test: ## Run all tests: Go (needs `make start`) and frontend type check
+	go test ./...
+	npm run types:check
+
+lint: ## gofmt, go vet, internal/ import rule, frontend lint and format
+	@out=$$(gofmt -l $$(go list -f '{{.Dir}}' ./...)); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+	go vet ./...
+	scripts/check-internal-imports.sh
+	npm run check
+
+check-internal: ## Check that internal/ doesn't import Laravel Go
+	scripts/check-internal-imports.sh
+
+build: ## Build frontend assets and all binaries into bin/
+	npm run build
+	@mkdir -p bin
+	@for b in $(BINARIES); do echo "go build -o bin/$$b ./cmd/$$b"; go build -o bin/$$b ./cmd/$$b || exit 1; done
