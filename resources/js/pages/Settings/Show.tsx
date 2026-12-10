@@ -32,11 +32,6 @@ interface Props {
     plan: string;
 }
 
-const lengths = [
-    { value: 'what', label: 'What happened, one line' },
-    { value: 'what_and_why', label: 'What and why, two lines' },
-];
-
 const providerNames: Record<string, string> = { google: 'Google', github: 'GitHub', microsoft: 'Microsoft' };
 
 export default function Show({ email, pendingEmail, emailCheck, settings, languages, plan }: Props) {
@@ -116,7 +111,9 @@ export default function Show({ email, pendingEmail, emailCheck, settings, langua
                                 <p className="meta ng-muted">
                                     With these settings a story needs facts of at least {form.data.factsMin}, is ranked
                                     lower once hype passes {form.data.hypeMax} and disappears when AI passes{' '}
-                                    {form.data.aiMax}. Stories that are not scored yet are shown and ranked by time.
+                                    {form.data.aiMax}. Only AI values from the language model hide a story; values from
+                                    the quick classifier show as "AI ?" and hide nothing. Stories that are not scored
+                                    yet are shown and ranked by time.
                                 </p>
                                 <Checkbox
                                     label='Show "Why?" on every tile'
@@ -134,11 +131,13 @@ export default function Show({ email, pendingEmail, emailCheck, settings, langua
                                     value={form.data.summaryLanguage}
                                     onChange={(event) => form.setData('summaryLanguage', event.target.value)}
                                 />
-                                <SelectField
-                                    label="Length"
-                                    options={lengths}
-                                    value={form.data.summaryLength}
-                                    onChange={(event) => form.setData('summaryLength', event.target.value)}
+                                <p className="meta ng-muted">Each story gets one line: what happened.</p>
+                                <Checkbox
+                                    label="Add a second line: why it matters"
+                                    description="Coming soon"
+                                    checked={false}
+                                    disabled
+                                    readOnly
                                 />
                             </div>
                         </Card>

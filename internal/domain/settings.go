@@ -14,7 +14,8 @@ type Settings struct {
 	HideWhyOnSmallTiles bool `json:"hide_why_on_small_tiles,omitzero"`
 	// SummaryLanguage is the language of the "what" lines.
 	SummaryLanguage string `json:"summary_language,omitzero"`
-	// SummaryLength is SummaryWhatOnly or SummaryWhatAndWhy.
+	// SummaryLength is SummaryWhatOnly; SummaryWhatAndWhy comes once there
+	// are "why" summaries (phase 3 review, D7).
 	SummaryLength string `json:"summary_length,omitzero"`
 }
 
@@ -40,7 +41,7 @@ func DefaultSettings() Settings {
 		HypeMax:         70,
 		AIMax:           85,
 		SummaryLanguage: "en",
-		SummaryLength:   SummaryWhatAndWhy,
+		SummaryLength:   SummaryWhatOnly,
 	}
 }
 
@@ -59,9 +60,7 @@ func (s Settings) Resolved() Settings {
 	if !IsSummaryLanguage(s.SummaryLanguage) {
 		s.SummaryLanguage = d.SummaryLanguage
 	}
-	if s.SummaryLength != SummaryWhatOnly {
-		s.SummaryLength = SummaryWhatAndWhy
-	}
+	s.SummaryLength = SummaryWhatOnly
 
 	return s
 }

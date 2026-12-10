@@ -115,7 +115,7 @@ func TestARenamedHandleStaysReservedForNinetyDays(t *testing.T) {
 	user := client.Create(factories.User, func(u *models.User) { u.Handle = "old_name" })
 	settings := map[string]any{
 		"handle": "new_name", "email": user.Email, "factsMin": 30, "hypeMax": 70, "aiMax": 85,
-		"showWhyEverywhere": true, "summaryLanguage": "en", "summaryLength": "what_and_why",
+		"showWhyEverywhere": true, "summaryLanguage": "en", "summaryLength": "what",
 	}
 
 	client.ActingAs(&user).PutJSON("/settings", settings).AssertRedirect("/settings")

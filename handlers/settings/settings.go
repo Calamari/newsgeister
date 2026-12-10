@@ -39,7 +39,7 @@ func (f *Form) Rules() validation.Rules {
 		rule.Field(&f.HypeMax, rule.Required, rule.Between(1, 100)),
 		rule.Field(&f.AIMax, rule.Required, rule.Between(1, 100)),
 		rule.Field(&f.SummaryLanguage, rule.Required, rule.In(languages...)),
-		rule.Field(&f.SummaryLength, rule.Required, rule.In(domain.SummaryWhatOnly, domain.SummaryWhatAndWhy)),
+		rule.Field(&f.SummaryLength, rule.Required, rule.In(domain.SummaryWhatOnly)),
 	)
 }
 

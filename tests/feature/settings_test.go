@@ -37,7 +37,7 @@ func TestSettingsShowTheDefaults(t *testing.T) {
 		AssertProp("settings.hypeMax", 70).
 		AssertProp("settings.aiMax", 85).
 		AssertProp("settings.showWhyEverywhere", true).
-		AssertProp("settings.summaryLength", "what_and_why").
+		AssertProp("settings.summaryLength", "what").
 		AssertProp("plan", "free")
 }
 
@@ -63,8 +63,10 @@ func TestSettingsRejectValuesOutOfRange(t *testing.T) {
 	form := settingsForm(user)
 	form["aiMax"] = 101
 	form["summaryLanguage"] = "fr"
+	// "What and why" is coming once there are "why" summaries.
+	form["summaryLength"] = "what_and_why"
 
-	client.ActingAs(&user).PutJSON("/settings", form).AssertInvalid("aiMax", "summaryLanguage")
+	client.ActingAs(&user).PutJSON("/settings", form).AssertInvalid("aiMax", "summaryLanguage", "summaryLength")
 }
 
 func TestANewEmailCountsOnceItsLinkIsOpened(t *testing.T) {
