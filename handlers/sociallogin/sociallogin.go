@@ -90,7 +90,8 @@ func findUser(ctx context.Context, profile *social.Profile) (*models.User, error
 		return nil, err
 	}
 
-	email := profile.VerifiedEmail()
+	// Our emails are stored in lowercase; providers keep the case people typed.
+	email := strings.ToLower(profile.VerifiedEmail())
 	if email == "" {
 		return nil, nil
 	}

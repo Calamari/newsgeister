@@ -13,6 +13,7 @@ import (
 	"app/accounts"
 	"app/handlers/sociallogin"
 	"app/internal/domain"
+	"app/services"
 )
 
 type ChooseHandle struct {
@@ -44,6 +45,13 @@ func Store(r *web.Request) *web.Response {
 	pending, ok := r.Session().Value[sociallogin.Pending](sociallogin.PendingKey)
 	if !ok {
 		return web.RedirectRoute("register")
+	}
+
+	if !services.From(r).Accounts.RegistrationOpen {
+		r.Session().Forget(sociallogin.PendingKey)
+		inertia.Flash(r, "toast", "Sign-ups are closed right now.")
+
+		return web.RedirectRoute("login")
 	}
 
 	form, err := r.Validate[ChooseHandle]()

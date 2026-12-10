@@ -17,6 +17,7 @@ import (
 	"app/accounts"
 	"app/database/factories"
 	"app/models"
+	"app/services"
 	"app/tests"
 )
 
@@ -213,5 +214,30 @@ func TestClosedRegistrationTurnsNewPeopleAway(t *testing.T) {
 
 	client.Get("/register").AssertOK().AssertProp("open", false)
 	client.Post("/register", signUp("late_reader", "late@example.com")).AssertRedirect("/register")
+	client.AssertDatabaseCount("users", 0)
+}
+
+func TestSocialLoginLinksAnExistingAccountByEmail(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"GITHUB_CLIENT_ID": "id", "GITHUB_CLIENT_SECRET": "secret",
+	}))
+	user := client.Create(factories.User, func(u *models.User) { u.Email = "kim@example.com" })
+	github := client.FakeSocial(social.GitHub, &social.Profile{ID: "gh-1", Email: "Kim@Example.com", EmailVerified: true})
+
+	github.Get("/auth/github/callback").AssertRedirect("/stream")
+	client.AssertDatabaseHas("users", db.Values{"id": user.ID, "provider": "github", "provider_id": "gh-1"})
+	client.AssertDatabaseCount("users", 1)
+}
+
+func TestClosingSignUpStopsAHalfFinishedSocialSignUp(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"GOOGLE_CLIENT_ID": "id", "GOOGLE_CLIENT_SECRET": "secret",
+	}))
+	google := client.FakeSocial(social.Google, &social.Profile{ID: "g-1", Email: "kim@example.com", EmailVerified: true})
+	google.Get("/auth/google/callback").AssertRedirect("/signup/handle")
+
+	// Sign-up closes while they choose a handle.
+	services.From(client.Context()).Accounts.RegistrationOpen = false
+	client.Post("/signup/handle", url.Values{"handle": {"kim_reads"}}).AssertRedirect("/login")
 	client.AssertDatabaseCount("users", 0)
 }
