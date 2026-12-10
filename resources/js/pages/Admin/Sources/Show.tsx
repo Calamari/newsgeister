@@ -13,6 +13,7 @@ import type { ItemSummary, SourceSummary } from '../../../types/admin';
 interface Props {
     source: SourceSummary;
     items: ItemSummary[];
+    windowDays: number;
     now: string;
 }
 
@@ -24,7 +25,7 @@ const columns = [
     { key: 'minutes', label: 'Reading time', align: 'right' as const },
 ];
 
-export default function Show({ source, items, now }: Props) {
+export default function Show({ source, items, windowDays, now }: Props) {
     const name = source.title || source.url;
 
     const rows = items.map((item) => ({
@@ -65,7 +66,11 @@ export default function Show({ source, items, now }: Props) {
             {source.lastError && <Notice status="warn">Last error: {source.lastError}</Notice>}
 
             <Row>
-                <StatTile label="Items" value={source.itemsTotal} note={`${source.itemsLast24h} in the last 24 h`} />
+                <StatTile
+                    label={`Items, last ${windowDays} days`}
+                    value={source.itemsInWindow}
+                    note={`${source.itemsLast24h} in the last 24 h`}
+                />
                 <StatTile label="Ready" value={source.itemsReady} />
                 <StatTile label="In progress" value={source.itemsPending} />
                 <StatTile label="Failed" value={source.itemsFailed} />

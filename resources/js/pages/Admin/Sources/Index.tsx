@@ -9,25 +9,26 @@ import type { SourceSummary } from '../../../types/admin';
 
 interface Props {
     sources: SourceSummary[];
+    windowDays: number;
     now: string;
 }
 
-const columns = [
+const columns = (windowDays: number) => [
     { key: 'source', label: 'Source', width: 30 },
     { key: 'kind', label: 'Kind' },
     { key: 'health', label: 'Health' },
     { key: 'fetched', label: 'Last fetched' },
     { key: 'next', label: 'Next fetch' },
-    { key: 'total', label: 'Items', align: 'right' as const },
+    { key: 'total', label: `Items, ${windowDays} d`, align: 'right' as const },
     { key: 'day', label: 'Last 24 h', align: 'right' as const },
     { key: 'ready', label: 'Ready', align: 'right' as const },
     { key: 'failed', label: 'Failed', align: 'right' as const },
     { key: 'duplicates', label: 'Duplicates', align: 'right' as const },
 ];
 
-export default function Index({ sources, now }: Props) {
+export default function Index({ sources, windowDays, now }: Props) {
     const failing = sources.filter((source) => source.health !== 'ok').length;
-    const items = sources.reduce((sum, source) => sum + source.itemsTotal, 0);
+    const items = sources.reduce((sum, source) => sum + source.itemsInWindow, 0);
 
     const rows = sources.map((source) => ({
         source: (
@@ -46,7 +47,7 @@ export default function Index({ sources, now }: Props) {
                 <span className="meta ng-muted">every {duration(source.fetchIntervalSeconds)}</span>
             </Lines>
         ),
-        total: source.itemsTotal,
+        total: source.itemsInWindow,
         day: source.itemsLast24h,
         ready: source.itemsReady,
         failed: source.itemsFailed,
@@ -57,11 +58,15 @@ export default function Index({ sources, now }: Props) {
         <AdminShell title="Sources">
             <PageHeader
                 title="Sources"
-                subtitle={[count(sources.length, 'source'), `${failing} not healthy`, count(items, 'item')].join(' · ')}
+                subtitle={[
+                    count(sources.length, 'source'),
+                    `${failing} not healthy`,
+                    `${count(items, 'item')} in the last ${windowDays} days`,
+                ].join(' · ')}
             />
             <Card padding="none">
                 {sources.length > 0 ? (
-                    <DataTable columns={columns} rows={rows} minWidth={1040} />
+                    <DataTable columns={columns(windowDays)} rows={rows} minWidth={1040} />
                 ) : (
                     <p className="body app-empty">No sources yet. Run make seed to load the seed feeds.</p>
                 )}

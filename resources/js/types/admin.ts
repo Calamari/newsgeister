@@ -15,7 +15,9 @@ export interface SourceSummary {
     nextFetchAt: string | null;
     fetchIntervalSeconds: number;
     consecutiveFailures: number;
-    itemsTotal: number;
+    /** Items created in the window (windowDays) and in the last 24 h; the
+     * state counts below cover the window too. */
+    itemsInWindow: number;
     itemsLast24h: number;
     itemsReady: number;
     itemsFailed: number;

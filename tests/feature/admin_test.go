@@ -3,6 +3,7 @@ package feature_test
 import (
 	"encoding/base64"
 	"fmt"
+	"net/http"
 	"testing"
 
 	"go.laravel.com/db"
@@ -32,6 +33,43 @@ func TestTheAdminAreaAsksForCredentials(t *testing.T) {
 	client.WithHeader("Authorization", basicAuth("admin", "wrong")).Get("/admin/sources").AssertUnauthorized()
 }
 
+func TestWrongAdminCredentialsAreRateLimited(t *testing.T) {
+	client := tests.New(t, adminCredentials)
+	guesser := client.WithHeader("Authorization", basicAuth("admin", "guess"))
+
+	for range 5 {
+		guesser.Get("/admin/sources").AssertUnauthorized()
+	}
+	guesser.Get("/admin/sources").AssertStatus(http.StatusTooManyRequests)
+	client.WithHeader("Authorization", basicAuth("admin", "secret")).Get("/admin/sources").AssertStatus(http.StatusTooManyRequests)
+}
+
+func TestAnAdminURLWithANonNumericIDIsNotFound(t *testing.T) {
+	admin := tests.New(t, adminCredentials).WithHeader("Authorization", basicAuth("admin", "secret"))
+
+	admin.Get("/admin/sources/feeds").AssertNotFound()
+	admin.Post("/admin/sources/feeds/fetches", nil).AssertNotFound()
+}
+
+func TestTheAdminCountsCoverTheLastSevenDays(t *testing.T) {
+	client := tests.New(t, adminCredentials)
+	ctx := client.Context()
+	sourceID := addSource(t, client, "https://news.example/feed.xml")
+	insertItem(t, ctx, sourceID, itemRow{state: "ready"})
+	old := insertItem(t, ctx, sourceID, itemRow{state: "ready"})
+	if _, err := db.Exec(ctx, "update items set created_at = now() - interval '8 days' where id = $1", old); err != nil {
+		t.Fatal(err)
+	}
+
+	client.WithHeader("Authorization", basicAuth("admin", "secret")).Get("/admin/sources").
+		AssertProp("windowDays", 7).
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.First("sources", func(source *webtest.JSON) {
+				source.Equals("itemsInWindow", 1).Equals("itemsReady", 1).Etc()
+			}).Etc()
+		})
+}
+
 func TestAdminsSeeTheSourcesAndTheirItems(t *testing.T) {
 	client := tests.New(t, adminCredentials)
 	site := newsSite(t)
@@ -44,7 +82,7 @@ func TestAdminsSeeTheSourcesAndTheirItems(t *testing.T) {
 			props.Count("sources", 1).First("sources", func(source *webtest.JSON) {
 				source.Equals("title", "Test Gazette").
 					Equals("health", "ok").
-					Equals("itemsTotal", 3).
+					Equals("itemsInWindow", 3).
 					Equals("itemsReady", 2).
 					Equals("itemsDuplicate", 1).
 					Etc()

@@ -8,7 +8,9 @@ import (
 	"app/internal/ingest"
 )
 
-// SourceSummary is a source with its item counts, for the admin page.
+// SourceSummary is a source with its item counts, for the admin page. The
+// counts cover the items created since the start of a window (a week), so
+// that the page needn't count the whole table.
 type SourceSummary struct {
 	ID                  int64      `json:"id"`
 	Title               string     `json:"title"`
@@ -22,7 +24,7 @@ type SourceSummary struct {
 	NextFetchAt         *time.Time `json:"nextFetchAt"`
 	FetchIntervalSecs   int64      `json:"fetchIntervalSeconds"`
 	ConsecutiveFailures int        `json:"consecutiveFailures"`
-	ItemsTotal          int64      `json:"itemsTotal"`
+	ItemsInWindow       int64      `json:"itemsInWindow"`
 	ItemsLast24h        int64      `json:"itemsLast24h"`
 	ItemsReady          int64      `json:"itemsReady"`
 	ItemsFailed         int64      `json:"itemsFailed"`
@@ -47,21 +49,21 @@ const summaryQuery = `
 	select s.id, s.title, s.url, s.site_url, s.kind, s.language, s.health, s.last_fetched_at,
 		s.last_error, s.next_fetch_at, s.fetch_interval_seconds, s.consecutive_failures,
 		count(i.id),
-		count(i.id) filter (where i.created_at >= $1),
+		count(i.id) filter (where i.created_at >= $2),
 		count(i.id) filter (where i.state = 'ready'),
 		count(i.id) filter (where i.state = 'failed'),
 		count(i.id) filter (where i.state = 'duplicate'),
 		count(i.id) filter (where i.state in ('discovered', 'fetched', 'extracted'))
 	from sources s
-	left join items i on i.source_id = s.id`
+	left join items i on i.source_id = s.id and i.created_at >= $1`
 
-// SourceSummaries lists every source with its item counts; "last 24 h" counts
-// items created since dayAgo.
-func (s *Store) SourceSummaries(ctx context.Context, dayAgo time.Time) ([]SourceSummary, error) {
+// SourceSummaries lists every source with the counts of its items created
+// since windowStart, and of those since dayAgo.
+func (s *Store) SourceSummaries(ctx context.Context, windowStart, dayAgo time.Time) ([]SourceSummary, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, summaryQuery+`
 		group by s.id
 		order by lower(coalesce(s.title, s.url)), s.id`,
-		dayAgo)
+		windowStart, dayAgo)
 	if err != nil {
 		return nil, err
 	}
@@ -79,11 +81,11 @@ func (s *Store) SourceSummaries(ctx context.Context, dayAgo time.Time) ([]Source
 	return summaries, rows.Err()
 }
 
-func (s *Store) SourceSummary(ctx context.Context, id int64, dayAgo time.Time) (SourceSummary, error) {
+func (s *Store) SourceSummary(ctx context.Context, id int64, windowStart, dayAgo time.Time) (SourceSummary, error) {
 	row := s.db(ctx).QueryRowContext(ctx, summaryQuery+`
-		where s.id = $2
+		where s.id = $3
 		group by s.id`,
-		dayAgo, id)
+		windowStart, dayAgo, id)
 	summary, err := scanSummary(row)
 	if isNoRows(err) {
 		return summary, ingest.ErrNotFound
@@ -140,7 +142,7 @@ func scanSummary(row scanner) (SourceSummary, error) {
 	)
 	err := row.Scan(&s.ID, &title, &s.URL, &siteURL, &s.Kind, &language, &s.Health, &lastFetchedAt,
 		&lastError, &nextFetchAt, &interval, &s.ConsecutiveFailures,
-		&s.ItemsTotal, &s.ItemsLast24h, &s.ItemsReady, &s.ItemsFailed, &s.ItemsDuplicate, &s.ItemsPending)
+		&s.ItemsInWindow, &s.ItemsLast24h, &s.ItemsReady, &s.ItemsFailed, &s.ItemsDuplicate, &s.ItemsPending)
 	if err != nil {
 		return s, err
 	}

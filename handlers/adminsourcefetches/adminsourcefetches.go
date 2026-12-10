@@ -17,7 +17,7 @@ import (
 func Store(r *web.Request) *web.Response {
 	id, err := r.PathInt("source")
 	if err != nil {
-		return web.Fail(err)
+		return web.Abort(http.StatusNotFound)
 	}
 
 	err = services.From(r).Store.ScheduleNow(r, id, date.Now(r))
