@@ -167,8 +167,11 @@ Actions: `hide`, `downrank`, `boost`, `always_show`. Conditions: signal comparis
 | Recommendations I send directly to a friend | ❌ | ✅ recipient only | ✅ |
 | My sources, reads, likes, votes, rules, stats | ❌ | ❌ | ✅ |
 | Combined "what all my friends recommend" feed | – | – | ✅ paid plan |
+| Comments on my recommendations | ❌ | ✅ all my friends (read and write) | ✅ |
 
 Friends never influence ranking. They show up in a separate "what your friends recommend" section.
+
+**Comments** belong to a recommendation. The recommender's friends can read and write them; strangers on the public page see the recommendation but no comments. A commenter's handle is therefore visible to the recommender's other friends, even if they aren't friends with each other.
 
 **Friendship** is mutual. It is stored as directed edges in `connections(from, to, kind, status)`: friends = both edges `accepted`. A later one-way **follow** is a `kind` value, no migration. `blocked` hides a user everywhere.
 
@@ -248,13 +251,12 @@ Unknown, so: build for one Postgres server, one web process, a few workers and o
 1. **Showing stored content**: we store main content to score, dedup, search and re-score. Showing full text in the app or the Morning PDF is redistribution and needs a legal check (German/EU press publishers' right, copyright). Until then: show summary + excerpt + link out. Options: full text only for sources that permit it, or the PDF contains summaries + links.
 2. **Invite emails from our server**: in Germany, "tell a friend" emails sent by a service on behalf of a user can count as unsolicited advertising (BGH, I ZR 208/12). Alternative: the user shares the invite link themselves (mail client, messenger), or a legal check of the server-sent variant.
 3. **Public vs. direct recommendations**: is every recommendation public on `/@handle/recommends`, or does the user choose per recommendation ("to @mara only" vs. "public")?
-4. **Comments on recommendations**: who sees them (sender + recipients, or anyone on the public page)? Can strangers comment?
-5. **Free vs. paid** now that nothing is public by default: what exactly does the free user get from friends (direct recommendations in their inbox? each friend's page?), and what does the paid combined feed add?
-6. **Display name**: shown to friends only, or not at all (handle only)?
-7. **Mock-ups** still show the old model ("Friends reading" column, "Your friends read these", "two friends read this source", "Public feed" badge, "Go private"); they need a pass.
-8. **Friend limit**: a cap keeps the friends' feed cheap.
-9. **Follow** concept: if it comes, a follower sees the same as the public (the recommendations page), plus notifications?
-10. **Jev**: confirm pricing, data retention, hosting region and terms on TypeSafe's own docs (jevai.net describes itself as an unofficial community site; Jev is in early access).
-11. **Laravel Go maturity**: version and stability; mitigated by keeping domain logic framework-free.
-12. **Ads**: own slots or a network (consent/tracking implications).
-13. **Paywalled sources**: skip, teaser only, or user's own subscription?
+4. **Free vs. paid** now that nothing is public by default: what exactly does the free user get from friends (direct recommendations in their inbox? each friend's page?), and what does the paid combined feed add?
+5. **Display name**: shown to friends only, or not at all (handle only)?
+6. **Mock-ups** still show the old model ("Friends reading" column, "Your friends read these", "two friends read this source", "Public feed" badge, "Go private"); they need a pass.
+7. **Friend limit**: a cap keeps the friends' feed cheap.
+8. **Follow** concept: if it comes, a follower sees the same as the public (the recommendations page), plus notifications?
+9. **Jev**: confirm pricing, data retention, hosting region and terms on TypeSafe's own docs (jevai.net describes itself as an unofficial community site; Jev is in early access).
+10. **Laravel Go maturity**: version and stability; mitigated by keeping domain logic framework-free.
+11. **Ads**: own slots or a network (consent/tracking implications).
+12. **Paywalled sources**: skip, teaser only, or user's own subscription?
