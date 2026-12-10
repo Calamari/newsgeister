@@ -6,3 +6,17 @@ A news and feed aggregator with a social layer: personal ranked stream, AI summa
 - Plan: [docs/planning/plan.md](docs/planning/plan.md)
 - Decisions: [docs/adr/](docs/adr/)
 - UI concepts: [docs/designs/](docs/designs/) (outdated in places, see [docs/planning/design-changes.md](docs/planning/design-changes.md))
+
+## Getting started
+
+Needs Go 1.27+ (an older `go` downloads it automatically), Node.js 22.18+ and Docker.
+
+```shell
+make setup     # .env with an app key, npm packages
+make start     # Postgres + pgvector (port 5436), MinIO, Mailpit
+make migrate
+make dev       # http://127.0.0.1:8000 with queue worker and Vite
+make test
+```
+
+`make help` lists all targets. Details: [docs/how-to/local-setup.md](docs/how-to/local-setup.md), problems: [docs/troubleshooting.md](docs/troubleshooting.md). Built on [Laravel Go](https://laravel.com/go) (v0.3.0); conventions for coding agents are in [AGENTS.md](AGENTS.md).
