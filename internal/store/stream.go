@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,48 +28,174 @@ func splitList(s string) []string {
 }
 
 // StreamCandidates are the ready items of the person's active subscriptions
-// published since since, with their taste similarity computed exactly from
-// the stored taste vector (no index; see docs/how-to/stream.md).
-func (s *Store) StreamCandidates(ctx context.Context, userID int64, since time.Time, language string) ([]rank.Candidate, error) {
+// published since since, with their taste similarity computed exactly over
+// the 256-dimension taste embeddings (no index; see the migration
+// add_ranking_columns). Title, summary and labels, which only topics are
+// matched against, come only for subscriptions with topics. The query leaves
+// out what rank would drop for certain (the hard filters, and stories of
+// "only strong matches" subscriptions without topics that aren't close to
+// the taste), so that fewer rows travel; rank checks them all again.
+func (s *Store) StreamCandidates(ctx context.Context, userID int64, since time.Time, language string, l rank.Limits, w rank.Weights) ([]rank.Candidate, error) {
+	subs, err := s.activeSubscriptions(ctx, userID)
+	if err != nil || len(subs) == 0 {
+		return nil, err
+	}
+
+	// The fence (offset 0) computes each row's similarity once, for the
+	// filter and the result. Signals come packed in one integer and the
+	// title with the labels in one text: with tens of thousands of rows,
+	// every column scanned costs milliseconds.
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		select i.id, i.source_id, coalesce(i.cluster_id, i.id), coalesce(nullif(s.title, ''), s.url),
-			sub.mode, array_to_string(sub.topics, chr(31)),
-			coalesce(i.title, ''), coalesce(su.what, ''), coalesce(array_to_string(e.labels, chr(31)), ''),
-			`+signalColumns+`,
-			case when vector_dims(e.embedding) = vector_dims(t.vector) then 1 - (e.embedding <=> t.vector) end,
-			coalesce(i.published_at, i.created_at)
-		from subscriptions sub
-		join sources s on s.id = sub.source_id
-		join items i on i.source_id = sub.source_id and coalesce(i.published_at, i.created_at) >= $2
-		left join item_enrichments e on e.item_id = i.id
-		left join item_summaries su on su.item_id = i.id and su.language = $3
-		left join user_tastes t on t.user_id = sub.user_id
-		where sub.user_id = $1 and not sub.paused and i.state = 'ready'`,
-		userID, since.UTC(), language)
+		with taste as materialized (
+			select l2_normalize(subvector(vector, 1, 256))::halfvec(256) as vector from user_tastes
+			where user_id = $1 and vector_dims(vector) >= 256
+		)
+		select id, source_id, cluster_id, case when topical then title || chr(30) || labels else '' end,
+			coalesce(facts, 1023) | (coalesce(hype, 1023) << 10) | (coalesce(ai, 1023) << 20)
+				| (coalesce(ai_confidence < $5, false)::int << 30),
+			similarity, published_at
+		from (
+			select i.id, i.source_id, coalesce(i.cluster_id, i.id) as cluster_id, sub.mode, sub.topical,
+				coalesce(i.title, '') as title, coalesce(array_to_string(e.labels, chr(31)), '') as labels,
+				e.facts, e.hype, e.ai_likelihood as ai, e.ai_confidence,
+				1 - (e.taste_embedding <=> (select vector from taste)) as similarity,
+				coalesce(i.published_at, i.created_at) as published_at
+			from (select source_id, mode, cardinality(topics) > 0 as topical from subscriptions where user_id = $1 and not paused) sub
+			join items i on i.source_id = sub.source_id and coalesce(i.published_at, i.created_at) >= $2
+			left join item_enrichments e on e.item_id = i.id
+			where i.state = 'ready'
+			offset 0
+		) c
+		where coalesce(facts >= $3, true) and (coalesce(ai <= $4, true) or coalesce(ai_confidence < $5, false))
+			and (mode <> 'strong_only' or topical or coalesce(similarity >= $6, false))`,
+		userID, since.UTC(), l.FactsMin, l.AIMax, domain.AIConfidenceMin, w.StrongSimilarity)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var candidates []rank.Candidate
+	// Doubling, not append's slower growth for large slices: a stream can
+	// have tens of thousands of candidates, and copying them added up.
+	candidates := make([]rank.Candidate, 0, 1024)
 	for rows.Next() {
+		if len(candidates) == cap(candidates) {
+			candidates = slices.Grow(candidates, len(candidates))
+		}
 		var c rank.Candidate
-		var topics, labels string
-		var facts, hype, ai sql.NullInt64
-		var aiConfidence, similarity sql.NullFloat64
-		if err := rows.Scan(&c.ItemID, &c.SourceID, &c.ClusterID, &c.Source, &c.Mode, &topics,
-			&c.Title, &c.Summary, &labels, &facts, &hype, &ai, &aiConfidence, &similarity, &c.PublishedAt); err != nil {
+		var text string
+		var signals int64
+		var similarity sql.NullFloat64
+		if err := rows.Scan(&c.ItemID, &c.SourceID, &c.ClusterID, &text, &signals, &similarity, &c.PublishedAt); err != nil {
 			return nil, err
 		}
-		c.Topics, c.Labels = splitList(topics), splitList(labels)
-		c.Signals = scanSignals(facts, hype, ai, aiConfidence)
+		sub := subs[c.SourceID]
+		c.Source, c.Mode, c.Topics = sub.name, sub.mode, sub.topics
+		title, labels, _ := strings.Cut(text, "\x1e")
+		c.Text, c.Labels = title, splitList(labels)
+		// One allocation for the values the candidate points to, not four.
+		v := &packed{similarity: similarity.Float64}
+		c.Signals = v.unpack(signals)
 		if similarity.Valid {
-			c.Similarity = &similarity.Float64
+			c.Similarity = &v.similarity
 		}
 		candidates = append(candidates, c)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 
-	return candidates, rows.Err()
+	return candidates, s.addSummaries(ctx, candidates, language)
+}
+
+// packed holds a candidate's signals and similarity, unpacked from the
+// candidates query.
+type packed struct {
+	facts, hype, ai int
+	similarity      float64
+}
+
+const packedNull = 1023
+
+func (v *packed) unpack(signals int64) domain.Signals {
+	value := func(shift int, into *int) *int {
+		*into = int(signals>>shift) & packedNull
+		if *into == packedNull {
+			return nil
+		}
+
+		return into
+	}
+	s := domain.Signals{Facts: value(0, &v.facts), Hype: value(10, &v.hype), AI: value(20, &v.ai)}
+	s.AIUnsure = s.AI != nil && signals>>30&1 == 1
+
+	return s
+}
+
+type subscription struct {
+	name   string
+	mode   string
+	topics []string
+}
+
+// activeSubscriptions are the person's subscriptions that aren't paused, by
+// source.
+func (s *Store) activeSubscriptions(ctx context.Context, userID int64) (map[int64]subscription, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select s.id, coalesce(nullif(s.title, ''), s.url), sub.mode, array_to_string(sub.topics, chr(31))
+		from subscriptions sub join sources s on s.id = sub.source_id
+		where sub.user_id = $1 and not sub.paused`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	subs := map[int64]subscription{}
+	for rows.Next() {
+		var id int64
+		var sub subscription
+		var topics string
+		if err := rows.Scan(&id, &sub.name, &sub.mode, &topics); err != nil {
+			return nil, err
+		}
+		sub.topics = splitList(topics)
+		subs[id] = sub
+	}
+
+	return subs, rows.Err()
+}
+
+// addSummaries adds the "what" line to the text of the candidates with
+// topics. A query of its own: joined into the candidates query, a generic
+// plan hashed all candidates to find a few thousand summaries.
+func (s *Store) addSummaries(ctx context.Context, candidates []rank.Candidate, language string) error {
+	byID := map[int64]int{}
+	var ids []int64
+	for i, c := range candidates {
+		if len(c.Topics) > 0 {
+			byID[c.ItemID] = i
+			ids = append(ids, c.ItemID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select item_id, what from item_summaries where item_id = any($1::bigint[]) and language = $2`, ids, language)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var what string
+		if err := rows.Scan(&id, &what); err != nil {
+			return err
+		}
+		c := &candidates[byID[id]]
+		c.Text += " " + what
+	}
+
+	return rows.Err()
 }
 
 // SourceAffinities are the person's leanings towards their sources from

@@ -5,11 +5,13 @@
 package rank
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"app/internal/domain"
 )
@@ -29,9 +31,9 @@ type Candidate struct {
 	// Mode and Topics are the person's subscription to the item's source.
 	Mode   string
 	Topics []string
-	Title  string
-	// Summary is the "what" line, if the item has one; topics match it too.
-	Summary string
+	// Text is the title and the "what" line, which topics are matched
+	// against along with the labels.
+	Text    string
 	Labels  []string
 	Signals domain.Signals
 	// Similarity is the cosine of the item's embedding and the person's taste
@@ -95,16 +97,15 @@ type Features struct {
 
 // Story is a ranked candidate.
 type Story struct {
-	Candidate
+	*Candidate
 	Features Features
 	Score    float64
-	Why      string
 }
 
 // Hidden reports whether the person's hard filters drop the candidate. A
 // signal that is missing, or an AI value given with too little confidence,
 // hides nothing.
-func Hidden(c Candidate, l Limits) bool {
+func Hidden(c *Candidate, l Limits) bool {
 	s := c.Signals
 	if s.Facts != nil && *s.Facts < l.FactsMin {
 		return true
@@ -114,9 +115,13 @@ func Hidden(c Candidate, l Limits) bool {
 }
 
 // Measure computes a candidate's features at now.
-func Measure(c Candidate, l Limits, w Weights, now time.Time) Features {
+func Measure(c *Candidate, l Limits, w Weights, now time.Time) Features {
+	return measure(c, l, w, now, words{})
+}
+
+func measure(c *Candidate, l Limits, w Weights, now time.Time, norm words) Features {
 	f := Features{
-		Topics:    MatchedTopics(c),
+		Topics:    matchedTopics(c, norm),
 		Affinity:  max(-1, min(1, c.Affinity)),
 		Freshness: Freshness(c.PublishedAt, now, w.HalfLife),
 		HighHype:  c.Signals.Hype != nil && *c.Signals.Hype > l.HypeMax,
@@ -156,15 +161,18 @@ func Freshness(published, now time.Time, halfLife time.Duration) float64 {
 }
 
 // Rank filters, scores and orders the candidates, best first, keeping the
-// best-scored story of each cluster.
+// best-scored story of each cluster. Why explains a story's place; it is left
+// to the caller, who shows only the first few hundred.
 func Rank(candidates []Candidate, l Limits, w Weights, now time.Time) []Story {
 	best := make(map[int64]int, len(candidates))
 	stories := make([]Story, 0, len(candidates))
-	for _, c := range candidates {
+	norm := words{}
+	for i := range candidates {
+		c := &candidates[i]
 		if Hidden(c, l) {
 			continue
 		}
-		f := Measure(c, l, w, now)
+		f := measure(c, l, w, now, norm)
 		if c.Mode == ModeStrongOnly && !f.Strong(w) {
 			continue
 		}
@@ -174,7 +182,7 @@ func Rank(candidates []Candidate, l Limits, w Weights, now time.Time) []Story {
 			cluster = -c.ItemID
 		}
 		if i, ok := best[cluster]; ok {
-			if better(story, stories[i]) {
+			if order(&story, &stories[i]) < 0 {
 				stories[i] = story
 			}
 
@@ -184,50 +192,42 @@ func Rank(candidates []Candidate, l Limits, w Weights, now time.Time) []Story {
 		stories = append(stories, story)
 	}
 
-	slices.SortFunc(stories, func(a, b Story) int {
-		if better(a, b) {
-			return -1
-		}
-		if better(b, a) {
-			return 1
-		}
-
-		return 0
-	})
-	for i := range stories {
-		stories[i].Why = Why(stories[i], w)
-	}
+	slices.SortFunc(stories, func(a, b Story) int { return order(&a, &b) })
 
 	return stories
 }
 
-func better(a, b Story) bool {
-	if a.Score != b.Score {
-		return a.Score > b.Score
+// order puts the higher score first, then the newer story, then the higher
+// id, so that the order is always the same.
+func order(a, b *Story) int {
+	if c := cmp.Compare(b.Score, a.Score); c != 0 {
+		return c
 	}
-	if !a.PublishedAt.Equal(b.PublishedAt) {
-		return a.PublishedAt.After(b.PublishedAt)
+	if c := b.PublishedAt.Compare(a.PublishedAt); c != 0 {
+		return c
 	}
 
-	return a.ItemID > b.ItemID
+	return cmp.Compare(b.ItemID, a.ItemID)
 }
 
-// MatchedTopics are the subscription's topics found in the item's labels,
-// title or summary, as whole words without regard to case.
-func MatchedTopics(c Candidate) []string {
+// MatchedTopics are the subscription's topics found in the item's labels or
+// text, as whole words without regard to case.
+func MatchedTopics(c *Candidate) []string {
+	return matchedTopics(c, words{})
+}
+
+func matchedTopics(c *Candidate, norm words) []string {
 	if len(c.Topics) == 0 {
 		return nil
 	}
-	text := " " + strings.Join(words(c.Title+" "+c.Summary), " ") + " "
+	text := normalize(c.Text)
 	var matched []string
 	for _, topic := range c.Topics {
-		t := strings.Join(words(topic), " ")
-		if t == "" {
+		t := norm.of(topic)
+		if t == " " {
 			continue
 		}
-		if slices.ContainsFunc(c.Labels, func(label string) bool {
-			return strings.Join(words(strings.ReplaceAll(label, "_", " ")), " ") == t
-		}) || strings.Contains(text, " "+t+" ") {
+		if slices.ContainsFunc(c.Labels, func(label string) bool { return norm.of(label) == t }) || strings.Contains(text, t) {
 			matched = append(matched, topic)
 		}
 	}
@@ -235,10 +235,59 @@ func MatchedTopics(c Candidate) []string {
 	return matched
 }
 
-func words(s string) []string {
-	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
+// words keeps the normalized forms of topics and labels, which repeat
+// across candidates.
+type words map[string]string
+
+func (w words) of(s string) string {
+	n, ok := w[s]
+	if !ok {
+		n = normalize(s)
+		w[s] = n
+	}
+
+	return n
+}
+
+// normalize lowercases s and turns every run of other characters than
+// letters and digits (such as the underscores of labels) into one space,
+// with a space at either end, so that " word " finds whole words.
+func normalize(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	b.WriteByte(' ')
+	space := true
+	for i := 0; i < len(s); {
+		var word bool
+		if c := s[i]; c < utf8.RuneSelf {
+			word = 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || 'A' <= c && c <= 'Z'
+			if word {
+				if 'A' <= c && c <= 'Z' {
+					c += 'a' - 'A'
+				}
+				b.WriteByte(c)
+			}
+			i++
+		} else {
+			r, size := utf8.DecodeRuneInString(s[i:])
+			word = unicode.IsLetter(r) || unicode.IsDigit(r)
+			if word {
+				b.WriteRune(unicode.ToLower(r))
+			}
+			i += size
+		}
+		if word {
+			space = false
+		} else if !space {
+			b.WriteByte(' ')
+			space = true
+		}
+	}
+	if !space {
+		b.WriteByte(' ')
+	}
+
+	return b.String()
 }
 
 // Affinity is a person's leaning towards a source from the sum of their

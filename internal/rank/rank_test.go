@@ -23,7 +23,7 @@ func signals(facts, hype, ai int) domain.Signals {
 func candidate(id int64, opts ...func(*rank.Candidate)) rank.Candidate {
 	c := rank.Candidate{
 		ItemID: id, SourceID: 1, ClusterID: id, Source: "Stadtbote", Mode: rank.ModeFilter,
-		Title: "Story", Signals: signals(60, 20, 10), PublishedAt: now.Add(-time.Hour),
+		Text: "Story", Signals: signals(60, 20, 10), PublishedAt: now.Add(-time.Hour),
 	}
 	for _, opt := range opts {
 		opt(&c)
@@ -58,7 +58,7 @@ func TestHiddenOnlyBySignalsThatExist(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			c := candidate(1, func(c *rank.Candidate) { c.Signals = tc.signals })
-			if got := rank.Hidden(c, limits); got != tc.hidden {
+			if got := rank.Hidden(&c, limits); got != tc.hidden {
 				t.Errorf("Hidden = %v, want %v", got, tc.hidden)
 			}
 		})
@@ -76,7 +76,7 @@ func TestRankOrdersByScoreAndPenalisesHype(t *testing.T) {
 	if got, want := ids(stories), []int64{3, 1, 2}; !slices.Equal(got, want) {
 		t.Fatalf("order = %v, want %v", got, want)
 	}
-	if why := stories[2].Why; why != "New from Stadtbote. High hype, so ranked low." {
+	if why := rank.Why(stories[2], rank.DefaultWeights); why != "New from Stadtbote. High hype, so ranked low." {
 		t.Errorf("why = %q", why)
 	}
 }
@@ -96,7 +96,7 @@ func TestRankKeepsTheBestStoryOfEachCluster(t *testing.T) {
 func TestStrongOnlyKeepsTopicAndTasteMatches(t *testing.T) {
 	strong := func(c *rank.Candidate) { c.Mode = rank.ModeStrongOnly; c.Topics = []string{"night bus"} }
 	stories := rank.Rank([]rank.Candidate{
-		candidate(1, strong, func(c *rank.Candidate) { c.Title = "Night-bus pilot approved" }),
+		candidate(1, strong, func(c *rank.Candidate) { c.Text = "Night-bus pilot approved" }),
 		candidate(2, strong),
 		candidate(3, strong, func(c *rank.Candidate) { c.Similarity = ptr(0.7) }),
 		candidate(4),
@@ -110,12 +110,11 @@ func TestStrongOnlyKeepsTopicAndTasteMatches(t *testing.T) {
 func TestMatchedTopics(t *testing.T) {
 	c := candidate(1, func(c *rank.Candidate) {
 		c.Topics = []string{"transit", "Open source", "rent", "AI"}
-		c.Title = "Transit: the new timetable"
-		c.Summary = "Parents rent bikes."
+		c.Text = "Transit: the new timetable Parents rent bikes."
 		c.Labels = []string{"open_source"}
 	})
 
-	if got, want := rank.MatchedTopics(c), []string{"transit", "Open source", "rent"}; !slices.Equal(got, want) {
+	if got, want := rank.MatchedTopics(&c), []string{"transit", "Open source", "rent"}; !slices.Equal(got, want) {
 		t.Errorf("topics = %v, want %v", got, want)
 	}
 }
@@ -150,7 +149,7 @@ func TestWhy(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s := rank.Story{Candidate: candidate(1), Features: tc.features}
+			s := rank.Story{Candidate: ptr(candidate(1)), Features: tc.features}
 			if got := rank.Why(s, w); got != tc.want {
 				t.Errorf("Why = %q, want %q", got, tc.want)
 			}

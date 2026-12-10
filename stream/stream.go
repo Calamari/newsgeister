@@ -77,7 +77,8 @@ func Rank(ctx context.Context, user *models.User, visit time.Time) (Ranking, err
 	settings := user.StreamSettings()
 	since := visit.Add(-svc.Stream.Window)
 
-	candidates, err := svc.Store.StreamCandidates(ctx, user.ID, since, settings.SummaryLanguage)
+	limits, w := rank.LimitsOf(settings), rank.DefaultWeights
+	candidates, err := svc.Store.StreamCandidates(ctx, user.ID, since, settings.SummaryLanguage, limits, w)
 	if err != nil {
 		return Ranking{}, err
 	}
@@ -93,7 +94,7 @@ func Rank(ctx context.Context, user *models.User, visit time.Time) (Ranking, err
 		return Ranking{}, err
 	}
 
-	stories := rank.Rank(candidates, rank.LimitsOf(settings), rank.DefaultWeights, visit)
+	stories := rank.Rank(candidates, limits, w, visit)
 	unread := slices.DeleteFunc(slices.Clone(stories), func(s rank.Story) bool { return read[s.ItemID] })
 	seen := slices.DeleteFunc(stories, func(s rank.Story) bool { return !read[s.ItemID] })
 	ranking := Ranking{Total: len(unread) + len(seen), Unread: len(unread), Entries: []Entry{}}
@@ -103,7 +104,7 @@ func Rank(ctx context.Context, user *models.User, visit time.Time) (Ranking, err
 	// ones first.
 	ordered := append(unread, seen...)
 	for _, s := range ordered[:min(len(ordered), MaxStories)] {
-		ranking.Entries = append(ranking.Entries, Entry{ID: s.ItemID, Why: s.Why, Read: read[s.ItemID]})
+		ranking.Entries = append(ranking.Entries, Entry{ID: s.ItemID, Why: rank.Why(s, w), Read: read[s.ItemID]})
 	}
 
 	return ranking, nil

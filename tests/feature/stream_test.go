@@ -242,7 +242,7 @@ func TestTheStreamFollowsTheSettings(t *testing.T) {
 }
 
 func TestSummariesFallBackToTheArticlesLanguageWhileTranslated(t *testing.T) {
-	client := tests.New(t, laraveltest.Env(map[string]string{"AI_FAKE": "true"}))
+	client := tests.New(t) // AI_FAKE: translations by the fake translator
 	user := client.Create(factories.User)
 	exec(t, client.Context(), `update users set settings = '{"summary_language": "de"}' where id = $1`, user.ID)
 	bote := streamSource(t, client, "Stadtbote")

@@ -21,8 +21,7 @@ type PreviewItem struct {
 
 // signalColumns reads Facts, Hype, AI and the AI confidence of the
 // item_enrichments row aliased e.
-const signalColumns = `round((e.facts_density + e.facts_sourcing) / 2.0)::int, e.hype::int, e.ai_likelihood::int,
-	(e.confidences ->> 'ai_likelihood')::float8`
+const signalColumns = `e.facts::int, e.hype::int, e.ai_likelihood::int, e.ai_confidence`
 
 func scanSignals(facts, hype, ai sql.NullInt64, aiConfidence sql.NullFloat64) domain.Signals {
 	var conf *float64
