@@ -14,7 +14,8 @@ interface Option {
     url: string;
     title: string;
     kind: string;
-    storiesPerWeek: number;
+    /** null when the feed's stories carry no dates. */
+    storiesPerWeek: number | null;
     known: boolean;
 }
 
@@ -46,8 +47,11 @@ interface Props {
 const pollFor = 3 * 60 * 1000;
 
 function volume(option: Option): string {
-    if (option.storiesPerWeek === 0) {
+    if (option.storiesPerWeek === null) {
         return 'Its stories carry no dates, so we can’t tell how many arrive.';
+    }
+    if (option.storiesPerWeek === 0) {
+        return 'Fewer than one story a week lately.';
     }
     const many = option.storiesPerWeek > 70 ? ', so your filter will have work to do' : '';
 

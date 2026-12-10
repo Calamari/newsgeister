@@ -226,7 +226,7 @@ type DiscoveryOption struct {
 	URL            string `json:"url"`
 	Title          string `json:"title"`
 	Kind           string `json:"kind"`
-	StoriesPerWeek int    `json:"storiesPerWeek"`
+	StoriesPerWeek *int   `json:"storiesPerWeek"`
 	// Known is set when the source was already in the catalogue.
 	Known bool `json:"known"`
 }

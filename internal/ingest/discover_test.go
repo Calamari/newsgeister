@@ -55,8 +55,8 @@ func TestDiscoverReadsAFeedAddress(t *testing.T) {
 	if len(options) != 1 || options[0].Title != "Politics" || options[0].URL != site.URL+"/politics.xml" {
 		t.Fatalf("options = %+v", options)
 	}
-	if got := options[0].StoriesPerWeek; got != 14 {
-		t.Errorf("stories a week = %d, want 14 (one every 12 hours)", got)
+	if got := options[0].StoriesPerWeek; got == nil || *got != 14 {
+		t.Errorf("stories a week = %v, want 14 (one every 12 hours)", got)
 	}
 	if options[0].Entries[0].Title != "Politics 0" {
 		t.Errorf("entries start with %q, want the newest", options[0].Entries[0].Title)
@@ -89,8 +89,8 @@ func TestDiscoverTriesCommonFeedPaths(t *testing.T) {
 	if len(options) != 1 || options[0].URL != site.URL+"/feed.xml" {
 		t.Fatalf("options = %+v", options)
 	}
-	if got := options[0].StoriesPerWeek; got != 14 {
-		t.Errorf("stories a week = %d, want 14", got)
+	if got := options[0].StoriesPerWeek; got == nil || *got != 14 {
+		t.Errorf("stories a week = %v, want 14", got)
 	}
 }
 

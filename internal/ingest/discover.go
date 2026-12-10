@@ -22,9 +22,9 @@ var ErrNoFeed = errors.New("no feed found")
 type FeedOption struct {
 	Feed
 	URL string
-	// StoriesPerWeek estimates the feed's volume from its entries' dates; 0
-	// when the entries carry none.
-	StoriesPerWeek int
+	// StoriesPerWeek estimates the feed's volume from its entries' dates;
+	// nil when the entries carry none.
+	StoriesPerWeek *int
 }
 
 // maxFeedOptions caps the section feeds offered for one page.
@@ -117,7 +117,7 @@ func newFeedOption(feedURL string, feed Feed, now time.Time) FeedOption {
 
 // storiesPerWeek counts the entries of the last week. A feed that holds less
 // than a week of entries is extrapolated from the time they span.
-func storiesPerWeek(entries []Entry, now time.Time) int {
+func storiesPerWeek(entries []Entry, now time.Time) *int {
 	const week = 7 * 24 * time.Hour
 	var dated []time.Time
 	for _, e := range entries {
@@ -126,14 +126,16 @@ func storiesPerWeek(entries []Entry, now time.Time) int {
 		}
 	}
 	if len(dated) == 0 {
-		return 0
+		return nil
 	}
 
 	oldest := slices.MinFunc(dated, time.Time.Compare)
 	span := now.Sub(oldest)
 	if span < week && span >= time.Hour && len(dated) > 1 {
 		// n entries mark n-1 gaps.
-		return int(math.Round(float64(len(dated)-1) * float64(week) / float64(span)))
+		n := int(math.Round(float64(len(dated)-1) * float64(week) / float64(span)))
+
+		return &n
 	}
 
 	n := 0
@@ -143,7 +145,7 @@ func storiesPerWeek(entries []Entry, now time.Time) int {
 		}
 	}
 
-	return n
+	return &n
 }
 
 // alternateFeeds returns the RSS and Atom feeds an HTML page links in its
