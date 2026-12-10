@@ -40,6 +40,9 @@ type Sweeper struct {
 	// as lost. It must exceed the longest wait of a queued item job (its
 	// backoff, a busy host's release, the staggered start after a fetch).
 	After time.Duration
+	// EnrichAfter is the same for items waiting for enrichment, which can
+	// queue for hours behind a slow decider.
+	EnrichAfter time.Duration
 	// Limit is how many items one sweep re-queues.
 	Limit int
 }
@@ -128,8 +131,9 @@ func New(env *config.Env, app *laravel.App) Services {
 			Now:         date.Now,
 		},
 		Sweeper: Sweeper{
-			After: duration("ITEM_SWEEP_AFTER", 15*time.Minute),
-			Limit: 1000,
+			After:       duration("ITEM_SWEEP_AFTER", 15*time.Minute),
+			EnrichAfter: duration("ITEM_ENRICH_SWEEP_AFTER", 6*time.Hour),
+			Limit:       1000,
 		},
 		Admin: Admin{
 			User:     env.String("ADMIN_USER", ""),

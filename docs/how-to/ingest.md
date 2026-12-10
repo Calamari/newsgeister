@@ -23,7 +23,7 @@ The worker takes `queue:work` options, e.g. `go run ./cmd/worker --concurrency=8
 - Each step can run again: a job that crashed continues from the item's state. When the raw HTML of a `fetched` item is gone, the item is fetched again.
 - 4xx answers (except 408, 425, 429), robots.txt refusals, pages over 5 MB, non-HTML pages and private addresses fail an item at once. Network and server errors are retried after 30 s, 2 min and 10 min; after the fourth error the item is `failed`.
 - While another request to the same host runs (or the 2 s gap after it), a job waits up to `INGEST_ARTICLE_MAX_WAIT` and then puts itself back on the queue with a random delay of up to a minute; when another job of the same worker is already waiting for that host, or another process (worker or fetcher) is fetching from it, it goes back at once. The turns are shared between processes in the `host_turns` table. These releases don't count as errors. The worker log shows them as `released`.
-- A lost job (its push after the database commit failed, or a queue was wiped) leaves an item unfinished. The `items.sweep` job re-queues unfinished items that no job has touched for `ITEM_SWEEP_AFTER` (15 min), every 5 minutes. Every attempt of an item's job touches the item, so items that are only waiting for a busy host are left alone.
+- A lost job (its push after the database commit failed, or a queue was wiped) leaves an item unfinished. The `items.sweep` job re-queues unfinished items that no job has touched for `ITEM_SWEEP_AFTER` (15 min), every 5 minutes; items waiting for enrichment only after `ITEM_ENRICH_SWEEP_AFTER` (6 h), since they can queue for hours behind Laya. Every attempt of an item's job touches the item, so items that are only waiting for a busy host are left alone.
 - Feed content fallback: when the article page can't be fetched for good (403, robots.txt, other 4xx) or has no article text (video, live, list pages: readability's "readerable" check fails), the feed entry's own content (`content:encoded`, else the description) stands in if it has at least `INGEST_MIN_FEED_WORDS` (15) words; `items.content_origin` is then `feed` instead of `page`. Often that is only a teaser: the New York Times feed, for example, carries one or two sentences per article. Feeds like hnrss.org's carry only links and points (about 11 words), which don't count.
 - Without usable feed content, a page without article text becomes `skipped` (with the reason in `error`); the admin counts it as "No text", not as a failure. A page that couldn't be fetched stays `failed`.
 - Duplicates: same canonical URL in the same source, or a simhash at most 3 bits from an item of the last 7 days that passed dedup. Texts under 50 words are never compared.
@@ -62,6 +62,7 @@ All in `.env` (see `.env.example`):
 | `FETCHER_LEASE` / `FETCHER_IDLE` | `10m` / `15s` | Claim lease / pause when nothing is due |
 | `RAW_HTML_DISK` / `RAW_HTML_RETENTION_DAYS` | `s3` / `30` | Where raw HTML goes and for how long. The app doesn't start when the disk doesn't exist (`s3` needs `AWS_BUCKET`) |
 | `ITEM_SWEEP_AFTER` | `15m` | Unfinished items untouched this long are re-queued |
+| `ITEM_ENRICH_SWEEP_AFTER` | `6h` | The same for items waiting for enrichment |
 | `ADMIN_USER` / `ADMIN_PASSWORD` | unset | Basic auth for `/admin`; unset means `/admin` is a 404 |
 
 ## Look at the data

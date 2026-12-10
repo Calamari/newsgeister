@@ -108,7 +108,8 @@ func (SweepItems) Handle(ctx context.Context) error {
 	s := services.From(ctx)
 
 	return db.Transaction(ctx, func(ctx context.Context) error {
-		ids, err := s.Store.StuckItems(ctx, date.Now(ctx).Add(-s.Sweeper.After), s.Sweeper.Limit)
+		now := date.Now(ctx)
+		ids, err := s.Store.StuckItems(ctx, now.Add(-s.Sweeper.After), now.Add(-s.Sweeper.EnrichAfter), s.Sweeper.Limit)
 		if err != nil || len(ids) == 0 {
 			return err
 		}

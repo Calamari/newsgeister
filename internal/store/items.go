@@ -59,21 +59,23 @@ func (s *Store) TouchItem(ctx context.Context, id int64) error {
 }
 
 // StuckItems claims up to limit unfinished items that no job has touched
-// since before: their job was lost (a push after a commit can fail). It
+// since before, or since enrichBefore for items that passed dedup and wait
+// for enrichment: their job was lost (a push after a commit can fail). It
 // touches them, so that the next sweep doesn't claim them again while their
 // new job waits in the queue.
-func (s *Store) StuckItems(ctx context.Context, before time.Time, limit int) ([]int64, error) {
+func (s *Store) StuckItems(ctx context.Context, before, enrichBefore time.Time, limit int) ([]int64, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		update items set updated_at = $2
+		update items set updated_at = $3
 		where id in (
 			select id from items
-			where state in ('discovered', 'fetched', 'extracted', 'enriched') and updated_at < $1
+			where ((state in ('discovered', 'fetched') or (state = 'extracted' and cluster_id is null)) and updated_at < $1)
+				or ((state = 'enriched' or (state = 'extracted' and cluster_id is not null)) and updated_at < $2)
 			order by id
-			limit $3
+			limit $4
 			for update skip locked
 		)
 		returning id`,
-		before, s.now(ctx), limit)
+		before, enrichBefore, s.now(ctx), limit)
 	if err != nil {
 		return nil, err
 	}
