@@ -135,25 +135,66 @@ func TestWhy(t *testing.T) {
 	cases := []struct {
 		name     string
 		features rank.Features
+		opens    int
 		want     string
 	}{
-		{"topic", rank.Features{Topics: []string{"transit"}, Taste: 0.6, Freshness: 1}, `Your topic "transit".`},
-		{"topics", rank.Features{Topics: []string{"transit", "rent", "bikes"}}, `Your topics "transit", "rent" and "bikes".`},
-		{"taste", rank.Features{Taste: 0.8, Affinity: 0.4}, "Close to stories you liked."},
-		{"affinity", rank.Features{Affinity: 0.9}, "You often read Stadtbote."},
-		{"fresh", rank.Features{Freshness: 0.9}, "New from Stadtbote."},
-		{"nothing", rank.Features{Freshness: 0.1}, "From your source Stadtbote."},
-		{"hype", rank.Features{Topics: []string{"rent"}, HighHype: true}, `Your topic "rent". High hype, so ranked low.`},
-		{"disliked source", rank.Features{Affinity: -0.8}, "From your source Stadtbote. You disliked stories from this source, so ranked low."},
-		{"unlike taste", rank.Features{Taste: -0.5, Freshness: 1}, "New from Stadtbote. Unlike stories you liked, so ranked low."},
+		{"topic", rank.Features{Topics: []string{"transit"}, Taste: 0.6, Freshness: 1}, 0, `Your topic "transit".`},
+		{"topics", rank.Features{Topics: []string{"transit", "rent", "bikes"}}, 0, `Your topics "transit", "rent" and "bikes".`},
+		{"taste", rank.Features{Taste: 0.8, Affinity: 0.4}, 0, "Close to stories you liked."},
+		{"affinity", rank.Features{Affinity: 0.9}, 3, "You often read Stadtbote."},
+		{"affinity from a like", rank.Features{Affinity: 0.9, Freshness: 0.9}, 1, "New from Stadtbote."},
+		{"fresh", rank.Features{Freshness: 0.9}, 0, "New from Stadtbote."},
+		{"nothing", rank.Features{Freshness: 0.1}, 0, "From your source Stadtbote."},
+		{"hype", rank.Features{Topics: []string{"rent"}, HighHype: true, HypeLowered: true}, 0, `Your topic "rent". High hype, so ranked low.`},
+		{"hype that changed nothing", rank.Features{Topics: []string{"rent"}, HighHype: true}, 0, `Your topic "rent".`},
+		{"disliked source", rank.Features{Affinity: -0.8}, 0, "From your source Stadtbote. You disliked stories from this source, so ranked low."},
+		{"unlike taste", rank.Features{Taste: -0.5, Freshness: 1}, 0, "New from Stadtbote. Unlike stories you liked, so ranked low."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s := rank.Story{Candidate: ptr(candidate(1)), Features: tc.features}
+			s := rank.Story{Candidate: ptr(candidate(1, func(c *rank.Candidate) { c.Opens = tc.opens })), Features: tc.features}
 			if got := rank.Why(s, w); got != tc.want {
 				t.Errorf("Why = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestHypeLoweredOnlyWhenItCostAPlace(t *testing.T) {
+	hyped := func(c *rank.Candidate) { c.Signals.Hype = ptr(95) }
+	stories := rank.Rank([]rank.Candidate{
+		candidate(1, func(c *rank.Candidate) { c.PublishedAt = now.Add(-30 * time.Hour) }),
+		candidate(2, hyped),
+		candidate(3, hyped, func(c *rank.Candidate) { c.PublishedAt = now.Add(-60 * time.Hour) }),
+	}, limits, rank.DefaultWeights, now)
+
+	lowered := map[int64]bool{}
+	for _, s := range stories {
+		if !s.Features.HighHype {
+			continue
+		}
+		lowered[s.ItemID] = s.Features.HypeLowered
+	}
+	if lowered[2] != true || lowered[3] != false {
+		t.Errorf("stories %v, hype lowered %v", ids(stories), lowered)
+	}
+}
+
+func TestMixKeepsAtMostTwoStoriesOfASourcePerBlock(t *testing.T) {
+	story := func(id, source int64) rank.Story {
+		return rank.Story{Candidate: &rank.Candidate{ItemID: id, SourceID: source}}
+	}
+	unread := []rank.Story{story(1, 1), story(2, 1), story(3, 1), story(4, 1), story(5, 2), story(6, 3), story(7, 2), story(8, 2), story(9, 1)}
+	read := []rank.Story{story(10, 4)}
+
+	got := ids(rank.Mix([][]rank.Story{unread, read}, 3, 2, 10))
+	// Blocks of three: [1 2 5] [3 4 6] [7 8 9]: the rest of source 1 only
+	// when nothing else is left of the unread part; [10] after it.
+	if want := []int64{1, 2, 5, 3, 4, 6, 7, 8, 9, 10}; !slices.Equal(got, want) {
+		t.Errorf("mix = %v, want %v", got, want)
+	}
+	if got := ids(rank.Mix([][]rank.Story{unread, read}, 3, 2, 4)); len(got) != 4 {
+		t.Errorf("mix past its limit: %v", got)
 	}
 }
 

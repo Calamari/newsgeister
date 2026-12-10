@@ -14,16 +14,16 @@ interface Props {
     hasMore: boolean;
     total: number;
     unread: number;
-    /** Active subscriptions. */
-    sources: number;
+    /** Whether the person follows any source, paused or not. */
+    hasSources: boolean;
     showWhyEverywhere: boolean;
 }
 
 const LAYOUTS = 3;
 const layoutKey = 'stream.layout';
 
-function Empty({ sources }: { sources: number }) {
-    if (sources === 0) {
+function Empty({ hasSources }: { hasSources: boolean }) {
+    if (!hasSources) {
         return (
             <Card>
                 <CardHeading>Your stream is empty</CardHeading>
@@ -51,7 +51,7 @@ function Empty({ sources }: { sources: number }) {
     );
 }
 
-export default function Index({ blocks, page, hasMore, total, unread, sources, showWhyEverywhere }: Props) {
+export default function Index({ blocks, page, hasMore, total, unread, hasSources, showWhyEverywhere }: Props) {
     const [layout, setLayout] = useState(0);
     const [loading, setLoading] = useState(false);
     const observe = useImpressions();
@@ -100,7 +100,7 @@ export default function Index({ blocks, page, hasMore, total, unread, sources, s
                 }
             />
             {blocks.length === 0 ? (
-                <Empty sources={sources} />
+                <Empty hasSources={hasSources} />
             ) : (
                 blocks.map((block, i) => (
                     <StreamMosaic

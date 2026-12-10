@@ -27,15 +27,30 @@ func splitList(s string) []string {
 	return strings.Split(s, listSep)
 }
 
+// CandidateQuery selects a person's stream candidates.
+type CandidateQuery struct {
+	// Since and Until bound the publication time: the window, up to the
+	// start of the visit, so that ranking again within a visit finds the
+	// same stories.
+	Since, Until time.Time
+	Language     string
+	Limits       rank.Limits
+	Weights      rank.Weights
+	// TasteModel is the embedding model whose first 256 dimensions the
+	// taste is compared in; items embedded by another model, or every item
+	// when it is empty, get no similarity.
+	TasteModel string
+}
+
 // StreamCandidates are the ready items of the person's active subscriptions
-// published since since, with their taste similarity computed exactly over
-// the 256-dimension taste embeddings (no index; see the migration
-// add_ranking_columns). Title, summary and labels, which only topics are
-// matched against, come only for subscriptions with topics. The query leaves
-// out what rank would drop for certain (the hard filters, and stories of
-// "only strong matches" subscriptions without topics that aren't close to
-// the taste), so that fewer rows travel; rank checks them all again.
-func (s *Store) StreamCandidates(ctx context.Context, userID int64, since time.Time, language string, l rank.Limits, w rank.Weights) ([]rank.Candidate, error) {
+// published in the query's window, with their taste similarity computed
+// exactly over the 256-dimension taste embeddings (no index; see the
+// migration add_ranking_columns). Title, summary and labels, which only
+// topics are matched against, come only for subscriptions with topics. The
+// query leaves out what rank would drop for certain (the hard filters, and
+// stories of "only strong matches" subscriptions without topics that aren't
+// close to the taste), so that fewer rows travel; rank checks them all again.
+func (s *Store) StreamCandidates(ctx context.Context, userID int64, q CandidateQuery) ([]rank.Candidate, error) {
 	subs, err := s.activeSubscriptions(ctx, userID)
 	if err != nil || len(subs) == 0 {
 		return nil, err
@@ -48,27 +63,29 @@ func (s *Store) StreamCandidates(ctx context.Context, userID int64, since time.T
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		with taste as materialized (
 			select l2_normalize(subvector(vector, 1, 256))::halfvec(256) as vector from user_tastes
-			where user_id = $1 and vector_dims(vector) >= 256
+			where user_id = $1 and vector_dims(vector) >= 256 and $8 <> ''
 		)
 		select id, source_id, cluster_id, case when topical then title || chr(30) || labels else '' end,
 			coalesce(facts, 1023) | (coalesce(hype, 1023) << 10) | (coalesce(ai, 1023) << 20)
-				| (coalesce(ai_confidence < $5, false)::int << 30),
+				| ((ai_trust < $5)::int << 30),
 			similarity, published_at
 		from (
 			select i.id, i.source_id, coalesce(i.cluster_id, i.id) as cluster_id, sub.mode, sub.topical,
 				coalesce(i.title, '') as title, coalesce(array_to_string(e.labels, chr(31)), '') as labels,
-				e.facts, e.hype, e.ai_likelihood as ai, e.ai_confidence,
-				1 - (e.taste_embedding <=> (select vector from taste)) as similarity,
+				e.facts, e.hype, e.ai_likelihood as ai, `+aiTrust+` as ai_trust,
+				case when e.embedding_model = $8 then 1 - (e.taste_embedding <=> (select vector from taste)) end as similarity,
 				coalesce(i.published_at, i.created_at) as published_at
 			from (select source_id, mode, cardinality(topics) > 0 as topical from subscriptions where user_id = $1 and not paused) sub
-			join items i on i.source_id = sub.source_id and coalesce(i.published_at, i.created_at) >= $2
+			join items i on i.source_id = sub.source_id
+				and coalesce(i.published_at, i.created_at) >= $2 and coalesce(i.published_at, i.created_at) <= $7
 			left join item_enrichments e on e.item_id = i.id
 			where i.state = 'ready'
 			offset 0
 		) c
-		where coalesce(facts >= $3, true) and (coalesce(ai <= $4, true) or coalesce(ai_confidence < $5, false))
+		where coalesce(facts >= $3, true) and (coalesce(ai <= $4, true) or ai_trust < $5)
 			and (mode <> 'strong_only' or topical or coalesce(similarity >= $6, false))`,
-		userID, since.UTC(), l.FactsMin, l.AIMax, domain.AIConfidenceMin, w.StrongSimilarity)
+		userID, q.Since.UTC(), q.Limits.FactsMin, q.Limits.AIMax, domain.AIConfidenceMin, q.Weights.StrongSimilarity,
+		q.Until.UTC(), q.TasteModel)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +121,7 @@ func (s *Store) StreamCandidates(ctx context.Context, userID int64, since time.T
 		return nil, err
 	}
 
-	return candidates, s.addSummaries(ctx, candidates, language)
+	return candidates, s.addSummaries(ctx, candidates, q.Language)
 }
 
 // packed holds a candidate's signals and similarity, unpacked from the
@@ -198,9 +215,16 @@ func (s *Store) addSummaries(ctx context.Context, candidates []rank.Candidate, l
 	return rows.Err()
 }
 
+// SourceAffinity is the person's leaning towards one of their sources from
+// their votes and opens, -1 to 1, and how many of its stories they opened.
+type SourceAffinity struct {
+	Affinity float64
+	Opens    int
+}
+
 // SourceAffinities are the person's leanings towards their sources from
-// their votes and opens since since, -1 to 1 per source.
-func (s *Store) SourceAffinities(ctx context.Context, userID int64, since time.Time) (map[int64]float64, error) {
+// their votes and opens since since.
+func (s *Store) SourceAffinities(ctx context.Context, userID int64, since time.Time) (map[int64]SourceAffinity, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		with votes as (
 			select i.source_id, sum(v.value)::int as total from votes v join items i on i.id = v.item_id
@@ -217,27 +241,29 @@ func (s *Store) SourceAffinities(ctx context.Context, userID int64, since time.T
 	}
 	defer rows.Close()
 
-	affinities := map[int64]float64{}
+	affinities := map[int64]SourceAffinity{}
 	for rows.Next() {
 		var source int64
 		var votes, opens int
 		if err := rows.Scan(&source, &votes, &opens); err != nil {
 			return nil, err
 		}
-		affinities[source] = rank.Affinity(votes, opens)
+		affinities[source] = SourceAffinity{Affinity: rank.Affinity(votes, opens), Opens: opens}
 	}
 
 	return affinities, rows.Err()
 }
 
-// ReadItems are the items the person opened since since, or saw in the
-// stream (an impression) between since and before: before is the start of
-// the current visit, so what this visit shows stays unread until the next.
-func (s *Store) ReadItems(ctx context.Context, userID int64, since, before time.Time) (map[int64]bool, error) {
+// ReadClusters are the stories the person has read, by cluster (an item's
+// own id when it has none): one of the cluster's items was opened since
+// since, or seen in the stream (an impression) between since and before.
+// before is the start of the current visit, so what this visit shows stays
+// unread until the next.
+func (s *Store) ReadClusters(ctx context.Context, userID int64, since, before time.Time) (map[int64]bool, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		select distinct item_id from events
-		where user_id = $1 and at >= $2 and item_id is not null
-			and (kind = 'open' or (kind = 'impression' and at < $3))`,
+		select distinct coalesce(i.cluster_id, i.id) from events ev join items i on i.id = ev.item_id
+		where ev.user_id = $1 and ev.at >= $2
+			and (ev.kind = 'open' or (ev.kind = 'impression' and ev.at < $3))`,
 		userID, since.UTC(), before.UTC())
 	if err != nil {
 		return nil, err
@@ -290,7 +316,9 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, la
 		select i.id, coalesce(nullif(s.title, ''), s.url), coalesce(i.title, ''), coalesce(i.published_at, i.created_at),
 			i.reading_minutes, coalesce(i.image_url, ''), coalesce(i.language, ''),
 			coalesce(su.what, ''), coalesce(other.what, ''), coalesce(left(c.text, 600), i.feed_content, ''),
-			coalesce(e.type, ''), coalesce(array_to_string(e.labels, chr(31)), ''), `+signalColumns+`,
+			case when `+sure("'type'")+` then coalesce(e.type, '') else '' end,
+			coalesce(array_to_string(array(select l from unnest(e.labels) l where `+sure("'label_' || l")+`), chr(31)), ''),
+			`+signalColumns+`,
 			exists (select from saves sv where sv.user_id = $2 and sv.item_id = i.id),
 			coalesce((select v.value from votes v where v.user_id = $2 and v.item_id = i.id), 0)
 		from unnest($1::bigint[]) with ordinality as ids(id, n)
@@ -304,7 +332,7 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, la
 			order by o.language = coalesce(i.language, '') desc, o.created_at limit 1
 		) other on su.what is null
 		order by ids.n`,
-		ids, userID, language)
+		ids, userID, language, domain.LabelConfidenceMin)
 	if err != nil {
 		return nil, err
 	}
@@ -342,6 +370,14 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, la
 	}
 
 	return stories, rows.Err()
+}
+
+// sure is the condition that the scorer of enrichment e is sure enough of
+// the answer with the given confidences key to show it ($4 is the minimum
+// confidence).
+func sure(key string) string {
+	return `(e.llm_scored or coalesce(case when jsonb_typeof(e.confidences -> (` + key + `)) = 'number'
+		then (e.confidences ->> (` + key + `))::float8 end, 0) >= $4)`
 }
 
 // webImage keeps only https images: a page served over https would block
@@ -451,12 +487,12 @@ func (s *Store) SavedItems(ctx context.Context, userID int64, limit, offset int)
 }
 
 // TasteVotes are the person's latest votes with the items' embeddings.
-func (s *Store) TasteVotes(ctx context.Context, userID int64, limit int) ([]rank.Vote, error) {
+func (s *Store) TasteVotes(ctx context.Context, userID int64, model string, limit int) ([]rank.Vote, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		select v.value, v.updated_at, e.embedding from votes v
-		join item_enrichments e on e.item_id = v.item_id and e.embedding is not null
+		join item_enrichments e on e.item_id = v.item_id and e.embedding is not null and e.embedding_model = $3
 		where v.user_id = $1 order by v.updated_at desc limit $2`,
-		userID, limit)
+		userID, limit, model)
 	if err != nil {
 		return nil, err
 	}

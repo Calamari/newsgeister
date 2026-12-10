@@ -3,7 +3,8 @@
 package stream
 
 import (
-	"go.laravel.com/date"
+	"context"
+
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
 
@@ -30,30 +31,33 @@ func Index(r *web.Request) *web.Response {
 	page := max(1, filter.Page)
 	user := models.CurrentUser(r)
 
-	ranking, err := stream.ForVisit(r, user, stream.Visit(r, page == 1))
+	served, err := stream.Serve(r, user, page)
 	if err != nil {
 		return web.Fail(err)
 	}
 	blocks := []Block{}
-	if entries := ranking.Block(page - 1); len(entries) > 0 {
-		stories, err := stream.Stories(r, user, entries)
+	if len(served.Entries) > 0 {
+		stories, err := stream.Stories(r, user, served.Entries)
 		if err != nil {
 			return web.Fail(err)
 		}
 		blocks = append(blocks, Block{Page: page, Stories: stories})
 	}
-	sources, _, err := services.From(r).Store.SubscriptionCounts(r, user.ID, date.Now(r))
-	if err != nil {
-		return web.Fail(err)
-	}
 
 	return inertia.Render("Stream/Index", inertia.Props{
-		"blocks":            inertia.Merge(blocks).MatchOn("page"),
-		"page":              page,
-		"hasMore":           page < ranking.Blocks(),
-		"total":             ranking.Total,
-		"unread":            ranking.Unread,
-		"sources":           sources,
+		"blocks":  inertia.Merge(blocks).MatchOn("page"),
+		"page":    page,
+		"hasMore": served.HasMore,
+		"total":   served.Total,
+		"unread":  served.Unread,
+		// Only the empty stream needs to know whether there are sources.
+		"hasSources": inertia.Lazy(func(ctx context.Context) (bool, error) {
+			if served.Total > 0 {
+				return true, nil
+			}
+
+			return services.From(ctx).Store.HasSubscriptions(ctx, user.ID)
+		}),
 		"showWhyEverywhere": !user.StreamSettings().HideWhyOnSmallTiles,
 	})
 }

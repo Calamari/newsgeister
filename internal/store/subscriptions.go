@@ -214,6 +214,15 @@ func (s *Store) SubscriptionCounts(ctx context.Context, userID int64, now time.T
 	return sources, stories, err
 }
 
+// HasSubscriptions reports whether the person follows any source, paused
+// or not.
+func (s *Store) HasSubscriptions(ctx context.Context, userID int64) (bool, error) {
+	var has bool
+	err := s.db(ctx).QueryRowContext(ctx, `select exists (select 1 from subscriptions where user_id = $1)`, userID).Scan(&has)
+
+	return has, err
+}
+
 // Discovery is one look at an address for "Add a source".
 type Discovery struct {
 	ID      int64             `json:"id"`

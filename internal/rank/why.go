@@ -23,7 +23,8 @@ func Why(s Story, w Weights) string {
 	if f.Taste >= w.StrongSimilarity {
 		reasons = append(reasons, reason{w.Taste * f.Taste, "Close to stories you liked."})
 	}
-	if f.Affinity >= 0.3 {
+	// "Often" needs real reading, not one like that lifted the affinity.
+	if f.Affinity >= 0.3 && s.Opens >= OftenRead {
 		reasons = append(reasons, reason{w.Affinity * f.Affinity, fmt.Sprintf("You often read %s.", s.Source)})
 	}
 	if len(reasons) > 0 {
@@ -41,7 +42,7 @@ func Why(s Story, w Weights) string {
 	}
 
 	switch {
-	case f.HighHype:
+	case f.HypeLowered:
 		parts = append(parts, "High hype, so ranked low.")
 	case f.Taste <= -0.3:
 		parts = append(parts, "Unlike stories you liked, so ranked low.")
@@ -51,6 +52,10 @@ func Why(s Story, w Weights) string {
 
 	return strings.Join(parts, " ")
 }
+
+// OftenRead is how many of a source's stories someone must have opened to
+// read it "often".
+const OftenRead = 3
 
 func topicText(topics []string) string {
 	quoted := make([]string, len(topics))

@@ -30,8 +30,10 @@ func (UpdateTaste) JobOptions() queue.Options {
 }
 
 func (j UpdateTaste) Handle(ctx context.Context) error {
-	st := services.From(ctx).Store
-	votes, err := st.TasteVotes(ctx, j.UserID, tasteVotes)
+	svc := services.From(ctx)
+	st := svc.Store
+	// Embeddings of another model would make a meaningless average.
+	votes, err := st.TasteVotes(ctx, j.UserID, svc.Stream.TasteModel, tasteVotes)
 	if err != nil {
 		return err
 	}

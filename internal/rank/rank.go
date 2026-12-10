@@ -40,8 +40,10 @@ type Candidate struct {
 	// vector; nil without either.
 	Similarity *float64
 	// Affinity is the person's leaning towards the source from their votes
-	// and opens, -1 to 1.
+	// and opens, -1 to 1; Opens counts the stories of the source they
+	// opened.
 	Affinity    float64
+	Opens       int
 	PublishedAt time.Time
 }
 
@@ -86,13 +88,15 @@ func LimitsOf(s domain.Settings) Limits {
 	return Limits{FactsMin: s.FactsMin, HypeMax: s.HypeMax, AIMax: s.AIMax}
 }
 
-// Features are a candidate's scored parts.
+// Features are a candidate's scored parts. HypeLowered is set when the
+// hype penalty cost the story at least one place.
 type Features struct {
-	Taste     float64
-	Topics    []string
-	Affinity  float64
-	Freshness float64
-	HighHype  bool
+	Taste       float64
+	Topics      []string
+	Affinity    float64
+	Freshness   float64
+	HighHype    bool
+	HypeLowered bool
 }
 
 // Story is a ranked candidate.
@@ -193,8 +197,66 @@ func Rank(candidates []Candidate, l Limits, w Weights, now time.Time) []Story {
 	}
 
 	slices.SortFunc(stories, func(a, b Story) int { return order(&a, &b) })
+	for i := range stories {
+		s := &stories[i]
+		s.Features.HypeLowered = s.Features.HighHype && i > 0 && s.Score+w.Hype > stories[i-1].Score
+	}
 
 	return stories
+}
+
+// Mix orders the stories of each part, in turn, into blocks of size that
+// hold at most perSource stories of one source: when a source has its share
+// of a block, the next best story of another source takes the place. Only
+// when nothing else is left in the part do more stories of a full source
+// follow, in order. It stops after limit stories.
+func Mix(parts [][]Story, size, perSource, limit int) []Story {
+	mixed := make([]Story, 0, limit)
+	inBlock := map[int64]int{}
+	for _, part := range parts {
+		next := 0
+		waiting := map[int64][]int{} // per source, indexes of stories passed over, in order
+		for len(mixed) < limit {
+			if len(mixed)%size == 0 {
+				clear(inBlock)
+			}
+			// The next story of a source with room, from the part or from
+			// those passed over before.
+			for next < len(part) && inBlock[part[next].SourceID] >= perSource {
+				waiting[part[next].SourceID] = append(waiting[part[next].SourceID], next)
+				next++
+			}
+			pick, from := -1, int64(0)
+			if next < len(part) {
+				pick = next
+			}
+			for source, queue := range waiting {
+				if len(queue) > 0 && inBlock[source] < perSource && (pick < 0 || queue[0] < pick) {
+					pick, from = queue[0], source
+				}
+			}
+			if pick < 0 {
+				// Only full sources are left: the earliest story passed over.
+				for source, queue := range waiting {
+					if len(queue) > 0 && (pick < 0 || queue[0] < pick) {
+						pick, from = queue[0], source
+					}
+				}
+			}
+			if pick < 0 {
+				break
+			}
+			if pick == next && from == 0 {
+				next++
+			} else {
+				waiting[from] = waiting[from][1:]
+			}
+			mixed = append(mixed, part[pick])
+			inBlock[part[pick].SourceID]++
+		}
+	}
+
+	return mixed
 }
 
 // order puts the higher score first, then the newer story, then the higher

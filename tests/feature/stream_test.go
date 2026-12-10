@@ -2,7 +2,9 @@ package feature_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -34,6 +36,10 @@ type fixtureStory struct {
 	Axis     int // the embedding is the unit vector of this axis, from 1
 	Feed     string
 	Unscored bool
+	// Scorer wrote the signals; an LLM scorer unless set.
+	Scorer string
+	// LabelConf is the scorer's confidence in each label; none unless set.
+	LabelConf float64
 	// Summaries by language.
 	Summaries map[string]string
 }
@@ -108,15 +114,29 @@ func addStory(t *testing.T, client *laraveltest.Client, s fixtureStory) int64 {
 		if s.Axis > 0 {
 			embedding = axisVector(s.Axis)
 		}
+		if s.Scorer == "" {
+			s.Scorer = "llm-sonnet"
+		}
 		labels := s.Labels
 		if labels == nil {
 			labels = []string{}
 		}
+		confidences := map[string]float64{"ai_likelihood": s.AIConf}
+		if s.LabelConf > 0 {
+			confidences["type"] = s.LabelConf
+			for _, l := range labels {
+				confidences["label_"+l] = s.LabelConf
+			}
+		}
+		confidencesJSON, err := json.Marshal(confidences)
+		if err != nil {
+			t.Fatal(err)
+		}
 		exec(t, ctx, `
 			insert into item_enrichments (item_id, facts_density, facts_sourcing, hype, ai_likelihood, confidences,
-				type, labels, embedding, model, rubric_version)
-			values ($1, $2, $2, $3, $4, jsonb_build_object('ai_likelihood', $5::float8), 'news', $6, $7::vector, 'test', 'v1')`,
-			id, s.Facts, s.Hype, s.AI, s.AIConf, labels, embedding)
+				type, labels, embedding, embedding_model, scorer, model, rubric_version)
+			values ($1, $2, $2, $3, $4, $5::jsonb, 'news', $6, $7::vector, case when $7::text is not null then 'voyage-4' end, $8, 'test', 'v1')`,
+			id, s.Facts, s.Hype, s.AI, string(confidencesJSON), labels, embedding, s.Scorer)
 	}
 	for language, what := range s.Summaries {
 		exec(t, ctx, `insert into item_summaries (item_id, language, what, model, created_at) values ($1, $2, $3, 'test', now())`,
@@ -128,6 +148,10 @@ func addStory(t *testing.T, client *laraveltest.Client, s fixtureStory) int64 {
 
 type streamStory struct {
 	ID       int64          `json:"id"`
+	Title    string         `json:"title"`
+	Source   string         `json:"source"`
+	Type     string         `json:"type"`
+	Labels   []string       `json:"labels"`
 	What     string         `json:"what"`
 	WhatKind string         `json:"whatKind"`
 	Why      string         `json:"why"`
@@ -184,7 +208,7 @@ func TestTheStreamShowsOneRankedStoryPerClusterWithinTheFilters(t *testing.T) {
 
 	reader := client.ActingAs(&user)
 	reader.Get("/stream").AssertOK().AssertInertia("Stream/Index").
-		AssertProp("total", 5).AssertProp("unread", 5).AssertProp("hasMore", false).AssertProp("sources", 2)
+		AssertProp("total", 5).AssertProp("unread", 5).AssertProp("hasMore", false).AssertProp("hasSources", true)
 	stories := streamOf(t, reader, "/stream")
 
 	ids := storyIDs(stories)
@@ -202,8 +226,10 @@ func TestTheStreamShowsOneRankedStoryPerClusterWithinTheFilters(t *testing.T) {
 	if byID[copyOfTopic].ID != 0 {
 		t.Error("the copy of a story in another source shows too")
 	}
-	if ids[len(ids)-1] != hyped {
-		t.Errorf("the hyped story should rank last: %v", ids)
+	// Two stories of a source per block, while the other source has any
+	// left: the unscored Stadtbote story waits behind Volt Weekly's.
+	if want := []int64{topic, fresh, unsureAI, hyped, unscored}; !slices.Equal(ids, want) {
+		t.Errorf("stream = %v, want %v", ids, want)
 	}
 
 	if got := byID[topic]; got.Why != `Your topic "night bus".` || got.What != "Six night lines start in spring." || got.WhatKind != "summary" {
@@ -427,7 +453,7 @@ func TestAnEmptyStreamPointsToSources(t *testing.T) {
 	user := client.Create(factories.User)
 
 	reader := client.ActingAs(&user)
-	reader.Get("/stream").AssertOK().AssertProp("sources", 0).AssertProp("total", 0).AssertProp("blocks", []any{})
+	reader.Get("/stream").AssertOK().AssertProp("hasSources", false).AssertProp("total", 0).AssertProp("blocks", []any{})
 
 	// Following a source fills the stream within the same visit.
 	bote := streamSource(t, client, "Stadtbote")
@@ -453,5 +479,152 @@ func TestEventPartitionsAreAddedAhead(t *testing.T) {
 		if err := db.From(client.Context()).QueryRowContext(client.Context(), "select to_regclass($1) is not null", month).Scan(&exists); err != nil || !exists {
 			t.Errorf("partition %s is missing (%v)", month, err)
 		}
+	}
+}
+
+func repeated(first, more []int64) []int64 {
+	var both []int64
+	for _, id := range more {
+		if slices.Contains(first, id) {
+			both = append(both, id)
+		}
+	}
+
+	return both
+}
+
+func TestShowMoreContinuesAfterTheSubscriptionsChange(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	alpha, beta := streamSource(t, client, "Alpha"), streamSource(t, client, "Beta")
+	follow(t, client, user.ID, alpha, "filter")
+	for i := range 14 {
+		addStory(t, client, fixtureStory{Source: alpha, Title: fmt.Sprintf("A %d", i), Facts: 80, Hype: 10, AI: 5, Age: time.Duration(10+i) * time.Hour})
+	}
+	for i := range 7 {
+		addStory(t, client, fixtureStory{Source: beta, Title: fmt.Sprintf("B %d", i), Facts: 80, Hype: 10, AI: 5, Age: time.Duration(i+1) * time.Minute})
+	}
+	reader := client.ActingAs(&user)
+
+	first := storyIDs(streamOf(t, reader, "/stream"))
+	reader.PostJSON("/subscriptions", map[string]any{"sourceId": beta}).AssertRedirect("/sources")
+	more := streamOf(t, reader, "/stream?page=2")
+	if both := repeated(first, storyIDs(more)); len(both) > 0 || len(more) != 7 {
+		t.Errorf("page 1 %v, page 2 %v: %v repeated", first, storyIDs(more), both)
+	}
+	if !slices.ContainsFunc(more, func(s streamStory) bool { return s.Source == "Beta" }) {
+		t.Error("the new source should show from the next block on")
+	}
+}
+
+func TestShowMoreContinuesWhenTheRankingExpiresInALongVisit(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	alpha := streamSource(t, client, "Alpha")
+	follow(t, client, user.ID, alpha, "filter")
+	var older []int64
+	for i := range 14 {
+		older = append(older, addStory(t, client, fixtureStory{Source: alpha, Title: fmt.Sprintf("A %d", i), Facts: 80, Hype: 10, AI: 5, Age: time.Duration(10+i) * time.Hour}))
+	}
+	reader := client.ActingAs(&user)
+
+	first := storyIDs(streamOf(t, reader, "/stream"))
+	for range 3 {
+		client.Travel(25 * time.Minute)
+		reader.PostJSON("/events", map[string]any{"impressions": first[:1]}).AssertNoContent()
+	}
+	// Published during the visit: they wait for the next one.
+	for i := range 7 {
+		addStory(t, client, fixtureStory{Source: alpha, Title: fmt.Sprintf("New %d", i), Facts: 80, Hype: 10, AI: 5, Age: -time.Duration(i+1) * time.Minute})
+	}
+	more := storyIDs(streamOf(t, reader, "/stream?page=2"))
+	if both := repeated(first, more); len(both) > 0 || len(more) != 7 {
+		t.Errorf("page 1 %v, page 2 %v: %v repeated", first, more, both)
+	}
+	for _, id := range more {
+		if !slices.Contains(older, id) {
+			t.Errorf("story %d was published after the visit started", id)
+		}
+	}
+}
+
+func TestTwoDevicesKeepTheirOwnStream(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	alpha := streamSource(t, client, "Alpha")
+	follow(t, client, user.ID, alpha, "filter")
+	for i := range 14 {
+		addStory(t, client, fixtureStory{Source: alpha, Title: fmt.Sprintf("A %d", i), Facts: 80, Hype: 10, AI: 5, Age: time.Duration(10+i) * time.Hour})
+	}
+	laptop := client.ActingAs(&user)
+	phone := client.NewBrowser().ActingAs(&user)
+
+	first := storyIDs(streamOf(t, laptop, "/stream"))
+	client.Travel(10 * time.Minute)
+	addStory(t, client, fixtureStory{Source: alpha, Title: "Fresh", Facts: 90, Hype: 10, AI: 5, Age: -5 * time.Minute})
+	if got := streamOf(t, phone, "/stream"); got[0].Title != "Fresh" {
+		t.Errorf("the phone's new visit should start with the fresh story: %v", storyIDs(got))
+	}
+	more := storyIDs(streamOf(t, laptop, "/stream?page=2"))
+	if both := repeated(first, more); len(both) > 0 || len(more) != 7 {
+		t.Errorf("laptop page 1 %v, page 2 %v: %v repeated", first, more, both)
+	}
+}
+
+func TestAStoryIsReadOnceAnyCopyOfItWasOpened(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	alpha, beta := streamSource(t, client, "Alpha"), streamSource(t, client, "Beta")
+	follow(t, client, user.ID, alpha, "filter")
+	follow(t, client, user.ID, beta, "filter")
+	older := addStory(t, client, fixtureStory{Source: alpha, Title: "Night bus approved", Facts: 80, Hype: 10, AI: 5, Age: 3 * time.Hour})
+	reader := client.ActingAs(&user)
+	reader.Get("/stream").AssertProp("unread", 1)
+	reader.WithoutRedirects().Get(fmt.Sprintf("/items/%d/open", older))
+
+	// A copy in another source, better ranked, now stands for the story.
+	addStory(t, client, fixtureStory{Source: beta, Title: "Night buses: council says yes", Facts: 90, Hype: 10, AI: 5, Age: time.Hour, Cluster: older})
+	client.Travel(31 * time.Minute)
+	reader.Get("/stream").AssertProp("total", 1).AssertProp("unread", 0)
+}
+
+func TestOnlyALanguageModelsAIValueHidesAStory(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	bote := streamSource(t, client, "Stadtbote")
+	follow(t, client, user.ID, bote, "filter")
+	byLLM := addStory(t, client, fixtureStory{Source: bote, Title: "Likely AI, says the LLM", Facts: 80, Hype: 10, AI: 95})
+	byLaya := addStory(t, client, fixtureStory{Source: bote, Title: "Likely AI, says Laya", Facts: 80, Hype: 10, AI: 95, AIConf: 0.99, Scorer: "laya-multilingual"})
+	reader := client.ActingAs(&user)
+
+	stories := streamOf(t, reader, "/stream")
+	if got := storyIDs(stories); !slices.Equal(got, []int64{byLaya}) {
+		t.Fatalf("stream = %v, want only %d, not %d", got, byLaya, byLLM)
+	}
+	if s := stories[0].Signals; !s.AIUnsure || *s.AI != 95 {
+		t.Errorf("Laya's AI value should show as unsure: %+v", s)
+	}
+}
+
+func TestOnlySureLabelsShowOnTiles(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	bote := streamSource(t, client, "Stadtbote")
+	follow(t, client, user.ID, bote, "filter")
+	addStory(t, client, fixtureStory{Source: bote, Title: "LLM", Facts: 80, Hype: 10, AI: 5, Labels: []string{"local"}, LabelConf: 0.6})
+	addStory(t, client, fixtureStory{Source: bote, Title: "Laya, sure", Facts: 80, Hype: 10, AI: 5, Labels: []string{"local"}, LabelConf: 0.9, Scorer: "laya-multilingual", Age: 2 * time.Hour})
+	addStory(t, client, fixtureStory{Source: bote, Title: "Laya, unsure", Facts: 80, Hype: 10, AI: 5, Labels: []string{"local"}, LabelConf: 0.6, Scorer: "laya-multilingual", Age: 3 * time.Hour})
+	addStory(t, client, fixtureStory{Source: bote, Title: "Laya, no confidence", Facts: 80, Hype: 10, AI: 5, Labels: []string{"local"}, Scorer: "laya-multilingual", Age: 4 * time.Hour})
+	reader := client.ActingAs(&user)
+
+	shown := map[string]bool{}
+	for _, s := range streamOf(t, reader, "/stream") {
+		shown[s.Title] = len(s.Labels) > 0 && s.Type != ""
+		if (len(s.Labels) > 0) != (s.Type != "") {
+			t.Errorf("%q: labels %v, type %q", s.Title, s.Labels, s.Type)
+		}
+	}
+	if want := map[string]bool{"LLM": true, "Laya, sure": true, "Laya, unsure": false, "Laya, no confidence": false}; !maps.Equal(shown, want) {
+		t.Errorf("labels shown %v, want %v", shown, want)
 	}
 }

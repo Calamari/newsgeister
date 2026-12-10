@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 
+	"app/internal/ai"
 	"app/internal/ai/enrich"
 	"app/internal/ingest"
 	"app/internal/store"
@@ -38,6 +40,9 @@ type Services struct {
 type Stream struct {
 	// Window is how far back the stream looks for stories.
 	Window time.Duration
+	// TasteModel is the embedding model the taste is compared in, empty
+	// when the configured model can't be cut to 256 dimensions.
+	TasteModel string
 }
 
 // Sweeper holds the settings of the job that re-queues items whose job was
@@ -146,9 +151,20 @@ func New(env *config.Env, app *laravel.App) Services {
 			RegistrationOpen: env.Bool("REGISTRATION_OPEN", true),
 		},
 		Stream: Stream{
-			Window: time.Duration(env.Int("STREAM_WINDOW_DAYS", 3)) * 24 * time.Hour,
+			Window:     time.Duration(env.Int("STREAM_WINDOW_DAYS", 3)) * 24 * time.Hour,
+			TasteModel: tasteModel(models.Config),
 		},
 	}
+}
+
+func tasteModel(cfg ai.Config) string {
+	model := cfg.TasteModel()
+	if model == "" {
+		slog.Warn("Taste similarity is off: the embedding model isn't listed as keeping its meaning in its first 256 dimensions (nested_256_models).",
+			"model", cfg.Tasks[ai.TaskEmbedding].Model)
+	}
+
+	return model
 }
 
 func parseProxy(value string) (*url.URL, error) {

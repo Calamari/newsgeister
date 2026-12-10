@@ -1,8 +1,14 @@
 package domain
 
 // AIConfidenceMin is the confidence below which an AI value is shown as
-// "AI ?" and doesn't hide or rank a story.
+// "AI ?" and doesn't hide or rank a story. Only an LLM scorer's AI value can
+// reach it; other scorers' values count as unsure.
 const AIConfidenceMin = 0.5
+
+// LabelConfidenceMin is the confidence a scorer other than an LLM needs
+// for a label or type to be shown on a story (phase 3 review, D6): the
+// small classifiers are often confidently wrong.
+const LabelConfidenceMin = 0.8
 
 // Signals are a story's Facts, Hype and AI values, 1–100. A nil value has
 // not been scored (yet); the scorer may leave out single values.
@@ -10,13 +16,13 @@ type Signals struct {
 	Facts *int `json:"facts"`
 	Hype  *int `json:"hype"`
 	AI    *int `json:"ai"`
-	// AIUnsure is set when the scorer gave an AI value with too little
-	// confidence to act on.
+	// AIUnsure is set when the AI value can't be acted on: the scorer gave
+	// it with too little confidence, or isn't an LLM.
 	AIUnsure bool `json:"aiUnsure"`
 }
 
-// NewSignals builds the signals from stored values; aiConfidence is the
-// scorer's confidence in the AI value, nil when it reported none.
+// NewSignals builds the signals from stored values; aiConfidence is how far
+// the AI value may be trusted, nil when the scorer reported nothing.
 func NewSignals(facts, hype, ai *int, aiConfidence *float64) Signals {
 	return Signals{
 		Facts:    facts,

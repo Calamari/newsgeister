@@ -11,6 +11,7 @@ import (
 	"go.laravel.com/model"
 
 	"app/internal/rank"
+	"app/internal/store"
 	"app/models"
 	"app/services"
 	"app/stream"
@@ -73,8 +74,10 @@ func TestStreamBenchmark(t *testing.T) {
 
 	var candidates []rank.Candidate
 	measure("candidates query", 40, func() int {
-		candidates, err = svc.Store.StreamCandidates(ctx, userID, now.Add(-svc.Stream.Window), settings.SummaryLanguage,
-			rank.LimitsOf(settings), rank.DefaultWeights)
+		candidates, err = svc.Store.StreamCandidates(ctx, userID, store.CandidateQuery{
+			Since: now.Add(-svc.Stream.Window), Until: now, Language: settings.SummaryLanguage,
+			Limits: rank.LimitsOf(settings), Weights: rank.DefaultWeights, TasteModel: svc.Stream.TasteModel,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +91,7 @@ func TestStreamBenchmark(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		read, err := svc.Store.ReadItems(ctx, userID, now.Add(-svc.Stream.Window), now)
+		read, err := svc.Store.ReadClusters(ctx, userID, now.Add(-svc.Stream.Window), now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,7 +99,7 @@ func TestStreamBenchmark(t *testing.T) {
 	})
 	var ranking stream.Ranking
 	measure("rank (all of it)", 100, func() int {
-		ranking, err = stream.Rank(ctx, &user, now)
+		ranking, err = stream.Rank(ctx, &user, now, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -129,11 +132,11 @@ var benchSeed = []string{
 			now() - random() * interval '71 hours', 'ready', 'en', 'A short teaser of story ' || g, 3, now(), now()
 		from generate_series(1, 50000) g`,
 	`update items set cluster_id = case when id % 10 = 0 then id - 1 else id end`,
-	`insert into item_enrichments (item_id, facts_density, facts_sourcing, hype, ai_likelihood, confidences, type, labels, embedding, model, rubric_version)
+	`insert into item_enrichments (item_id, facts_density, facts_sourcing, hype, ai_likelihood, confidences, type, labels, embedding, embedding_model, scorer, model, rubric_version)
 		select i.id, 20 + (random() * 75)::int, 20 + (random() * 75)::int, (random() * 100)::int, (random() * 100)::int,
 			jsonb_build_object('ai_likelihood', random()), 'news',
 			case when i.id % 7 = 0 then array['housing', 'local'] else array['economy'] end,
-			(select array_agg(random() - 0.5)::vector from generate_series(1, 1024) d where i.id > 0), 'bench', 'v1'
+			(select array_agg(random() - 0.5)::vector from generate_series(1, 1024) d where i.id > 0), 'voyage-4', 'llm-sonnet', 'bench', 'v1'
 		from items i`,
 	`insert into item_summaries (item_id, language, what, model, created_at)
 		select id, 'en', 'What story ' || id || ' reports, in one sentence.', 'bench', now() from items where id % 2 = 0`,
