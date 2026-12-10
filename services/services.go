@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 
+	"app/internal/ai/enrich"
 	"app/internal/ingest"
 	"app/internal/store"
 )
@@ -24,6 +26,11 @@ type Services struct {
 	Processor *ingest.Processor
 	Admin     Admin
 	Sweeper   Sweeper
+	AI        *AI
+	// Enricher takes items from extracted to ready (signals, embedding,
+	// clusters) and writes summaries.
+	Enricher *enrich.Pipeline
+	Eval     Eval
 }
 
 // Sweeper holds the settings of the job that re-queues items whose job was
@@ -79,6 +86,7 @@ func New(env *config.Env, app *laravel.App) Services {
 		DedupWindow:          defaults.DedupWindow,
 		MaxHammingDistance:   defaults.MaxHammingDistance,
 		MinDedupWords:        defaults.MinDedupWords,
+		MinFeedWords:         env.Int("INGEST_MIN_FEED_WORDS", defaults.MinFeedWords),
 		ArticleMaxWait:       duration("INGEST_ARTICLE_MAX_WAIT", defaults.ArticleMaxWait),
 	}
 
@@ -89,8 +97,19 @@ func New(env *config.Env, app *laravel.App) Services {
 		Retention: time.Duration(env.Int("RAW_HTML_RETENTION_DAYS", 30)) * 24 * time.Hour,
 	}
 
+	models := newAI(env, app.Config().App.Env, st)
+	enricher, err := models.Pipeline(st,
+		env.Value("CLUSTER_THRESHOLD", 0.92, parseShare),
+		duration("CLUSTER_WINDOW", 48*time.Hour))
+	if err != nil {
+		panic(fmt.Errorf("SIGNALS_SCORER: %w", err))
+	}
+
 	return Services{
-		Ingest: cfg,
+		AI:       models,
+		Enricher: enricher,
+		Eval:     Eval{DailySample: env.Int("EVAL_DAILY_SAMPLE", 10)},
+		Ingest:   cfg,
 		Fetcher: Fetcher{
 			Concurrency: env.Int("FETCHER_CONCURRENCY", 4),
 			BatchSize:   env.Int("FETCHER_BATCH_SIZE", 10),

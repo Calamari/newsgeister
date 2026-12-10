@@ -7,4 +7,5 @@ var All = []laravel.Command{
 	&QueuePing{},
 	&RunFetcher{},
 	&RunEval{},
+	&ScoringBackfill{},
 }

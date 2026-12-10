@@ -5,4 +5,8 @@ var All = []any{
 	ProcessItem{},
 	PruneRawHTML{},
 	SweepItems{},
+	EnrichItem{},
+	SummarizeItem{},
+	RescoreItem{},
+	PickEvalSample{},
 }

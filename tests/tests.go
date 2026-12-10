@@ -18,6 +18,7 @@ var env = map[string]string{
 	"ADMIN_PASSWORD":       "",
 	"ADMIN_USER":           "",
 	"APP_ENV":              "testing",
+	"AI_FAKE":              "true",
 	"APP_DEBUG":            "true",
 	"BCRYPT_ROUNDS":        "4",
 	"BROADCAST_CONNECTION": "discard",
@@ -26,10 +27,12 @@ var env = map[string]string{
 	"INERTIA_SSR":          "false",
 	// Test feeds are served by httptest on 127.0.0.1, without delays.
 	"INGEST_ALLOW_PRIVATE_NETWORKS": "true",
-	"INGEST_HOST_DELAY":             "0s",
-	"MAIL_MAILER":                   "log",
-	"OTEL_SDK_DISABLED":             "true",
-	"QUEUE_CONNECTION":              "sync",
+	// Tests that need the shadow scorer turn it on.
+	"SIGNALS_SHADOW_SHARE": "0",
+	"INGEST_HOST_DELAY":    "0s",
+	"MAIL_MAILER":          "log",
+	"OTEL_SDK_DISABLED":    "true",
+	"QUEUE_CONNECTION":     "sync",
 	// Raw HTML goes to a faked local disk, so tests need no S3.
 	"RAW_HTML_DISK":  "local",
 	"SEARCH_ENGINE":  "database",

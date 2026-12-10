@@ -15,7 +15,8 @@ import (
 	"app/services"
 )
 
-// ProcessItem takes an item from discovered to ready (fetch, extract, dedup).
+// ProcessItem takes an item from discovered to extracted (fetch, extract,
+// dedup) and queues its enrichment.
 // It is idempotent: a run after a crash continues from the item's state.
 type ProcessItem struct {
 	ItemID int64 `json:"item_id"`
@@ -35,7 +36,9 @@ func (ProcessItem) JobOptions() queue.Options {
 }
 
 func (j ProcessItem) Handle(ctx context.Context) error {
-	err := services.From(ctx).Processor.Process(ctx, j.ItemID)
+	processor := *services.From(ctx).Processor
+	processor.Enrich = EnqueueEnrichment
+	err := processor.Process(ctx, j.ItemID)
 
 	// The database queue hands out the oldest job first, so a backlog of one
 	// host's items would keep every worker queueing for that host. A random
@@ -73,6 +76,14 @@ func EnqueueItems(ctx context.Context, itemIDs []int64, spacing time.Duration) e
 	}
 
 	return nil
+}
+
+// EnqueueEnrichment queues an item's enrichment. Inside a transaction the
+// job is pushed after the commit.
+func EnqueueEnrichment(ctx context.Context, id int64) error {
+	_, err := queue.Dispatch(ctx, EnrichItem{ItemID: id})
+
+	return err
 }
 
 // PruneRawHTML deletes stored article HTML past its retention.
