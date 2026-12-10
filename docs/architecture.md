@@ -1,6 +1,6 @@
 # NewsGeister – Architecture
 
-Status: draft, 2026-12-10. Decisions are recorded as ADRs in [`adr/`](adr/), the build order in [`plan.md`](plan.md), UI changes to the mock-ups in [`design-changes.md`](design-changes.md). Open questions and accepted risks are at the end.
+Status: draft, 2026-12-10. Decisions are recorded as ADRs in [`adr/`](adr/), the build order in [`planning/plan.md`](planning/plan.md), UI changes to the mock-ups in [`planning/design-changes.md`](planning/design-changes.md). Open questions and accepted risks are at the end.
 
 ## 1. What we are building
 
@@ -12,7 +12,7 @@ A news aggregator with a social layer.
 - They **recommend** articles to friends, also by email to people who aren't on NewsGeister yet. Friends are mutual.
 - **Reading behaviour is always private.** Only recommendations are public, on a page per user: `/@handle/recommends`. Users appear only by their unique pseudonymous `@handle`, never by email.
 
-UI concepts: [`designs/`](designs/) (stream, sources, add a source, friends, stats, agent, settings). They predate the privacy model; see [`design-changes.md`](design-changes.md).
+UI concepts: [`designs/`](designs/) (stream, sources, add a source, friends, stats, agent, settings). They predate the privacy model; see [`planning/design-changes.md`](planning/design-changes.md).
 
 ## 2. Plans
 

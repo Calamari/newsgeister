@@ -1,6 +1,6 @@
 # NewsGeister – Rough plan
 
-Status: draft for review, 2026-12-10. Architecture: [`architecture.md`](architecture.md).
+Status: draft for review, 2026-12-10. Architecture: [`architecture.md`](../architecture.md).
 
 The order follows one idea: **get real articles flowing and scored early.** The eval set is built from production articles, and every later feature (stream, rules, recommendations) needs scored articles. So ingest and scoring come first, then a stream you use yourself every day, then the Agent, then social, then money. Until launch, sources are **feeds only** (RSS/Atom); web pages without a feed come after launch readiness.
 
@@ -59,7 +59,7 @@ Goal: a single user can sign up, add sources and read a ranked stream.
 - [ ] Stream page (mosaic tiles), signals, summary, "Why?", 👍/👎, save; events for impressions and opens.
 - [ ] Ranking v0 (hand-tuned weights), taste vector, Settings thresholds as hard filters.
 - [ ] Settings: profile, ranking thresholds, summary language and length.
-- [ ] Sources page (without friend columns, see design-changes.md).
+- [ ] Sources page (without friend columns, see [design-changes.md](design-changes.md)).
 
 **Done when** you use NewsGeister instead of your current reader for two weeks.
 
@@ -83,7 +83,7 @@ Goal: friends, recommendations and invites, with the privacy model enforced by t
 - [ ] Friend requests, accept, block; friend list; handle search.
 - [ ] Recommend from a stream tile; inbox; `/@handle/recommends` public page; comments for friends.
 - [ ] Invite by email: HMAC storage, suppression list, one-click opt-out + `List-Unsubscribe`, rate limits, signup via link → friends, signup by email match → friend request.
-- [ ] Friends page per design-changes.md.
+- [ ] Friends page per [design-changes.md](design-changes.md).
 
 **Done when** you and a few test users use it, and the policy tests cover every visibility case.
 
