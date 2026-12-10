@@ -48,6 +48,8 @@ Read first: `AGENTS.md`, `docs/architecture.md` §3, §5, §6, §7 (incl. §7.1 
 
 ### 6. Phase 1 follow-ups to include
 - **Feed content fallback**: when the article page can't be fetched (403, robots disallow) or extraction finds no article text, use the feed entry's own content (`content:encoded` / description) if it has enough words; record `content_origin = page | feed`. This keeps sources like the owner's NYT feed and short blog posts usable.
+- **Seeds**: add hnrss.org's front-page feed (`https://hnrss.org/frontpage`) as a suggested source next to the owner's Hacker News digest feed (decision in the phase 1 result).
+- **No-text items**: items without article text and without usable feed content should not count as ingest failures in the admin view (state `skipped` with the reason, or a distinct failure kind) — your choice, documented.
 - Anything the phase 1 review left open that the coordinator lists in the phase 1 result file under "Carried into phase 2".
 
 ## Tests
