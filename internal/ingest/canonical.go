@@ -34,6 +34,9 @@ func Canonicalize(raw string) string {
 	}
 
 	host := strings.ToLower(u.Hostname())
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
 	port := u.Port()
 	if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
 		port = ""
@@ -50,15 +53,38 @@ func Canonicalize(raw string) string {
 		u.Path = "/"
 	}
 
-	query := u.Query()
-	for name := range query {
-		if isTrackingParam(name) {
-			query.Del(name)
-		}
-	}
-	u.RawQuery = query.Encode()
+	u.RawQuery = cleanQuery(u.RawQuery)
 
 	return u.String()
+}
+
+// cleanQuery drops tracking parameters and sorts the rest. A query that
+// net/url can't parse (such as one with a semicolon, which it rejects) keeps
+// its text and order; only tracking parameters are cut from it, so that two
+// articles that differ in such a query don't end up with the same URL.
+func cleanQuery(raw string) string {
+	query, err := url.ParseQuery(raw)
+	if err == nil {
+		for name := range query {
+			if isTrackingParam(name) {
+				query.Del(name)
+			}
+		}
+		return query.Encode()
+	}
+
+	var kept []string
+	for part := range strings.SplitSeq(raw, "&") {
+		name, _, _ := strings.Cut(part, "=")
+		if unescaped, err := url.QueryUnescape(name); err == nil {
+			name = unescaped
+		}
+		if part != "" && !isTrackingParam(name) {
+			kept = append(kept, part)
+		}
+	}
+
+	return strings.Join(kept, "&")
 }
 
 func isTrackingParam(name string) bool {
