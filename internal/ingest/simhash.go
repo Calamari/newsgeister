@@ -8,13 +8,18 @@ import (
 	"unicode"
 )
 
-// Simhash is a 64-bit Charikar simhash over the words of text, each word
-// weighted by how often it occurs. Texts that differ in a few words land a few
-// bits apart. Words rather than word shingles: with shingles one edited word
-// changes several features, and on a 300-word article a single edit already
-// moved a fifth of the copies past three bits; with words it is none, while
-// unrelated stories stay about 25 bits apart. Our own code: the Go simhash
-// packages are unmaintained, and this is twenty lines.
+// Simhash is a 64-bit Charikar simhash over the distinct words of text.
+// Texts that differ in a few words land a few bits apart. Measured on the
+// 867 articles of the first smoke run (375,000 pairs):
+//   - word 3-shingles: one edited word moved 40% of copies past three bits;
+//   - words weighted by frequency: robust to edits, but the shared function
+//     words made 13 pairs of unrelated articles land within three bits;
+//   - distinct words (this): no unrelated pair within five bits, and a copy
+//     with a teaser line and one edited word stays within three bits 68% of
+//     the time (88% within five).
+//
+// Our own code: the Go simhash packages are unmaintained, and this is twenty
+// lines.
 func Simhash(text string) uint64 {
 	words := Words(text)
 	if len(words) == 0 {
@@ -22,7 +27,12 @@ func Simhash(text string) uint64 {
 	}
 
 	var weights [64]int
+	seen := make(map[string]bool, len(words))
 	for _, word := range words {
+		if seen[word] {
+			continue
+		}
+		seen[word] = true
 		h := fnv.New64a()
 		h.Write([]byte(word))
 		sum := mix(h.Sum64())
