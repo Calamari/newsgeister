@@ -32,6 +32,10 @@ Laravel Go (v0.3.0) has no SMTP mailer; `MAIL_MAILER=log` writes emails to the a
 
 Variables in your shell win over `.env`. Some sandboxes and CI runners export `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (for example with the value `proxy-injected`), which then replace the MinIO keys from `.env`. Run the app without them: `env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY make worker`, or unset them in that shell.
 
+## Every feed fails with `prohibited IP address` or a connection error behind a proxy
+
+Feed and article requests ignore `HTTPS_PROXY` / `HTTP_PROXY`: through a proxy, the address of the target would never be checked, and a feed could point us at internal services. Where the internet is only reachable through a proxy (some sandboxes and corporate networks), set it for ingest explicitly, e.g. `INGEST_HTTP_PROXY=$HTTPS_PROXY` in that shell or in `.env`. Each target host is then resolved and checked before the request goes to the proxy, so private addresses stay refused.
+
 ## A source is `failing` with `disallowed by robots.txt`
 
 The site's robots.txt forbids `NewsGeisterBot` (or all bots) the feed URL; we respect that. A robots.txt that answers 5xx counts as "disallow everything" for 10 minutes. Check with `curl -A NewsGeisterBot https://host/robots.txt`. If the site really disallows the feed, remove the source (see `docs/how-to/ingest.md`); don't work around it.
@@ -42,7 +46,7 @@ The site blocks our requests, usually bot protection that dislikes unknown user 
 
 ## Items stay `discovered` for a long time
 
-The worker isn't running (`make worker`), or many items share one host: per host the worker fetches one page at a time with a 2 s gap, and jobs for a busy host put themselves back on the queue with a random delay. After the first fetch of all seed feeds (about 1,000 items) the backlog takes a while to clear; `--concurrency=8` helps across hosts, not within one.
+The worker isn't running (`make worker`), or many items share one host: per host all workers together fetch one page at a time with a 2 s gap, and jobs for a busy host put themselves back on the queue with a random delay. After the first fetch of all seed feeds (about 1,000 items) the backlog takes a while to clear; `--concurrency=8` helps across hosts, not within one.
 
 ## `/admin/sources` answers 404
 

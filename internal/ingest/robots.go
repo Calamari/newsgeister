@@ -89,7 +89,7 @@ func (c *Client) fetchRobots(ctx context.Context, origin string) (robots, time.D
 	}
 	req.Header.Set("User-Agent", c.cfg.UserAgent)
 
-	res, err := c.http.Do(req)
+	res, err := c.robotsHTTP.Do(req)
 	if err != nil {
 		return robots{}, 0, err
 	}

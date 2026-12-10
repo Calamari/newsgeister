@@ -1,6 +1,9 @@
 package ingest
 
-import "time"
+import (
+	"net/url"
+	"time"
+)
 
 // Config holds the ingest settings. services.New reads them from the
 // environment; Defaults documents the values used when a variable is unset.
@@ -14,6 +17,9 @@ type Config struct {
 	// AllowPrivateNetworks lets requests reach loopback and private
 	// addresses. Only tests (httptest servers) turn it on.
 	AllowPrivateNetworks bool
+	// HTTPProxy, when set, is the proxy all requests go through. The
+	// environment's HTTPS_PROXY is deliberately not used (see newTransport).
+	HTTPProxy *url.URL
 
 	MinInterval     time.Duration
 	MaxInterval     time.Duration

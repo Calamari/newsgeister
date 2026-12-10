@@ -19,9 +19,8 @@ import (
 )
 
 // newsSite serves a feed with three articles: two different stories and a
-// copy of the first under another address. Requests for /slow wait until
-// slow is closed.
-func newsSite(t *testing.T, slow <-chan struct{}) *httptest.Server {
+// copy of the first under another address.
+func newsSite(t *testing.T) *httptest.Server {
 	t.Helper()
 
 	pages := map[string]string{
@@ -37,9 +36,6 @@ func newsSite(t *testing.T, slow <-chan struct{}) *httptest.Server {
 		case "/feed.xml":
 			w.Header().Set("Content-Type", "application/rss+xml")
 			fmt.Fprint(w, feed(site.URL))
-			return
-		case "/slow":
-			<-slow
 			return
 		}
 		page, ok := pages[r.URL.Path]
@@ -124,7 +120,7 @@ func itemStates(t *testing.T, ctx context.Context) map[string]string {
 
 func TestTheFetcherAndWorkerTakeFeedEntriesToReadyItems(t *testing.T) {
 	client := tests.New(t, laraveltest.Queue("database"))
-	site := newsSite(t, nil)
+	site := newsSite(t)
 	sourceID := addSource(t, client, site.URL+"/feed.xml")
 
 	client.Command("fetcher:run --once").AssertSuccessful().AssertErrorOutputContains("3 new items")
@@ -166,7 +162,7 @@ func TestTheFetcherAndWorkerTakeFeedEntriesToReadyItems(t *testing.T) {
 
 func TestAnUnchangedFeedIsNotProcessedAgain(t *testing.T) {
 	client := tests.New(t)
-	site := newsSite(t, nil)
+	site := newsSite(t)
 	sourceID := addSource(t, client, site.URL+"/feed.xml")
 
 	client.Command("fetcher:run --once").AssertSuccessful()

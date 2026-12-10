@@ -47,7 +47,7 @@ All in `.env` (see `.env.example`):
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `INGEST_USER_AGENT` | `NewsGeisterBot/0.1 (+https://newsgeister.example/bot)` | Sent with every request; robots.txt rules are matched against `NewsGeisterBot` |
-| `INGEST_HOST_DELAY` | `2s` | Minimum gap between two requests to one host (per process) |
+| `INGEST_HOST_DELAY` | `2s` | Minimum gap between two requests to one host, across all processes |
 | `INGEST_TIMEOUT` | `20s` | Per request |
 | `INGEST_MAX_BODY_BYTES` | `5242880` | Larger answers are refused |
 | `INGEST_MIN_INTERVAL` / `INGEST_MAX_INTERVAL` | `10m` / `6h` | Bounds of the polling interval and the backoff |
@@ -55,6 +55,7 @@ All in `.env` (see `.env.example`):
 | `INGEST_MAX_ENTRY_AGE` | `168h` | Older feed entries are skipped |
 | `INGEST_ARTICLE_MAX_WAIT` | `5s` | How long a job waits for a busy host before it is released |
 | `INGEST_ALLOW_PRIVATE_NETWORKS` | `false` | Allow private and loopback addresses (tests only) |
+| `INGEST_HTTP_PROXY` | unset | Send feed and article requests through this proxy. `HTTPS_PROXY` / `HTTP_PROXY` are ignored on purpose (see troubleshooting) |
 | `FETCHER_CONCURRENCY` / `FETCHER_BATCH_SIZE` | `4` / `10` | Feeds fetched at once / claimed per batch |
 | `FETCHER_LEASE` / `FETCHER_IDLE` | `10m` / `15s` | Claim lease / pause when nothing is due |
 | `RAW_HTML_DISK` / `RAW_HTML_RETENTION_DAYS` | `s3` / `30` | Where raw HTML goes and for how long |

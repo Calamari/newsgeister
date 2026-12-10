@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"fmt"
+	"net/url"
 	"testing"
 	"time"
 
@@ -45,22 +46,20 @@ func TestTheSeedSourcesLoad(t *testing.T) {
 	client.AssertDatabaseHas("sources", db.Values{"url": "https://hackernewsrss.com/feed.xml"})
 }
 
-func TestAnItemWaitsWhileItsHostIsBusy(t *testing.T) {
+func TestAnItemWaitsWhileAnotherProcessUsesItsHost(t *testing.T) {
 	client := tests.New(t, laraveltest.Queue("database"),
 		laraveltest.Env(map[string]string{"INGEST_ARTICLE_MAX_WAIT": "50ms"}))
-	slow := make(chan struct{})
-	site := newsSite(t, slow)
+	site := newsSite(t)
 	addSource(t, client, site.URL+"/feed.xml")
 	client.Command("fetcher:run --once").AssertSuccessful()
 
 	ctx := client.Context()
-	busy := make(chan struct{})
-	go func() {
-		defer close(busy)
-		_, _ = services.From(ctx).Client.Get(ctx, site.URL+"/slow", nil, 0)
-	}()
-	t.Cleanup(func() { close(slow); <-busy })
-	time.Sleep(100 * time.Millisecond)
+	st := services.From(ctx).Store
+	siteURL, _ := url.Parse(site.URL)
+	host := siteURL.Hostname()
+	if taken, _, err := st.TakeTurn(ctx, host, "another-process", time.Minute); err != nil || !taken {
+		t.Fatalf("TakeTurn = %v, %v", taken, err)
+	}
 
 	var id int64
 	if err := db.From(ctx).QueryRowContext(ctx, "select min(id) from items").Scan(&id); err != nil {
@@ -69,4 +68,39 @@ func TestAnItemWaitsWhileItsHostIsBusy(t *testing.T) {
 
 	client.Attempt(jobs.ProcessItem{ItemID: id}).AssertReleased()
 	client.AssertDatabaseHas("items", db.Values{"id": id, "state": "discovered"})
+
+	if err := st.EndTurn(ctx, host, "another-process", 0); err != nil {
+		t.Fatal(err)
+	}
+	client.Attempt(jobs.ProcessItem{ItemID: id}).AssertSucceeded()
+	client.AssertDatabaseHas("items", db.Values{"id": id, "state": "ready"})
+}
+
+func TestHostTurnsAreKeptInTheDatabase(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	st := services.From(ctx).Store
+
+	taken, _, err := st.TakeTurn(ctx, "news.example", "worker-1", time.Minute)
+	if err != nil || !taken {
+		t.Fatalf("first TakeTurn = %v, %v; want the turn", taken, err)
+	}
+	if taken, freeIn, _ := st.TakeTurn(ctx, "news.example", "worker-2", time.Minute); taken || freeIn != 0 {
+		t.Errorf("second TakeTurn = %v, %s; want no turn while worker-1 holds it", taken, freeIn)
+	}
+
+	if err := st.EndTurn(ctx, "news.example", "worker-2", 0); err != nil {
+		t.Fatal(err)
+	}
+	if taken, _, _ := st.TakeTurn(ctx, "news.example", "worker-2", time.Minute); taken {
+		t.Error("another token ended worker-1's turn")
+	}
+
+	if err := st.EndTurn(ctx, "news.example", "worker-1", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	taken, freeIn, _ := st.TakeTurn(ctx, "news.example", "worker-2", time.Minute)
+	if taken || freeIn < 59*time.Minute {
+		t.Errorf("TakeTurn after the turn = %v, %s; want a wait of the host delay", taken, freeIn)
+	}
 }

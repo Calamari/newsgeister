@@ -34,7 +34,7 @@ func TestTheAdminAreaAsksForCredentials(t *testing.T) {
 
 func TestAdminsSeeTheSourcesAndTheirItems(t *testing.T) {
 	client := tests.New(t, adminCredentials)
-	site := newsSite(t, nil)
+	site := newsSite(t)
 	sourceID := addSource(t, client, site.URL+"/feed.xml")
 	client.Command("fetcher:run --once").AssertSuccessful()
 	admin := client.WithHeader("Authorization", basicAuth("admin", "secret"))

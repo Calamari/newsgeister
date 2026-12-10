@@ -236,7 +236,7 @@ func Permanent(err error) error { return &PermanentError{Err: err} }
 
 // IsPermanent reports whether err can't be fixed by trying again: a page
 // robots.txt forbids, a client error, an oversized or unsupported page, an
-// address we may not connect to.
+// address we may not connect to (with or without a proxy).
 func IsPermanent(err error) bool {
 	var permanent *PermanentError
 	if errors.As(err, &permanent) {
@@ -255,6 +255,7 @@ func IsPermanent(err error) bool {
 	return errors.Is(err, ErrRobotsDisallowed) ||
 		errors.Is(err, ErrBodyTooLarge) ||
 		errors.Is(err, ErrUnsupportedURL) ||
+		errors.Is(err, ErrTooManyRedirects) ||
 		errors.Is(err, ssrf.ErrProhibitedIP) ||
 		errors.Is(err, ssrf.ErrProhibitedNetwork) ||
 		errors.Is(err, ssrf.ErrProhibitedPort)

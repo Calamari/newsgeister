@@ -5,9 +5,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"code.dny.dev/ssrf"
 
 	"app/internal/domain"
 )
@@ -45,7 +50,7 @@ func testClient() *Client {
 	cfg.AllowPrivateNetworks = true
 	cfg.MaxBodyBytes = 64 << 10
 
-	return NewClient(cfg)
+	return NewClient(cfg, nil)
 }
 
 func serve(t *testing.T, handler http.HandlerFunc) *httptest.Server {
@@ -235,6 +240,41 @@ func TestGetFollowsRedirects(t *testing.T) {
 	}
 }
 
+func TestGetChecksTheRobotsTxtOfARedirectTarget(t *testing.T) {
+	requested := false
+	target := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/robots.txt":
+			w.Write([]byte("User-agent: *\nDisallow: /private/\n"))
+		default:
+			requested = true
+		}
+	})
+	start := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/go" {
+			http.Redirect(w, r, target.URL+"/private/page", http.StatusFound)
+		}
+	})
+
+	_, err := testClient().Get(context.Background(), start.URL+"/go", nil, 0)
+	if !errors.Is(err, ErrRobotsDisallowed) || requested {
+		t.Errorf("err = %v, requested = %v; want the redirect target refused by its robots.txt", err, requested)
+	}
+}
+
+func TestGetGivesUpAfterTooManyRedirects(t *testing.T) {
+	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/robots.txt" {
+			http.Redirect(w, r, r.URL.Path+"x", http.StatusFound)
+		}
+	})
+
+	_, err := testClient().Get(context.Background(), server.URL+"/loop", nil, 0)
+	if !errors.Is(err, ErrTooManyRedirects) || !IsPermanent(err) {
+		t.Errorf("err = %v, want a permanent ErrTooManyRedirects", err)
+	}
+}
+
 func TestGetRefusesOversizedBodies(t *testing.T) {
 	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(strings.Repeat("x", 65<<10)))
@@ -265,8 +305,81 @@ func TestGetRefusesPrivateNetworksByDefault(t *testing.T) {
 	cfg := Defaults()
 	cfg.HostDelay = 0
 
-	_, err := NewClient(cfg).Get(context.Background(), server.URL+"/feed", nil, 0)
+	_, err := NewClient(cfg, nil).Get(context.Background(), server.URL+"/feed", nil, 0)
 	if err == nil || !IsPermanent(err) {
 		t.Errorf("err = %v, want a permanent refusal of 127.0.0.1", err)
+	}
+}
+
+// forwardProxy is an HTTP proxy that answers every request itself: robots.txt
+// is missing, /moved redirects to movedTo, anything else is a page.
+func forwardProxy(t *testing.T, movedTo string) (*url.URL, *[]string) {
+	t.Helper()
+	var mu sync.Mutex
+	var seen []string
+	proxy := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.URL.String())
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/robots.txt":
+			http.NotFound(w, r)
+		case "/moved":
+			http.Redirect(w, r, movedTo, http.StatusFound)
+		default:
+			w.Write([]byte("page"))
+		}
+	})
+	u, _ := url.Parse(proxy.URL)
+
+	return u, &seen
+}
+
+func TestGetIgnoresTheEnvironmentsProxy(t *testing.T) {
+	proxy, seen := forwardProxy(t, "")
+	t.Setenv("HTTP_PROXY", proxy.String())
+	t.Setenv("HTTPS_PROXY", proxy.String())
+	cfg := Defaults()
+	cfg.HostDelay = 0
+	cfg.Timeout = 2 * time.Second
+
+	_, err := NewClient(cfg, nil).Get(context.Background(), "http://10.1.2.3/feed", nil, 0)
+	if err == nil || !IsPermanent(err) || len(*seen) > 0 {
+		t.Errorf("err = %v, proxy saw %v; want a permanent refusal without the proxy", err, *seen)
+	}
+}
+
+func TestGetChecksTargetsBeforeHandingThemToTheProxy(t *testing.T) {
+	proxy, seen := forwardProxy(t, "http://10.1.2.3/secret")
+	cfg := Defaults()
+	cfg.HostDelay = 0
+	cfg.HTTPProxy = proxy
+
+	_, err := NewClient(cfg, nil).Get(context.Background(), "http://10.1.2.3/feed", nil, 0)
+	if !errors.Is(err, ssrf.ErrProhibitedIP) || !IsPermanent(err) || len(*seen) > 0 {
+		t.Errorf("err = %v, proxy saw %v; want a permanent refusal of 10.1.2.3", err, *seen)
+	}
+
+	*seen = nil
+	_, err = NewClient(cfg, nil).Get(context.Background(), "http://93.184.215.14/moved", nil, 0)
+	if !errors.Is(err, ssrf.ErrProhibitedIP) || slices.ContainsFunc(*seen, func(u string) bool { return strings.Contains(u, "10.1.2.3") }) {
+		t.Errorf("err = %v, proxy saw %v; want the redirect to 10.1.2.3 refused", err, *seen)
+	}
+}
+
+func TestARedirectToAnotherHostTakesThatHostsTurn(t *testing.T) {
+	proxy, _ := forwardProxy(t, "http://93.184.215.15/page")
+	cfg := Defaults()
+	cfg.HostDelay = 0
+	cfg.HTTPProxy = proxy
+	turns := &memoryTurns{hosts: map[string]memoryTurn{}}
+
+	res, err := NewClient(cfg, turns).Get(context.Background(), "http://93.184.215.14/moved", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if res.URL.String() != "http://93.184.215.15/page" || !slices.Equal(turns.taken, []string{"93.184.215.14", "93.184.215.15"}) {
+		t.Errorf("ended at %s after turns at %v, want a turn at each host", res.URL, turns.taken)
 	}
 }

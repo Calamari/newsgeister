@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"net/url"
 	"time"
 
 	laravel "go.laravel.com"
@@ -57,6 +58,7 @@ func New(env *config.Env, app *laravel.App) Services {
 		HostDelay:            duration("INGEST_HOST_DELAY", defaults.HostDelay),
 		RobotsTTL:            defaults.RobotsTTL,
 		AllowPrivateNetworks: env.Bool("INGEST_ALLOW_PRIVATE_NETWORKS", false),
+		HTTPProxy:            env.Value("INGEST_HTTP_PROXY", (*url.URL)(nil), parseProxy),
 		MinInterval:          duration("INGEST_MIN_INTERVAL", defaults.MinInterval),
 		MaxInterval:          duration("INGEST_MAX_INTERVAL", defaults.MaxInterval),
 		DefaultInterval:      defaults.DefaultInterval,
@@ -68,8 +70,8 @@ func New(env *config.Env, app *laravel.App) Services {
 		ArticleMaxWait:       duration("INGEST_ARTICLE_MAX_WAIT", defaults.ArticleMaxWait),
 	}
 
-	client := ingest.NewClient(cfg)
 	st := store.New(func(ctx context.Context) store.DB { return db.From(ctx) }, date.Now)
+	client := ingest.NewClient(cfg, st)
 	raw := &RawHTML{
 		Disk:      rawHTMLDisk(env, app.Config().Filesystems.Disks),
 		Retention: time.Duration(env.Int("RAW_HTML_RETENTION_DAYS", 30)) * 24 * time.Hour,
@@ -98,6 +100,15 @@ func New(env *config.Env, app *laravel.App) Services {
 			Password: env.String("ADMIN_PASSWORD", ""),
 		},
 	}
+}
+
+func parseProxy(value string) (*url.URL, error) {
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, errors.New("isn't an http(s) proxy URL")
+	}
+
+	return u, nil
 }
 
 // rawHTMLDisk reads RAW_HTML_DISK and stops the app at startup when the disk
