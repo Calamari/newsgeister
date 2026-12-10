@@ -38,6 +38,9 @@ type Config struct {
 	// MinDedupWords: texts shorter than this are never marked duplicate,
 	// because simhashes of short texts (teasers, paywall notes) collide.
 	MinDedupWords int
+	// MinFeedWords is how many words a feed entry's content needs to stand
+	// in for an article page we can't fetch or read.
+	MinFeedWords int
 
 	// ArticleMaxWait is how long a worker waits for a busy host before it
 	// releases the job back onto the queue.
@@ -59,6 +62,7 @@ func Defaults() Config {
 		DedupWindow:          7 * 24 * time.Hour,
 		MaxHammingDistance:   3,
 		MinDedupWords:        50,
+		MinFeedWords:         60,
 		ArticleMaxWait:       5 * time.Second,
 	}
 }

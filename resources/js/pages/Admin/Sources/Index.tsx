@@ -24,6 +24,7 @@ const columns = (windowDays: number) => [
     { key: 'ready', label: 'Ready', align: 'right' as const },
     { key: 'failed', label: 'Failed', align: 'right' as const },
     { key: 'duplicates', label: 'Duplicates', align: 'right' as const },
+    { key: 'skipped', label: 'No text', align: 'right' as const },
 ];
 
 export default function Index({ sources, windowDays, now }: Props) {
@@ -52,6 +53,7 @@ export default function Index({ sources, windowDays, now }: Props) {
         ready: source.itemsReady,
         failed: source.itemsFailed,
         duplicates: source.itemsDuplicate,
+        skipped: source.itemsSkipped,
     }));
 
     return (

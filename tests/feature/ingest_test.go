@@ -144,7 +144,7 @@ func TestTheFetcherAndWorkerTakeFeedEntriesToReadyItems(t *testing.T) {
 	client.AssertDatabaseCount("jobs", 3)
 	client.AssertDatabaseHas("sources", db.Values{"id": sourceID, "title": "Test Gazette", "consecutive_failures": 0, "health": "ok"})
 
-	client.Command("queue:work --stop-when-empty").AssertSuccessful()
+	client.Command("queue:work --queue=default,enrich,summaries --stop-when-empty").AssertSuccessful()
 	client.AssertDatabaseCount("jobs", 0)
 	client.AssertDatabaseCount("failed_jobs", 0)
 

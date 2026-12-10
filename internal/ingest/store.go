@@ -40,14 +40,19 @@ type Store interface {
 	// whose simhashes may be within maxDistance of hash, so that two copies
 	// processed at the same time can't both become ready.
 	LockSimhash(ctx context.Context, hash uint64, maxDistance int) error
-	// NearDuplicate finds the original of a near-duplicate: a ready item
-	// created since `since` whose simhash is at most maxDistance bits away.
+	// NearDuplicate finds the original of a near-duplicate: an item created
+	// since `since` that passed dedup itself, whose simhash is at most
+	// maxDistance bits away.
 	NearDuplicate(ctx context.Context, item domain.Item, since time.Time, maxDistance int) (int64, error)
-	MarkReady(ctx context.Context, id int64) error
+	// MarkUnique records that the item passed dedup: it starts its own
+	// cluster and stays extracted until enrichment.
+	MarkUnique(ctx context.Context, id int64) error
 	// MarkDuplicate puts the item into the original's cluster, together with
 	// any items that had joined its own.
 	MarkDuplicate(ctx context.Context, id, originalID int64) error
 	MarkFailed(ctx context.Context, id int64, message string) error
+	// MarkSkipped records that the item has no text to read, and why.
+	MarkSkipped(ctx context.Context, id int64, reason string) error
 	// ResetToDiscovered sends an item back to be fetched again.
 	ResetToDiscovered(ctx context.Context, id int64) error
 }

@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -24,6 +25,9 @@ type Entry struct {
 	ImageURL     string
 	Language     string
 	PublishedAt  *time.Time
+	// Content is the entry's own text (content:encoded, else the
+	// description), the fallback when the article page has none for us.
+	Content string
 }
 
 // Feed is the result of fetching a source's feed.
@@ -101,6 +105,7 @@ func entryOf(item *gofeed.Item, base *url.URL, language string) (Entry, bool) {
 		GUID:         strings.TrimSpace(item.GUID),
 		Title:        strings.TrimSpace(item.Title),
 		Language:     language,
+		Content:      strings.TrimSpace(cmp.Or(item.Content, item.Description)),
 	}
 
 	if len(item.Authors) > 0 && item.Authors[0] != nil {

@@ -74,7 +74,8 @@ func TestAnItemWaitsWhileAnotherProcessUsesItsHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	client.Attempt(jobs.ProcessItem{ItemID: id}).AssertSucceeded()
-	client.AssertDatabaseHas("items", db.Values{"id": id, "state": "ready"})
+	client.AssertDatabaseHas("items", db.Values{"id": id, "state": "extracted", "cluster_id": id})
+	client.AssertDatabaseHas("jobs", db.Values{"queue": "enrich"})
 }
 
 func TestHostTurnsAreKeptInTheDatabase(t *testing.T) {
@@ -132,6 +133,6 @@ func TestTheSweeperRequeuesItemsWhoseJobWasLost(t *testing.T) {
 	client.Attempt(jobs.SweepItems{}).AssertSucceeded()
 	client.AssertDatabaseCount("jobs", 1)
 
-	client.Command("queue:work --stop-when-empty").AssertSuccessful()
+	client.Command("queue:work --queue=default,enrich --stop-when-empty").AssertSuccessful()
 	client.AssertDatabaseHas("items", db.Values{"id": lost, "state": "ready"})
 }

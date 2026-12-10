@@ -1,6 +1,14 @@
 export type Health = 'ok' | 'failing' | 'paused' | 'layout_changed';
 
-export type ItemState = 'discovered' | 'fetched' | 'extracted' | 'enriched' | 'ready' | 'failed' | 'duplicate';
+export type ItemState =
+    | 'discovered'
+    | 'fetched'
+    | 'extracted'
+    | 'enriched'
+    | 'ready'
+    | 'failed'
+    | 'duplicate'
+    | 'skipped';
 
 export interface SourceSummary {
     id: number;
@@ -22,6 +30,8 @@ export interface SourceSummary {
     itemsReady: number;
     itemsFailed: number;
     itemsDuplicate: number;
+    /** Items without article text, on the page or in the feed: not failures. */
+    itemsSkipped: number;
     itemsPending: number;
 }
 
