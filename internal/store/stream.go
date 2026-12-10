@@ -155,23 +155,33 @@ type Raw func(ctx context.Context, fn func(conn *pgx.Conn) error) error
 // ErrNoRaw is Raw's answer when the query has to go through database/sql.
 var ErrNoRaw = errors.New("no raw connection")
 
+// parallelFriendly lets PostgreSQL plan parallel workers for a query that
+// reads tens of thousands of rows of a large table: with the default costs
+// it scanned all of item_enrichments alone, taking twice as long.
+const parallelFriendly = `set local parallel_setup_cost = 0; set local parallel_tuple_cost = 0.01`
+
 // scanMany runs a query that returns many rows and calls scan for each, on
 // a raw pgx connection when the store has one.
 func (s *Store) scanMany(ctx context.Context, scan func(rows rowScanner) error, query string, args ...any) error {
 	if s.Raw != nil {
 		err := s.Raw(ctx, func(conn *pgx.Conn) error {
-			rows, err := conn.Query(ctx, query, args...)
-			if err != nil {
-				return err
-			}
-			defer rows.Close()
-			for rows.Next() {
-				if err := scan(rows); err != nil {
+			return pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(ctx, parallelFriendly); err != nil {
 					return err
 				}
-			}
+				rows, err := tx.Query(ctx, query, args...)
+				if err != nil {
+					return err
+				}
+				defer rows.Close()
+				for rows.Next() {
+					if err := scan(rows); err != nil {
+						return err
+					}
+				}
 
-			return rows.Err()
+				return rows.Err()
+			})
 		})
 		if !errors.Is(err, ErrNoRaw) {
 			return err
