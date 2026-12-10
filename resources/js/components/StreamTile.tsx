@@ -1,6 +1,6 @@
 import { Chip, CoverArt, IconButton, MOSAIC_LAYOUTS } from '@ds';
 import type { CoverPalette, TileVariant } from '@ds';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 
 import { send } from '../lib/http';
@@ -160,9 +160,31 @@ interface MosaicProps {
     tileRef?: (element: HTMLElement | null) => void;
 }
 
-/** The design system's Mosaic for stream stories: one block of seven in one of the three layouts. */
+/** Below this width the Mosaic is one column (as in the design system's CSS). */
+const narrowQuery = '(max-width: 720px)';
+
+function useNarrow(): boolean {
+    const [narrow, setNarrow] = useState(false);
+    useEffect(() => {
+        const query = window.matchMedia(narrowQuery);
+        const update = () => setNarrow(query.matches);
+        update();
+        query.addEventListener('change', update);
+
+        return () => query.removeEventListener('change', update);
+    }, []);
+
+    return narrow;
+}
+
+/**
+ * The design system's Mosaic for stream stories: one block of seven in one
+ * of the three layouts. In the one-column layout of narrow screens a side
+ * tile becomes a tall one, whose picture has room above the text.
+ */
 export function StreamMosaic({ stories, layout = 0, showWhyEverywhere, tileRef }: MosaicProps) {
     const slots = MOSAIC_LAYOUTS[layout] ?? MOSAIC_LAYOUTS[0];
+    const narrow = useNarrow();
 
     return (
         <div className="ng-mosaic">
@@ -170,7 +192,7 @@ export function StreamMosaic({ stories, layout = 0, showWhyEverywhere, tileRef }
                 <StreamTile
                     key={story.id}
                     story={story}
-                    variant={slots[i][0]}
+                    variant={narrow && slots[i][0] === 'side' ? 'tall' : slots[i][0]}
                     style={{ gridColumn: slots[i][1], gridRow: slots[i][2] }}
                     showWhyEverywhere={showWhyEverywhere}
                     tileRef={tileRef}
