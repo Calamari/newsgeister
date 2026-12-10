@@ -1,0 +1,130 @@
+package ai
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
+)
+
+// DefaultAnthropicBase is used when ANTHROPIC_API_BASE is empty.
+const DefaultAnthropicBase = "https://api.anthropic.com"
+
+// Anthropic calls Claude through the official Go SDK.
+type Anthropic struct {
+	client anthropic.Client
+}
+
+// NewAnthropic builds a client from our own settings only. The SDK would
+// otherwise also read ANTHROPIC_BASE_URL and other ANTHROPIC_* variables
+// from the environment, which some hosts set for their own use. Retries are
+// the gateway's, so the SDK makes one attempt.
+func NewAnthropic(apiKey, baseURL string, httpClient *http.Client) *Anthropic {
+	if baseURL == "" {
+		baseURL = DefaultAnthropicBase
+	}
+	if httpClient == nil {
+		httpClient = &http.Client{}
+	}
+
+	return &Anthropic{client: anthropic.NewClient(
+		option.WithoutEnvironmentDefaults(),
+		option.WithAPIKey(apiKey),
+		option.WithBaseURL(baseURL),
+		option.WithHTTPClient(httpClient),
+		option.WithMaxRetries(0),
+		option.WithoutOpenTelemetry(),
+	)}
+}
+
+// Message is one request: a system prompt and a user turn. With a Schema,
+// the answer is JSON that follows it (structured output).
+type Message struct {
+	Model     string
+	System    string
+	Prompt    string
+	MaxTokens int
+	// Effort is low, medium, high, xhigh or max; empty keeps the model's
+	// default.
+	Effort string
+	Schema map[string]any
+}
+
+// Reply is the model's text answer and its token use.
+type Reply struct {
+	Text         string
+	InputTokens  int
+	OutputTokens int
+}
+
+// ErrRefused is returned when the model declined to answer.
+var ErrRefused = errors.New("the model declined to answer")
+
+// Send makes one Messages API call.
+func (a *Anthropic) Send(ctx context.Context, m Message) (Reply, error) {
+	params := anthropic.MessageNewParams{
+		Model:     anthropic.Model(m.Model),
+		MaxTokens: int64(m.MaxTokens),
+		Messages:  []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(m.Prompt))},
+	}
+	if m.System != "" {
+		params.System = []anthropic.TextBlockParam{{Text: m.System}}
+	}
+	if m.Effort != "" {
+		params.OutputConfig.Effort = anthropic.OutputConfigEffort(m.Effort)
+	}
+	if m.Schema != nil {
+		params.OutputConfig.Format = anthropic.JSONOutputFormatParam{Schema: m.Schema}
+	}
+
+	res, err := a.client.Messages.New(ctx, params)
+	if err != nil {
+		return Reply{}, statusError(err)
+	}
+
+	reply := Reply{InputTokens: int(res.Usage.InputTokens), OutputTokens: int(res.Usage.OutputTokens)}
+	switch res.StopReason {
+	case anthropic.StopReasonRefusal:
+		return reply, ErrRefused
+	case anthropic.StopReasonMaxTokens:
+		return reply, errors.New("anthropic: the answer was cut off at max_tokens")
+	}
+
+	var text strings.Builder
+	for _, block := range res.Content {
+		if block.Type == "text" {
+			text.WriteString(block.Text)
+		}
+	}
+	reply.Text = strings.TrimSpace(text.String())
+
+	return reply, nil
+}
+
+// statusError turns the SDK's API error into a StatusError, so that the
+// gateway can tell retryable answers apart.
+func statusError(err error) error {
+	var apiErr *anthropic.Error
+	if !errors.As(err, &apiErr) {
+		return err
+	}
+	status := &StatusError{Provider: "anthropic", StatusCode: apiErr.StatusCode, Message: apiErr.Message}
+	if apiErr.Response != nil {
+		status.RetryAfter = retryAfter(apiErr.Response.Header.Get("Retry-After"))
+	}
+
+	return status
+}
+
+func retryAfter(value string) time.Duration {
+	if seconds, err := strconv.Atoi(strings.TrimSpace(value)); err == nil && seconds > 0 {
+		return time.Duration(seconds) * time.Second
+	}
+
+	return 0
+}

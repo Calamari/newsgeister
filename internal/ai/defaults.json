@@ -1,0 +1,44 @@
+{
+    "tasks": {
+        "signals": { "scorer": "laya-multilingual" },
+        "signals_shadow": { "scorer": "llm-sonnet", "share": 0.1 },
+        "summary": {
+            "provider": "anthropic",
+            "model": "claude-haiku-5-5",
+            "params": { "max_tokens": 400, "effort": "low" }
+        },
+        "embedding": { "provider": "voyage", "model": "voyage-4", "params": { "dimensions": 1024 } }
+    },
+    "scorers": {
+        "laya-multilingual": {
+            "provider": "laya",
+            "model": "multilingual",
+            "params": { "min_confidence": 0.5, "max_chars": 12000 }
+        },
+        "llm-sonnet": {
+            "provider": "anthropic",
+            "model": "claude-sonnet-5-5",
+            "params": { "max_tokens": 4000, "effort": "low", "max_chars": 24000 }
+        },
+        "llm-haiku": {
+            "provider": "anthropic",
+            "model": "claude-haiku-5-5",
+            "params": { "max_tokens": 4000, "effort": "low", "max_chars": 24000 }
+        }
+    },
+    "providers": {
+        "anthropic": { "timeout": "90s", "concurrency": 4, "retries": 3, "backoff": "2s" },
+        "voyage": { "timeout": "30s", "concurrency": 2, "retries": 3, "backoff": "5s" },
+        "laya": { "timeout": "60s", "concurrency": 4, "retries": 2, "backoff": "1s" },
+        "fake": { "timeout": "5s", "concurrency": 8, "retries": 2, "backoff": "1ms" }
+    },
+    "prices": {
+        "anthropic/claude-haiku-5-5": { "input": 0.1, "output": 0.5 },
+        "anthropic/claude-sonnet-5-5": { "input": 2.0, "output": 10.0 },
+        "anthropic/claude-opus-5-5": { "input": 4.0, "output": 20.0 },
+        "voyage/voyage-4": { "input": 0.06, "output": 0 },
+        "voyage/voyage-3.5": { "input": 0.06, "output": 0 },
+        "laya/multilingual": { "input": 0, "output": 0 },
+        "fake/fake": { "input": 0, "output": 0 }
+    }
+}

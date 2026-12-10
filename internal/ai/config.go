@@ -1,0 +1,162 @@
+package ai
+
+import (
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"os"
+	"time"
+)
+
+// The task names: what a model call is for. ai_calls groups costs by them.
+const (
+	TaskSignals       = "signals"
+	TaskSignalsShadow = "signals_shadow"
+	TaskSummary       = "summary"
+	TaskEmbedding     = "embedding"
+)
+
+//go:embed defaults.json
+var defaultsJSON []byte
+
+// Config is the model registry: which provider and model serve each task,
+// the scorers (deciders) that can answer the rubric, provider limits and the
+// price table. Defaults come from defaults.json; a file named by
+// AI_CONFIG_FILE and environment variables override them (services.New).
+type Config struct {
+	Tasks     map[string]Route            `json:"tasks"`
+	Scorers   map[string]Route            `json:"scorers"`
+	Providers map[string]ProviderSettings `json:"providers"`
+	// Prices are in US dollars per million tokens, keyed "provider/model".
+	Prices map[string]Price `json:"prices"`
+}
+
+// Route says who serves a task or scorer. A signals task names a scorer
+// instead of a provider and model; Share is the share of items a shadow
+// scorer sees.
+type Route struct {
+	Scorer   string         `json:"scorer,omitempty"`
+	Share    float64        `json:"share,omitempty"`
+	Provider string         `json:"provider,omitempty"`
+	Model    string         `json:"model,omitempty"`
+	Params   map[string]any `json:"params,omitempty"`
+}
+
+// Float returns a numeric parameter, or fallback.
+func (r Route) Float(name string, fallback float64) float64 {
+	if v, ok := r.Params[name].(float64); ok {
+		return v
+	}
+
+	return fallback
+}
+
+// Int returns a whole-number parameter, or fallback.
+func (r Route) Int(name string, fallback int) int {
+	if v, ok := r.Params[name].(float64); ok {
+		return int(v)
+	}
+
+	return fallback
+}
+
+// String returns a text parameter, or fallback.
+func (r Route) String(name, fallback string) string {
+	if v, ok := r.Params[name].(string); ok && v != "" {
+		return v
+	}
+
+	return fallback
+}
+
+// ProviderSettings limit the calls to one provider.
+type ProviderSettings struct {
+	// Timeout bounds one attempt.
+	Timeout Duration `json:"timeout"`
+	// Concurrency is how many calls to the provider run at once per process.
+	Concurrency int `json:"concurrency"`
+	// Retries is how many times a call is repeated after a 429, a 5xx or a
+	// network error.
+	Retries int `json:"retries"`
+	// Backoff is the wait before the first retry; it doubles after each.
+	Backoff Duration `json:"backoff"`
+}
+
+// Price is US dollars per million input and output tokens.
+type Price struct {
+	Input  float64 `json:"input"`
+	Output float64 `json:"output"`
+}
+
+// Duration reads "90s" style durations from JSON.
+type Duration time.Duration
+
+func (d *Duration) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return err
+	}
+	parsed, err := time.ParseDuration(s)
+	*d = Duration(parsed)
+
+	return err
+}
+
+func (d Duration) MarshalJSON() ([]byte, error) {
+	return json.Marshal(time.Duration(d).String())
+}
+
+// LoadConfig reads the defaults and, if path isn't empty, merges the file at
+// path over them: its tasks, scorers, providers and prices replace the
+// default entries of the same name.
+func LoadConfig(path string) (Config, error) {
+	var cfg Config
+	if err := json.Unmarshal(defaultsJSON, &cfg); err != nil {
+		return cfg, fmt.Errorf("ai defaults: %w", err)
+	}
+	if path == "" {
+		return cfg, nil
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return cfg, err
+	}
+	var override Config
+	if err := json.Unmarshal(data, &override); err != nil {
+		return cfg, fmt.Errorf("%s: %w", path, err)
+	}
+	merge(cfg.Tasks, override.Tasks)
+	merge(cfg.Scorers, override.Scorers)
+	merge(cfg.Providers, override.Providers)
+	merge(cfg.Prices, override.Prices)
+
+	return cfg, nil
+}
+
+func merge[V any](into, from map[string]V) {
+	for k, v := range from {
+		into[k] = v
+	}
+}
+
+// Scorer returns the route of the named scorer.
+func (c Config) Scorer(name string) (Route, error) {
+	route, ok := c.Scorers[name]
+	if !ok {
+		return route, fmt.Errorf("no scorer named %q in the AI config", name)
+	}
+
+	return route, nil
+}
+
+// Cost prices a call; it is nil when the model has no price in the table.
+func (c Config) Cost(provider, model string, inputTokens, outputTokens int) *float64 {
+	price, ok := c.Prices[provider+"/"+model]
+	if !ok {
+		return nil
+	}
+	cost := (float64(inputTokens)*price.Input + float64(outputTokens)*price.Output) / 1e6
+
+	return &cost
+}
