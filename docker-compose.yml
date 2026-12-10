@@ -1,0 +1,65 @@
+# Local development services. Start with `make start`, stop with `make stop`.
+# Host ports come from .env (FORWARD_*_PORT); credentials are for local development only.
+name: newsgeister
+
+services:
+    postgres:
+        image: pgvector/pgvector:pg17
+        environment:
+            POSTGRES_USER: postgres
+            POSTGRES_PASSWORD: postgres
+            POSTGRES_DB: newsgeister
+        ports:
+            - '127.0.0.1:${FORWARD_DB_PORT:-5436}:5432'
+        volumes:
+            - postgres:/var/lib/postgresql/data
+        healthcheck:
+            test: ['CMD-SHELL', 'pg_isready -U postgres -d newsgeister']
+            interval: 2s
+            timeout: 5s
+            retries: 30
+
+    # The official minio/minio image is no longer published on Docker Hub;
+    # pgsty/minio is a maintained community build of the same server (and ships mc).
+    minio:
+        image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+        command: server /data --console-address ":9001"
+        environment:
+            MINIO_ROOT_USER: newsgeister
+            MINIO_ROOT_PASSWORD: newsgeister-secret
+        ports:
+            - '127.0.0.1:${FORWARD_MINIO_PORT:-9100}:9000' # S3 API
+            - '127.0.0.1:${FORWARD_MINIO_CONSOLE_PORT:-9101}:9001' # web console
+        volumes:
+            - minio:/data
+        healthcheck:
+            test: ['CMD', 'mc', 'ready', 'local']
+            interval: 2s
+            timeout: 5s
+            retries: 30
+
+    # One-shot: creates the bucket the app uses, then exits.
+    minio-setup:
+        image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+        depends_on:
+            minio:
+                condition: service_healthy
+        entrypoint: >
+            /bin/sh -c "
+            mc alias set local http://minio:9000 newsgeister newsgeister-secret &&
+            mc mb --ignore-existing local/newsgeister
+            "
+        restart: 'no'
+
+    mailpit:
+        image: axllent/mailpit:latest
+        ports:
+            - '127.0.0.1:${FORWARD_MAILPIT_PORT:-1125}:1025' # SMTP
+            - '127.0.0.1:${FORWARD_MAILPIT_DASHBOARD_PORT:-8125}:8025' # web UI and HTTP API
+        environment:
+            MP_SMTP_AUTH_ACCEPT_ANY: 1
+            MP_SMTP_AUTH_ALLOW_INSECURE: 1
+
+volumes:
+    postgres:
+    minio:
