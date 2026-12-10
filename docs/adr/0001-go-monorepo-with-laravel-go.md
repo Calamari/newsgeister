@@ -15,4 +15,5 @@ We want one language for app, workers and crawlers. Laravel Go is a full-stack G
 + Framework risk is limited to the web/glue layer.
 + Fetcher can be deployed separately without code changes.
 − Some duplication between framework models and domain structs (mapping code in `store/`).
-− Things Laravel Go doesn't list (scheduler, billing, vectors, LLM SDKs) we build or add ourselves.
+− Things Laravel Go doesn't have (billing, LLM SDKs, an SMTP mailer) we add from packages or build ourselves. Its scheduler and pgvector support turned out to be built in (checked with v0.3.0).
+− Laravel Go is a 0.x beta (v0.3.0 at setup); breaking changes before 1.0 are expected.

@@ -97,11 +97,13 @@ internal/       ── no Laravel Go imports below this line ──
   policy/       visibility: who may see what of whom
   evals/        eval set storage, metrics, runs
   store/        Postgres repositories (adapters; domain defines the interfaces)
-app/            Laravel Go glue: handlers, jobs, workflows, policies calling internal/policy
+main.go, bootstrap/, routes/, handlers/, jobs/, commands/, models/, …
+                Laravel Go glue at the module root, as the framework expects
+                (the Go module is named `app`; there is no app/ directory)
 resources/js/   React + TypeScript + Tailwind (Inertia pages)
 ```
 
-`internal/*` must not import Laravel Go; only `cmd/` and `app/` do. Framework risk stays in the web layer (ADR 0001).
+`internal/*` must not import Laravel Go; only `cmd/` and the glue packages at the root do. `scripts/check-internal-imports.sh` enforces this in CI. Framework risk stays in the web layer (ADR 0001). `cmd/worker`, `cmd/fetcher` and `cmd/eval` are thin entries into framework commands (`queue:work`, `fetcher:run`, `eval:run`), so they get config, database, logging and signal handling from the framework.
 
 ## 5. Ingest pipeline
 
@@ -297,7 +299,8 @@ ai_calls(id, task, model, input_tokens, output_tokens, cost, latency_ms, item_id
 - **Hosting**: any Linux server or Laravel Cloud. Fetchers are stateless and can run anywhere that reaches Postgres.
 - **Redis**: only when a measured need appears.
 - **Billing**: `stripe-go`, Stripe Checkout and customer portal; webhooks set `users.plan`.
-- **Email**: Laravel Go notifications; morning digest as a workflow per user, timed to their timezone.
+- **Email**: Laravel Go notifications; morning digest as a workflow per user, timed to their timezone. Laravel Go v0.3 has no SMTP mailer (only Resend, SES, log, failover), so local dev uses the `log` mailer; production picks Resend or SES.
+- **Scheduler**: Laravel Go's task scheduler (`schedule:work`) for periodic jobs (rollups, cleanup of expired invites). Crawling stays on `sources.next_fetch_at` (ADR 0002).
 - **PDF**: Typst or headless Chromium in a worker.
 - **Observability**: structured logs, error tracking, source health dashboard, `ai_calls` cost dashboard per task and model.
 - **GDPR**: data export and account deletion (Settings), consent and privacy notice, Impressum, deletion of expired invites.
