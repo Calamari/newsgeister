@@ -81,9 +81,7 @@ export default function Show({ settings, languages, plan }: Props) {
                                     The private plan will add no ads, more presentation styles and a private feed.
                                 </p>
                                 <div>
-                                    <Button variant="primary" disabled>
-                                        Go ad-free · Coming soon
-                                    </Button>
+                                    <Button disabled>Go ad-free · Coming soon</Button>
                                 </div>
                             </div>
                         </Card>

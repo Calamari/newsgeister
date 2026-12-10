@@ -212,7 +212,7 @@ export default function Index({ tab, q, count, storiesThisWeek, sources, popular
                             read here.
                         </p>
                         <div>
-                            <Button variant="primary" icon="plus" href="/sources/add">
+                            <Button icon="plus" href="/sources/add">
                                 Add a source
                             </Button>
                         </div>
