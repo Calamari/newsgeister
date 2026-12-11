@@ -15,7 +15,7 @@ export type Interval = 'monthly' | 'yearly';
 
 /** The person's subscription as Settings and the cancel page show it. */
 export interface Subscription {
-    /** Mollie's status: active, pending (starts later), suspended, canceled. */
+    /** Mollie's status: active, pending (starts later), canceled. */
     status: string;
     /** It still charges. */
     live: boolean;
@@ -36,6 +36,12 @@ export interface Subscription {
     paymentMethod: string;
     /** Monthly and yearly can be swapped. */
     canSwitch: boolean;
+    /** The payment method can be changed (also while a payment is owed: the checkout takes it). */
+    canChangeMethod: boolean;
+    /** The bank revoked the payment method: the next payment fails unless it is changed. */
+    methodInvalid: boolean;
+    /** The period paid for still runs. */
+    paidAhead: boolean;
 }
 
 /** A receipt we sent for a paid payment. */
@@ -52,6 +58,10 @@ export interface Receipt {
     country: string;
     periodStart: string;
     periodEnd: string;
+    /** The bank took the payment back: the period wasn't paid for after all. */
+    chargedBack: boolean;
+    /** Some or all of the payment was refunded. */
+    refunded: boolean;
 }
 
 /** The billing part of Settings. */
@@ -69,4 +79,6 @@ export interface BillingView {
     /** The Upgrade buttons show. */
     canUpgrade: boolean;
     receipts: Receipt[];
+    /** The subscription ended on Mollie's side (the bank declined its payments) lately. */
+    endedByBank: boolean;
 }

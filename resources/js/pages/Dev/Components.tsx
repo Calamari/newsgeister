@@ -100,8 +100,16 @@ const scoredSignals: Signals = {
 
 const sampleRubric: RubricForm = {
     scores: [
-        { key: 'facts_density', label: 'Facts: density', levels: ['almost no concrete facts', 'dense with facts'] },
-        { key: 'hype', label: 'Hype', levels: ['sober, neutral voice', 'a sales pitch'] },
+        {
+            key: 'facts_density',
+            label: 'Facts: density',
+            levels: ['almost no concrete facts', 'dense with facts'],
+        },
+        {
+            key: 'hype',
+            label: 'Hype',
+            levels: ['sober, neutral voice', 'a sales pitch'],
+        },
     ],
     types: [
         { key: 'report', description: 'A news report.' },
@@ -109,7 +117,10 @@ const sampleRubric: RubricForm = {
     ],
     labels: [
         { key: 'economy', description: 'The article is about the economy.' },
-        { key: 'local', description: 'The article is about a single city or region.' },
+        {
+            key: 'local',
+            description: 'The article is about a single city or region.',
+        },
     ],
 };
 
@@ -268,12 +279,17 @@ const streamStory = (id: number, title: string, more: Partial<StreamStory> = {})
 
 const streamStories: StreamStory[] = [
     streamStory(1, 'City council approves night-bus pilot for the northern districts'),
-    streamStory(2, 'What the new rental index means for tenants', { why: 'Close to stories you liked.', vote: 1 }),
+    streamStory(2, 'What the new rental index means for tenants', {
+        why: 'Close to stories you liked.',
+        vote: 1,
+    }),
     streamStory(3, 'How a small-town library became a repair café', {
         whatKind: 'excerpt',
         signals: { facts: null, hype: null, ai: null, aiUnsure: false },
     }),
-    streamStory(4, 'December timetable brings earlier first trains', { saved: true }),
+    streamStory(4, 'December timetable brings earlier first trains', {
+        saved: true,
+    }),
     streamStory(5, 'The "revolutionary" battery startup still has no test results', {
         signals: { facts: 41, hype: 86, ai: 18, aiUnsure: false },
         why: 'New from Volt Weekly. High hype, so ranked low.',
@@ -342,6 +358,8 @@ const sampleReceipts: BillingView['receipts'] = [
         country: 'DE',
         periodStart: '2026-12-11T09:00:00Z',
         periodEnd: '2027-01-11T09:00:00Z',
+        chargedBack: false,
+        refunded: false,
     },
     {
         number: 'NG-000001',
@@ -353,6 +371,8 @@ const sampleReceipts: BillingView['receipts'] = [
         country: 'AT',
         periodStart: '2026-11-11T09:00:00Z',
         periodEnd: '2026-12-11T09:00:00Z',
+        chargedBack: true,
+        refunded: false,
     },
 ];
 
@@ -368,6 +388,7 @@ function sampleBilling(
         lastCheckout: '',
         canUpgrade: sub === null,
         receipts: sub === null ? [] : sampleReceipts,
+        endedByBank: false,
         subscription:
             sub === null
                 ? null
@@ -384,6 +405,9 @@ function sampleBilling(
                       graceEnds: null,
                       paymentMethod: 'Visa ••4242',
                       canSwitch: true,
+                      canChangeMethod: true,
+                      methodInvalid: false,
+                      paidAhead: true,
                       ...sub,
                   },
         ...view,
@@ -709,7 +733,10 @@ const recommendation = (more: Partial<Rec>): Rec => ({
 function SocialSamples() {
     const [dialog, setDialog] = useState(false);
     const [recommending, setRecommending] = useState<number | null>(null);
-    const [reporting, setReporting] = useState<{ recommendationId: number; commentId?: number } | null>(null);
+    const [reporting, setReporting] = useState<{
+        recommendationId: number;
+        commentId?: number;
+    } | null>(null);
 
     return (
         <>
@@ -736,7 +763,15 @@ function SocialSamples() {
                         latestAt: publicStory.publishedAt,
                     }}
                 />
-                <FriendTile friend={{ id: 2, handle: 'jonas', recommendations: 0, latestTitle: '', latestAt: null }} />
+                <FriendTile
+                    friend={{
+                        id: 2,
+                        handle: 'jonas',
+                        recommendations: 0,
+                        latestTitle: '',
+                        latestAt: null,
+                    }}
+                />
             </Sample>
             <Sample name="HandleSearch (asks the server)" column>
                 <HandleSearch />
@@ -793,7 +828,12 @@ export default function Components() {
         { key: 'friends', label: 'Friends', icon: 'friends' as const, href: '#' },
         { key: 'stats', label: 'Stats', icon: 'stats' as const, href: '#' },
         { key: 'agent', label: 'Agent', icon: 'agent' as const, href: '#' },
-        { key: 'settings', label: 'Settings', icon: 'settings' as const, href: '#' },
+        {
+            key: 'settings',
+            label: 'Settings',
+            icon: 'settings' as const,
+            href: '#',
+        },
     ];
 
     return (
@@ -1000,7 +1040,11 @@ export default function Components() {
                                     {
                                         label: 'laya-multilingual',
                                         signals: scoredSignals,
-                                        confidences: { facts_density: 0.81, hype: 0.44, type: 0.62 },
+                                        confidences: {
+                                            facts_density: 0.81,
+                                            hype: 0.44,
+                                            type: 0.62,
+                                        },
                                     },
                                     { label: 'llm-sonnet (shadow)', signals: null },
                                 ]}
@@ -1088,7 +1132,10 @@ export default function Components() {
                         <PlanBox plan="free" billing={sampleBilling(null)} agentCaps={sampleCaps} />
                         <PlanBox
                             plan="free"
-                            billing={sampleBilling(null, { pending: true, canUpgrade: false })}
+                            billing={sampleBilling(null, {
+                                pending: true,
+                                canUpgrade: false,
+                            })}
                             agentCaps={sampleCaps}
                             checkout={{ waiting: true, stopped: false, unpaid: false }}
                         />
@@ -1129,7 +1176,26 @@ export default function Components() {
                         />
                         <PlanBox
                             plan="paid"
-                            billing={sampleBilling({ status: 'suspended', canSwitch: false })}
+                            billing={sampleBilling({ methodInvalid: true, canSwitch: false })}
+                            agentCaps={sampleCaps}
+                        />
+                        <PlanBox
+                            plan="free"
+                            billing={sampleBilling(
+                                {
+                                    pastDue: true,
+                                    paidAhead: false,
+                                    paidUntil: '2026-12-11T09:00:00Z',
+                                    graceEnds: '2026-12-18T09:00:00Z',
+                                    canSwitch: false,
+                                },
+                                { canUpgrade: false },
+                            )}
+                            agentCaps={sampleCaps}
+                        />
+                        <PlanBox
+                            plan="free"
+                            billing={sampleBilling(null, { endedByBank: true })}
                             agentCaps={sampleCaps}
                         />
                     </Sample>

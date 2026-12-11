@@ -91,7 +91,8 @@ export function UpgradeChoice({ enabled, prices, choose = true, primary = true, 
                     Upgrade
                 </Button>
                 <span className="meta ng-muted">
-                    Payment by Mollie: card, SEPA Direct Debit and more. Cancel any time in Settings.
+                    Payment by Mollie: card, PayPal, iDEAL and more (later payments may go by SEPA Direct Debit). Cancel
+                    any time in Settings.
                 </span>
             </div>
         </div>

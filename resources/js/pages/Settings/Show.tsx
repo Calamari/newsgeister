@@ -53,10 +53,26 @@ interface Props {
     blocked: Person[];
 }
 
-const presentationStyles: { value: Presentation; title: string; description: string }[] = [
-    { value: 'mosaic', title: 'Mosaic tiles', description: 'Blocks of seven, the best story largest' },
-    { value: 'grid', title: 'Even grid', description: 'Every story the same size' },
-    { value: 'list', title: 'Compact list', description: 'One line and the signals per story' },
+const presentationStyles: {
+    value: Presentation;
+    title: string;
+    description: string;
+}[] = [
+    {
+        value: 'mosaic',
+        title: 'Mosaic tiles',
+        description: 'Blocks of seven, the best story largest',
+    },
+    {
+        value: 'grid',
+        title: 'Even grid',
+        description: 'Every story the same size',
+    },
+    {
+        value: 'list',
+        title: 'Compact list',
+        description: 'One line and the signals per story',
+    },
 ];
 
 const presentationTitle = (value: Presentation) =>
@@ -66,7 +82,11 @@ const presentationTitle = (value: Presentation) =>
 const FINISH_POLL_MS = 2000;
 const FINISH_TRIES = 60;
 
-const providerNames: Record<string, string> = { google: 'Google', github: 'GitHub', microsoft: 'Microsoft' };
+const providerNames: Record<string, string> = {
+    google: 'Google',
+    github: 'GitHub',
+    microsoft: 'Microsoft',
+};
 
 export default function Show({
     email,
@@ -129,7 +149,10 @@ export default function Show({
                                             label="Who sees a new recommendation by default"
                                             options={[
                                                 { value: 'public', label: 'Public' },
-                                                { value: 'private', label: 'Only the people I send them to' },
+                                                {
+                                                    value: 'private',
+                                                    label: 'Only the people I send them to',
+                                                },
                                             ]}
                                             value={form.data.recommendPublic ? 'public' : 'private'}
                                             onChange={(value) => form.setData('recommendPublic', value === 'public')}
@@ -171,7 +194,9 @@ export default function Show({
                                                 size="sm"
                                                 type="button"
                                                 onClick={() =>
-                                                    router.delete(`/blocks/${p.handle}`, { preserveScroll: true })
+                                                    router.delete(`/blocks/${p.handle}`, {
+                                                        preserveScroll: true,
+                                                    })
                                                 }
                                             >
                                                 Unblock
@@ -300,9 +325,12 @@ export default function Show({
 
 /**
  * Back from Mollie's checkout (?payment=return, paid or not) on the free
- * plan: the server asked Mollie about the payment, so the plan box says
- * "Finishing your upgrade…" and reloads every two seconds until the plan is
- * paid or the checkout ended unpaid. After two minutes it stops and says so.
+ * plan: the server queued one sync of the payment (once per checkout), so
+ * the plan box says "Finishing your upgrade…" and reloads /settings every
+ * two seconds, which reads the stored rows only, until the plan is paid or
+ * the checkout ended unpaid. ?payment=return is dropped from the address at
+ * once, so neither the polling nor a reload asks again. After two minutes
+ * it stops and says so.
  */
 function useFinishingUpgrade(plan: 'free' | 'paid', billing: BillingView): CheckoutReturn {
     const [returned] = useState(
@@ -318,8 +346,11 @@ function useFinishingUpgrade(plan: 'free' | 'paid', billing: BillingView): Check
             return;
         }
         const timer = window.setTimeout(() => {
-            router.reload({
+            router.visit('/settings', {
                 only: ['plan', 'billing', 'entitlements', 'presentation'],
+                preserveState: true,
+                preserveScroll: true,
+                replace: true,
                 onFinish: () => setTries((n) => n + 1),
             });
         }, FINISH_POLL_MS);
@@ -327,11 +358,11 @@ function useFinishingUpgrade(plan: 'free' | 'paid', billing: BillingView): Check
     }, [waiting, stopped, tries]);
 
     useEffect(() => {
-        if (returned && !waiting) {
-            // Done: drop ?payment=return so a reload doesn't wait again.
+        if (returned) {
+            // Drop ?payment=return at once: the polling and a reload read the stored state only.
             window.history.replaceState(window.history.state, '', '/settings#plan');
         }
-    }, [returned, waiting]);
+    }, [returned]);
 
     return { waiting, stopped, unpaid };
 }
@@ -357,7 +388,10 @@ function EmailFields({
 
     function submit(event: Event) {
         event.preventDefault();
-        change.post('/settings/email', { preserveScroll: true, onSuccess: () => change.reset() });
+        change.post('/settings/email', {
+            preserveScroll: true,
+            onSuccess: () => change.reset(),
+        });
     }
 
     useEffect(() => {

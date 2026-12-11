@@ -46,17 +46,27 @@ export default function Cancel({ subscription }: Props) {
                         <>
                             <CardHeading>What happens</CardHeading>
                             <ul className="app-features body ng-soft">
+                                {subscription.paidAhead ? (
+                                    <li>
+                                        You keep Paid until{' '}
+                                        <span className="body-strong">{until || 'the end of the period'}</span>, and
+                                        nothing more is charged.
+                                    </li>
+                                ) : (
+                                    <li>
+                                        A payment is still open, so the period you paid for has ended: nothing more is
+                                        charged, and you are on Free once the subscription has ended.
+                                    </li>
+                                )}
                                 <li>
-                                    You keep Paid until{' '}
-                                    <span className="body-strong">{until || 'the end of the period'}</span>, and nothing
-                                    more is charged.
+                                    {subscription.paidAhead ? 'Then you' : 'You'} are on Free: new recommendations are
+                                    public, the friends feed shows its preview and the stream goes back to Mosaic tiles.
+                                    Your recommendations so far keep who they were sent to, and your settings stay for
+                                    when you come back.
                                 </li>
-                                <li>
-                                    Then you are on Free: new recommendations are public, the friends feed shows its
-                                    preview and the stream goes back to Mosaic tiles. Your recommendations so far keep
-                                    who they were sent to, and your settings stay for when you come back.
-                                </li>
-                                <li>Until that day you can take the cancellation back in Settings.</li>
+                                {subscription.paidAhead && (
+                                    <li>Until that day you can take the cancellation back in Settings.</li>
+                                )}
                             </ul>
                             <div className="app-buttons">
                                 <Button type="button" variant="primary" disabled={busy} onClick={cancel}>

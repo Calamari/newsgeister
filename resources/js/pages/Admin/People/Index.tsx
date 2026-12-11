@@ -25,8 +25,39 @@ interface Person {
     pastDueSince: string | null;
     /** Duplicate payments or subscriptions the app refunded or ended. */
     duplicates: number;
+    /** A refund Mollie refused; the app tries it again. */
     refundFailed: boolean;
+    /** The latest period whose payment the bank took back (also an older one). */
+    chargedBack: { start: string; end: string; at: string | null } | null;
     createdAt: string;
+}
+
+/** What people paid in one calendar year in Berlin, from the receipts, after refunds and chargebacks. */
+interface Year {
+    year: number;
+    all: Money;
+    /** To other EU countries, by the country evidence. */
+    abroad: Money;
+    /** Without evidence of a country (the receipt fell back to Germany). */
+    unknown: Money;
+    /** abroad and unknown together: the figure to watch against the threshold. */
+    atMost: Money;
+}
+
+interface Money {
+    cents: number;
+    currency: string;
+}
+
+/** A refund Mollie refused, also of a closed account; the app tries it again. */
+interface FailedRefund {
+    customerId: string;
+    dashboardUrl: string;
+    kind: string;
+    paymentId: string;
+    closed: boolean;
+    error: string;
+    since: string;
 }
 
 interface Props {
@@ -40,8 +71,9 @@ interface Props {
     /** Mollie is set up. */
     billing: boolean;
     counts: { paid: number; all: number };
-    /** Paid this calendar year in cents, in all and to other EU countries (after refunds and chargebacks). */
-    year: { year: number; all: number; abroad: number; smallBusiness: boolean };
+    /** This calendar year and the last. */
+    years: { years: Year[]; smallBusiness: boolean };
+    failedRefunds: FailedRefund[];
 }
 
 const euros = (cents: number) =>
@@ -61,7 +93,7 @@ const columns = [
  * the Mollie dashboard. Plans change through Mollie (or with `users:plan` on
  * the server), not here.
  */
-export default function Index({ people, after, next, handle, paid, billing, counts, year }: Props) {
+export default function Index({ people, after, next, handle, paid, billing, counts, years, failedRefunds }: Props) {
     const query = (change: Record<string, string | number | boolean>) => {
         const params: Record<string, string | number> = {};
         const merged = { handle, paid, after: 0, ...change };
@@ -83,7 +115,8 @@ export default function Index({ people, after, next, handle, paid, billing, coun
                 <span>{p.plan === 'paid' ? <Chip tone="accent">Paid</Chip> : <Chip>Free</Chip>}</span>
                 {p.planOverride && (
                     <span className="meta ng-muted">
-                        set on the server{p.planOverrideUntil ? ` until ${formatDay(p.planOverrideUntil)}` : ''}
+                        set on the server
+                        {p.planOverrideUntil ? ` until ${formatDay(p.planOverrideUntil)}` : ''}
                     </span>
                 )}
             </Lines>
@@ -95,8 +128,13 @@ export default function Index({ people, after, next, handle, paid, billing, coun
                     {p.interval === 'year' ? 'yearly' : 'monthly'}
                     {p.pastDueSince ? ` · payment failed ${formatDay(p.pastDueSince)}` : ''}
                     {p.duplicates > 0 ? ` · ${p.duplicates} duplicate${p.duplicates > 1 ? 's' : ''} refunded` : ''}
-                    {p.refundFailed ? ' · a refund failed, check Mollie' : ''}
+                    {p.refundFailed ? ' · a refund failed, tried again' : ''}
                 </span>
+                {p.chargedBack && (
+                    <span className="meta ng-muted">
+                        charged back: {formatDay(p.chargedBack.start)} – {formatDay(p.chargedBack.end)}
+                    </span>
+                )}
             </Lines>
         ) : (
             <span className="ng-muted">{p.plan === 'paid' ? 'none (set on the server)' : 'none'}</span>
@@ -122,17 +160,50 @@ export default function Index({ people, after, next, handle, paid, billing, coun
             <Row>
                 <StatTile label="Paid" value={counts.paid.toLocaleString('en')} note="people on the paid plan" />
                 <StatTile label="People" value={counts.all.toLocaleString('en')} note="all accounts" />
-                <StatTile label={`Paid in ${year.year}`} value={euros(year.all)} note="after refunds and chargebacks" />
-                <StatTile
-                    label={`To other EU countries in ${year.year}`}
-                    value={euros(year.abroad)}
-                    note={
-                        year.smallBusiness
-                            ? 'of the €10,000 EU threshold (small business rule)'
-                            : 'VAT of their country charged'
-                    }
-                />
             </Row>
+            {years.years.map((y) => (
+                <Row key={y.year}>
+                    <StatTile
+                        label={`Paid in ${y.year}`}
+                        value={euros(y.all.cents)}
+                        note="from the receipts, after refunds"
+                    />
+                    <StatTile
+                        label={`To other EU countries in ${y.year}`}
+                        value={euros(y.abroad.cents)}
+                        note={
+                            years.smallBusiness
+                                ? 'of the €10,000 EU threshold (small business rule)'
+                                : 'VAT of their country charged'
+                        }
+                    />
+                    <StatTile
+                        label={`Country unknown in ${y.year}`}
+                        value={euros(y.unknown.cents)}
+                        note={`so at most ${euros(y.atMost.cents)} to other EU countries`}
+                    />
+                </Row>
+            ))}
+            {failedRefunds.length > 0 && (
+                <Notice status="warn">
+                    {failedRefunds.length} refund{failedRefunds.length > 1 ? 's' : ''} didn’t go through and{' '}
+                    {failedRefunds.length > 1 ? 'are' : 'is'} tried again every hour:{' '}
+                    {failedRefunds.map((f, i) => (
+                        <span key={f.paymentId}>
+                            {i > 0 && ', '}
+                            {f.dashboardUrl ? (
+                                <TextLink href={f.dashboardUrl} external>
+                                    {f.paymentId}
+                                </TextLink>
+                            ) : (
+                                f.paymentId
+                            )}{' '}
+                            ({f.closed ? 'closed account' : f.kind}, since {formatDay(f.since)})
+                        </span>
+                    ))}
+                    .
+                </Notice>
+            )}
             <Card>
                 <div className="app-stack">
                     <SegmentedControl

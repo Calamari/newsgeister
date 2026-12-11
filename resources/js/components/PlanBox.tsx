@@ -45,7 +45,7 @@ export function PlanBox({ plan, billing, agentCaps, checkout }: PlanBoxProps) {
             ) : (
                 <FreePlan billing={billing} agentCaps={agentCaps} checkout={checkout} />
             )}
-            {sub && plan === 'free' && sub.live && <PaidActions sub={sub} billing={billing} />}
+            {sub && plan === 'free' && sub.live && <PaidActions sub={sub} billing={billing} inNotice />}
             {billing.receipts.length > 0 && <Receipts receipts={billing.receipts} />}
         </div>
     );
@@ -56,7 +56,7 @@ function PaidPlan({ billing, agentCaps }: { billing: BillingView; agentCaps: Pla
 
     return (
         <>
-            {sub && <SubscriptionNotice sub={sub} />}
+            {sub && <SubscriptionNotice sub={sub} endedByBank={billing.endedByBank} />}
             <p className="body ng-soft">
                 You are on <span className="body-strong">Paid</span>.
             </p>
@@ -110,11 +110,16 @@ function FreePlan({
                 </NoticeBox>
             )}
             {sub?.live && (
-                <NoticeBox status="warn" title="Payment needed">
-                    Your payments didn’t go through, so you are on Free. Update your payment method to pay the open
+                <NoticeBox
+                    status="warn"
+                    title="Payment needed"
+                    actions={<ChangePaymentMethod primary label="Change payment method" />}
+                >
+                    Your payments didn’t go through, so you are on Free. Change your payment method to pay the open
                     period and Paid comes back at once.
                 </NoticeBox>
             )}
+            {!sub?.live && billing.endedByBank && <EndedByBankNotice />}
             <p className="body ng-soft">
                 You are on <span className="body-strong">Free</span>: ads later on, your recommendations are always
                 public, Mosaic tiles and {agentCaps.free} agent messages a day.
@@ -149,31 +154,44 @@ function PaidFeatures({ agentCaps }: { agentCaps: PlanBoxProps['agentCaps'] }) {
     );
 }
 
-/** A failed or reversed payment, or a subscription Mollie paused, with the fix. */
-function SubscriptionNotice({ sub }: { sub: Subscription }) {
+/** The subscription ended on Mollie's side: the bank declined its payments or revoked the mandate. */
+export function EndedByBankNotice() {
+    return (
+        <NoticeBox title="Your subscription ended">
+            Your bank declined the payments, so the subscription ended. Upgrade again to continue.
+        </NoticeBox>
+    );
+}
+
+/** A failed or reversed payment, or a payment method that stopped working, with the fix. */
+function SubscriptionNotice({ sub, endedByBank }: { sub: Subscription; endedByBank: boolean }) {
     if (sub.pastDue) {
         return (
             <NoticeBox
                 status="warn"
                 title="Payment failed"
-                actions={<ChangePaymentMethod primary label="Update payment method" />}
+                actions={<ChangePaymentMethod primary label="Change payment method" />}
             >
                 Your last payment didn’t go through or was reversed by your bank. You keep Paid until{' '}
-                <span className="body-strong">{formatDay(sub.graceEnds)}</span>. Update your payment method to pay the
+                <span className="body-strong">{formatDay(sub.graceEnds)}</span>. Change your payment method to pay the
                 open period; otherwise the subscription ends that day.
             </NoticeBox>
         );
     }
-    if (sub.live && sub.status === 'suspended') {
+    if (sub.live && sub.methodInvalid) {
         return (
             <NoticeBox
                 status="warn"
-                title="Subscription paused"
-                actions={<ChangePaymentMethod primary label="Update payment method" />}
+                title="Payment method no longer works"
+                actions={<ChangePaymentMethod primary label="Change payment method" />}
             >
-                Mollie paused your subscription because your payment method can’t be charged. Update it to go on.
+                Your bank revoked the permission to charge this payment method. Change it so the next payment goes
+                through.
             </NoticeBox>
         );
+    }
+    if (!sub.live && endedByBank) {
+        return <EndedByBankNotice />;
     }
 
     return null;
@@ -207,14 +225,29 @@ function SubscriptionLines({ sub, smallBusiness }: { sub: Subscription; smallBus
     );
 }
 
-function PaidActions({ sub, billing }: { sub: Subscription; billing: BillingView }) {
+/**
+ * Change payment method, Switch, Cancel; Keep for a cancelled subscription.
+ * inNotice: the "Payment needed" notice already offers Change payment method.
+ */
+function PaidActions({
+    sub,
+    billing,
+    inNotice = false,
+}: {
+    sub: Subscription;
+    billing: BillingView;
+    inNotice?: boolean;
+}) {
     const [busy, setBusy] = useState(false);
     const other: Interval = sub.interval === 'yearly' ? 'monthly' : 'yearly';
     const otherPrice = other === 'yearly' ? billing.prices.yearly : billing.prices.monthly;
 
     function keep() {
         setBusy(true);
-        router.delete('/billing/cancel', { preserveScroll: true, onFinish: () => setBusy(false) });
+        router.delete('/billing/cancel', {
+            preserveScroll: true,
+            onFinish: () => setBusy(false),
+        });
     }
 
     function switchInterval() {
@@ -236,7 +269,9 @@ function PaidActions({ sub, billing }: { sub: Subscription; billing: BillingView
     return (
         <div className="app-stack app-stack--tight">
             <div className="app-buttons">
-                {!sub.pastDue && sub.status !== 'suspended' && <ChangePaymentMethod label="Change payment method" />}
+                {sub.canChangeMethod && !inNotice && !sub.methodInvalid && (
+                    <ChangePaymentMethod label="Change payment method" />
+                )}
                 {sub.canSwitch && otherPrice && (
                     <Button type="button" disabled={busy} onClick={switchInterval}>
                         Switch to {other} ({formatAmount(otherPrice)})
@@ -255,7 +290,10 @@ function PaidActions({ sub, billing }: { sub: Subscription; billing: BillingView
     );
 }
 
-/** Sends the person to Mollie's checkout for a new payment method (0.01 EUR, refunded at once, or the open period). */
+/**
+ * Sends the person to Mollie's checkout for a new payment method: a card or PayPal, nothing charged; or, while a
+ * payment is owed, that payment, with any method.
+ */
 function ChangePaymentMethod({ label, primary = false }: { label: string; primary?: boolean }) {
     const [busy, setBusy] = useState(false);
 
@@ -308,6 +346,8 @@ function Receipts({ receipts }: { receipts: Receipt[] }) {
                 <span className="meta ng-muted">
                     {r.smallBusiness ? 'no VAT (§ 19 UStG)' : `VAT ${r.tax} (${r.rate}, ${r.country})`}
                 </span>
+                {r.chargedBack && <span className="meta ng-muted">charged back: this period wasn’t paid</span>}
+                {!r.chargedBack && r.refunded && <span className="meta ng-muted">refunded</span>}
             </Lines>
         ),
     }));
