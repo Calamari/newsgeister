@@ -133,11 +133,16 @@ func ConfirmEmailChange(ctx context.Context, user *models.User, hash string) (bo
 
 	err := model.Update(ctx, user, db.Values{
 		"email": *user.PendingEmail, "pending_email": nil, "email_verified_at": date.Now(ctx),
-		"email_hmac": domain.EmailHMAC(services.From(ctx).Social.EmailKey, *user.PendingEmail),
 	})
 	if db.IsUniqueViolation(err) {
 		return false, ErrEmailTaken
 	}
+	if err != nil {
+		return false, err
+	}
+	// Invites are matched by the address's keyed hash (architecture §8.4).
+	_, err = db.Exec(ctx, "update users set email_hmac = $1 where id = $2",
+		domain.EmailHMAC(services.From(ctx).Social.EmailKey, user.Email), user.ID)
 
 	return err == nil, err
 }
