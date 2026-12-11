@@ -346,6 +346,10 @@ type BillingState struct {
 	// Pending: a first payment is being processed (paid at the checkout a
 	// moment ago, or a SEPA payment on its way).
 	Pending bool
+	// LastCheckout is the status of the newest first payment of an upgrade
+	// or a make-up ("" without one): Settings says "nothing was charged"
+	// after a checkout left unpaid.
+	LastCheckout string
 }
 
 // BillingStateOf returns whether the person has a live subscription or a
@@ -356,9 +360,16 @@ func (s *Store) BillingStateOf(ctx context.Context, userID int64) (BillingState,
 		select
 			exists (select from billing_subscriptions where user_id = $1 and status in ('pending', 'active', 'suspended')),
 			coalesce((select c.checkout_returned_at > $2 from billing_customers c where c.user_id = $1), false)
+				-- Back from a checkout left unpaid: the newest first payment has ended.
+				and coalesce((select p.status not in ('canceled', 'expired', 'failed') from billing_payments p
+					where p.user_id = $1 and p.sequence_type = 'first' and p.purpose in ('upgrade', 'makeup')
+					order by p.provider_created_at desc, p.id desc limit 1), true)
 			or exists (select from billing_payments where user_id = $1 and sequence_type = 'first'
-				and purpose in ('upgrade', 'makeup') and status in ('pending', 'authorized'))`,
-		userID, s.now(ctx).Add(-CheckoutPendingFor)).Scan(&st.Live, &st.Pending)
+				and purpose in ('upgrade', 'makeup') and status in ('pending', 'authorized')),
+			coalesce((select p.status from billing_payments p
+				where p.user_id = $1 and p.sequence_type = 'first' and p.purpose in ('upgrade', 'makeup')
+				order by p.provider_created_at desc, p.id desc limit 1), '')`,
+		userID, s.now(ctx).Add(-CheckoutPendingFor)).Scan(&st.Live, &st.Pending, &st.LastCheckout)
 
 	return st, err
 }

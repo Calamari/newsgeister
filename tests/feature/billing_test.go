@@ -211,6 +211,32 @@ func TestTheUpgradeIsForTheSignedInPersonWithOneCustomer(t *testing.T) {
 	}
 }
 
+func TestACheckoutLeftUnpaidSaysSoAndOffersUpgradeAgain(t *testing.T) {
+	f, env := fakeMollie(t)
+	client := tests.New(t, env)
+	clockOf(f, client)
+	mara := person(t, client, "mara")
+	payment := upgrade(t, client, f, mara, billing.Monthly)
+
+	// Back while the payment is still open: the buttons wait.
+	settings := client.ActingAs(&mara)
+	settings.Get("/settings?payment=return").AssertOK().
+		AssertProp("billing.pending", true).AssertProp("billing.canUpgrade", false).
+		AssertProp("billing.lastCheckout", "open")
+
+	// Cancelled at Mollie: the return fetches it, and Settings says nothing
+	// was charged and offers Upgrade again at once, not after two minutes.
+	if err := f.Fail(payment, "canceled"); err != nil {
+		t.Fatal(err)
+	}
+	settings.Get("/settings?payment=return").AssertOK().
+		AssertProp("billing.pending", false).AssertProp("billing.canUpgrade", true).
+		AssertProp("billing.lastCheckout", "canceled")
+	if planOf(t, client, mara.ID) != domain.PlanFree {
+		t.Fatal("a cancelled checkout changed the plan")
+	}
+}
+
 func TestTheFirstPaymentMakesExactlyOneSubscription(t *testing.T) {
 	f, env := fakeMollie(t)
 	client := tests.New(t, env)

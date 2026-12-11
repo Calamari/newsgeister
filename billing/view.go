@@ -65,6 +65,10 @@ type View struct {
 	Subscription *SubscriptionView `json:"subscription"`
 	// Pending: a first payment is being processed.
 	Pending bool `json:"pending"`
+	// LastCheckout is the status at Mollie of the newest checkout for the
+	// plan (open, pending, paid, canceled, expired, failed; "" without
+	// one).
+	LastCheckout string `json:"lastCheckout"`
 	// CanUpgrade: the Upgrade buttons show. Not while the person is on the
 	// paid plan, has a subscription that still charges, or a payment is
 	// being processed.
@@ -134,6 +138,7 @@ func ViewFor(ctx context.Context, user *models.User) (View, error) {
 		return v, err
 	}
 	v.Pending = state.Pending && !state.Live
+	v.LastCheckout = state.LastCheckout
 	v.CanUpgrade = user.CurrentPlan() != domain.PlanPaid && !state.Live && !state.Pending
 	v.Prices = ReadPrices(ctx)
 

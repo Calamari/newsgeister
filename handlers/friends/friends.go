@@ -100,7 +100,7 @@ func Index(r *web.Request) *web.Response {
 	return inertia.Render("Friends/Index", inertia.Props{
 		"paid": paid,
 		// For the teaser's Upgrade button on the free plan (hidden while a
-		// subscription is live or a Checkout is processed).
+		// subscription is live or a first payment is processed).
 		"billing": func(ctx context.Context) (*billing.View, error) {
 			if paid {
 				return nil, nil
