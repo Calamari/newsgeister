@@ -95,6 +95,7 @@ func Options() laravel.Options {
 				services.CheckQueue(app.Config()),
 				services.CheckBilling(app.Env(), app.Config().App),
 				services.CheckLegal(app.Env(), app.Config().App),
+				legal.CheckStubs(app.Env(), app.Config().App),
 			)
 		},
 	}

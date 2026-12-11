@@ -1,6 +1,6 @@
 # Security headers and third-party requests
 
-Opening a page of NewsGeister makes no request to any host but ours: no fonts, scripts, pictures or beacons from anyone else. The privacy policy says so, and `make browser-check` holds us to it. Phase 8a, §8.
+Opening a page of NewsGeister makes no request to any host but ours: no fonts, scripts, pictures or beacons from anyone else. The privacy policy draft says so, and `make browser-check` holds us to it. Phase 8a, §8.
 
 ## Headers (`security/security.go`)
 
@@ -23,7 +23,7 @@ Every response carries:
 
 ## Session cookie
 
-In production `security.Configure` makes the session cookie `Secure`, `HttpOnly` and `SameSite=Lax` (or `Strict` if `SESSION_SAME_SITE` asks for it), whatever the environment says. The cookies we set are listed in the privacy policy (`resources/legal/*/privacy.md`, "Cookies"); all are strictly necessary, so there is no cookie banner.
+In production `security.Configure` makes the session cookie `Secure`, `HttpOnly` and `SameSite=Lax` (or `Strict` if `SESSION_SAME_SITE` asks for it), whatever the environment says. The cookies we set are listed in the privacy policy draft (`docs/legal/drafts/*/privacy.md`, "Cookies"; the served policy is a stub until the product owner writes it); all are strictly necessary, so there is no cookie banner.
 
 ## Fonts
 

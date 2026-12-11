@@ -5,6 +5,7 @@ package legal
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -199,6 +200,21 @@ func PageFor(ctx context.Context, lang string) Page {
 // Render renders the legal page name in lang as HTML.
 func Render(ctx context.Context, lang, name string) (string, error) {
 	return legal.Render(resources.Legal, lang, name, PageFor(ctx, lang))
+}
+
+// CheckStubs refuses to start production while a legal page is still a
+// stub (its source starts with the stub marker), unless LEGAL_ALLOW_STUBS
+// is true: for staging and deploy tests, never for the public app.
+func CheckStubs(env *config.Env, app config.App) error {
+	if app.Env != config.Production || env.Bool("LEGAL_ALLOW_STUBS", false) {
+		return nil
+	}
+	if stubs := legal.Stubs(resources.Legal); len(stubs) > 0 {
+		return errors.New("config: the legal pages " + strings.Join(stubs, ", ") +
+			" are still stubs: write them (docs/how-to/legal.md), or set LEGAL_ALLOW_STUBS=true outside the public production app")
+	}
+
+	return nil
 }
 
 // Title is a legal page's title in lang.

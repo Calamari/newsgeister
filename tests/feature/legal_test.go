@@ -1,8 +1,10 @@
 package feature_test
 
 import (
+	"fmt"
 	"maps"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,11 +16,16 @@ import (
 	"app/bootstrap"
 	"app/internal/domain"
 	"app/internal/legal"
+	applegal "app/legal"
+	"app/resources"
 	"app/tests"
 )
 
+// legalEnv is the operator's data, and lets production start while the
+// legal pages are stubs (TestProductionRefusesStubLegalPages).
 var legalEnv = map[string]string{
 	"LEGAL_NAME": "Erika Mustermann", "LEGAL_ADDRESS": `Musterstraße 1\n12345 Berlin`, "LEGAL_EMAIL": "hallo@example.org",
+	"LEGAL_ALLOW_STUBS": "true",
 }
 
 func TestProductionRefusesToStartWithoutTheOperatorsData(t *testing.T) {
@@ -104,9 +111,16 @@ func TestLegalPagesShowNoPlaceholderWithProductionConfig(t *testing.T) {
 
 // The privacy policy quotes each retention period from internal/domain,
 // so the page and the jobs that delete the data can't disagree.
+//
+// The served privacy policy is a stub until the product owner writes it,
+// so this renders the draft in docs/legal/drafts; the periods themselves
+// are listed in docs/how-to/legal.md (TestTheRetentionTableMatchesTheCode).
 func TestThePrivacyPolicyQuotesTheRetentionPeriods(t *testing.T) {
 	client := tests.New(t)
-	html := client.WithHeader("Accept-Language", "en").Get("/privacy").Prop[string]("html")
+	html, err := legal.Render(os.DirFS("../../docs/legal/drafts"), "en", "privacy", applegal.PageFor(client.Context(), "en"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, d := range map[string]time.Duration{
 		"agent conversations": domain.RetainAgentConversations, "invites": domain.RetainInvites,
 		"exports": domain.RetainExports, "digest sends": domain.RetainDigestSends, "reports": domain.RetainReports,
@@ -119,5 +133,85 @@ func TestThePrivacyPolicyQuotesTheRetentionPeriods(t *testing.T) {
 	}
 	if !strings.Contains(html, "8 years from the end of the year") {
 		t.Error("the privacy policy doesn't quote the receipts' period")
+	}
+}
+
+// docs/how-to/legal.md is the one list of retention periods; it must
+// match internal/domain/retention.go.
+func TestTheRetentionTableMatchesTheCode(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/how-to/legal.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, d := range map[string]time.Duration{
+		"RetainAgentConversations": domain.RetainAgentConversations, "RetainInvites": domain.RetainInvites,
+		"RetainLimitUses": domain.RetainLimitUses, "RetainExports": domain.RetainExports,
+		"RetainPasswordResets": domain.RetainPasswordResets, "RetainDigestSends": domain.RetainDigestSends,
+		"RetainDigestLinkHits": domain.RetainDigestLinkHits, "RetainRawHTML": domain.RetainRawHTML,
+		"RetainBillingEvents": domain.RetainBillingEvents, "RetainFailedJobs": domain.RetainFailedJobs,
+		"RetainScheduleRuns": domain.RetainScheduleRuns, "RetainEvalFlagReaders": domain.RetainEvalFlagReaders,
+		"RetainGoneAddresses": domain.RetainGoneAddresses, "RetainClosedBillingCustomers": domain.RetainClosedBillingCustomers,
+		"RetainDeletedHandles": domain.RetainDeletedHandles, "RetainReports": domain.RetainReports,
+		"RetainLogs": domain.RetainLogs, "RetainBackups": domain.RetainBackups,
+	} {
+		row := "| `" + name + "` | " + legal.Period("en", d) + " |"
+		if !strings.Contains(string(doc), row) {
+			t.Errorf("docs/how-to/legal.md has no row %q", row)
+		}
+	}
+	if row := fmt.Sprintf("| `RetainReceiptYears` | %d years |", domain.RetainReceiptYears); !strings.Contains(string(doc), row) {
+		t.Errorf("docs/how-to/legal.md has no row %q", row)
+	}
+}
+
+// Production refuses to start while a legal page is a stub, unless
+// LEGAL_ALLOW_STUBS is true (staging, deploy tests).
+func TestProductionRefusesStubLegalPages(t *testing.T) {
+	if len(legal.Stubs(resources.Legal)) == 0 {
+		t.Skip("no legal page is a stub any more")
+	}
+	env := productionEnv(nil)
+	delete(env, "LEGAL_ALLOW_STUBS")
+	options := bootstrap.Options()
+	options.Env = config.NewEnv(env)
+	app, err := laravel.New(options)
+	if err == nil {
+		_ = app.Close()
+		t.Fatal("production started with stub legal pages")
+	}
+	if !strings.Contains(err.Error(), "en/impressum") || !strings.Contains(err.Error(), "LEGAL_ALLOW_STUBS") {
+		t.Errorf("error = %v, want it to name the stubs and LEGAL_ALLOW_STUBS", err)
+	}
+
+	env["LEGAL_ALLOW_STUBS"] = "true"
+	options = bootstrap.Options()
+	options.Env = config.NewEnv(env)
+	if app, err = laravel.New(options); err != nil {
+		t.Fatalf("production with LEGAL_ALLOW_STUBS=true: %v", err)
+	}
+	_ = app.Close()
+}
+
+// A stub shows its title, that the text is being written, and the
+// operator's contact block; the Impressum links the contact form.
+func TestTheStubPagesShowTheOperator(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(legalEnv))
+	for _, page := range legal.Pages {
+		for _, lang := range legal.Languages {
+			html := client.WithHeader("Accept-Language", lang).Get("/" + page).AssertOK().Prop[string]("html")
+			want := []string{"Erika Mustermann", "Musterstraße 1<br>\n12345 Berlin", "hallo@example.org",
+				map[string]string{"en": "This text is still being written.", "de": "Dieser Text wird gerade geschrieben."}[lang]}
+			if page == "impressum" {
+				want = append(want, `href="/contact"`)
+			}
+			for _, w := range want {
+				if !strings.Contains(html, w) {
+					t.Errorf("%s (%s) doesn't have %q: %s", page, lang, w, html)
+				}
+			}
+			if strings.Contains(html, "stub: true") {
+				t.Errorf("%s (%s) shows its front matter", page, lang)
+			}
+		}
 	}
 }

@@ -2,16 +2,19 @@
 
 The Impressum, the privacy policy and the terms; the consent at sign-up; the banner for new terms; the language of the guest pages. Phase 8a, §1.
 
-> **The texts are drafts for a lawyer.** Each source starts with a comment saying so and listing what to check. They are not legal advice and must be reviewed before the app opens to the public.
+> **The served texts are stubs.** The product owner writes the real Impressum, privacy policy and terms before release. Until then each page shows its title, one line saying the text is still being written, and the operator's contact block from `LEGAL_*`; the Impressum also links the contact form. Production refuses to start while any page is a stub, unless `LEGAL_ALLOW_STUBS=true` (staging and deploy tests only).
+>
+> Unreviewed drafts from phase 8a are in `docs/legal/drafts/` (see its README): starting material to use or ignore, not legal advice.
 
 ## Where things are
 
 | What | Where |
 | --- | --- |
-| The texts (Markdown with Go templates) | `resources/legal/{en,de}/{impressum,privacy,terms}.md` |
+| The texts (Markdown with Go templates) | `resources/legal/{en,de}/{impressum,privacy,terms}.md` (stubs for now) |
+| Unreviewed drafts | `docs/legal/drafts/{en,de}/`, not served |
 | Rendering, the terms version, the language match | `internal/legal` (framework-free), `legal/` (requests, config, the banner, `RequireTerms`) |
 | The operator's data | `LEGAL_*` in `.env`, read by `services/legal.go` |
-| Retention periods quoted by the privacy policy | `internal/domain/retention.go` |
+| Retention periods | `internal/domain/retention.go`, listed under [Retention periods](#retention-periods) |
 | Pages | `/impressum`, `/privacy`, `/terms` (`handlers/legalpages`, `Legal/Show.tsx`); the contact form `/contact` (`handlers/contacts`, `Contact/Show.tsx`) |
 | Tests | `tests/feature/legal_test.go`, `terms_test.go` |
 
@@ -43,20 +46,61 @@ The app never makes up who runs it. Every fact about the operator comes from con
 - `APP_NAME` names the app in the texts, the emails and the session cookie. Unset, it is NewsGeister (`services.ConfigureApp`), never the framework's "Laravel".
 - CI's "Binaries start" job runs the binaries as production and sets CI-only placeholder values (`.github/workflows/ci.yml`).
 
+## Writing the real texts
+
+1. Write each page in `resources/legal/en/` and `resources/legal/de/` (`impressum.md`, `privacy.md`, `terms.md`). You may start from `docs/legal/drafts/`, or not.
+2. Remove the stub marker, the three lines at the top of the file:
+   ```
+   ---
+   stub: true
+   ---
+   ```
+   No other front matter is allowed: a file that starts with `---` but isn't the marker fails to render. The first `# ` heading is the page's title.
+3. When all six files are written, production starts without `LEGAL_ALLOW_STUBS`; remove that variable from the production environment (CI's steps can keep it, and its "Production refuses stub legal pages" step passes once no stub is left). `legal.Stubs` lists what is still a stub, and the startup error names them.
+4. For the terms, also give them a new version (below), so everyone who accepted the stub's version is asked to accept the real terms.
+
 ## Changing a text
 
 Edit the Markdown in both languages. The templates get: `.AppName`, `.Operator.*`, `.BillingOn` and `.AIOn` (sections that only apply while billing or the model provider is on), `.Terms.Version`, `.Retain.*` with the `period` and `years` functions (`{{period .Retain.Invites}}` renders "30 days" or "30 Tage"), `.ExcerptLength` and `.SessionCookie`. Raw HTML is not passed through. A missing key fails the render, and `TestEveryLegalPageRendersInBothLanguages` catches it.
 
-**Retention periods** are never typed into the policy: change the constant in `internal/domain/retention.go`, which the purge (`privacy:prune`) and the policy both read. `TestThePrivacyPolicyQuotesTheRetentionPeriods` checks they agree.
+**Retention periods** are never typed into the policy: write `{{period .Retain.Exports}}` and so on, which come from `internal/domain/retention.go`, the constants the purge (`privacy:prune`) reads. `TestThePrivacyPolicyQuotesTheRetentionPeriods` checks the draft quotes them; point it at `resources/legal` once the real privacy policy is written.
+
+## Retention periods
+
+The one list of how long NewsGeister keeps what. The purge (`privacy:prune`) reads the constants in `internal/domain/retention.go`; `TestTheRetentionTableMatchesTheCode` fails when this table and the code disagree, so change both together. The privacy policy must quote these periods (the draft does, through `.Retain.*`).
+
+| Constant | Period | What |
+| --- | --- | --- |
+| `RetainAgentConversations` | 30 days | Agent conversations, after the last message |
+| `RetainInvites` | 30 days | Unused invites (token and address hash) |
+| `RetainLimitUses` | 1 day | Uses of the daily limits |
+| `RetainExports` | 7 days | A data export, after it is ready |
+| `RetainPasswordResets` | 1 hour | Password reset links |
+| `RetainDigestSends` | 90 days | Records of morning digests |
+| `RetainDigestLinkHits` | 1 day | Hits on the digest's story links |
+| `RetainRawHTML` | 30 days | Fetched raw HTML (the default of `RAW_HTML_RETENTION_DAYS`) |
+| `RetainBillingEvents` | 30 days | Mollie's notices of payments |
+| `RetainFailedJobs` | 30 days | Failed jobs |
+| `RetainScheduleRuns` | 30 days | Records of scheduled runs |
+| `RetainEvalFlagReaders` | 30 days | Who flagged a score as wrong |
+| `RetainGoneAddresses` | 30 days | The keyed hash of a deleted account's address, which stops mail to it |
+| `RetainClosedBillingCustomers` | 60 days | A deleted account's Mollie customer, without the account |
+| `RetainDeletedHandles` | 90 days | A deleted account's handle, reserved for everyone |
+| `RetainReports` | 365 days | Reports and decisions after the last decision; a reporter's name and address at most this long |
+| `RetainLogs` | 14 days | Server logs |
+| `RetainBackups` | 30 days | Backups |
+| `RetainReceiptYears` | 8 years | Receipts, from the end of the year they were issued in |
+
+Sessions end after `SESSION_LIFETIME` minutes without activity (config, not a constant).
 
 ## Publishing new terms
 
 1. Change `resources/legal/{en,de}/terms.md`.
-2. In `internal/legal/legal.go`, give `CurrentTerms` a new `Version` (the date it takes effect) and `Changes` in both languages: one or two sentences on what changed.
+2. Bump the version: in `internal/legal/legal.go`, give `CurrentTerms` a new `Version` (the date it takes effect, `YYYY-MM-DD`) and `Changes` in both languages: one or two sentences on what changed. Sign-up stores this version; everyone with an older one sees the banner.
 3. Leave `Blocking` false unless the change is to the paid plan's terms and a lawyer says people must accept before going on. With `Blocking: true`, signed-in people who accepted an older version are sent to `/terms` until they accept; the legal pages, Settings and signing out stay reachable (`legal.RequireTerms`).
 4. Deploy. Everyone who accepted an older version sees a banner at the top of every signed-in screen with the change, a link to the terms and **Accept** (`POST /terms/acceptance`). The banner doesn't stop anything.
 
-A change applies to a person only once they accept it: silence is never acceptance (§ 307 BGB and the BGH's ruling of 27 April 2021, XI ZR 26/20; § 308 no. 5 BGB). The code never sets `users.terms_version` except at sign-up with the box ticked and on **Accept**; `TestSilenceNeverAcceptsNewTerms` checks that time passing and using the app don't. Someone who never accepts stays on the version they accepted; what we may do then (end the contract with notice, section 9) is a question for the lawyer.
+A change applies to a person only once they accept it: silence is never acceptance (§ 307 BGB and the BGH's ruling of 27 April 2021, XI ZR 26/20; § 308 no. 5 BGB). The code never sets `users.terms_version` except at sign-up with the box ticked and on **Accept**; `TestSilenceNeverAcceptsNewTerms` checks that time passing and using the app don't. Someone who never accepts stays on the version they accepted.
 
 ## Consent at sign-up
 
@@ -66,9 +110,9 @@ Every way to make an account has the required "I accept the terms" checkbox (`te
 
 `/contact`, linked from the Impressum in both languages, lets anyone write to the operator: signed in or out, protected against CSRF, limited to 5 a minute per address on the route and 3 a minute and 10 a day per person or IP address in the handler. The message goes by email to `LEGAL_EMAIL` through the configured mailer, with the sender's address as Reply-To (a signed-in person's account address; a guest types one). The sender gets no copy: a form that mails any address it is given would send mail for strangers. The app keeps nothing of it once the queued email is sent. Locally, without `LEGAL_EMAIL`, the form says it isn't set up.
 
-## Questions for the tax adviser
+## Question for the tax adviser
 
-- **Receipts without the email address.** A receipt is kept for 8 years (§ 147 AO, § 14b UStG). When its buyer deletes their account, the app keeps the receipt's number, date, amounts, VAT and plan, and removes the email address it was sent to (`billing_receipts.email` becomes null; the privacy policy says so). Our reading: the address isn't part of what § 14 (4) UStG or § 33 UStDV require on an invoice (a Kleinbetragsrechnung up to 250 euros needs no buyer at all), and it was only the delivery address of the email; keeping it would be data the duty doesn't need (Art. 5 (1)(c), Art. 17 (3)(b) GDPR). Please confirm, or say which data must stay.
+- **Receipts without the email address.** A receipt is kept for 8 years (§ 147 AO, § 14b UStG). When its buyer deletes their account, the app keeps the receipt's number, date, amounts, VAT and plan, and removes the email address it was sent to (`billing_receipts.email` becomes null). Our reading: the address isn't part of what § 14 (4) UStG or § 33 UStDV require on an invoice (a Kleinbetragsrechnung up to 250 euros needs no buyer at all), and it was only the delivery address of the email; keeping it would be data the duty doesn't need (Art. 5 (1)(c), Art. 17 (3)(b) GDPR). Please confirm, or say which data must stay.
 
 ## Language
 

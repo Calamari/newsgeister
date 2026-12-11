@@ -103,11 +103,49 @@ func Placeholder(name string) string {
 	return "[" + name + " is not set]"
 }
 
+// stubMarker is the front matter that marks a page whose real text isn't
+// written yet. Production refuses to start while a page has it, unless
+// LEGAL_ALLOW_STUBS is true (docs/how-to/legal.md).
+const stubMarker = "---\nstub: true\n---\n"
+
+// source reads a page and strips its front matter, and reports whether
+// it is marked as a stub.
+func source(files fs.FS, lang, name string) (string, bool, error) {
+	b, err := fs.ReadFile(files, lang+"/"+name+".md")
+	if err != nil {
+		return "", false, err
+	}
+	text := strings.ReplaceAll(string(b), "\r\n", "\n")
+	if rest, ok := strings.CutPrefix(text, stubMarker); ok {
+		return rest, true, nil
+	}
+	if strings.HasPrefix(text, "---\n") {
+		return "", false, fmt.Errorf("legal: %s/%s.md has front matter other than %q", lang, name, strings.TrimSpace(stubMarker))
+	}
+
+	return text, false, nil
+}
+
+// Stubs are the pages in files, as "lang/name", that are still marked as
+// stubs (or can't be read).
+func Stubs(files fs.FS) []string {
+	var stubs []string
+	for _, lang := range Languages {
+		for _, name := range Pages {
+			if _, stub, err := source(files, lang, name); stub || err != nil {
+				stubs = append(stubs, lang+"/"+name)
+			}
+		}
+	}
+
+	return stubs
+}
+
 // Render renders the page name in lang from the Markdown sources in files
 // (resources/legal/<lang>/<name>.md), filling in data with text/template,
 // and returns its HTML. Raw HTML in the sources is not passed through.
 func Render(files fs.FS, lang, name string, data any) (string, error) {
-	source, err := fs.ReadFile(files, lang+"/"+name+".md")
+	source, _, err := source(files, lang, name)
 	if err != nil {
 		return "", err
 	}
@@ -129,11 +167,11 @@ func Render(files fs.FS, lang, name string, data any) (string, error) {
 
 // Title is a page's title: the first heading of its source.
 func Title(files fs.FS, lang, name string) string {
-	source, err := fs.ReadFile(files, lang+"/"+name+".md")
+	source, _, err := source(files, lang, name)
 	if err != nil {
 		return name
 	}
-	for line := range strings.Lines(string(source)) {
+	for line := range strings.Lines(source) {
 		if title, ok := strings.CutPrefix(line, "# "); ok {
 			return strings.TrimSpace(title)
 		}

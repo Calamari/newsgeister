@@ -53,6 +53,9 @@ jobs:
                   LEGAL_NAME: CI placeholder, not an operator
                   LEGAL_ADDRESS: CI placeholder
                   LEGAL_EMAIL: ci@example.invalid
+                  # The legal pages are stubs until the product owner writes
+                  # them; production refuses stubs without this.
+                  LEGAL_ALLOW_STUBS: 'true'
               run: |
                   bin/web migrate --force -n
                   bin/fetcher --once
@@ -65,6 +68,9 @@ jobs:
                   LEGAL_NAME: CI placeholder, not an operator
                   LEGAL_ADDRESS: CI placeholder
                   LEGAL_EMAIL: ci@example.invalid
+                  # The legal pages are stubs until the product owner writes
+                  # them; production refuses stubs without this.
+                  LEGAL_ALLOW_STUBS: 'true'
                   MOLLIE_API_KEY: test_ci_not_a_key
                   BILLING_BUSINESS_NAME: CI
                   BILLING_BUSINESS_ADDRESS: CI
@@ -80,6 +86,9 @@ jobs:
                   LEGAL_NAME: CI placeholder, not an operator
                   LEGAL_ADDRESS: CI placeholder
                   LEGAL_EMAIL: ci@example.invalid
+                  # The legal pages are stubs until the product owner writes
+                  # them; production refuses stubs without this.
+                  LEGAL_ALLOW_STUBS: 'true'
                   MAIL_MAILER: smtp
                   MAIL_HOST: 127.0.0.1
                   MAIL_PORT: '1125'
@@ -97,6 +106,18 @@ jobs:
                       echo "production started without LEGAL_*"; exit 1
                   fi
                   echo "$out" | grep -q 'LEGAL_NAME, LEGAL_ADDRESS, LEGAL_EMAIL must be set in production'
+            - name: Production refuses stub legal pages
+              env:
+                  EMAIL_HMAC_KEY: ci-only-not-a-secret
+                  LEGAL_NAME: CI placeholder, not an operator
+                  LEGAL_ADDRESS: CI placeholder
+                  LEGAL_EMAIL: ci@example.invalid
+              run: |
+                  if ! grep -qx 'stub: true' resources/legal/*/*.md; then echo "no stubs left"; exit 0; fi
+                  if out=$(bin/web queue:ping 2>&1); then
+                      echo "production started with stub legal pages"; exit 1
+                  fi
+                  echo "$out" | grep -q 'are still stubs'
             - name: go test
               run: go test ./...
 
