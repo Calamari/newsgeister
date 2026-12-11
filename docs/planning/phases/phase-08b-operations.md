@@ -13,6 +13,13 @@
 - The hosting provider is the product owner's choice. Build for a single Linux VM in the EU with Docker, provider-neutral. The docs may recommend but must not depend on one.
 - Never send real mail, never call Mollie, never call a paid API in tests. Webhook tests use recorded payload shapes from the providers' official docs.
 - Nothing here turns billing on.
+- The legal pages are stubs until the product owner writes them (phase 8a). Deploy tests run with `LEGAL_ALLOW_STUBS=true`; never put that into the production example config.
+
+**Carried over from 7a and 8a:**
+- Pin PostgreSQL 17 (the BRIN index on `jobs.reserved_at` needs 16 or later to keep HOT updates).
+- `CREATE INDEX CONCURRENTLY` can't run inside our migrations. The deploy guide says how to build a large index by hand after launch.
+- eusend: one real send with a live key, and an answer on how long idempotency keys are kept; both go on the launch checklist.
+- The `privacy` queue (exports and deletions) needs a worker in the process layout.
 
 ## 1. Deployment
 - **Image:** one multi-stage Dockerfile that builds the frontend and every binary, then a small runtime image (non-root, read-only filesystem except storage and tmp, the tz database present, CA certificates).
