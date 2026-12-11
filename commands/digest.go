@@ -21,15 +21,17 @@ import (
 	"app/services"
 )
 
-// PreviewDigest sends a person's next morning digest now through the log
-// mailer, without recording anything (`make digest-preview handle=ana`).
+// PreviewDigest sends a person's next morning digest now, without
+// recording anything (`make digest-preview handle=ana`): to Mailpit when
+// the app sends through it (MAIL_MAILER=smtp to this machine), otherwise
+// to the log, never to a real inbox.
 type PreviewDigest struct {
 	language string
 }
 
 func (*PreviewDigest) Name() string { return "digest:preview" }
 func (*PreviewDigest) Description() string {
-	return "Send a person's morning digest now through the log mailer, recording nothing; local and testing only"
+	return "Send a person's morning digest now to Mailpit or the log, recording nothing; local and testing only"
 }
 
 func (p *PreviewDigest) Flags(flags *flag.FlagSet) {
@@ -56,10 +58,11 @@ func (p *PreviewDigest) Run(ctx context.Context, c *console.Console) error {
 		c.Infof("Nothing new for @%s since their last digest: no email would go out now.", user.Handle)
 		return nil
 	}
-	if err := mail.Use("log").To(user.MailAddress()).Send(ctx, email); err != nil {
+	mailer := services.From(ctx).PreviewMailer
+	if err := mail.Use(mailer).To(user.MailAddress()).Send(ctx, email); err != nil {
 		return err
 	}
-	c.Successf("Sent @%s's digest (%d stories) to the log mailer.", user.Handle, len(email.Stories))
+	c.Successf("Sent @%s's digest (%d stories) to the %s mailer.", user.Handle, len(email.Stories), mailer)
 
 	return nil
 }

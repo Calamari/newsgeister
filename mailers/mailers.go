@@ -1,0 +1,130 @@
+// Package mailers holds the ways NewsGeister hands email to a provider.
+// MAIL_MAILER names one of them. Laravel Go brings log, resend, ses and
+// failover; this package adds smtp (any provider's SMTP submission, and
+// Mailpit locally) and eusend (its HTTP API), one file each.
+//
+// To add a provider, write its transport in a file of its own, with a
+// constructor that reads its MAIL_<DRIVER>_* settings, and list it in
+// drivers below (docs/how-to/mail.md).
+package mailers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	laravel "go.laravel.com"
+	"go.laravel.com/config"
+	"go.laravel.com/mail"
+)
+
+// Driver is one way to send email, under the name MAIL_MAILER selects.
+type Driver struct {
+	Name string
+	// New builds the transport from the driver's own settings, refusing
+	// settings that can't work (or, in production, that must not). Nil for
+	// Laravel Go's own mailers, which the framework builds.
+	New func(env *config.Env, cfg *config.Config) (mail.Transport, error)
+}
+
+// drivers is every mailer MAIL_MAILER may name.
+var drivers = []Driver{
+	{Name: "log"},
+	{Name: "resend"},
+	{Name: "ses"},
+	{Name: "failover"},
+	{Name: "smtp", New: newSMTP},
+	{Name: "eusend", New: newEusend},
+}
+
+// Names lists the mailers MAIL_MAILER may name.
+func Names() []string {
+	names := make([]string, len(drivers))
+	for i, d := range drivers {
+		names[i] = d.Name
+	}
+
+	return names
+}
+
+// Configure reads MAIL_FAILOVER, the mailers the failover mailer tries in
+// order (default: resend, then ses).
+func Configure(cfg *config.Config, env *config.Env) {
+	if list := env.List("MAIL_FAILOVER"); len(list) > 0 {
+		cfg.Mail.Failover = list
+	}
+}
+
+// Register builds our own drivers and registers them with the app. The
+// settings of a driver that is in use (MAIL_MAILER, or a mailer the
+// failover mailer tries) must be right, or the app doesn't start. Any
+// other driver with wrong or missing settings is still registered, so a
+// mail.Use of it fails with the reason when it sends, while a log setup
+// (as in CI) needs no SMTP settings at all.
+func Register(app *laravel.Registrar) error {
+	cfg := app.Config()
+	used := inUse(cfg.Mail)
+
+	var errs []error
+	for _, d := range drivers {
+		if d.New == nil {
+			continue
+		}
+		transport, err := d.New(app.Env(), cfg)
+		if err != nil {
+			if used[d.Name] {
+				errs = append(errs, err)
+				continue
+			}
+			transport = unavailable{err}
+		}
+		app.Mailer(d.Name, transport)
+	}
+
+	return errors.Join(errs...)
+}
+
+// PreviewMailer is the mailer a development preview goes through: the
+// default one when it keeps the email on this machine (the log, or SMTP
+// to Mailpit), the log otherwise.
+func PreviewMailer(env *config.Env, mailer string) string {
+	if mailer == "smtp" && isLoopback(strings.TrimSpace(env.String("MAIL_HOST", ""))) {
+		return mailer
+	}
+
+	return "log"
+}
+
+// inUse names the mailers that sending uses: the default one, and the
+// ones the failover mailer tries when it is the default.
+func inUse(m config.Mail) map[string]bool {
+	used := map[string]bool{m.Mailer: true}
+	if m.Mailer == "failover" {
+		order := m.Failover
+		if len(order) == 0 {
+			order = []string{"resend", "ses"}
+		}
+		for _, name := range order {
+			used[name] = true
+		}
+	}
+
+	return used
+}
+
+// unavailable is a driver whose settings were refused; it isn't in use,
+// so the app starts, but sending through it says why it can't.
+type unavailable struct{ err error }
+
+func (u unavailable) Send(context.Context, *mail.Email) error {
+	return permanent{fmt.Errorf("mail: this mailer isn't set up: %w", u.err)}
+}
+
+// permanent marks an error that another try can't change, so the queue
+// fails the email at once instead of retrying.
+type permanent struct{ error }
+
+func (permanent) Permanent() bool { return true }
+
+func (p permanent) Unwrap() error { return p.error }

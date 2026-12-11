@@ -21,6 +21,7 @@ import (
 	"app/internal/domain"
 	"app/internal/ingest"
 	"app/internal/store"
+	"app/mailers"
 )
 
 type Services struct {
@@ -42,6 +43,10 @@ type Services struct {
 	Labels   Labels
 	Social   Social
 	Billing  Billing
+	// PreviewMailer is the mailer the development previews (digest:preview)
+	// send through: the default one when it is the log or Mailpit on this
+	// machine, otherwise the log, so a preview never reaches a real inbox.
+	PreviewMailer string
 }
 
 // Social holds the settings of friends, recommendations and invites.
@@ -230,7 +235,8 @@ func New(env *config.Env, app *laravel.App) Services {
 			CommentsPerDay:          env.Int("COMMENTS_PER_DAY", 200),
 			InvitesPerAddress:       3,
 		},
-		Billing: newBilling(env, app.Config().App),
+		Billing:       newBilling(env, app.Config().App),
+		PreviewMailer: mailers.PreviewMailer(env, app.Config().Mail.Mailer),
 		Stream: Stream{
 			Window:        time.Duration(env.Int("STREAM_WINDOW_DAYS", 3)) * 24 * time.Hour,
 			TasteModel:    tasteModel(models.Config),
