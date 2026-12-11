@@ -1,9 +1,14 @@
 package feature_test
 
 import (
+	"bytes"
+	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	netmail "net/mail"
@@ -37,8 +42,9 @@ func smtpApp(t *testing.T, env map[string]string) (*laraveltest.Client, *smtpfak
 		t.Fatal(err)
 	}
 	t.Cleanup(server.Close)
+	// The fake server stands in for Mailpit, on a port of its own.
 	vars := map[string]string{"MAIL_MAILER": "smtp", "MAIL_HOST": server.Host, "MAIL_PORT": strconv.Itoa(server.Port),
-		"MAIL_ENCRYPTION": "none", "MAIL_FROM_ADDRESS": "hello@newsgeister.test"}
+		"FORWARD_MAILPIT_PORT": strconv.Itoa(server.Port), "MAIL_ENCRYPTION": "none", "MAIL_FROM_ADDRESS": "hello@newsgeister.test"}
 	for k, v := range env {
 		vars[k] = v
 	}
@@ -155,12 +161,20 @@ func TestTheDigestPreviewGoesToMailpitLocally(t *testing.T) {
 }
 
 func TestPreviewsGoToTheLogUnlessTheMailStaysOnThisMachine(t *testing.T) {
-	for want, env := range map[string]map[string]string{
-		"smtp": {"MAIL_HOST": "127.0.0.1"},
-		"log ": {"MAIL_HOST": "smtp.eusend.dev"},
+	for _, tc := range []struct {
+		env  map[string]string
+		want string
+	}{
+		{map[string]string{"MAIL_HOST": "127.0.0.1", "MAIL_PORT": "1125"}, "smtp"},
+		{map[string]string{"MAIL_HOST": "localhost", "MAIL_PORT": "1025"}, "smtp"},
+		{map[string]string{"MAIL_HOST": "127.0.0.1", "MAIL_PORT": "2525", "FORWARD_MAILPIT_PORT": "2525"}, "smtp"},
+		{map[string]string{"MAIL_HOST": "smtp.eusend.dev", "MAIL_PORT": "1125"}, "log"},
+		{map[string]string{"MAIL_HOST": "127.0.0.1", "MAIL_PORT": "25"}, "log"},
+		{map[string]string{"MAIL_HOST": "127.0.0.1"}, "log"},
+		{map[string]string{"MAIL_HOST": "127.0.0.1", "MAIL_PORT": "1125", "FORWARD_MAILPIT_PORT": "2525"}, "log"},
 	} {
-		if got := mailers.PreviewMailer(config.NewEnv(env), "smtp"); got != strings.TrimSpace(want) {
-			t.Errorf("%v: preview mailer %q, want %q", env, got, want)
+		if got := mailers.PreviewMailer(config.NewEnv(tc.env), "smtp"); got != tc.want {
+			t.Errorf("%v: preview mailer %q, want %q", tc.env, got, tc.want)
 		}
 	}
 	if got := mailers.PreviewMailer(config.NewEnv(nil), "eusend"); got != "log" {
@@ -193,20 +207,38 @@ func TestProductionStartsWithEveryFrameworkMailerAndNoSMTPSettings(t *testing.T)
 	}
 }
 
+// stubDNS answers MAIL_HOST lookups from names, without asking DNS.
+func stubDNS(t *testing.T, names map[string]string) {
+	t.Helper()
+	real := mailers.LookupHost
+	mailers.LookupHost = func(_ context.Context, host string) ([]string, error) {
+		if address, ok := names[host]; ok {
+			return []string{address}, nil
+		}
+		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+	}
+	t.Cleanup(func() { mailers.LookupHost = real })
+}
+
 func TestProductionRefusesSMTPThatIsntSafe(t *testing.T) {
+	stubDNS(t, map[string]string{"smtp.eusend.dev": "192.0.2.25", "mailpit": "127.0.0.1", "mail.internal": "::1"})
 	smtp := map[string]string{"MAIL_MAILER": "smtp", "MAIL_HOST": "smtp.eusend.dev", "MAIL_PORT": "465", "MAIL_ENCRYPTION": "tls",
 		"MAIL_USERNAME": "eusend", "MAIL_PASSWORD": "eu_live_x"}
 	for name, tc := range map[string]struct {
 		change map[string]string
 		want   string
 	}{
-		"plain text":           {change: map[string]string{"MAIL_ENCRYPTION": "none", "MAIL_USERNAME": "", "MAIL_PASSWORD": ""}, want: "MAIL_ENCRYPTION is none"},
-		"mailpit":              {change: map[string]string{"MAIL_HOST": "127.0.0.1", "MAIL_PORT": "1125"}, want: "MAIL_HOST is 127.0.0.1"},
-		"localhost":            {change: map[string]string{"MAIL_HOST": "localhost"}, want: "MAIL_HOST is localhost"},
-		"no host":              {change: map[string]string{"MAIL_HOST": ""}, want: "MAIL_HOST is empty"},
-		"failover to mailpit":  {change: map[string]string{"MAIL_MAILER": "failover", "MAIL_FAILOVER": "smtp,resend", "MAIL_PORT": "1025"}, want: "Mailpit's port"},
-		"an eusend test key":   {change: map[string]string{"MAIL_MAILER": "eusend", "MAIL_EUSEND_KEY": "eu_test_x"}, want: "MAIL_EUSEND_KEY is a test key"},
-		"eusend without a key": {change: map[string]string{"MAIL_MAILER": "eusend"}, want: "MAIL_EUSEND_KEY is empty"},
+		"plain text":            {change: map[string]string{"MAIL_ENCRYPTION": "none", "MAIL_USERNAME": "", "MAIL_PASSWORD": ""}, want: "MAIL_ENCRYPTION is none"},
+		"mailpit":               {change: map[string]string{"MAIL_HOST": "127.0.0.1", "MAIL_PORT": "1125"}, want: "MAIL_HOST is 127.0.0.1"},
+		"localhost":             {change: map[string]string{"MAIL_HOST": "localhost"}, want: "MAIL_HOST is localhost"},
+		"localhost.localdomain": {change: map[string]string{"MAIL_HOST": "localhost.localdomain"}, want: "this machine"},
+		"127.1":                 {change: map[string]string{"MAIL_HOST": "127.1"}, want: "MAIL_HOST is 127.1"},
+		"a name for loopback":   {change: map[string]string{"MAIL_HOST": "mailpit"}, want: "MAIL_HOST is mailpit, which resolves to 127.0.0.1"},
+		"a name for ::1":        {change: map[string]string{"MAIL_HOST": "mail.internal"}, want: "resolves to ::1"},
+		"no host":               {change: map[string]string{"MAIL_HOST": ""}, want: "MAIL_HOST is empty"},
+		"failover to mailpit":   {change: map[string]string{"MAIL_MAILER": "failover", "MAIL_FAILOVER": "smtp,resend", "MAIL_PORT": "1025"}, want: "Mailpit's port"},
+		"an eusend test key":    {change: map[string]string{"MAIL_MAILER": "eusend", "MAIL_EUSEND_KEY": "eu_test_x"}, want: "MAIL_EUSEND_KEY is a test key"},
+		"eusend without a key":  {change: map[string]string{"MAIL_MAILER": "eusend"}, want: "MAIL_EUSEND_KEY is empty"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := productionEnv(smtp)
@@ -223,16 +255,26 @@ func TestProductionRefusesSMTPThatIsntSafe(t *testing.T) {
 			if !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "eu_live_x") {
 				t.Errorf("error = %v, want %q and no password", err, tc.want)
 			}
+			// Only the reason: the mailer is registered all the same.
+			if strings.Contains(err.Error(), "isn't a mailer") {
+				t.Errorf("error = %v, want no word of the mailer not existing", err)
+			}
 		})
 	}
 
-	options := bootstrap.Options()
-	options.Env = config.NewEnv(productionEnv(smtp))
-	app, err := laravel.New(options)
-	if err != nil {
-		t.Fatalf("a provider over TLS: laravel.New: %v", err)
+	// A provider over TLS starts, also when its name doesn't resolve at
+	// the moment (a warning, not a refusal).
+	for _, host := range []string{"smtp.eusend.dev", "smtp.unresolvable.test"} {
+		env := productionEnv(smtp)
+		env["MAIL_HOST"] = host
+		options := bootstrap.Options()
+		options.Env = config.NewEnv(env)
+		app, err := laravel.New(options)
+		if err != nil {
+			t.Fatalf("a provider over TLS at %s: laravel.New: %v", host, err)
+		}
+		_ = app.Close()
 	}
-	_ = app.Close()
 }
 
 // An unused driver with wrong settings doesn't stop the app, and says why
@@ -254,6 +296,7 @@ type eusendServer struct {
 	requests []eusendRequest
 	status   int
 	answer   string
+	header   http.Header
 }
 
 type eusendRequest struct {
@@ -275,6 +318,9 @@ func newEusendServer(t *testing.T) *eusendServer {
 		s.requests = append(s.requests, eusendRequest{Auth: r.Header.Get("Authorization"), Idempotency: r.Header.Get("Idempotency-Key"),
 			ContentType: r.Header.Get("Content-Type"), Body: body})
 		status, answer := s.status, s.answer
+		for k, v := range s.header {
+			w.Header()[k] = v
+		}
 		s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
@@ -331,32 +377,127 @@ func TestEusendPostsTheEmailWithItsIDAsTheIdempotencyKey(t *testing.T) {
 	}
 }
 
+// eusend's code decides whether a refusal is final, not its status
+// (https://eusend.dev/docs/errors); a wait it asks for is waited out.
 func TestEusendRefusalsArePermanentOnlyWhenTheyCantChange(t *testing.T) {
 	client := tests.New(t)
+	var logs bytes.Buffer
+	var mu sync.Mutex
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(lockedWriter{&mu, &logs}, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	server := newEusendServer(t)
 	transport := &mailers.Eusend{Key: "eu_test_key", Endpoint: server.URL}
 
-	for status, tc := range map[int]struct {
-		answer    string
-		permanent bool
+	for _, tc := range []struct {
+		status     int
+		code       string
+		retryAfter string
+		permanent  bool
+		// wait is the Retry-After the queue sees, and logged whether the
+		// refusal is logged with its reason.
+		wait   string
+		logged bool
 	}{
-		422: {answer: `{"error":"All recipients (mara@example.org) are suppressed","code":"ALL_SUPPRESSED"}`, permanent: true},
-		401: {answer: `{"error":"Invalid API key","code":"UNAUTHORIZED"}`, permanent: true},
-		429: {answer: `{"error":"Too many requests","code":"RATE_LIMITED"}`, permanent: false},
-		500: {answer: `{"error":"Unexpected","code":"INTERNAL_ERROR"}`, permanent: false},
+		{status: 400, code: "VALIDATION_ERROR", permanent: true},
+		{status: 401, code: "UNAUTHORIZED", permanent: true},
+		{status: 403, code: "FORBIDDEN", permanent: true},
+		{status: 403, code: "DOMAIN_NOT_VERIFIED", permanent: true},
+		{status: 403, code: "SENDER_NOT_PERMITTED", permanent: true},
+		{status: 403, code: "LIST_SEND_HELD", permanent: true},
+		{status: 403, code: "PLAN_LIMIT_EXCEEDED", permanent: true},
+		{status: 409, code: "CONFLICT", permanent: true},
+		{status: 413, code: "PAYLOAD_TOO_LARGE", permanent: true},
+		{status: 422, code: "ALL_SUPPRESSED", permanent: true},
+		{status: 422, code: "RECIPIENT_DOMAIN_UNDELIVERABLE", permanent: true},
+		{status: 403, code: "SERVICE_PAUSED", logged: true},
+		{status: 503, code: "SERVICE_PAUSED", retryAfter: "120", wait: "120", logged: true},
+		{status: 403, code: "SENDING_SUSPENDED", logged: true},
+		{status: 403, code: "ACCOUNT_RESTRICTED", logged: true},
+		{status: 403, code: "WORKSPACE_INACTIVE", logged: true},
+		{status: 429, code: "DAILY_LIMIT_EXCEEDED", logged: true},
+		{status: 429, code: "MONTHLY_LIMIT_EXCEEDED", logged: true},
+		{status: 429, code: "RATE_LIMITED", retryAfter: "7", wait: "7"},
+		{status: 429, code: "RATE_LIMITED"},
+		{status: 500, code: "INTERNAL_ERROR"},
+		{status: 503, code: "ATTACHMENT_STORAGE_ERROR"},
+		// Codes eusend adds later go by the status; a 409 stays final.
+		{status: 409, code: "SOMETHING_NEW", permanent: true},
+		{status: 418, code: "SOMETHING_NEW", permanent: true},
+		{status: 502, code: "", permanent: false},
 	} {
+		name := fmt.Sprintf("%d %s", tc.status, tc.code)
+		mu.Lock()
+		logs.Reset()
+		mu.Unlock()
 		server.mu.Lock()
-		server.status, server.answer = status, tc.answer
+		server.status = tc.status
+		server.answer = fmt.Sprintf(`{"error":"refused mara@example.org","code":%q}`, tc.code)
+		server.header = http.Header{}
+		if tc.retryAfter != "" {
+			server.header.Set("Retry-After", tc.retryAfter)
+		}
 		server.mu.Unlock()
+
 		err := transport.Send(client.Context(), eusendEmail())
 		var p interface{ Permanent() bool }
 		if err == nil || !errors.As(err, &p) || p.Permanent() != tc.permanent {
-			t.Errorf("%d: Send = %v, want permanent %v", status, err, tc.permanent)
+			t.Errorf("%s: Send = %v, want permanent %v", name, err, tc.permanent)
 			continue
 		}
-		if strings.Contains(err.Error(), "mara@example.org") || !strings.Contains(err.Error(), strconv.Itoa(status)) {
-			t.Errorf("%d: error %q", status, err)
+		if strings.Contains(err.Error(), "mara@example.org") || !strings.Contains(err.Error(), strconv.Itoa(tc.status)) {
+			t.Errorf("%s: error %q", name, err)
 		}
+		var rejected *mail.RejectedError
+		if !errors.As(err, &rejected) || rejected.Status != tc.status {
+			t.Errorf("%s: no RejectedError with the status in %v", name, err)
+		}
+		// The queue waits out a 429 with a Retry-After in seconds.
+		limited, ok := errors.AsType[interface {
+			error
+			StatusCode() int
+			Header() http.Header
+		}](err)
+		wait := ""
+		if ok && limited.StatusCode() == http.StatusTooManyRequests {
+			wait = limited.Header().Get("Retry-After")
+		}
+		if wait != tc.wait {
+			t.Errorf("%s: the queue waits %q, want %q", name, wait, tc.wait)
+		}
+		mu.Lock()
+		logged := strings.Contains(logs.String(), "eusend refused an email for now") && strings.Contains(logs.String(), tc.code)
+		mu.Unlock()
+		if logged != tc.logged {
+			t.Errorf("%s: logged %v, want %v: %s", name, logged, tc.logged, logs.String())
+		}
+	}
+}
+
+// eusend takes a display name only on from; a user's name, their @handle,
+// would make it refuse the email.
+func TestEusendSendsBareAddressesToRecipients(t *testing.T) {
+	client := tests.New(t)
+	server := newEusendServer(t)
+	email := eusendEmail()
+	email.To = []mail.Address{{Name: "@mara", Email: "mara@bücher.example"}}
+	email.CC = []mail.Address{{Name: "Jonas", Email: "jonas@example.org"}}
+	email.BCC = []mail.Address{{Name: "Audit", Email: "audit@example.org"}}
+	email.ReplyTo = []mail.Address{{Name: "NewsGeister support", Email: "support@newsgeister.test"}}
+
+	if err := (&mailers.Eusend{Key: "eu_test_key", Endpoint: server.URL}).Send(client.Context(), email); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	b := server.requests[0].Body
+	for field, want := range map[string]string{
+		"to": "mara@xn--bcher-kva.example", "cc": "jonas@example.org", "bcc": "audit@example.org", "reply_to": "support@newsgeister.test",
+	} {
+		if list, _ := b[field].([]any); len(list) != 1 || list[0] != want {
+			t.Errorf("%s = %v, want [%s]", field, b[field], want)
+		}
+	}
+	if b["from"] != `"NewsGeister" <hello@newsgeister.test>` {
+		t.Errorf("from = %v, want the name kept", b["from"])
 	}
 }
 

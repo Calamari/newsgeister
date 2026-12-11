@@ -1,11 +1,13 @@
 package mailers
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/smtp"
 	"net/textproto"
@@ -70,7 +72,7 @@ func newSMTP(env *config.Env, cfg *config.Config) (mail.Transport, error) {
 		Password:   env.String("MAIL_PASSWORD", ""),
 		Encryption: Encryption(strings.ToLower(strings.TrimSpace(env.String("MAIL_ENCRYPTION", string(EncryptionSTARTTLS))))),
 		Hello:      helloName(cfg.App.URL),
-		Timeout:    30 * time.Second,
+		Timeout:    SendTimeout,
 	}
 	port := strings.TrimSpace(env.String("MAIL_PORT", ""))
 	if port == "" {
@@ -143,8 +145,9 @@ func (t *SMTP) Send(ctx context.Context, email *mail.Email) error {
 	if err != nil {
 		return err
 	}
+	message = foldHeaders(message)
 
-	ctx, cancel := context.WithTimeout(ctx, cmpDuration(t.Timeout, 30*time.Second))
+	ctx, cancel := context.WithTimeout(ctx, cmpDuration(t.Timeout, SendTimeout))
 	defer cancel()
 	conn, err := t.dial(ctx)
 	if err != nil {
@@ -327,14 +330,125 @@ func envelope(a mail.Address) string {
 	return local + "@" + domain
 }
 
+// isLoopback is whether host names this machine: localhost and its
+// aliases, a loopback or unspecified address, also in the short and
+// numeric IPv4 forms the system resolver takes (127.1, 2130706433,
+// 0x7f000001).
 func isLoopback(host string) bool {
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	switch {
+	case host == "localhost", strings.HasSuffix(host, ".localhost"),
+		host == "localhost.localdomain", host == "localhost6", host == "localhost6.localdomain6",
+		host == "ip6-localhost", host == "ip6-loopback":
 		return true
 	}
 	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if ip == nil {
+		ip = legacyIPv4(host)
+	}
 
 	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+}
+
+// legacyIPv4 reads the forms of an IPv4 address that inet_aton takes
+// besides the dotted quad: fewer parts (127.1), and parts in hex (0x7f)
+// or octal (0177). Nil when host isn't one.
+func legacyIPv4(host string) net.IP {
+	parts := strings.Split(host, ".")
+	if len(parts) > 4 {
+		return nil
+	}
+	values := make([]uint64, len(parts))
+	for i, part := range parts {
+		v, err := strconv.ParseUint(part, 0, 32)
+		if err != nil || part == "" {
+			return nil
+		}
+		values[i] = v
+	}
+	// The last part fills the bytes the others leave.
+	last := values[len(values)-1]
+	if last >= 1<<(8*(5-len(values))) && len(values) > 1 {
+		return nil
+	}
+	var n uint64
+	for _, v := range values[:len(values)-1] {
+		if v > 255 {
+			return nil
+		}
+		n = n<<8 | v
+	}
+	n = n<<(8*(5-len(values))) | last
+
+	return net.IPv4(byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
+}
+
+// LookupHost resolves a host name for CheckResolved. Tests replace it,
+// so that they don't ask DNS.
+var LookupHost = net.DefaultResolver.LookupHost
+
+// CheckResolved refuses, in production, a MAIL_HOST whose name resolves
+// to this machine (mailpit in a container network, a name in
+// /etc/hosts). When the name doesn't resolve now, it logs a warning and
+// lets the app start: DNS may be back before the first email.
+func (t *SMTP) CheckResolved(ctx context.Context) error {
+	if t.Host == "" || net.ParseIP(strings.Trim(t.Host, "[]")) != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	addresses, err := LookupHost(ctx, t.Host)
+	if err != nil {
+		slog.WarnContext(ctx, "MAIL_HOST doesn't resolve now; the smtp mailer will try it when it sends.", "host", t.Host, "error", err)
+		return nil
+	}
+	for _, address := range addresses {
+		if isLoopback(address) {
+			return fmt.Errorf("config: MAIL_HOST is %s, which resolves to %s, this machine; production sends through the provider's SMTP server, not Mailpit", t.Host, address)
+		}
+	}
+
+	return nil
+}
+
+// foldHeaders folds the message's header lines that are longer than 78
+// characters at white space (RFC 5322 2.2.3), so none comes near the
+// limit of 998: a long subject or name is a run of encoded words with
+// spaces between them, and unfolding gives the same header back. A line
+// with no space to fold at stays as it is.
+func foldHeaders(message []byte) []byte {
+	head, body, ok := bytes.Cut(message, []byte("\r\n\r\n"))
+	if !ok {
+		return message
+	}
+	var out bytes.Buffer
+	out.Grow(len(message) + len(message)/30)
+	for i, line := range bytes.Split(head, []byte("\r\n")) {
+		if i > 0 {
+			out.WriteString("\r\n")
+		}
+		// The first fold may come only after the header's name.
+		start := bytes.IndexByte(line, ':') + 1
+		for len(line) > 78 {
+			cut := bytes.LastIndexByte(line[:79], ' ')
+			if cut <= start {
+				next := bytes.IndexByte(line[79:], ' ')
+				if next < 0 {
+					break
+				}
+				cut = 79 + next
+			}
+			out.Write(line[:cut])
+			out.WriteString("\r\n")
+			line = line[cut:]
+			start = 1
+		}
+		out.Write(line)
+	}
+	out.WriteString("\r\n\r\n")
+	out.Write(body)
+
+	return out.Bytes()
 }
 
 // helloName is the host of APP_URL, or localhost without one.

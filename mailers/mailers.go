@@ -12,12 +12,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/mail"
 )
+
+// SendTimeout bounds one delivery through smtp or eusend, from
+// connecting to the provider's answer. The jobs that send email run for
+// at most a minute (the framework's mail job, the invite) or two (the
+// digest), so the failover mailer can try a second mailer after the first
+// one timed out, and still finish in time: two of ours take at most 50 s,
+// one of ours and resend or ses (30 s each) 55 s (docs/how-to/mail.md).
+const SendTimeout = 25 * time.Second
 
 // Driver is one way to send email, under the name MAIL_MAILER selects.
 type Driver struct {
@@ -72,11 +83,17 @@ func Register(app *laravel.Registrar) error {
 			continue
 		}
 		transport, err := d.New(app.Env(), cfg)
+		if err == nil && used[d.Name] && cfg.App.Env == config.Production {
+			if c, ok := transport.(interface{ CheckResolved(context.Context) error }); ok {
+				err = c.CheckResolved(context.Background())
+			}
+		}
 		if err != nil {
 			if used[d.Name] {
 				errs = append(errs, err)
-				continue
 			}
+			// Registered all the same, so the app's own check of
+			// MAIL_MAILER doesn't add that the mailer doesn't exist.
 			transport = unavailable{err}
 		}
 		app.Mailer(d.Name, transport)
@@ -86,14 +103,20 @@ func Register(app *laravel.Registrar) error {
 }
 
 // PreviewMailer is the mailer a development preview goes through: the
-// default one when it keeps the email on this machine (the log, or SMTP
-// to Mailpit), the log otherwise.
+// default one when it keeps the email on this machine (SMTP to Mailpit:
+// a loopback MAIL_HOST and Mailpit's port, FORWARD_MAILPIT_PORT or its
+// own 1025), the log otherwise.
 func PreviewMailer(env *config.Env, mailer string) string {
-	if mailer == "smtp" && isLoopback(strings.TrimSpace(env.String("MAIL_HOST", ""))) {
-		return mailer
+	if mailer != "smtp" || !isLoopback(env.String("MAIL_HOST", "")) {
+		return "log"
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(env.String("MAIL_PORT", "")))
+	mailpit := []int{1025, env.Int("FORWARD_MAILPIT_PORT", 1125)}
+	if err != nil || !slices.Contains(mailpit, port) {
+		return "log"
 	}
 
-	return "log"
+	return mailer
 }
 
 // inUse names the mailers that sending uses: the default one, and the

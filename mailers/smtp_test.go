@@ -265,6 +265,8 @@ func TestSMTPCheck(t *testing.T) {
 		"production to ::1":             {smtp: ok(func(s *SMTP) { s.Host = "::1" }), production: true, want: "this machine"},
 		"production to mailpit's port":  {smtp: ok(func(s *SMTP) { s.Port = 1125 }), production: true, want: "Mailpit's port"},
 		"production to mailpit default": {smtp: ok(func(s *SMTP) { s.Port = 1025 }), production: true, want: "Mailpit's port"},
+		"production to [::1]":           {smtp: ok(func(s *SMTP) { s.Host = "[::1]" }), production: true, want: "this machine"},
+		"production to 127.1":           {smtp: ok(func(s *SMTP) { s.Host = "127.1" }), production: true, want: "this machine"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := tc.smtp.Check(tc.production)
@@ -275,6 +277,101 @@ func TestSMTPCheck(t *testing.T) {
 				t.Errorf("Check = %v, want an error containing %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestIsLoopbackKnowsEveryNameOfThisMachine(t *testing.T) {
+	for _, host := range []string{
+		"localhost", "LOCALHOST", "localhost.", "mail.localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback",
+		"localhost6", "127.0.0.1", "127.0.0.2", "127.1", "127.0.1", "2130706433", "0x7f000001", "0177.0.0.1", "0x7f.1",
+		"::1", "[::1]", "::ffff:127.0.0.1", "0.0.0.0", "0", "::",
+	} {
+		if !isLoopback(host) {
+			t.Errorf("isLoopback(%q) = false", host)
+		}
+	}
+	for _, host := range []string{
+		"smtp.eusend.dev", "192.0.2.25", "10.0.0.1", "1.2.3.4", "128.1", "2130706431", "256.0.0.1", "127.0.0.1.nip.io", "mailpit", "",
+	} {
+		if isLoopback(host) {
+			t.Errorf("isLoopback(%q) = true", host)
+		}
+	}
+}
+
+// In production a MAIL_HOST that resolves to this machine is refused; one
+// that doesn't resolve now isn't.
+func TestSMTPCheckResolved(t *testing.T) {
+	real := LookupHost
+	t.Cleanup(func() { LookupHost = real })
+	LookupHost = func(_ context.Context, host string) ([]string, error) {
+		switch host {
+		case "mailpit":
+			return []string{"10.0.0.5", "127.0.0.1"}, nil
+		case "smtp.eusend.dev":
+			return []string{"192.0.2.25", "2001:db8::25"}, nil
+		}
+		return nil, errors.New("no such host")
+	}
+	for host, want := range map[string]string{
+		"mailpit":         "MAIL_HOST is mailpit, which resolves to 127.0.0.1",
+		"smtp.eusend.dev": "",
+		"nowhere.test":    "",
+		"192.0.2.25":      "",
+	} {
+		err := (&SMTP{Host: host}).CheckResolved(context.Background())
+		if (want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: CheckResolved = %v, want %q", host, err, want)
+		}
+	}
+}
+
+// A long subject or name folds into lines of at most 78 characters, which
+// unfold to the same header, and nothing in a name or subject becomes a
+// header of its own.
+func TestSMTPFoldsLongHeaders(t *testing.T) {
+	server := startFake(t, smtpfake.Options{})
+	email := sampleEmail()
+	email.Subject = strings.Repeat("Ünïcödé story title ", 40) + "\r\nBcc: evil@x.test"
+	email.To = []mail.Address{{Name: "@mara\r\nBcc: evil@x.test", Email: "mara@example.org"}, {Name: strings.Repeat("Bérénice ", 60), Email: "b@example.org"}}
+	email.Headers["X-Long"] = strings.Repeat("abc ", 300)
+
+	if err := transportFor(server, EncryptionNone).Send(context.Background(), email); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	data := string(server.Messages()[0].Data)
+	head, _, _ := strings.Cut(data, "\r\n\r\n")
+	for line := range strings.SplitSeq(head, "\r\n") {
+		// Longer only when one encoded word (at most 75) follows the name.
+		_, value, _ := strings.Cut(line, ": ")
+		if len(line) > 78 && strings.Contains(strings.TrimSpace(value), " ") || len(line) > 998 {
+			t.Errorf("a header line of %d bytes: %.60s…", len(line), line)
+		}
+		if strings.HasPrefix(strings.ToLower(line), "bcc:") {
+			t.Errorf("an injected header: %q", line)
+		}
+	}
+	msg, err := netmail.ReadMessage(strings.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	subject, err := new(mime.WordDecoder).DecodeHeader(msg.Header.Get("Subject"))
+	if err != nil || subject != email.Subject {
+		t.Errorf("Subject unfolds to %q (%v), want %q", subject, err, email.Subject)
+	}
+	to, err := msg.Header.AddressList("To")
+	if err != nil || len(to) != 2 || strings.TrimSpace(to[1].Name) != strings.TrimSpace(email.To[1].Name) || to[1].Address != "b@example.org" {
+		t.Errorf("To unfolds to %v (%v)", to, err)
+	}
+	if got := msg.Header.Get("X-Long"); got != strings.TrimSpace(email.Headers["X-Long"]) {
+		t.Errorf("X-Long unfolds to %q", got)
+	}
+}
+
+func TestFoldHeadersLeavesShortLinesAndTheBody(t *testing.T) {
+	message := "Subject: hi\r\nX-Token: " + strings.Repeat("x", 100) + "\r\n\r\n" + strings.Repeat("body ", 40) + "\r\n"
+	if got := string(foldHeaders([]byte(message))); got != message {
+		t.Errorf("foldHeaders changed %q to %q", message, got)
 	}
 }
 
@@ -310,4 +407,13 @@ func TestInUseCoversTheFailoverOrder(t *testing.T) {
 
 func configMail(mailer string, failover []string) config.Mail {
 	return config.Mail{Mailer: mailer, Failover: failover}
+}
+
+// Two deliveries that time out, ours and the framework's resend or ses
+// (30 s), fit in the minute that the framework's mail job and the invite
+// job may run: the failover mailer gets to try the second.
+func TestTwoTimedOutDeliveriesFitInAMailJob(t *testing.T) {
+	if 2*SendTimeout >= time.Minute || SendTimeout+30*time.Second >= time.Minute {
+		t.Errorf("SendTimeout %v: two deliveries don't fit in a minute", SendTimeout)
+	}
 }
