@@ -81,7 +81,11 @@ Images: the feed's or article's image when it is https; otherwise `CoverArt` wit
 
 ## Performance
 
-- The candidates query is planned with its arguments every time (pgx `QueryExecModeExec`). As a prepared statement, its generic plan could not use the statistics of the window, guessed a few hundred rows and used nested loops over tens of thousands.
+- The candidates query is planned with its arguments every time (pgx `QueryExecModeDescribeExec`, which also brings binary results). As a prepared statement, its generic plan could not use the statistics of the window, guessed a few hundred rows and used nested loops over tens of thousands.
+- What rules and topics read is worked out when it is written, not per request: `items.match_words` holds the title and the summaries in every language, normalized (lower case, no accents, single spaces), and is refreshed when an item gets ready or a summary is saved. Trusted labels, type and language are plain columns; the query brings them only for the sources whose subscription has topics or that a rule reads, and the words only where a topic is matched.
+- `item_enrichments` carries `source_id` and `window_at` (the item's publication time, or its creation time), kept in step with `items` by triggers, and the index `item_enrichments_window_index (source_id, window_at)`. The query reads the enrichments of the window through it instead of joining all of them; with rules it is forced (`enable_seqscan` off inside its transaction), as the planner otherwise misjudges the window. The enrichment columns are worked out in a subquery, so the taste embeddings don't travel through the join.
+- Rows are scanned without copying (zero-copy text, labels and types made strings once, words of many rows in one shared string, candidates gathered in chunks), since every allocation per row shows with a hundred thousand rows.
+- Control characters (C0, DEL) are taken out of titles, authors, feed text, article text and summaries when they are stored (`domain.CleanLine`, `domain.CleanText`): the match words are separated by them nowhere, and the model never sees them.
 - Outside a transaction it runs on a pgx connection of its own (`store.Raw`, set up in `services`), which scans rows several times faster than `database/sql`. It runs in a read-only transaction that lowers PostgreSQL's parallel costs, so a large `item_enrichments` is read by parallel workers. Tests run inside a transaction and use the ordinary connection.
 - Affinities and read stories are read while the candidates query runs.
 
@@ -98,4 +102,6 @@ docker compose exec postgres dropdb -U postgres newsgeister_bench
 
 `go test ./internal/rank -bench Rank` measures the scoring alone.
 
-The test measures the ranking in a process of its own. The target also holds for `GET /stream` through HTTP, signed in and with no cached ranking: the database above plus 150,000 older items, so `items` and `item_enrichments` hold 200,000 rows. The latest numbers are in `docs/planning/results/phase-03-stream.md`.
+The seed is realistic for a week: 50,000 ready items in the 3-day window and 67,000 older ones published 73 to 167 hours ago (about 117,000 in the last 7 days, which the agent's simulations read), scored, with summaries, labels and languages, then `VACUUM FULL` and `ANALYZE`. `TestStreamBenchmark` measures the ranking in the test process; `TestStreamHTTPBenchmark` (run it after, on the same database) measures `GET /stream` through HTTP, signed in, with the cached ranking forgotten before every request, with 0, 5 and 20 rules; `GET /rules` with its counts not cached; a cold simulation; and a quick answer a second after the agent page opened. `TestRulesBenchmark` splits the ranking with 20 rules into the query and the scoring. The latest numbers are in `docs/planning/results/phase-04-agent.md`.
+
+The development Postgres in Docker has `shared_buffers` at its default of 128 MB, smaller than the week of items and enrichments, so reads go through the operating system's cache; a production database with more shared buffers reads less.

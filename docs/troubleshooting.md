@@ -88,6 +88,10 @@ There the network proxy adds the Voyage key to requests to `api.voyageai.com`; t
 
 A Voyage account without a payment method has reduced limits (3 requests and 10,000 tokens per minute). The gateway waits and retries (`internal/ai/defaults.json`, provider `voyage`: 20 s doubling after a 429 without `Retry-After`), and the enrichment job retries for 6 hours, so items get through, slowly. Add a payment method in the Voyage dashboard for the normal limits.
 
+## The Anthropic key is set, but the app says Anthropic is disabled
+
+The app reads `NEWSGEISTER_ANTHROPIC_API_KEY` first, then `ANTHROPIC_API_KEY`. Some environments (sandboxes, IDE terminals, agent runners) set `ANTHROPIC_API_KEY` for their own tools and keep it from the processes they start, or set it empty. Put the key in `.env` as `NEWSGEISTER_ANTHROPIC_API_KEY=…` and restart the web server and every worker: the key is read at start. An empty `NEWSGEISTER_ANTHROPIC_API_KEY` counts as not set, so the other name still works.
+
 ## Summaries or LLM scorers call the wrong address
 
 `ANTHROPIC_BASE_URL` is ignored on purpose (some hosts set it for their own tools). Set `ANTHROPIC_API_BASE` instead; empty means `https://api.anthropic.com`.
@@ -136,9 +140,17 @@ Without `ANTHROPIC_API_KEY` there are no summaries or translations: tiles show a
 
 ## Agent, rules and labels
 
-- **Written messages to the agent only get a notice**: no `ANTHROPIC_API_KEY`, so there is no language model agent. Quick answers work without it.
-- **The agent's reply never comes** (the page keeps polling): nothing works the `agent` queue. `make worker` takes every queue; a worker with its own `--queue` list must include `agent`.
-- **A label rule matches nothing / "It waits for labelling"**: there is no labeller without an Anthropic key (`LABELS_SCORER=auto`), so no story has trusted labels. A new label's backfill runs on the `labels` queue.
+- **Written messages to the agent only get a notice**: no Anthropic key (`NEWSGEISTER_ANTHROPIC_API_KEY` or `ANTHROPIC_API_KEY`), so there is no language model agent. Quick answers work without it.
+- **The agent's reply never comes** (the page keeps polling): nothing works the `agent` queue. `make worker` runs the agent worker and a worker for every queue; a worker with its own `--queue` list must include `agent`. A reply that takes longer than the job's timeout ends with a notice.
+- **Replies take a few seconds longer than the model**: the agent queue is worked by a worker that sleeps seconds between empty checks. Run the agent worker (`worker agent --sleep=250ms`, `docs/how-to/local-setup.md`).
+- **"You've sent the agent 20 messages today"**: the daily cap on messages to the language model (`AGENT_DAILY_MESSAGES`, UTC days). Quick answers don't count.
+- **A label rule matches nothing / "waits for labelling"**: there is no labeller without an Anthropic key (`LABELS_SCORER=auto`), so no story has trusted labels.
+- **New stories have no labels yet**: labelling runs after a story is ready, in its own job on the `labels` queue (`items.label`); a worker must work `labels`. Failures are logged as "Labelling failed; it is retried." and retried for six hours.
+- **A rule says "label … turned off: matches nothing"**: an admin turned the label off on /admin/labels. The stream leaves the rule out until the label is on again; turning it back on asks it of the last 7 days again.
+- **"checking the last 7 days: N of M stories"** on a rule or proposal: the labeller is still asking a new label of the stored stories (the `labels` queue). Counts and the stream use the stories answered so far.
 - **"Your rules can add at most 3 new labels a day"**: the per-person limit (`LABELS_PER_DAY`); `LABELS_MAX_ACTIVE` caps all active labels. Use an existing label, or turn an unused one off on /admin/labels.
-- **A rule shows "hid 0 stories since"**: counts look only at stories that arrived after the rule was made.
-- **Stats look different the next hour**: the rollup recounts the last 8 days of people who read or voted since its last run; a story read later counts on the day it arrived.
+- **A rule shows "would hide 0 stories since"**: counts look only at stories that arrived after the rule was made (at most 7 days back).
+- **Two rules both count the same story**: each count is what the rule would do on its own, without the other rules (`docs/how-to/agent.md`, What Your rules count).
+- **Stats look different the next hour**: the rollup recounts the last 8 days of people who read, voted or changed subscriptions since its last run; a story read later counts on the day it arrived. Older days are frozen.
+- **Stats "Arrived" is lower than the stories of my sources**: Arrived follows the stream: paused subscriptions send nothing, and a new subscription brings only the stories of the stream window before it.
+- **The first proposal of a quick answer is slow, the next ones fast**: the agent reads the stories of the last 7 days once and shares them for 2 minutes (`STREAM_SIMULATION_TTL`); opening the agent for a story reads them ahead.

@@ -291,6 +291,19 @@ func TestStatsBenchmark(t *testing.T) {
 			return len(rolled)
 		})
 	}
+	heavy, err := model.Find[models.User](ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := client.ActingAs(&heavy)
+	for _, period := range []string{"7d", "30d", "all"} {
+		if p95 := timed(t, "GET /stats?period="+period, 60, func() int {
+			reader.Get("/stats?period=" + period).AssertOK()
+			return 1
+		}); p95 > 200*time.Millisecond {
+			t.Errorf("GET /stats?period=%s p95 %s is above 200 ms", period, p95)
+		}
+	}
 }
 
 // rollUpEverything runs the rollup job's first run: every day for

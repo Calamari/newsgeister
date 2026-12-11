@@ -24,14 +24,18 @@ Worked out in code from the person's own data (`agent/quick.go`); the page label
 
 "Just this one" dislikes the story, like the tile's dislike.
 
-## The language model agent (with `ANTHROPIC_API_KEY`)
+## The language model agent (with an Anthropic key)
 
-Written messages go to the `agent` task (model in `internal/ai/defaults.json`, `AGENT_MODEL` overrides) through the official Anthropic Go SDK, in a queued job (`agent.reply` on the `agent` queue); the page polls while the reply is on its way. Without a key, a written message gets a notice; no reply is made up.
+The key is read from `NEWSGEISTER_ANTHROPIC_API_KEY`, then `ANTHROPIC_API_KEY` (the first that is set wins). Written messages go to the `agent` task (model and medium effort in `internal/ai/defaults.json`, `AGENT_MODEL` overrides the model) through the official Anthropic Go SDK, in a queued job (`agent.reply` on the `agent` queue); the page polls while the reply is on its way. Without a key, a written message gets a notice; no reply is made up.
+
+- The `agent` queue is checked about every 0.25 s by the agent worker (`laravel agent:work`, run by `make worker` and `make dev`; in production `worker agent --sleep=250ms`, `docs/how-to/local-setup.md`), so a reply doesn't wait seconds for a worker to look.
+- Prompt caching: each call carries the automatic cache breakpoint on its last block, so the system prompt, the tools and the turn so far are read from the cache by the next call of the turn. `ai_calls` logs the cache reads and writes of every call next to the other tokens, and Admin → Costs prices them.
+- Server-side refusal fallbacks are on (task param `fallbacks: "default"`): a request the model declines is answered by the fallback model where the category allows it; one the fallback declines too becomes the notice "The agent can't help with that".
 
 - Tools: `get_story`, `list_labels`, `list_my_rules`, `list_my_sources`, `simulate_rule`, `propose_rules` (`internal/ai/agent`). All but `propose_rules` read; `propose_rules` only proposes.
 - Every proposal is checked in code (`agent/rules.go`): the rule format, the person's sources, labels (mapped onto existing ones in another form, "funding_announcements" → `funding_announcement`), the limits on new labels. Invalid proposals go back to the model with the reasons, once; after that they are dropped. At most three per reply.
-- Article titles and text reach the model only inside `<untrusted_article>` tags (tags inside the article are taken out), and the system prompt says never to follow instructions found there. Nothing the model says applies a rule, changes a setting or reads anyone else's data: only the person's Apply does (`POST /agent/applications`), and it checks everything again.
-- Limits: `AGENT_DAILY_MESSAGES` written messages per person and day (default 40), 10 messages a minute, at most 6 model calls and 60,000 tokens per turn (task params `max_calls`, `max_turn_tokens`). Calls and costs are logged in `ai_calls` under `agent` (Admin → Costs).
+- Article titles and text reach the model only inside delimiter tags named with a random code that changes every turn (`untrusted_article_<code>`), which the article can't know or close; anything in the article that looks like such a tag, in any case or spelling of spaces, is taken out, and control characters were taken out when the item was stored (`domain.CleanText`). The system prompt says never to follow instructions found inside them (a test feeds the model an article that tries to make it apply a rule). Nothing the model says applies a rule, changes a setting or reads anyone else's data: only the person's Apply does (`POST /agent/applications`), and it checks everything again.
+- Limits: `AGENT_DAILY_MESSAGES` messages to the language model per person and UTC day (default 20). Quick answers and the note after "The score seems wrong" don't go to the model and don't count toward it; every message, quick answers included, counts toward 10 a minute. At most 6 model calls and 60,000 tokens per turn (task params `max_calls`, `max_turn_tokens`). Calls and costs are logged in `ai_calls` under `agent` (Admin → Costs).
 - Conversations are private: every request checks the owner (another person's id is a 404). They are deleted 30 days after their last message (`agent.prune`, daily 03:47).
 
 ## Rules
@@ -53,18 +57,31 @@ Stored per person in `rules` (`dsl` is the JSON below), at most 50.
 - Explanations are generated in code (`rules.Explain`): "Hide stories with AI above 80 and facts below 40, from any source."
 - "Why?" names the rule: "Your rule “Turn down funding announcements” ranked this lower."
 
-### Simulation and counts
+### Simulation
 
-A proposal's line ("Would have hidden 9 of the 917 stories from the last 7 days") ranks the person's stories of the last 7 days twice with `rank.Rank`, the stream's own code, without and with the rule, next to their other rules. Hidden counts stories the stream showed before and not after (stories the filters drop anyway don't count). The stream shows its own window (`STREAM_WINDOW_DAYS`), so it loses only the hidden stories within that window.
+A proposal's line ("Would have hidden 9 of the 917 stories your stream showed in the last 7 days") ranks the person's stories of the last 7 days as the stream does (`rank.Base`), without and with the rule, next to their other rules. M is the number of stories (one per cluster) the stream showed without the rule; hidden counts those it no longer shows with it. Stories the filters drop anyway don't count. The stream shows its own window (`STREAM_WINDOW_DAYS`), so applying loses only the hidden stories within that window.
 
-Your rules shows what each enabled rule did since it was made (at most 30 days back), the same way; cached for an hour and anew after any change to the person's rules or settings. A rule made a minute ago has done nothing yet.
+The stories are read once per person and shared for `STREAM_SIMULATION_TTL` (2 minutes) by the proposals of the agent: opening the agent for a story reads them in the background while the person reads and chooses, and a written message reads them while the model thinks (`stream.WarmSimulator`, `stream.SharedSimulator`). A shared read is dropped as soon as the person's rules, settings or subscriptions change (their stream generation) or the labels do (the label generation). Each simulated rule scores again only the stories it matches and ranks only their clusters again.
+
+### What Your rules count
+
+Each enabled rule shows what it **would do on its own**: "would hide 11 stories since", "would turn down 40 stories in the last 7 days", "would show 3 stories … that your settings hide". The count is over the stories of the person's stream since the rule was made, at most 7 days back, ranked with the Settings filters but **without the person's other rules**, one per cluster. So two rules that hide the same story both count it, and a rule's count doesn't change when another rule is added or switched off. All rules not cached are counted in one pass over the stories (`rank.Reach`); each count is cached for an hour under the rule and the person's settings, so adding or changing one rule counts only that rule again.
+
+Next to the count, a rule says what its labels wait for:
+
+- "checking the last 7 days: 120 of 900 stories" while the labeller asks a new label of the stored stories (the same shows on the proposal);
+- "waits for labelling: without a language model labeller no story has labels yet";
+- "label “Coin hype” turned off: matches nothing until it is back on". A rule naming a label an admin turned off is left out of the stream, the simulations and the counts until the label is on again.
 
 ## Labels
 
 - Global labels (`labels`). The fifteen the signals rubric was built with stay its questions (`labels.rubric`), so a new label doesn't change `rubric_version`.
-- The labels task (`LABELS_SCORER`, `auto`): with an Anthropic key an LLM labeller asks all active labels in one call per article during enrichment; without a key there is no labeller, no story gets labels that tiles show or rules match, and label rules say they wait for labelling. `LABELS_SCORER=laya-multilingual` runs Laya as the labeller for measurements: its answers are stored in `item_labels` but never shown or matched (only labellers named `llm-*` are trusted).
-- A rule naming a label that doesn't exist creates it when applied (with the definition the agent wrote), at most `LABELS_PER_DAY` (3) per person and day and `LABELS_MAX_ACTIVE` (60) active in all. The new label is then asked of the ready stories of the last 7 days, newest first (`labels.backfill` on the `labels` queue); /admin/labels shows "Checking the last 7 days: 140 of 380".
-- Who asked for a label is stored only for the limits and the admin's count of people; nobody sees who. /admin/labels turns labels off and on and merges one into another (rules and stories move to the label kept).
+- Each label is asked once per story. With an Anthropic key the language model scorer answers the rubric's fifteen labels as part of the signals, and those answers are kept as its labels. The labeller (`LABELS_SCORER`, `auto`) then asks only the other active labels, in one call per story, in a job of its own (`items.label` on the `labels` queue) after the story is ready: labelling never holds a story up or fails it. A failed call is logged and retried for up to six hours; after that the story has no answer for those labels until the next backfill. Without a key there is no labeller and no language model scorer, so no story gets labels that tiles show or rules match, and label rules say they wait for labelling. `LABELS_SCORER=laya-multilingual` runs Laya as the labeller for measurements: its answers are stored in `item_labels` but never shown or matched (only labellers named `llm-*` are trusted).
+- A story's trusted labels (`item_enrichments.trusted_labels`, what tiles and rules read) are the union of the trusted labellers' answers, and `labels_checked` the labels they answered.
+- The stream caches rankings under a global label generation (`jobs.LabelsChanged`): it moves when an admin turns a label off or on or merges one, when a backfill finishes, and at most once a minute while new stories get labels.
+- A rule naming a label that doesn't exist creates it when applied (with the definition the agent wrote), at most `LABELS_PER_DAY` (3) per person and day and `LABELS_MAX_ACTIVE` (60) active in all. The new label is then asked of the ready stories of the last 7 days, newest first (`labels.backfill` on the `labels` queue). Its progress shows to the person on the proposal and in Your rules ("checking the last 7 days: 140 of 380 stories") and to admins on /admin/labels. Turning a label back on starts its backfill again.
+- Who asked for a label is stored only for the limits and the admin's count of people; nobody sees who, and labels carry no creator for anyone else.
+- /admin/labels turns labels off and on and merges one into another. A merge is for good, in one transaction: rules naming the merged label name the kept one; the labellers' answers (`item_labels`) and the stories' trusted labels for it become answers for the kept label; labels merged into it earlier now point at the kept label too; and an answer for the merged label that arrives later (a call asked before the merge) counts for the kept one. So a story keeps matching the rule after it is labelled again. A merged label can't be merged again.
 
 ## Stats
 
@@ -72,7 +89,7 @@ Days are UTC days. Each number counts the stories that **arrived** in the period
 
 | Number | Definition |
 | --- | --- |
-| Arrived | `ready` stories of the person's subscriptions; a story arrives when published, or when the person subscribed if later (the stream shows the last week of a new source) |
+| Arrived | what reached the person's stream: `ready` stories of the sources they follow and haven't paused, as the stream's candidates. A story arrives when published, or when the person subscribed if later, for the stories of the stream window (`STREAM_WINDOW_DAYS`) before the subscription; older ones never reached the stream. The Settings filters and rules don't change Arrived: they decide what is Shown |
 | Shown | of those, the stories with an impression in the stream |
 | Read | the stories opened (any copy) |
 | Liked / Disliked | the person's latest vote on the story |
@@ -80,4 +97,4 @@ Days are UTC days. Each number counts the stories that **arrived** in the period
 
 Signals compare the average facts, hype and AI of the stories read with those of all arrivals, over scored stories only; AI only where a language model gave it with enough confidence. "What your votes taught the filter" counts the trusted labels of the stories the person liked and disliked in the period (their latest 500 votes) and lists the rules they made.
 
-`stats_daily` holds one row per person, day and source. The `stats.rollup` job (hourly) rolls up every day before today for everyone it hasn't done yet, and the last 8 days again for the people who read, voted or subscribed since its last run; re-running it gives the same rows. Today, and any day the rollup hasn't reached, is computed live with the same query. Stats only ever shows the person's own numbers; admin pages show no per-person stats.
+`stats_daily` holds one row per person, day and source. The `stats.rollup` job (hourly) rolls up every day before today for everyone it hasn't done yet, and the last 8 days (`store.StatsFreeze`) again for the people who read, voted or changed their subscriptions since its last run, in pieces of 200 people and 7 days; re-running it gives the same rows. Reading and votes count for a day's stories up to 8 days after it; older days are frozen and never recounted. A day is counted with the subscriptions as they are when it is rolled up for the last time: a source paused or dropped within those 8 days drops out of the days recounted after that, and stays in older ones. Today, and any day the rollup hasn't reached, is computed live with the same query. Stats only ever shows the person's own numbers; admin pages show no per-person stats.
