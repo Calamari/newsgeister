@@ -363,3 +363,9 @@
     padding: 0;
     list-style: none;
 }
+.app-rule__row > .app-lines {
+    flex: 1 1 260px;
+}
+.app-rule__explanation {
+    padding-left: var(--space-32);
+}

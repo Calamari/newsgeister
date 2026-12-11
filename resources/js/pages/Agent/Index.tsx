@@ -1,11 +1,12 @@
 import { Card, ChatBubble, Composer, Logo, PageHeader, ProposalOption } from '@ds';
-import { Deferred, Link, router, usePage, usePoll } from '@inertiajs/react';
+import { Deferred, router, usePage, usePoll } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
 import { CardHeading } from '../../components/Layout';
 import { Notice } from '../../components/Notice';
 import { RuleList } from '../../components/RuleList';
 import { StreamTile } from '../../components/StreamTile';
+import { TextLink } from '../../components/TextLink';
 import { UserShell } from '../../components/UserShell';
 import type {
     AgentMessage,
@@ -103,7 +104,7 @@ export default function Index({ conversation, story, quickAnswers, llm, rules, r
                         </Deferred>
                         <p className="meta ng-muted">
                             Rules run before stories reach your stream. Untick one to switch it off.{' '}
-                            <Link href="/rules">All your rules</Link>
+                            <TextLink href="/rules">All your rules</TextLink>
                         </p>
                     </Card>
                 </div>

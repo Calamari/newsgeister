@@ -96,12 +96,15 @@ function RuleItem({ rule, count, loading }: { rule: RuleRow; count?: RuleCount; 
                 </form>
             ) : (
                 <div className="app-rule__row">
-                    <Checkbox
-                        label={rule.name}
-                        description={`Made ${madeOn(rule.createdAt)}${done}`}
-                        checked={rule.enabled}
-                        onChange={toggle}
-                    />
+                    <div className="app-lines">
+                        <Checkbox
+                            label={rule.name}
+                            description={`Made ${madeOn(rule.createdAt)}${done}`}
+                            checked={rule.enabled}
+                            onChange={toggle}
+                        />
+                        <p className="meta ng-muted app-rule__explanation">{rule.explanation}</p>
+                    </div>
                     <div className="app-rule__actions">
                         <Button size="sm" onClick={() => setRenaming(true)}>
                             Rename
@@ -115,7 +118,6 @@ function RuleItem({ rule, count, loading }: { rule: RuleRow; count?: RuleCount; 
                     </div>
                 </div>
             )}
-            <p className="meta ng-muted app-rule__explanation">{rule.explanation}</p>
         </li>
     );
 }
