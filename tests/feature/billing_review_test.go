@@ -238,7 +238,7 @@ func TestASlowMollieGetsAFriendlyAnswerInTime(t *testing.T) {
 
 	// Each call takes 0.6 s: listing and cancelling take 1.2 s, past the
 	// action's second.
-	f.Delay = 600 * time.Millisecond
+	f.SetDelay(600 * time.Millisecond)
 	began := time.Now()
 	client.ActingAs(&mara).Post("/billing/cancel", nil).AssertRedirect("/billing/cancel").
 		AssertFlash("toast", "Mollie didn't answer, so the cancellation may not have gone through. Try again in a moment.")
@@ -251,8 +251,8 @@ func TestASlowMollieGetsAFriendlyAnswerInTime(t *testing.T) {
 	if took := time.Since(began); took > 1500*time.Millisecond {
 		t.Errorf("the upgrade's answer took %s", took)
 	}
-	time.Sleep(f.Delay) // Mollie finishes the cancellation it was asked for.
-	f.Delay = 0
+	time.Sleep(600 * time.Millisecond) // Mollie finishes the cancellation it was asked for.
+	f.SetDelay(0)
 	if live := f.LiveSubscriptions(customerID); len(live) != 0 {
 		t.Fatalf("Mollie didn't cancel: %v", live)
 	}
@@ -267,7 +267,7 @@ func TestASlowMollieGetsAFriendlyAnswerInTime(t *testing.T) {
 	call(t, client, payment)
 	client.Command("queue:work --queue=billing --stop-when-empty").AssertSuccessful()
 	lea = reload(t, client, lea.ID)
-	f.Delay = 200 * time.Millisecond
+	f.SetDelay(200 * time.Millisecond)
 	client.ActingAs(&lea).Post("/billing/cancel", nil).AssertRedirect("/settings")
 	client.AssertDatabaseHas("billing_subscriptions", db.Values{"provider_customer_id": customerOf(t, client, lea.ID),
 		"status": "canceled", "ended_by": "person"})

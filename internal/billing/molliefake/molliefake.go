@@ -54,11 +54,11 @@ type Fake struct {
 	// PageSize caps the items of one list page (Mollie: the limit asked
 	// for, at most 250); the rest is behind _links.next.
 	PageSize int
-	// Delay is slept before each API request is handled, as a slow Mollie
-	// answers; a request with an idempotency key is in flight meanwhile.
-	Delay time.Duration
 
-	mu            sync.Mutex
+	mu sync.Mutex
+	// delay is slept before each API request is handled, as a slow Mollie
+	// would (SetDelay).
+	delay         time.Duration
 	next          int
 	customers     map[string]*customer
 	payments      map[string]*payment
@@ -469,12 +469,12 @@ func (f *Fake) api(handle func(r *http.Request, body map[string]any) (any, *apiE
 			_, _ = w.Write(earlier.body)
 			return
 		}
-		if f.Delay > 0 {
+		if delay := f.delay; delay > 0 {
 			if key != "" {
 				f.inflight[key] = true
 			}
 			f.mu.Unlock()
-			time.Sleep(f.Delay)
+			time.Sleep(delay)
 			f.mu.Lock()
 			delete(f.inflight, key)
 		}
@@ -1054,6 +1054,15 @@ func (f *Fake) Flush() ([]Call, error) {
 	}
 
 	return calls, nil
+}
+
+// SetDelay makes every API request from now on wait d before it is
+// handled, as a slow Mollie would; an idempotency key in the meantime
+// counts as in flight.
+func (f *Fake) SetDelay(d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.delay = d
 }
 
 // Pending returns the webhook calls not flushed yet, without posting them.

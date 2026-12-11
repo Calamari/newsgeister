@@ -250,7 +250,7 @@ func TestIdempotencyKeysLastAnHourAndRefuseAConcurrentRepeat(t *testing.T) {
 	}
 	// Two requests with one key at once: the second is refused while the
 	// first is in flight (the client takes 409 as a reason to retry).
-	fake.Delay = 300 * time.Millisecond
+	fake.SetDelay(300 * time.Millisecond)
 	statuses := make(chan int, 2)
 	for i := range 2 {
 		go func() {
