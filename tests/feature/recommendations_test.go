@@ -182,7 +182,8 @@ func TestNotesAreCheckedAndCleaned(t *testing.T) {
 
 // Friends never influence ranking (architecture §8): the stream and its
 // "Why?" lines come out byte for byte the same with friends,
-// recommendations, comments and recommend events around.
+// recommendations, comments, recommend events and the friends' own votes,
+// saves and opens around.
 func TestFriendsAndRecommendationsDoNotChangeTheStream(t *testing.T) {
 	client := tests.New(t)
 	reader, mara := person(t, client, "reader"), person(t, client, "mara")
@@ -221,6 +222,14 @@ func TestFriendsAndRecommendationsDoNotChangeTheStream(t *testing.T) {
 		asReader.PostJSON(fmt.Sprintf("/recommendations/%d/comments", rec.ID), map[string]any{"body": "ok"}).AssertOK()
 	}
 	recommend(t, asReader, recommendBody{ItemID: ids[5], Friends: []string{"mara"}})
+	// A friend's own reading: votes, saves and opens of the same stories.
+	asMara.PutJSON(fmt.Sprintf("/items/%d/vote", ids[1]), map[string]any{"value": 1}).AssertNoContent()
+	asMara.PutJSON(fmt.Sprintf("/items/%d/vote", ids[6]), map[string]any{"value": -1}).AssertNoContent()
+	asMara.PutJSON(fmt.Sprintf("/items/%d/save", ids[2]), nil).AssertSuccessful()
+	asMara.PutJSON(fmt.Sprintf("/items/%d/save", ids[3]), nil).AssertSuccessful()
+	for _, id := range []int64{ids[4], ids[2], ids[0]} {
+		asMara.WithoutRedirects().Get(fmt.Sprintf("/items/%d/open", id)).AssertFound()
+	}
 
 	if after := render(); after != before {
 		t.Errorf("the stream changed with friends around:\nbefore %s\nafter  %s", before, after)
