@@ -400,6 +400,22 @@
     flex-direction: column;
     gap: var(--space-8);
 }
+/* Fields that a switch above turns off (Settings' digest Days and Stories
+   while the digest is off): a fieldset without its frame, whose segmented
+   controls look as off as a disabled select. */
+.app-switchable {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+.app-switchable:disabled .ng-seg__btn {
+    color: var(--ink-muted);
+    cursor: default;
+}
+.app-switchable:disabled .ng-seg__btn[aria-pressed='true'] {
+    background: var(--surface-sunken);
+}
 .app-picklist {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(calc(var(--sidebar) - var(--space-20)), 1fr));

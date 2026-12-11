@@ -154,7 +154,7 @@ export function DigestFields({ value, onChange, times, next, savedTimezone, supp
                     </p>
                 )}
             </div>
-            <div className="app-stack app-stack--tight">
+            <fieldset className="app-stack app-stack--tight app-switchable" disabled={!value.enabled}>
                 <p className="label">Days</p>
                 <SegmentedControl
                     label="Days"
@@ -165,8 +165,8 @@ export function DigestFields({ value, onChange, times, next, savedTimezone, supp
                         { value: 'weekdays', label: 'Weekdays only' },
                     ]}
                 />
-            </div>
-            <div className="app-stack app-stack--tight">
+            </fieldset>
+            <fieldset className="app-stack app-stack--tight app-switchable" disabled={!value.enabled}>
                 <p className="label">Stories</p>
                 <SegmentedControl
                     label="Stories"
@@ -175,7 +175,7 @@ export function DigestFields({ value, onChange, times, next, savedTimezone, supp
                     options={storyCounts.map((count) => ({ value: count, label: count }))}
                 />
                 {errors.stories && <p className="app-error meta">{errors.stories}</p>}
-            </div>
+            </fieldset>
             <p className="meta ng-muted">
                 {next && savedTimezone
                     ? `Next one: ${next}, ${savedTimezone.replaceAll('_', ' ')}.`
