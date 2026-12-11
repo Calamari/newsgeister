@@ -79,8 +79,11 @@ func Current(ctx context.Context, userID int64) (settings store.DigestSettings, 
 
 // Save stores the person's choice and moves their next digest to match:
 // the first one at the chosen time after now, on a day after their latest
-// digest (so a change never brings a second digest the same day). Turning
-// it on clears a suppression (a bounce or complaint from phase 8 on).
+// digest (so a change never brings a second digest the same day). When
+// the time, the days and the timezone stay as they were, the next digest
+// stays too, so saving Settings while today's is due doesn't lose it.
+// Turning it on clears a suppression (a bounce or complaint from phase 8
+// on).
 func Save(ctx context.Context, userID int64, c Choice) error {
 	if err := c.Validate(); err != nil {
 		return err
@@ -100,7 +103,14 @@ func Save(ctx context.Context, userID int64, c Choice) error {
 			Stories: c.Stories, Timezone: c.Timezone,
 			SuppressedReason: current.SuppressedReason, SuppressedAt: current.SuppressedAt,
 		}
-		if c.Enabled {
+		switch {
+		case !c.Enabled:
+		case current.Enabled && current.NextAt != nil && current.Minute == c.Minute &&
+			current.WeekdaysOnly == c.WeekdaysOnly && current.Timezone == c.Timezone:
+			// The schedule is the same: the next digest stays, even one
+			// that is due and the scheduler hasn't taken yet.
+			next.NextAt, next.NextDay = current.NextAt, current.NextDay
+		default:
 			next.SuppressedReason, next.SuppressedAt = "", nil
 			last, err := st.LastDigestDay(ctx, userID)
 			if err != nil {
