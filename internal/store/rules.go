@@ -256,13 +256,15 @@ func (s *Store) SetSubscriptionMode(ctx context.Context, userID, sourceID int64,
 	return n > 0, err
 }
 
-// ItemText is the title and text of an item, for the agent.
-func (s *Store) ItemText(ctx context.Context, id int64) (title, text string, err error) {
+// ItemText is the title and text of an item, for the agent. An item whose
+// rightsholder reserves text and data mining has no text for a model
+// (reserved; ADR 0009).
+func (s *Store) ItemText(ctx context.Context, id int64) (title, text string, reserved bool, err error) {
 	err = s.db(ctx).QueryRowContext(ctx, `
-		select coalesce(i.title, ''), coalesce(c.text, i.feed_content, '') from items i
-		left join item_contents c on c.item_id = i.id where i.id = $1`, id).Scan(&title, &text)
+		select coalesce(i.title, ''), case when i.tdm_reserved then '' else coalesce(c.text, i.feed_content, '') end, i.tdm_reserved
+		from items i left join item_contents c on c.item_id = i.id where i.id = $1`, id).Scan(&title, &text, &reserved)
 
-	return title, text, err
+	return title, text, reserved, err
 }
 
 // FollowedSources are the names of the person's sources, by id, paused

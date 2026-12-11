@@ -49,6 +49,7 @@ type Client struct {
 	robotsHTTP *http.Client
 	polite     *Politeness
 	robots     *robotsCache
+	tdm        *tdmCache
 	agentID    string
 }
 
@@ -89,6 +90,7 @@ func NewClient(cfg Config, turns HostTurns) *Client {
 		},
 		polite:  NewPoliteness(cfg.HostDelay, hold, turns),
 		robots:  newRobotsCache(cfg.RobotsTTL),
+		tdm:     newTDMCache(cfg.RobotsTTL),
 		agentID: agentID,
 	}
 }

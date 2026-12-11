@@ -35,7 +35,12 @@ export default function Show({ source, items, windowDays, now }: Props) {
                     {item.title || item.url}
                 </TextLink>
                 <span className="meta ng-muted">
-                    {[`#${item.id}`, item.duplicateOf !== null && `duplicate of #${item.duplicateOf}`, item.error]
+                    {[
+                        `#${item.id}`,
+                        item.duplicateOf !== null && `duplicate of #${item.duplicateOf}`,
+                        item.tdmReserved && 'TDM reserved: title and link only',
+                        item.error,
+                    ]
                         .filter(Boolean)
                         .join(' · ')}
                 </span>
@@ -64,6 +69,21 @@ export default function Show({ source, items, windowDays, now }: Props) {
             />
 
             {source.lastError && <Notice status="warn">Last error: {source.lastError}</Notice>}
+            {source.tdmReservedAt && (
+                <Notice status="warn">
+                    This source reserves text and data mining (found {fromNow(source.tdmReservedAt, now)};{' '}
+                    {source.itemsReserved} items in the last {windowDays} days). NewsGeister keeps the title, the link
+                    and an excerpt of the feed entry of its reserved items, stores no text and lets no model read them.
+                    {source.tdmPolicy && (
+                        <>
+                            {' '}
+                            <TextLink href={source.tdmPolicy} external>
+                                Its licensing policy
+                            </TextLink>
+                        </>
+                    )}
+                </Notice>
+            )}
 
             <Row>
                 <StatTile
@@ -97,6 +117,10 @@ export default function Show({ source, items, windowDays, now }: Props) {
                         { label: 'Next fetch', value: fromNow(source.nextFetchAt, now) },
                         { label: 'Interval', value: duration(source.fetchIntervalSeconds) },
                         { label: 'Failures in a row', value: source.consecutiveFailures },
+                        {
+                            label: 'Text and data mining',
+                            value: source.tdmReservedAt ? 'Reserved by the rightsholder' : 'No reservation found',
+                        },
                     ]}
                 />
             </Card>

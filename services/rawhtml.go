@@ -28,6 +28,10 @@ func (r *RawHTML) Get(ctx context.Context, key string) ([]byte, error) {
 	return storage.Use(r.Disk).Get(ctx, key)
 }
 
+func (r *RawHTML) Delete(ctx context.Context, key string) error {
+	return storage.Use(r.Disk).Delete(ctx, key)
+}
+
 // Prune deletes the day directories older than Retention and returns how
 // many it deleted. It lists raw/ one level at a time (years, months of an
 // old enough year, days of an old enough month), since a recursive listing

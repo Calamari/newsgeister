@@ -56,10 +56,10 @@ func (s *Store) Article(ctx context.Context, id int64) (enrich.Article, error) {
 	)
 	err := s.db(ctx).QueryRowContext(ctx, `
 		select i.id, i.source_id, i.title, c.text, i.language, i.state, i.cluster_id,
-			coalesce(i.published_at, i.created_at)
+			coalesce(i.published_at, i.created_at), i.tdm_reserved
 		from items i left join item_contents c on c.item_id = i.id
 		where i.id = $1`, id,
-	).Scan(&a.ID, &a.SourceID, &title, &body, &lang, &state, &cluster, &a.At)
+	).Scan(&a.ID, &a.SourceID, &title, &body, &lang, &state, &cluster, &a.At, &a.Reserved)
 	if isNoRows(err) {
 		return a, enrich.ErrNotFound
 	}

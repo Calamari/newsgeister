@@ -21,6 +21,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2"
 
 	"app/internal/ai"
+	"app/internal/domain"
 )
 
 // MaxProposals is how many proposals one reply may carry.
@@ -149,6 +150,8 @@ func (a *Agent) Reply(ctx context.Context, history []Turn, tools Tools) (Reply, 
 	proposer := &proposer{tools: tools}
 	wrap := delimiter()
 	tokens := 0
+	// What the story tool returned this turn: the answer may quote it.
+	var read []string
 	for reply.Calls < a.MaxCalls {
 		params.Messages = messages
 		var res *anthropic.Message
@@ -181,7 +184,9 @@ func (a *Agent) Reply(ctx context.Context, history []Turn, tools Tools) (Reply, 
 			return reply, ai.ErrMaxTokens
 		case anthropic.StopReasonToolUse:
 		default:
-			reply.Text = text(res)
+			// No more of an article than an excerpt, quoted or not
+			// (ADR 0009).
+			reply.Text = domain.LimitQuotes(text(res), read, domain.ExcerptLength)
 			reply.Proposals = proposer.accepted
 			if reply.Text == "" && len(reply.Proposals) == 0 {
 				return reply, ErrNoReply
@@ -196,6 +201,9 @@ func (a *Agent) Reply(ctx context.Context, history []Turn, tools Tools) (Reply, 
 			}
 			use := block.AsToolUse()
 			out, isError := a.run(ctx, tools, proposer, wrap, use.Name, use.Input)
+			if use.Name == toolStory && !isError {
+				read = append(read, out)
+			}
 			results = append(results, anthropic.NewToolResultBlock(use.ID, out, isError))
 		}
 		messages = append(messages, anthropic.NewUserMessage(results...))

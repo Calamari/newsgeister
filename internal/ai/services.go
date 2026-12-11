@@ -67,7 +67,7 @@ type ClaudeSummarizer struct {
 func (s *ClaudeSummarizer) Model() string { return s.Route.Model }
 
 const summarySystem = `You write the "what" line of a news reader: one or two plain, short sentences that say what the article reports.
-Rules: write in the requested language. State the facts the article reports; no opinion, no judgement of the article, no marketing words, no exclamation marks, no emoji. Do not start with "The article" or "This article". Answer with the sentences only.`
+Rules: write in the requested language. State the facts the article reports; no opinion, no judgement of the article, no marketing words, no exclamation marks, no emoji. Do not start with "The article" or "This article". Use your own words: never copy a sentence of the article. Answer with the sentences only.`
 
 func (s *ClaudeSummarizer) Summarize(ctx context.Context, title, text, language string) (string, error) {
 	text, trimmed := Trim(text, s.Route.Int("max_chars", 24000))

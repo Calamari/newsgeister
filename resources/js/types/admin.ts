@@ -33,6 +33,11 @@ export interface SourceSummary {
     /** Items without article text, on the page or in the feed: not failures. */
     itemsSkipped: number;
     itemsPending: number;
+    /** When an item was first found with a text and data mining reservation
+     * (ADR 0009): its items keep title, link and excerpt only. */
+    tdmReservedAt: string | null;
+    tdmPolicy: string;
+    itemsReserved: number;
 }
 
 export interface ItemSummary {
@@ -45,4 +50,5 @@ export interface ItemSummary {
     readingMinutes: number;
     duplicateOf: number | null;
     error: string;
+    tdmReserved: boolean;
 }

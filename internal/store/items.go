@@ -401,3 +401,25 @@ func scanItem(row scanner) (domain.Item, error) {
 
 	return item, nil
 }
+
+// MarkReserved records a text and data mining reservation (ADR 0009): the
+// item keeps its title and link and the excerpt as its feed content, its
+// stored text goes, and it moves to extracted; the source shows since when
+// it reserves.
+func (s *Store) MarkReserved(ctx context.Context, id int64, excerpt, policy string, at time.Time) error {
+	if _, err := s.exec(ctx, `delete from item_contents where item_id = $1`, id); err != nil {
+		return err
+	}
+	var sourceID int64
+	err := s.db(ctx).QueryRowContext(ctx, `
+		update items set state = 'extracted', tdm_reserved = true, feed_content = $2, simhash = null,
+			reading_minutes = null, content_origin = 'feed', fetched_at = null, fetched_url = null, error = null, updated_at = $3
+		where id = $1 returning source_id`, id, text(excerpt), at.UTC()).Scan(&sourceID)
+	if err != nil {
+		return err
+	}
+	_, err = s.exec(ctx, `update sources set tdm_reserved_at = coalesce(tdm_reserved_at, $2), tdm_policy = coalesce($3, tdm_policy)
+		where id = $1`, sourceID, at.UTC(), text(policy))
+
+	return err
+}
