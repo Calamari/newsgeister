@@ -1,5 +1,5 @@
 // Package adminlabelmerges merges one label into another: rules and
-// stories move to the label kept.
+// the stories' labels move to the label kept, for good.
 package adminlabelmerges
 
 import (
@@ -40,6 +40,9 @@ func Store(r *web.Request) *web.Response {
 	}
 	if !found {
 		return web.Abort(http.StatusNotFound)
+	}
+	if from.MergedInto != "" {
+		return web.Invalid("into", "This label was merged already.")
 	}
 	into, found, err := st.Label(r, form.Into)
 	if err != nil {

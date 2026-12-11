@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"app/internal/ai/enrich"
@@ -47,12 +48,22 @@ func (s *Store) CheckedLabels(ctx context.Context, id int64, labeller string) ([
 	return splitList(checked), err
 }
 
-// SaveLabels adds a labeller's answer to the item's labels. A trusted
-// labeller's answer also goes to item_enrichments, which the stream reads.
+// SaveLabels adds a labeller's answer to the item's labels, with the
+// answers for merged labels counted for the label they went into. A
+// trusted labeller's answer also goes to item_enrichments, which the
+// stream reads.
 func (s *Store) SaveLabels(ctx context.Context, id int64, l enrich.Labels) error {
 	probabilities, err := json.Marshal(l.Probabilities)
 	if err != nil {
 		return err
+	}
+	// A call asked before a merge answers for the label merged away.
+	merged, err := s.mergedLabels(ctx, l.Checked)
+	if err != nil {
+		return err
+	}
+	if len(merged) > 0 {
+		l.Labels, l.Checked = mapKeys(l.Labels, merged), mapKeys(l.Checked, merged)
 	}
 	now := s.now(ctx)
 	// Labels already answered keep their answer unless asked again.
@@ -255,27 +266,96 @@ func (s *Store) SetLabelActive(ctx context.Context, id int64, active bool) (bool
 	return n > 0, err
 }
 
-// MergeLabel folds label from into label into: rules naming from name into,
-// stories labelled from are labelled into, and from is turned off.
+// MergeLabel folds label from into label into, for good: rules naming from
+// name into; the labellers' answers for from (in item_labels, and so the
+// stories' trusted labels) become answers for into; labels merged into
+// from before now point at into, so every merged label points straight at
+// a label in use; and from is turned off. SaveLabels maps an answer for a
+// merged label that arrives later. Run it in a transaction.
 func (s *Store) MergeLabel(ctx context.Context, from, into LabelInfo) error {
 	now := s.now(ctx)
-	if _, err := s.exec(ctx, `update labels set active = false, merged_into = $2, updated_at = $3 where id = $1`,
-		from.ID, into.ID, now); err != nil {
+	var merged string
+	err := s.db(ctx).QueryRowContext(ctx, `
+		with moved as (
+			update labels set active = false, merged_into = $2, updated_at = $3
+			where id = $1 or merged_into = $1 returning key
+		) select array_to_string(array(select key from moved order by 1), chr(31))`,
+		from.ID, into.ID, now).Scan(&merged)
+	if err != nil {
 		return err
 	}
+	keys := splitList(merged)
 	if _, err := s.exec(ctx, `
 		insert into label_requests (label_id, user_id, created_at)
 		select $2, user_id, created_at from label_requests where label_id = $1 on conflict do nothing`,
 		from.ID, into.ID); err != nil {
 		return err
 	}
-	if _, err := s.exec(ctx, `
-		update item_enrichments set trusted_labels = array(select distinct unnest(array_replace(trusted_labels, $1, $2)) order by 1)
-		where trusted_labels @> array[$1]`, from.Key, into.Key); err != nil {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		update item_labels set
+			labels = array(select distinct case when k = any($1::text[]) then $2 else k end from unnest(labels) k order by 1),
+			checked = array(select distinct case when k = any($1::text[]) then $2 else k end from unnest(checked) k order by 1),
+			updated_at = $3
+		where labels && $1::text[] or checked && $1::text[]
+		returning item_id`, keys, into.Key, now)
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := s.refreshTrustedLabels(ctx, ids); err != nil {
 		return err
 	}
 
 	return s.renameRuleLabel(ctx, from.Key, into.Key)
+}
+
+// mergedLabels maps the keys of merged labels among keys to the label they
+// were merged into; MergeLabel keeps that one level deep.
+func (s *Store) mergedLabels(ctx context.Context, keys []string) (map[string]string, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select l.key, m.key from labels l join labels m on m.id = l.merged_into where l.key = any($1::text[])`, keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	merged := map[string]string{}
+	for rows.Next() {
+		var from, into string
+		if err := rows.Scan(&from, &into); err != nil {
+			return nil, err
+		}
+		merged[from] = into
+	}
+
+	return merged, rows.Err()
+}
+
+// mapKeys replaces merged keys by their label's, keeping keys sorted and
+// unique.
+func mapKeys(keys []string, merged map[string]string) []string {
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if into, ok := merged[k]; ok {
+			k = into
+		}
+		out = append(out, k)
+	}
+	slices.Sort(out)
+
+	return slices.Compact(out)
 }
 
 // StartLabelBackfill sets the label's backfill to the ready stories

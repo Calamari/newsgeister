@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,8 @@ import (
 
 	"app/database/factories"
 	"app/internal/ai/decide"
+	"app/internal/ai/enrich"
+	"app/jobs"
 	"app/models"
 	"app/services"
 	"app/tests"
@@ -255,5 +258,79 @@ func TestTheLabellerAsksOnlyTheLabelsTheScorerDidntAnswer(t *testing.T) {
 		where item_id = (select min(id) from items where state = 'ready')`).Scan(&checked)
 	if checked != 16 {
 		t.Errorf("%d labels checked, want 16", checked)
+	}
+}
+
+func TestAMergeLastsThroughRelabellingAndLaterMerges(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	admin := client.Create(factories.User, func(u *models.User) { u.IsAdmin = true })
+	ctx := client.Context()
+	st := services.From(ctx).Store
+	label := func(key string) int64 {
+		var id int64
+		if err := db.From(ctx).QueryRowContext(ctx, `insert into labels (key, description, created_at) values ($1::text, $1::text, now()) returning id`, key).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	coins, _, tokens := label("coin_hype"), label("crypto_hype"), label("token_hype")
+	loop := streamSource(t, client, "CoinLoop")
+	follow(t, client, user.ID, loop, "filter")
+	early := addStory(t, client, fixtureStory{Source: loop, Title: "Coin to the moon", Facts: 50, Hype: 20})
+	late := addStory(t, client, fixtureStory{Source: loop, Title: "Another coin soars", Facts: 50, Hype: 20})
+	addStory(t, client, fixtureStory{Source: loop, Title: "Council budget", Facts: 50, Hype: 20})
+	answer := func(id int64, labels, checked []string) {
+		t.Helper()
+		err := st.SaveLabels(ctx, id, enrich.Labels{Labeller: "llm-haiku", Trusted: true, Labels: labels, Checked: checked})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := jobs.LabelsChanged(ctx, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answer(early, []string{"coin_hype"}, []string{"coin_hype", "crypto_hype", "token_hype"})
+	exec(t, ctx, `insert into rules (user_id, name, dsl, enabled, created_at, updated_at) values ($1, 'No coins', $2, true, now(), now())`, user.ID,
+		`{"version":1,"name":"No coins","enabled":true,"when":{"label":"coin_hype"},"scope":{"sources":"any"},"action":{"type":"hide"}}`)
+	reader := client.ActingAs(&user)
+	titles := func() string {
+		t.Helper()
+		var shown []string
+		for _, s := range streamOf(t, reader, "/stream") {
+			shown = append(shown, s.Title)
+		}
+		slices.Sort(shown)
+		return strings.Join(shown, "|")
+	}
+	if got := titles(); got != "Another coin soars|Council budget" {
+		t.Fatalf("before the merge: %s", got)
+	}
+
+	operator := client.ActingAs(&admin).From("/admin/labels")
+	operator.PostJSON(fmt.Sprintf("/admin/labels/%d/merges", coins), map[string]any{"into": "crypto_hype"}).AssertRedirectBack()
+	// The labeller answers another question about the early story, and a
+	// call asked before the merge answers for the merged label.
+	answer(early, []string{}, []string{"fresh_label"})
+	answer(late, []string{"coin_hype"}, []string{"coin_hype"})
+	if got := titles(); got != "Council budget" {
+		t.Errorf("after the merge and relabelling: %s", got)
+	}
+	client.AssertDatabaseMissing("item_labels", db.Values{"item_id": early, "labels": "{coin_hype}"})
+
+	// A later merge takes the earlier one along.
+	operator.PostJSON(fmt.Sprintf("/admin/labels/%d/merges", coins), map[string]any{"into": "token_hype"}).AssertInvalid("into")
+	var crypto int64
+	_ = db.From(ctx).QueryRowContext(ctx, `select id from labels where key = 'crypto_hype'`).Scan(&crypto)
+	operator.PostJSON(fmt.Sprintf("/admin/labels/%d/merges", crypto), map[string]any{"into": "token_hype"}).AssertRedirectBack()
+	client.AssertDatabaseHas("labels", db.Values{"id": coins, "merged_into": tokens})
+	answer(early, []string{}, []string{"other_label"})
+	if got := titles(); got != "Council budget" {
+		t.Errorf("after the second merge: %s", got)
+	}
+	var trusted string
+	_ = db.From(ctx).QueryRowContext(ctx, `select array_to_string(trusted_labels, ',') from item_enrichments where item_id = $1`, early).Scan(&trusted)
+	if trusted != "token_hype" {
+		t.Errorf("early story's labels: %s", trusted)
 	}
 }
