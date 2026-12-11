@@ -20,7 +20,8 @@ const texts = {
 /**
  * The required "I accept the terms" checkbox of every sign-up form, named
  * `terms`. The privacy policy is information, not something to agree to,
- * so it is linked below the box rather than accepted with it. Both links
+ * so it is linked below the box, outside its label, rather than accepted
+ * with it (the box's accessible name is the terms sentence alone). Both links
  * open in a new tab, so the form keeps what was typed.
  */
 export function TermsConsent({ error }: { error?: string }) {
@@ -42,16 +43,14 @@ export function TermsConsent({ error }: { error?: string }) {
                         .
                     </>
                 }
-                description={
-                    <>
-                        {t.privacyBefore}{' '}
-                        <a className="app-link app-underline" href="/privacy" target="_blank" rel="noopener">
-                            {t.privacy}
-                        </a>
-                        .
-                    </>
-                }
             />
+            <p className="meta ng-soft">
+                {t.privacyBefore}{' '}
+                <a className="app-link app-underline" href="/privacy" target="_blank" rel="noopener">
+                    {t.privacy}
+                </a>
+                .
+            </p>
             {error && (
                 <p className="meta ng-soft" role="alert">
                     {error}
