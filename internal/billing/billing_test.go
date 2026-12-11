@@ -3,6 +3,7 @@ package billing_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -125,8 +126,215 @@ func TestAFirstPaymentGivesAMandateAndASubscriptionCanBeMadeOnIt(t *testing.T) {
 	if again, err := client.CancelSubscription(ctx, c.ID, sub.ID); err != nil || again.Status != billing.SubscriptionCanceled {
 		t.Fatalf("cancel again: %+v %v", again, err)
 	}
-	if _, err := client.UpdateSubscriptionMandate(ctx, c.ID, sub.ID, p.MandateID); err == nil {
+	if _, err := client.UpdateSubscription(ctx, c.ID, sub.ID, billing.SubscriptionUpdate{MandateID: p.MandateID}); err == nil {
 		t.Fatal("a cancelled subscription was updated")
+	}
+}
+
+func TestASubscriptionIsSwitchedInPlace(t *testing.T) {
+	fake, client := newFake(t)
+	ctx := context.Background()
+	c, _ := client.CreateCustomer(ctx, billing.NewCustomer{UserID: 1})
+	p, _ := client.CreateFirstPayment(ctx, billing.NewFirstPayment{CustomerID: c.ID, Amount: eur(400), Description: "First", RedirectURL: "http://app"})
+	if err := fake.Pay(p.ID, molliefake.How{}); err != nil {
+		t.Fatal(err)
+	}
+	start := day(2027, 2, 1).Truncate(24 * time.Hour)
+	sub, err := client.CreateSubscription(ctx, billing.NewSubscription{CustomerID: c.ID, Amount: eur(400), Interval: billing.Monthly,
+		StartDate: start, Description: "monthly"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := start.AddDate(0, 1, 0)
+	got, err := client.UpdateSubscription(ctx, c.ID, sub.ID, billing.SubscriptionUpdate{Amount: eur(4000), Interval: billing.Yearly,
+		StartDate: &later, Description: "yearly"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != sub.ID || got.Interval != billing.Yearly || got.Amount != eur(4000) || !got.StartDate.Equal(later) || !got.Live() {
+		t.Fatalf("switched: %+v", got)
+	}
+	if len(fake.Subscriptions(c.ID)) != 1 {
+		t.Fatal("switching made a second subscription")
+	}
+	// A bad field changes nothing, as at Mollie.
+	if _, err := client.UpdateSubscription(ctx, c.ID, sub.ID, billing.SubscriptionUpdate{Amount: eur(1), MandateID: "mdt_none"}); err == nil {
+		t.Fatal("an unknown mandate was taken")
+	}
+	if _, _, _, amount, _ := fake.Subscription(sub.ID); amount != 4000 {
+		t.Fatalf("a refused update changed the amount to %d", amount)
+	}
+}
+
+func TestAZeroFirstPaymentIsForCardsAndPayPalOnly(t *testing.T) {
+	fake, client := newFake(t)
+	ctx := context.Background()
+	c, _ := client.CreateCustomer(ctx, billing.NewCustomer{UserID: 1})
+	first := func(cents int64, methods ...string) (billing.Payment, error) {
+		return client.CreateFirstPayment(ctx, billing.NewFirstPayment{CustomerID: c.ID, Amount: eur(cents), Description: "Method",
+			RedirectURL: "http://app", Methods: methods})
+	}
+	if _, err := first(0); err == nil {
+		t.Fatal("a zero first payment for every method was taken")
+	}
+	if _, err := first(0, "creditcard", "ideal"); err == nil {
+		t.Fatal("a zero first payment with iDEAL was taken")
+	}
+	if _, err := first(100, "directdebit"); err == nil {
+		t.Fatal("SEPA Direct Debit was taken for a first payment")
+	}
+	p, err := first(0, "creditcard", "paypal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fake.Pay(p.ID, molliefake.How{Method: "directdebit"}); err == nil {
+		t.Fatal("a card-or-PayPal payment was paid by bank")
+	}
+	if err := fake.Pay(p.ID, molliefake.How{Method: "paypal"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := client.Payment(ctx, p.ID)
+	if got.Status != billing.PaymentPaid || got.MandateID == "" || got.Amount.Cents != 0 {
+		t.Fatalf("zero payment: %+v", got)
+	}
+}
+
+func TestListsAreReadPageByPage(t *testing.T) {
+	fake, client := newFake(t)
+	fake.PageSize = 2
+	ctx := context.Background()
+	c, _ := client.CreateCustomer(ctx, billing.NewCustomer{UserID: 1})
+	for range 5 {
+		p, _ := client.CreateFirstPayment(ctx, billing.NewFirstPayment{CustomerID: c.ID, Amount: eur(400), Description: "First", RedirectURL: "http://app"})
+		if err := fake.Pay(p.ID, molliefake.How{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	payments, err := client.CustomerPayments(ctx, c.ID, 250)
+	if err != nil || len(payments) != 5 {
+		t.Fatalf("payments over pages: %d %v", len(payments), err)
+	}
+	if few, _ := client.CustomerPayments(ctx, c.ID, 3); len(few) != 3 || few[0].ID != payments[0].ID {
+		t.Fatalf("a limit over pages: %d", len(few))
+	}
+	mandates, err := client.Mandates(ctx, c.ID)
+	if err != nil || len(mandates) != 5 {
+		t.Fatalf("mandates over pages: %d %v", len(mandates), err)
+	}
+	for i := range 3 {
+		if _, err := client.CreateSubscription(ctx, billing.NewSubscription{CustomerID: c.ID, Amount: eur(400), Interval: billing.Monthly,
+			StartDate: day(2027, 1, 1), Description: "sub " + string(rune('a'+i))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if subs, err := client.Subscriptions(ctx, c.ID); err != nil || len(subs) != 3 {
+		t.Fatalf("subscriptions over pages: %d %v", len(subs), err)
+	}
+}
+
+func TestIdempotencyKeysLastAnHourAndRefuseAConcurrentRepeat(t *testing.T) {
+	fake, client := newFake(t)
+	now := day(2027, 1, 1)
+	fake.Now = func() time.Time { return now }
+	ctx := context.Background()
+	a, _ := client.CreateCustomer(ctx, billing.NewCustomer{UserID: 1, IdempotencyKey: "k"})
+	now = now.Add(59 * time.Minute)
+	b, _ := client.CreateCustomer(ctx, billing.NewCustomer{UserID: 1, IdempotencyKey: "k"})
+	if a.ID != b.ID {
+		t.Fatal("a key was forgotten within the hour")
+	}
+	now = now.Add(2 * time.Minute)
+	c, _ := client.CreateCustomer(ctx, billing.NewCustomer{UserID: 1, IdempotencyKey: "k"})
+	if c.ID == a.ID {
+		t.Fatal("a key was kept past the hour")
+	}
+	// Two requests with one key at once: the second is refused while the
+	// first is in flight (the client takes 409 as a reason to retry).
+	fake.Delay = 300 * time.Millisecond
+	statuses := make(chan int, 2)
+	for i := range 2 {
+		go func() {
+			time.Sleep(time.Duration(i) * 100 * time.Millisecond)
+			req, _ := http.NewRequest(http.MethodPost, fake.Base+"/v2/customers", strings.NewReader(`{}`))
+			req.Header.Set("Authorization", "Bearer test_unit")
+			req.Header.Set("Idempotency-Key", "same")
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				statuses <- 0
+				return
+			}
+			res.Body.Close()
+			statuses <- res.StatusCode
+		}()
+	}
+	got := []int{<-statuses, <-statuses}
+	slices.Sort(got)
+	if got[0] != http.StatusCreated || got[1] != http.StatusConflict {
+		t.Fatalf("two requests with one key at once answered %v, want 201 and 409", got)
+	}
+}
+
+func TestRefundsGoQueuedPendingRefunded(t *testing.T) {
+	fake, client := newFake(t)
+	now := day(2027, 1, 1)
+	fake.Now = func() time.Time { return now }
+	ctx := context.Background()
+	c, _ := client.CreateCustomer(ctx, billing.NewCustomer{UserID: 1})
+	p, _ := client.CreateFirstPayment(ctx, billing.NewFirstPayment{CustomerID: c.ID, Amount: eur(400), Description: "First", RedirectURL: "http://app"})
+	_ = fake.Pay(p.ID, molliefake.How{})
+	r, err := client.Refund(ctx, billing.NewRefund{PaymentID: p.ID, Amount: eur(400), Description: "back"})
+	if err != nil || r.Status != "queued" {
+		t.Fatalf("refund: %+v %v", r, err)
+	}
+	for _, step := range []struct {
+		after time.Duration
+		want  string
+	}{{2 * time.Minute, "pending"}, {25 * time.Hour, "refunded"}} {
+		now = now.Add(step.after)
+		if got := fake.Refunds()[0].Status; got != step.want {
+			t.Fatalf("after %s: %s, want %s", step.after, got, step.want)
+		}
+	}
+}
+
+func TestMollieCanEndASubscriptionOrAMandateOnItsSide(t *testing.T) {
+	fake, client := newFake(t)
+	ctx := context.Background()
+	c, _ := client.CreateCustomer(ctx, billing.NewCustomer{UserID: 1})
+	p, _ := client.CreateFirstPayment(ctx, billing.NewFirstPayment{CustomerID: c.ID, Amount: eur(400), Description: "First", RedirectURL: "http://app"})
+	_ = fake.Pay(p.ID, molliefake.How{Method: "directdebit", Pending: true})
+	if got, _ := client.Payment(ctx, p.ID); got.Status != billing.PaymentPending {
+		t.Fatalf("a SEPA payment is %s, want pending", got.Status)
+	}
+	if err := fake.Settle(p.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := client.CreateSubscription(ctx, billing.NewSubscription{CustomerID: c.ID, Amount: eur(400), Interval: billing.Monthly,
+		StartDate: day(2027, 1, 1), Description: "a"})
+	b, _ := client.CreateSubscription(ctx, billing.NewSubscription{CustomerID: c.ID, Amount: eur(400), Interval: billing.Monthly,
+		StartDate: day(2027, 1, 1), Description: "b"})
+	if err := fake.CancelAtMollie(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	renewal, err := fake.RenewPending(b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fake.Settle(renewal, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := fake.RevokeMandate(fake.Mandates(c.ID)[0]); err != nil {
+		t.Fatal(err)
+	}
+	subs, _ := client.Subscriptions(ctx, c.ID)
+	for _, s := range subs {
+		if s.Live() || s.CanceledAt == nil {
+			t.Fatalf("still live after Mollie ended it: %+v", s)
+		}
+	}
+	mandates, _ := client.Mandates(ctx, c.ID)
+	if mandates[0].Valid() {
+		t.Fatal("a revoked mandate is valid")
 	}
 }
 

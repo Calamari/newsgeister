@@ -5,8 +5,13 @@
 // webhooks the way Mollie does: a form post with the object's id only. It
 // behaves like Mollie where the app depends on it: a first payment gives a
 // mandate, a subscription needs a valid mandate, cancelling a subscription
-// ends it at once, payments can fail, expire, be cancelled or charged
-// back, idempotency keys replay the first answer. No money moves and
+// ends it at once and a cancelled one can't be updated, payments can fail,
+// expire, be cancelled or charged back, SEPA payments are pending for a
+// while, a zero first payment is only for cards and PayPal, refunds go
+// queued, pending, refunded, lists come in pages linked by _links.next,
+// idempotency keys replay the first answer for an hour (and a second
+// request with a key still in flight gets 409), Mollie can cancel a
+// subscription or a mandate on its side. No money moves and
 // nothing leaves the machine; the app refuses its address
 // (MOLLIE_API_BASE) in production.
 package molliefake
@@ -46,6 +51,12 @@ type Fake struct {
 	// payment date: the local server's dashboard charges "the next payment"
 	// at once, since the app there runs on the real clock.
 	RenewEarly bool
+	// PageSize caps the items of one list page (Mollie: the limit asked
+	// for, at most 250); the rest is behind _links.next.
+	PageSize int
+	// Delay is slept before each API request is handled, as a slow Mollie
+	// answers; a request with an idempotency key is in flight meanwhile.
+	Delay time.Duration
 
 	mu            sync.Mutex
 	next          int
@@ -55,6 +66,7 @@ type Fake struct {
 	subscriptions map[string]*subscription
 	refunds       []Refund
 	idempotent    map[string]stored
+	inflight      map[string]bool
 	requests      map[string]int
 	fail          int
 	failOn        map[string]int
@@ -71,7 +83,11 @@ type stored struct {
 	request string
 	status  int
 	body    []byte
+	at      time.Time
 }
+
+// idempotencyWindow is how long Mollie keeps an idempotency key.
+const idempotencyWindow = time.Hour
 
 type customer struct {
 	ID       string
@@ -101,6 +117,8 @@ type payment struct {
 	CardCountry    string
 	Account        string
 	BillingCountry string
+	// Methods are the methods the app allowed (none: any).
+	Methods []string
 }
 
 type mandate struct {
@@ -130,12 +148,26 @@ type subscription struct {
 	Canceled    time.Time
 }
 
-// Refund is a refund the fake made.
+// Refund is a refund the fake made. Status is queued for a minute, then
+// pending for a day, then refunded (Mollie's clock: the bank's).
 type Refund struct {
 	ID          string
 	Payment     string
 	Amount      billing.Money
 	Description string
+	Status      string
+	Created     time.Time
+}
+
+func (f *Fake) refundStatus(r Refund) string {
+	switch age := f.now().Sub(r.Created); {
+	case age < time.Minute:
+		return "queued"
+	case age < 24*time.Hour:
+		return "pending"
+	}
+
+	return "refunded"
 }
 
 // New returns an empty fake account.
@@ -146,6 +178,7 @@ func New() *Fake {
 		mandates:      map[string]*mandate{},
 		subscriptions: map[string]*subscription{},
 		idempotent:    map[string]stored{},
+		inflight:      map[string]bool{},
 		requests:      map[string]int{},
 	}
 }
@@ -316,12 +349,16 @@ func (f *Fake) Subscription(id string) (status string, start time.Time, interval
 	return "", time.Time{}, "", 0, ""
 }
 
-// Refunds returns the refunds made.
+// Refunds returns the refunds made, with their status now.
 func (f *Fake) Refunds() []Refund {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	out := append([]Refund(nil), f.refunds...)
+	for i := range out {
+		out[i].Status = f.refundStatus(out[i])
+	}
 
-	return append([]Refund(nil), f.refunds...)
+	return out
 }
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -413,6 +450,14 @@ func (f *Fake) api(handle func(r *http.Request, body map[string]any) (any, *apiE
 		}
 		key := r.Header.Get("Idempotency-Key")
 		request := r.Method + " " + r.URL.Path + " " + raw.String()
+		if earlier, ok := f.idempotent[key]; ok && f.now().Sub(earlier.at) >= idempotencyWindow {
+			delete(f.idempotent, key)
+		}
+		if key != "" && f.inflight[key] {
+			f.mu.Unlock()
+			writeError(w, &apiError{http.StatusConflict, "Conflict", "A request with this idempotency key is still being processed.", ""})
+			return
+		}
 		if earlier, ok := f.idempotent[key]; ok && key != "" && !failing {
 			f.mu.Unlock()
 			if earlier.request != request {
@@ -423,6 +468,15 @@ func (f *Fake) api(handle func(r *http.Request, body map[string]any) (any, *apiE
 			w.WriteHeader(earlier.status)
 			_, _ = w.Write(earlier.body)
 			return
+		}
+		if f.Delay > 0 {
+			if key != "" {
+				f.inflight[key] = true
+			}
+			f.mu.Unlock()
+			time.Sleep(f.Delay)
+			f.mu.Lock()
+			delete(f.inflight, key)
 		}
 		var out any
 		var apiErr *apiError
@@ -443,8 +497,8 @@ func (f *Fake) api(handle func(r *http.Request, body map[string]any) (any, *apiE
 				status = http.StatusCreated
 			}
 		}
-		if key != "" && !failing && r.Method == http.MethodPost {
-			f.idempotent[key] = stored{request: request, status: status, body: encoded}
+		if key != "" && !failing && r.Method != http.MethodGet {
+			f.idempotent[key] = stored{request: request, status: status, body: encoded, at: f.now()}
 		}
 		flush := f.AutoFlush && len(f.outbox) > 0
 		f.mu.Unlock()
@@ -500,8 +554,71 @@ func amountJSON(m billing.Money) map[string]string {
 	return map[string]string{"currency": m.Currency, "value": m.Value()}
 }
 
-func list(name string, data []any) map[string]any {
-	return map[string]any{"count": len(data), "_embedded": map[string]any{name: data}, "_links": map[string]any{"next": nil}}
+// list serves one page of a list, as Mollie does: at most limit items
+// (and PageSize) from the one with the id in from; the next page is at
+// _links.next. ids are the items' ids in the list's order.
+func (f *Fake) list(r *http.Request, name string, ids []string, item func(id string) any) map[string]any {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 {
+		limit = 50
+	}
+	limit = min(limit, 250)
+	if f.PageSize > 0 {
+		limit = min(limit, f.PageSize)
+	}
+	start := 0
+	if from := r.URL.Query().Get("from"); from != "" {
+		if i := slices.Index(ids, from); i >= 0 {
+			start = i
+		}
+	}
+	data := []any{}
+	for _, id := range ids[start:min(start+limit, len(ids))] {
+		data = append(data, item(id))
+	}
+	links := map[string]any{"next": nil}
+	if start+limit < len(ids) {
+		q := r.URL.Query()
+		q.Set("from", ids[start+limit])
+		q.Set("limit", strconv.Itoa(limit))
+		links["next"] = map[string]string{"href": f.Base + r.URL.Path + "?" + q.Encode()}
+	}
+
+	return map[string]any{"count": len(data), "_embedded": map[string]any{name: data}, "_links": links}
+}
+
+// minimum is the smallest amount a method takes for a payment; a zero
+// first payment (only to get a mandate) works with cards and PayPal only.
+func minimum(method, sequence string) int64 {
+	switch method {
+	case "creditcard", "paypal":
+		if sequence == "first" {
+			return 0
+		}
+		return 1
+	case "bancontact":
+		return 2
+	}
+
+	return 1
+}
+
+// methodsOf reads a payment's method: one, a list, or none (any).
+func methodsOf(body map[string]any) []string {
+	switch v := body["method"].(type) {
+	case string:
+		return []string{v}
+	case []any:
+		out := []string{}
+		for _, m := range v {
+			if s, ok := m.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+
+	return nil
 }
 
 // Customers.
@@ -553,13 +670,24 @@ func (f *Fake) createPayment(r *http.Request, body map[string]any) (any, *apiErr
 	if str(body, "redirectUrl") == "" {
 		return nil, unprocessable("The redirect URL is required.", "redirectUrl")
 	}
-	if amount.Cents < 1 && seq != "first" {
-		return nil, unprocessable("The amount is lower than the minimum.", "amount")
+	methods := methodsOf(body)
+	if amount.Cents == 0 {
+		if seq != "first" || len(methods) == 0 {
+			return nil, unprocessable("The amount is lower than the minimum: a zero amount is only for a first payment by card or PayPal.", "amount")
+		}
+	}
+	for _, m := range methods {
+		if m == "directdebit" && seq == "first" {
+			return nil, unprocessable("SEPA Direct Debit can't be used for a first payment.", "method")
+		}
+		if amount.Cents < minimum(m, seq) {
+			return nil, unprocessable("The amount is lower than the minimum for "+m+".", "amount")
+		}
 	}
 	now := f.now()
 	p := &payment{ID: f.id("tr"), Customer: c, SequenceType: seq, Status: "open", Amount: amount,
 		Description: str(body, "description"), RedirectURL: str(body, "redirectUrl"), WebhookURL: str(body, "webhookUrl"),
-		Metadata: rawJSON(body["metadata"]), Created: now, Expires: now.Add(15 * time.Minute)}
+		Metadata: rawJSON(body["metadata"]), Created: now, Expires: now.Add(15 * time.Minute), Methods: methods}
 	f.payments[p.ID] = p
 
 	return f.paymentJSON(p), nil
@@ -599,6 +727,8 @@ func (f *Fake) paymentJSON(p *payment) map[string]any {
 	}
 	if p.Method != "" {
 		out["method"] = p.Method
+	} else if len(p.Methods) == 1 {
+		out["method"] = p.Methods[0]
 	}
 	if p.ChargedBack > 0 {
 		out["amountChargedBack"] = amountJSON(billing.Money{Cents: p.ChargedBack, Currency: p.Amount.Currency})
@@ -646,20 +776,16 @@ func (f *Fake) customerPayments(r *http.Request, _ map[string]any) (any, *apiErr
 	if _, ok := f.customers[c]; !ok {
 		return nil, notFound("customer", c)
 	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 {
-		limit = 50
-	}
-	ids := sortedKeys(f.payments)
-	slices.Reverse(ids)
-	data := []any{}
-	for _, id := range ids {
-		if p := f.payments[id]; p.Customer == c && len(data) < limit {
-			data = append(data, f.paymentJSON(p))
+	all := sortedKeys(f.payments)
+	slices.Reverse(all)
+	ids := []string{}
+	for _, id := range all {
+		if f.payments[id].Customer == c {
+			ids = append(ids, id)
 		}
 	}
 
-	return list("payments", data), nil
+	return f.list(r, "payments", ids, func(id string) any { return f.paymentJSON(f.payments[id]) }), nil
 }
 
 func (f *Fake) cancelPayment(r *http.Request, _ map[string]any) (any, *apiError) {
@@ -693,12 +819,12 @@ func (f *Fake) createRefund(r *http.Request, body map[string]any) (any, *apiErro
 		return nil, unprocessable("The amount is higher than the amount that is left to refund.", "amount")
 	}
 	p.Refunded += amount.Cents
-	refund := Refund{ID: f.id("re"), Payment: p.ID, Amount: amount, Description: str(body, "description")}
+	refund := Refund{ID: f.id("re"), Payment: p.ID, Amount: amount, Description: str(body, "description"), Created: f.now()}
 	f.refunds = append(f.refunds, refund)
 	f.call(p.WebhookURL, p.ID)
 
 	return map[string]any{"resource": "refund", "id": refund.ID, "paymentId": p.ID, "amount": amountJSON(amount),
-		"status": "refunded", "description": refund.Description, "createdAt": f.now().Format(time.RFC3339)}, nil
+		"status": f.refundStatus(refund), "description": refund.Description, "createdAt": refund.Created.Format(time.RFC3339)}, nil
 }
 
 // Mandates.
@@ -708,22 +834,25 @@ func (f *Fake) listMandates(r *http.Request, _ map[string]any) (any, *apiError) 
 	if _, ok := f.customers[c]; !ok {
 		return nil, notFound("customer", c)
 	}
-	data := []any{}
+	ids := []string{}
 	for _, id := range sortedKeys(f.mandates) {
-		if m := f.mandates[id]; m.Customer == c {
-			details := map[string]any{}
-			switch m.Method {
-			case "creditcard":
-				details["cardNumber"], details["cardLabel"] = m.Card, m.Label
-			case "directdebit":
-				details["consumerAccount"], details["consumerName"] = m.Account, "Test Person"
-			}
-			data = append(data, map[string]any{"resource": "mandate", "id": m.ID, "mode": "test", "status": m.Status,
-				"method": m.Method, "details": details, "createdAt": m.Created.Format(time.RFC3339)})
+		if f.mandates[id].Customer == c {
+			ids = append(ids, id)
 		}
 	}
 
-	return list("mandates", data), nil
+	return f.list(r, "mandates", ids, func(id string) any {
+		m := f.mandates[id]
+		details := map[string]any{}
+		switch m.Method {
+		case "creditcard":
+			details["cardNumber"], details["cardLabel"] = m.Card, m.Label
+		case "directdebit":
+			details["consumerAccount"], details["consumerName"] = m.Account, "Test Person"
+		}
+		return map[string]any{"resource": "mandate", "id": m.ID, "mode": "test", "status": m.Status,
+			"method": m.Method, "details": details, "createdAt": m.Created.Format(time.RFC3339)}
+	}), nil
 }
 
 // Subscriptions.
@@ -810,16 +939,16 @@ func (f *Fake) listSubscriptions(r *http.Request, _ map[string]any) (any, *apiEr
 	if _, ok := f.customers[c]; !ok {
 		return nil, notFound("customer", c)
 	}
-	ids := sortedKeys(f.subscriptions)
-	slices.Reverse(ids)
-	data := []any{}
-	for _, id := range ids {
-		if s := f.subscriptions[id]; s.Customer == c {
-			data = append(data, f.subscriptionJSON(s))
+	all := sortedKeys(f.subscriptions)
+	slices.Reverse(all)
+	ids := []string{}
+	for _, id := range all {
+		if f.subscriptions[id].Customer == c {
+			ids = append(ids, id)
 		}
 	}
 
-	return list("subscriptions", data), nil
+	return f.list(r, "subscriptions", ids, func(id string) any { return f.subscriptionJSON(f.subscriptions[id]) }), nil
 }
 
 func (f *Fake) getSubscription(r *http.Request, _ map[string]any) (any, *apiError) {
@@ -839,16 +968,48 @@ func (f *Fake) updateSubscription(r *http.Request, body map[string]any) (any, *a
 	if s.Status == "canceled" || s.Status == "completed" {
 		return nil, unprocessable("Canceled subscriptions cannot be updated.", "")
 	}
+	// Everything is checked before anything changes, as Mollie does.
+	next := *s
+	if _, ok := body["amount"]; ok {
+		amount, apiErr := money(body, "amount")
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		next.Amount = amount
+	}
+	if v, ok := body["interval"]; ok {
+		interval, _ := v.(string)
+		if interval != "1 month" && interval != "12 months" && interval != "1 day" {
+			return nil, unprocessable("The interval is invalid.", "interval")
+		}
+		next.Interval = interval
+	}
+	if v := str(body, "startDate"); v != "" {
+		t, err := time.Parse(time.DateOnly, v)
+		if err != nil {
+			return nil, unprocessable("The start date is invalid.", "startDate")
+		}
+		next.Start, next.NextPayment = t, t
+	}
+	if d := str(body, "description"); d != "" {
+		for _, o := range f.subscriptions {
+			if o.ID != s.ID && o.Customer == s.Customer && o.Status == "active" && o.Description == d {
+				return nil, unprocessable("The description of a subscription must be unique among the customer's active subscriptions.", "description")
+			}
+		}
+		next.Description = d
+	}
 	if id := str(body, "mandateId"); id != "" {
 		m, ok := f.validMandate(s.Customer, id)
 		if !ok {
 			return nil, unprocessable("The mandate is not valid.", "mandateId")
 		}
-		s.Mandate = m.ID
-		if s.Status == "suspended" {
-			s.Status = "active"
+		next.Mandate = m.ID
+		if next.Status == "suspended" {
+			next.Status = "active"
 		}
 	}
+	*s = next
 
 	return f.subscriptionJSON(s), nil
 }
@@ -914,6 +1075,9 @@ type How struct {
 	Country string
 	// BillingCountry is the billing address's country, if any.
 	BillingCountry string
+	// Pending leaves the payment pending, as a SEPA payment is for days;
+	// Settle ends it paid or failed.
+	Pending bool
 }
 
 // Pay pays an open payment as the person would on the checkout page: paid,
@@ -932,6 +1096,15 @@ func (f *Fake) Pay(paymentID string, how How) error {
 	method := how.Method
 	if method == "" {
 		method = "creditcard"
+		if len(p.Methods) > 0 {
+			method = p.Methods[0]
+		}
+	}
+	if len(p.Methods) > 0 && !slices.Contains(p.Methods, method) {
+		return fmt.Errorf("payment %s can't be paid with %s (only %v)", paymentID, method, p.Methods)
+	}
+	if p.Amount.Cents < minimum(method, p.SequenceType) {
+		return fmt.Errorf("payment %s is below the minimum for %s", paymentID, method)
 	}
 	country := how.Country
 	if country == "" {
@@ -943,6 +1116,7 @@ func (f *Fake) Pay(paymentID string, how How) error {
 	case "directdebit":
 		p.Account = country + "55TEST0" + fmt.Sprintf("%09d", f.next)
 		m.Account = p.Account
+	case "paypal":
 	default:
 		p.CardCountry = country
 		m.Card, m.Label = "4242", "Visa"
@@ -951,9 +1125,98 @@ func (f *Fake) Pay(paymentID string, how How) error {
 		f.mandates[m.ID] = m
 		p.Mandate = m.ID
 	}
+	if how.Pending {
+		p.Status, p.Paid = "pending", time.Time{}
+		m.Status = "pending"
+	}
 	f.call(p.WebhookURL, p.ID)
 
 	return nil
+}
+
+// Settle ends a pending payment (a SEPA payment after its days) paid or
+// failed, with the webhook call.
+func (f *Fake) Settle(paymentID string, paid bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, ok := f.payments[paymentID]
+	if !ok || p.Status != "pending" {
+		return fmt.Errorf("payment %s isn't pending", paymentID)
+	}
+	if paid {
+		p.Status, p.Paid = "paid", f.now()
+	} else {
+		p.Status, p.Failed = "failed", f.now()
+	}
+	if m, ok := f.mandates[p.Mandate]; ok && p.SequenceType == "first" && m.Status == "pending" {
+		m.Status = map[bool]string{true: "valid", false: "invalid"}[paid]
+	}
+	f.call(p.WebhookURL, p.ID)
+
+	return nil
+}
+
+// CancelAtMollie cancels a subscription on Mollie's side (in the
+// dashboard, or by Mollie after a bank's refusals). No webhook: Mollie
+// calls none for subscriptions.
+func (f *Fake) CancelAtMollie(subscriptionID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.subscriptions[subscriptionID]
+	if !ok || !(s.Status == "active" || s.Status == "pending" || s.Status == "suspended") {
+		return fmt.Errorf("subscription %s isn't live", subscriptionID)
+	}
+	s.Status, s.Canceled = "canceled", f.now()
+
+	return nil
+}
+
+// RevokeMandate revokes a mandate, as the bank or the person does: it
+// can't be charged any more, and the subscriptions on it are cancelled
+// (Mollie's "all connected subscriptions will be canceled").
+func (f *Fake) RevokeMandate(mandateID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, ok := f.mandates[mandateID]
+	if !ok {
+		return fmt.Errorf("no mandate %s", mandateID)
+	}
+	m.Status = "invalid"
+	for _, s := range f.subscriptions {
+		if s.Mandate == m.ID && (s.Status == "active" || s.Status == "pending" || s.Status == "suspended") {
+			s.Status, s.Canceled = "canceled", f.now()
+		}
+	}
+
+	return nil
+}
+
+// InvalidateMandate marks a mandate invalid without touching the
+// subscriptions on it (a bank's return that says the mandate is gone).
+func (f *Fake) InvalidateMandate(mandateID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, ok := f.mandates[mandateID]
+	if !ok {
+		return fmt.Errorf("no mandate %s", mandateID)
+	}
+	m.Status = "invalid"
+
+	return nil
+}
+
+// Mandates returns the ids of a customer's mandates, oldest first.
+func (f *Fake) Mandates(customerID string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ids := []string{}
+	for _, id := range sortedKeys(f.mandates) {
+		if f.mandates[id].Customer == customerID {
+			ids = append(ids, id)
+		}
+	}
+
+	return ids
 }
 
 // Fail makes an open payment fail (failed, expired or canceled), as the
@@ -992,6 +1255,16 @@ func (f *Fake) Chargeback(paymentID string) error {
 // Renew makes the subscription's next payment, as Mollie does on its next
 // payment date: paid (paid true) or failed. It returns the payment's id.
 func (f *Fake) Renew(subscriptionID string, paid bool) (string, error) {
+	return f.renew(subscriptionID, map[bool]string{true: "paid", false: "failed"}[paid])
+}
+
+// RenewPending makes the subscription's next payment as a SEPA payment
+// starts: pending, until Settle.
+func (f *Fake) RenewPending(subscriptionID string) (string, error) {
+	return f.renew(subscriptionID, "pending")
+}
+
+func (f *Fake) renew(subscriptionID, status string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s, ok := f.subscriptions[subscriptionID]
@@ -1013,10 +1286,13 @@ func (f *Fake) Renew(subscriptionID string, paid bool) (string, error) {
 			p.CardCountry = "DE"
 		}
 	}
-	if paid {
+	switch status {
+	case "paid":
 		p.Status, p.Paid = "paid", created
-	} else {
+	case "failed":
 		p.Status, p.Failed = "failed", created
+	default:
+		p.Status = status
 	}
 	f.payments[p.ID] = p
 	if s.Interval == "12 months" {
@@ -1072,8 +1348,18 @@ func (f *Fake) checkoutPage(w http.ResponseWriter, r *http.Request) {
 		data = pageData{Title: "Pay (fake)", Back: p.RedirectURL,
 			Lines: []string{p.Description, fmt.Sprintf("%s, the amount the app asked for. This is a local fake: nothing is charged. Status: %s.", p.Amount, p.Status)}}
 		if p.Status == "open" {
-			data.Actions = []action{{"card", "Pay by card (Visa, Germany)"}, {"card-at", "Pay by card (Visa, Austria)"},
-				{"sepa", "Pay with iDEAL (SEPA mandate, Netherlands)"}, {"failed", "Fail the payment"}, {"canceled", "Cancel"}}
+			allowed := func(m string) bool { return len(p.Methods) == 0 || slices.Contains(p.Methods, m) }
+			if allowed("creditcard") {
+				data.Actions = append(data.Actions, action{"card", "Pay by card (Visa, Germany)"}, action{"card-at", "Pay by card (Visa, Austria)"})
+			}
+			if allowed("paypal") {
+				data.Actions = append(data.Actions, action{"paypal", "Pay with PayPal"})
+			}
+			if allowed("directdebit") && p.Amount.Cents > 0 {
+				data.Actions = append(data.Actions, action{"sepa", "Pay with iDEAL (SEPA mandate, Netherlands)"},
+					action{"sepa-pending", "Pay by bank, SEPA (pending for days)"})
+			}
+			data.Actions = append(data.Actions, action{"failed", "Fail the payment"}, action{"canceled", "Cancel"})
 		}
 	}
 	f.mu.Unlock()
@@ -1093,8 +1379,12 @@ func (f *Fake) checkoutAction(w http.ResponseWriter, r *http.Request) {
 		err = f.Pay(id, How{Method: "creditcard", Country: "DE"})
 	case "card-at":
 		err = f.Pay(id, How{Method: "creditcard", Country: "AT"})
+	case "paypal":
+		err = f.Pay(id, How{Method: "paypal", Country: "DE"})
 	case "sepa":
 		err = f.Pay(id, How{Method: "directdebit", Country: "NL"})
+	case "sepa-pending":
+		err = f.Pay(id, How{Method: "directdebit", Country: "DE", Pending: true})
 	case "failed", "canceled":
 		err = f.Fail(id, r.Form.Get("action"))
 	}
@@ -1131,7 +1421,9 @@ func (f *Fake) dashboardPage(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Unlock()
 	_ = page.Execute(w, pageData{Title: "Customer " + c + " (fake dashboard)", Lines: lines,
-		Actions: []action{{"renew", "Charge the next payment now: paid"}, {"fail", "Charge the next payment now: failed"}, {"chargeback", "Charge back the last paid payment"}}})
+		Actions: []action{{"renew", "Charge the next payment now: paid"}, {"fail", "Charge the next payment now: failed"},
+			{"chargeback", "Charge back the last paid payment"}, {"cancel", "Cancel the subscription on Mollie's side"},
+			{"revoke", "Revoke the mandate (the bank refuses)"}}})
 }
 
 func (f *Fake) dashboardAction(w http.ResponseWriter, r *http.Request) {
@@ -1142,6 +1434,18 @@ func (f *Fake) dashboardAction(w http.ResponseWriter, r *http.Request) {
 	case "renew", "fail":
 		for _, id := range f.LiveSubscriptions(c) {
 			if _, err = f.Renew(id, r.Form.Get("action") == "renew"); err != nil {
+				break
+			}
+		}
+	case "cancel":
+		for _, id := range f.LiveSubscriptions(c) {
+			if err = f.CancelAtMollie(id); err != nil {
+				break
+			}
+		}
+	case "revoke":
+		for _, id := range f.Mandates(c) {
+			if err = f.RevokeMandate(id); err != nil {
 				break
 			}
 		}

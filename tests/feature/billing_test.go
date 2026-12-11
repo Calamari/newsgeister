@@ -126,6 +126,25 @@ func subscribe(t *testing.T, client *laraveltest.Client, f *molliefake.Fake, use
 	return live[0]
 }
 
+// forgetBilling closes the person's billing and removes every billing row
+// of theirs, the tombstone too: on the committing database, the next
+// test's fake gives its customers the same ids.
+func forgetBilling(t *testing.T, ctx context.Context, userID int64) {
+	t.Helper()
+	var customerID string
+	_ = db.From(ctx).QueryRowContext(ctx, `select provider_customer_id from billing_customers where user_id = $1`, userID).Scan(&customerID)
+	if err := billing.CloseAccount(ctx, userID); err != nil {
+		t.Error(err)
+	}
+	exec(t, ctx, `delete from billing_receipts where user_id = $1`, userID)
+	if customerID == "" {
+		return
+	}
+	for _, table := range []string{"billing_duplicates", "billing_payments", "billing_subscriptions", "billing_customers"} {
+		exec(t, ctx, `delete from `+table+` where provider_customer_id = $1`, customerID)
+	}
+}
+
 func customerOf(t *testing.T, client *laraveltest.Client, userID int64) string {
 	t.Helper()
 	var id string
@@ -211,7 +230,7 @@ func TestTheUpgradeIsForTheSignedInPersonWithOneCustomer(t *testing.T) {
 	jonas := person(t, client, "jonas")
 	f.FailNextOn("POST /v2/payments", 2)
 	client.ActingAs(&jonas).Post("/billing/checkout", url.Values{"interval": {"yearly"}}).AssertRedirect("/settings").
-		AssertFlash("toast", "Mollie didn't answer, so the upgrade couldn't start. Nothing was charged. Try again in a minute.")
+		AssertFlash("toast", "Mollie didn't answer, so the upgrade couldn't start. Nothing was charged. Try again in a moment.")
 	upgrade(t, client, f, jonas, billing.Yearly)
 	if len(f.Customers()) != 2 {
 		t.Errorf("%d customers for two people after a failed start", len(f.Customers()))
@@ -231,12 +250,14 @@ func TestACheckoutLeftUnpaidSaysSoAndOffersUpgradeAgain(t *testing.T) {
 		AssertProp("billing.pending", true).AssertProp("billing.canUpgrade", false).
 		AssertProp("billing.lastCheckout", "open")
 
-	// Cancelled at Mollie: the return fetches it, and Settings says nothing
-	// was charged and offers Upgrade again at once, not after two minutes.
+	// Cancelled at Mollie: its webhook stores it, and Settings (polling,
+	// which reads the stored rows only) says nothing was charged and offers
+	// Upgrade again at once, not after two minutes.
 	if err := f.Fail(payment, "canceled"); err != nil {
 		t.Fatal(err)
 	}
-	settings.Get("/settings?payment=return").AssertOK().
+	flush(t, client, f)
+	settings.Get("/settings").AssertOK().
 		AssertProp("billing.pending", false).AssertProp("billing.canUpgrade", true).
 		AssertProp("billing.lastCheckout", "canceled")
 	if planOf(t, client, mara.ID) != domain.PlanFree {
@@ -324,13 +345,7 @@ func TestConcurrentWebhooksMakeOneSubscription(t *testing.T) {
 	client := tests.NewCommitting(t, env)
 	clockOf(f, client)
 	mara := person(t, client, fmt.Sprintf("conc_%d", stamp()))
-	t.Cleanup(func() {
-		ctx := context.WithoutCancel(client.Context())
-		exec(t, ctx, `delete from billing_receipts where user_id = $1`, mara.ID)
-		if err := billing.CloseAccount(ctx, mara.ID); err != nil {
-			t.Error(err)
-		}
-	})
+	t.Cleanup(func() { forgetBilling(t, context.WithoutCancel(client.Context()), mara.ID) })
 	payment := upgrade(t, client, f, mara, billing.Monthly)
 	_ = f.Pay(payment, molliefake.How{})
 	f.Pending()
@@ -485,8 +500,9 @@ func TestSwitchingBetweenMonthlyAndYearly(t *testing.T) {
 	reader.Put("/billing/interval", url.Values{"interval": {"monthly"}}).AssertRedirect("/settings").
 		AssertFlash("toast", "Your subscription is monthly already.")
 	reader.Put("/billing/interval", url.Values{"interval": {"yearly"}}).AssertRedirect("/settings")
+	// The subscription is changed in place, not replaced.
 	live := f.LiveSubscriptions(customerID)
-	if len(live) != 1 || live[0] == sub {
+	if len(live) != 1 || live[0] != sub || len(f.Subscriptions(customerID)) != 1 {
 		t.Fatalf("live after the switch: %v", live)
 	}
 	_, start, interval, amount, newMandate := f.Subscription(live[0])
@@ -514,7 +530,7 @@ func TestSwitchingBetweenMonthlyAndYearly(t *testing.T) {
 	}
 }
 
-func TestChangingThePaymentMethodRefundsTheCheckAndMovesTheSubscription(t *testing.T) {
+func TestChangingThePaymentMethodChargesNothingAndMovesTheSubscription(t *testing.T) {
 	f, env := fakeMollie(t)
 	client := tests.New(t, env)
 	clockOf(f, client)
@@ -524,22 +540,26 @@ func TestChangingThePaymentMethodRefundsTheCheckAndMovesTheSubscription(t *testi
 	res := client.ActingAs(&mara).WithoutRedirects().Post("/billing/payment-method", nil).AssertStatus(http.StatusFound)
 	check := strings.TrimPrefix(res.Header.Get("Location"), f.Base+"/checkout/")
 	p, err := newMollie(f).Payment(client.Context(), check)
-	if err != nil || p.Amount.Cents != 1 || p.Metadata.Purpose != mollie.PurposeMethod || p.SequenceType != "first" {
-		t.Fatalf("the method check: %+v %v", p, err)
+	if err != nil || p.Amount.Cents != 0 || p.Metadata.Purpose != mollie.PurposeMethod || p.SequenceType != "first" {
+		t.Fatalf("the method change: %+v %v", p, err)
 	}
-	if err := f.Pay(check, molliefake.How{Method: "directdebit", Country: "NL"}); err != nil {
+	// A zero payment: Mollie takes it by card or PayPal only.
+	if err := f.Pay(check, molliefake.How{Method: "directdebit", Country: "NL"}); err == nil {
+		t.Fatal("a zero first payment was paid by bank")
+	}
+	if err := f.Pay(check, molliefake.How{Method: "paypal"}); err != nil {
 		t.Fatal(err)
 	}
 	flush(t, client, f)
-	if amount, refunded := f.PaymentAmount(check); refunded != amount {
-		t.Errorf("the check was refunded %d of %d", refunded, amount)
+	if len(f.Refunds()) != 0 {
+		t.Errorf("refunds after a zero method change: %v", f.Refunds())
 	}
 	p, _ = newMollie(f).Payment(client.Context(), check)
 	if _, _, _, _, mandate := f.Subscription(sub); mandate != p.MandateID {
 		t.Errorf("the subscription charges %s, not the new mandate %s", mandate, p.MandateID)
 	}
 	settings := client.ActingAs(&mara).Get("/settings")
-	if method := settings.Prop[string]("billing.subscription.paymentMethod"); !strings.HasPrefix(method, "SEPA NL…") {
+	if method := settings.Prop[string]("billing.subscription.paymentMethod"); method != "PayPal" {
 		t.Errorf("payment method shown: %q", method)
 	}
 	settings.AssertInertiaMatches(func(props *webtest.JSON) { props.Count("billing.receipts", 1).Etc() })
@@ -656,7 +676,7 @@ func TestAChargebackIsPastDueAndANewMethodWithinTheGracePaysIt(t *testing.T) {
 	refunds := len(f.Refunds())
 	customerID := customerOf(t, client, mara.ID)
 	client.ActingAs(&mara).Put("/billing/interval", url.Values{"interval": {"yearly"}}).AssertRedirect("/settings")
-	if live := f.LiveSubscriptions(customerID); len(live) != 1 || live[0] == sub || len(f.Refunds()) != refunds {
+	if live := f.LiveSubscriptions(customerID); len(live) != 1 || live[0] != sub || len(f.Refunds()) != refunds {
 		t.Fatalf("after the switch: live %v, %d refunds (had %d)", live, len(f.Refunds()), refunds)
 	}
 	client.ActingAs(&mara).Post("/billing/cancel", nil).AssertRedirect("/settings")
@@ -724,8 +744,12 @@ func TestARepeatedCallQueuesAgainUnlessItsJobIsWaiting(t *testing.T) {
 	// Its job is waiting: a repeat call queues no second one.
 	call(t, client, payment)
 	client.AssertDatabaseCount("jobs", 1)
-	// The job is lost: the next call queues it again at once.
+	// The job is lost: a call within a quarter of an hour still counts on
+	// it; one after queues it again.
 	exec(t, client.Context(), `delete from jobs`)
+	call(t, client, payment)
+	client.AssertDatabaseCount("jobs", 0)
+	client.Travel(16 * time.Minute)
 	call(t, client, payment)
 	client.AssertDatabaseCount("jobs", 1)
 	client.Command("queue:work --queue=billing --stop-when-empty").AssertSuccessful()
@@ -757,10 +781,7 @@ func TestReceiptsCarryTheVATAndAreNumberedWithoutGaps(t *testing.T) {
 	t.Cleanup(func() {
 		ctx := context.WithoutCancel(client.Context())
 		for _, p := range people {
-			exec(t, ctx, `delete from billing_receipts where user_id = $1`, p.ID)
-			if err := billing.CloseAccount(ctx, p.ID); err != nil {
-				t.Error(err)
-			}
+			forgetBilling(t, ctx, p.ID)
 		}
 	})
 	payments := []string{}
@@ -992,13 +1013,20 @@ func TestClosingAnAccountEndsItsSubscriptionsAtMollie(t *testing.T) {
 	if f.PaymentStatus(open.ID) != "canceled" {
 		t.Errorf("the open payment is %s", f.PaymentStatus(open.ID))
 	}
-	client.AssertDatabaseCount("billing_subscriptions", 0).AssertDatabaseCount("billing_customers", 0).
-		AssertDatabaseCount("billing_payments", 0)
+	// The customer stays as a tombstone with its payments, for the books,
+	// without the person.
+	client.AssertDatabaseHas("billing_customers", db.Values{"user_id": nil, "provider_customer_id": customerID})
+	if n := count(t, client.Context(), `select count(*) from billing_payments where user_id is null`); n != 1 {
+		t.Errorf("%d payments kept without the person, want 1", n)
+	}
 	exec(t, client.Context(), `delete from users where id = $1`, mara.ID)
-	// The receipts stay for the books, without the person.
 	client.AssertDatabaseHas("billing_receipts", db.Values{"user_id": nil})
-	// The calls Mollie makes afterwards find nobody.
+	// The calls Mollie makes afterwards go through the tombstone: the
+	// receipted payment stays, nothing is made.
 	flush(t, client, f)
+	if len(f.Refunds()) != 0 || len(f.LiveSubscriptions(customerID)) != 0 {
+		t.Errorf("after the calls: refunds %v, live %v", f.Refunds(), f.LiveSubscriptions(customerID))
+	}
 }
 
 func TestTheRecommendDialogSaysAgainThatNewOnesArePublic(t *testing.T) {
@@ -1232,8 +1260,10 @@ func TestTheAdminSeesThisYearsPaymentsToOtherEUCountries(t *testing.T) {
 
 	// 1.11 (DE) + 11.11 (AT) in all; the Dutch payment was charged back.
 	client.ActingAs(&admin).Get("/admin/people").AssertOK().
-		AssertProp("year.year", date.Now(client.Context()).Year()).AssertProp("year.all", 1222).
-		AssertProp("year.abroad", 1111).AssertProp("year.smallBusiness", true)
+		AssertProp("years.years.0.year", date.Now(client.Context()).Year()).AssertProp("years.years.0.all.cents", 1222).
+		AssertProp("years.years.0.abroad.cents", 1111).AssertProp("years.years.0.unknown.cents", 0).
+		AssertProp("years.years.0.atMost.cents", 1111).AssertProp("years.years.1.all.cents", 0).
+		AssertProp("years.smallBusiness", true)
 	var country, mode string
 	_ = db.From(client.Context()).QueryRowContext(client.Context(),
 		`select vat_country, tax_mode from billing_payments where provider_payment_id = $1`, refunded).Scan(&country, &mode)
@@ -1323,13 +1353,7 @@ func TestMollieIsNeverAskedInsideATransaction(t *testing.T) {
 	}))
 	clockOf(f, client)
 	mara := person(t, client, fmt.Sprintf("slow_%d", stamp()))
-	t.Cleanup(func() {
-		ctx := context.WithoutCancel(client.Context())
-		exec(t, ctx, `delete from billing_receipts where user_id = $1`, mara.ID)
-		if err := billing.CloseAccount(ctx, mara.ID); err != nil {
-			t.Error(err)
-		}
-	})
+	t.Cleanup(func() { forgetBilling(t, context.WithoutCancel(client.Context()), mara.ID) })
 	sub := subscribe(t, client, f, mara, billing.Monthly, molliefake.How{})
 	mara = reload(t, client, mara.ID)
 	client.ActingAs(&mara).Put("/billing/interval", url.Values{"interval": {"yearly"}}).AssertRedirect("/settings")

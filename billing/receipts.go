@@ -124,12 +124,23 @@ func ReceiptMailOf(ctx context.Context, r store.Receipt) ReceiptMail {
 	}
 }
 
-// sendReceipts queues the mail of receipts just written.
+// sendReceipts queues the mail of receipts and records that it was
+// queued. The receipt is written with its mail not queued
+// (mail_queued_at), in the sync's transaction; the mail is queued after
+// the commit (Laravel Go queues after it, on the queue's own connection).
+// If the process stops in between, the hourly check queues it: no receipt
+// mail is lost (one may go out twice, if the record fails after the mail
+// was queued).
 func sendReceipts(ctx context.Context, receipts []store.Receipt) error {
 	var errs []error
+	st := services.From(ctx).Store
 	for _, r := range receipts {
 		if err := mail.To(mail.Addr(r.Email)).OnQueue(mailQueue).Queue(ctx, ReceiptMailOf(ctx, r)); err != nil {
 			errs = append(errs, fmt.Errorf("billing: queueing receipt %d: %w", r.Number, err))
+			continue
+		}
+		if err := st.NoteReceiptMailed(ctx, r.Number); err != nil {
+			errs = append(errs, err)
 		}
 	}
 

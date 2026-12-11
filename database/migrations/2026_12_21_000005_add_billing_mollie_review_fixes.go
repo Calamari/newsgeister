@@ -29,8 +29,9 @@ import (
 //     nobody of ours (Mollie, after the bank declined).
 //   - billing_duplicates also records the other refunds the app makes (a
 //     payment-method check, a payment after the account was closed).
-//   - billing_events.queued replaces looking for a waiting job in the
-//     jobs table; unknown_until remembers ids Mollie doesn't know.
+//   - billing_events.queued_at (when a job for the payment was queued and
+//     hasn't started) replaces looking for a waiting job in the jobs
+//     table; unknown_until remembers ids Mollie doesn't know.
 //   - billing_receipts.mail_queued_at: the receipt mail was queued; the
 //     hourly check queues the ones that weren't. New receipts default to
 //     the small business rule, as the setting does.
@@ -54,6 +55,9 @@ func addBillingMollieReviewFixes(ctx context.Context) error {
 		`alter table billing_payments alter column user_id drop not null`,
 		`alter table billing_subscriptions alter column user_id drop not null`,
 		`alter table billing_subscriptions add column ended_by text check (ended_by in ('person', 'app'))`,
+		// Before this, only the person and the app ended subscriptions as
+		// far as the app knew.
+		`update billing_subscriptions set ended_by = 'person' where status in ('canceled', 'completed')`,
 		`alter table billing_duplicates alter column user_id drop not null`,
 		`alter table billing_duplicates drop constraint billing_duplicates_kind_check`,
 		`alter table billing_duplicates add constraint billing_duplicates_kind_check
@@ -61,7 +65,7 @@ func addBillingMollieReviewFixes(ctx context.Context) error {
 		`alter table billing_duplicates alter column kept_object_id drop not null`,
 
 		`alter table billing_events
-			add column queued boolean not null default false,
+			add column queued_at timestamp(6) without time zone,
 			add column unknown_until timestamp(6) without time zone`,
 
 		`alter table billing_receipts add column mail_queued_at timestamp(6) without time zone`,

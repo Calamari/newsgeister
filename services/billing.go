@@ -25,6 +25,10 @@ type Billing struct {
 	// billing is off.
 	Provider    billing.Provider
 	Interactive billing.Provider
+	// ActionTimeout bounds what one action of a person (upgrade, cancel,
+	// keep, switch, payment method) waits for Mollie, every call together
+	// (MOLLIE_ACTION_TIMEOUT, 20s): well within the route's 30 seconds.
+	ActionTimeout time.Duration
 	// PriceMonthly and PriceYearly are the plan's gross prices in EUR
 	// (4.00 and 40.00 unless set). A new price applies to new
 	// subscriptions only.
@@ -125,6 +129,7 @@ func newBilling(env *config.Env, app config.App) Billing {
 		InteractiveTimeout: env.Value("MOLLIE_INTERACTIVE_TIMEOUT", 10*time.Second, time.ParseDuration),
 	})
 	b.Provider, b.Interactive = client, client.Interactive()
+	b.ActionTimeout = env.Value("MOLLIE_ACTION_TIMEOUT", 20*time.Second, time.ParseDuration)
 
 	return b
 }

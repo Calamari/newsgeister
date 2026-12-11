@@ -1,7 +1,7 @@
 // Package billingintervals switches the subscription between monthly and
-// yearly: the current one ends, and one at the other interval's price
-// starts on the same payment method when the paid period ends. Nothing is
-// charged now.
+// yearly: the subscription is changed in place at Mollie, to the other
+// interval at its price, from when the paid period ends, on the same
+// payment method. Nothing is charged now.
 package billingintervals
 
 import (
@@ -52,7 +52,7 @@ func Update(r *web.Request) *web.Response {
 		inertia.Flash(r, "toast", "Your payment method can't be charged any more. Update it first.")
 	default:
 		slog.ErrorContext(r, "Switching the interval at Mollie failed.", "user", user.ID, "error", err)
-		inertia.Flash(r, "toast", "Mollie didn't answer, so the switch may not have gone through. Check Settings and try again in a minute.")
+		inertia.Flash(r, "toast", "Mollie didn't answer, so the switch may not have gone through. Check Settings and try again in a moment.")
 	}
 
 	return web.RedirectRoute("settings.show")

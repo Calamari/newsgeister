@@ -168,7 +168,11 @@ type BillingSync struct {
 	// MandateInvalid: the live subscription's payment method no longer
 	// works (the bank revoked the mandate).
 	MandateInvalid bool
-	Tax            billing.Tax
+	// EndedBy says which subscriptions the app itself ended in this sync
+	// (EndedByApp); the rest that ended were ended by the person (noted
+	// when they cancelled) or by Mollie.
+	EndedBy map[string]string
+	Tax     billing.Tax
 }
 
 // Receipt is a receipt of a paid payment.
@@ -191,6 +195,10 @@ type Receipt struct {
 	PeriodEnd   time.Time       `json:"periodEnd"`
 	PaidAt      time.Time       `json:"paidAt"`
 	CreatedAt   time.Time       `json:"createdAt"`
+	// Refunded and ChargedBack are what became of the payment since (the
+	// receipt stays as it was written); filled by BillingReceipts only.
+	Refunded    billing.Money `json:"refunded"`
+	ChargedBack billing.Money `json:"chargedBack"`
 }
 
 // FinishBillingSync stores what a sync read from the provider, if no other
@@ -218,17 +226,17 @@ func (s *Store) FinishBillingSync(ctx context.Context, userID int64, start Billi
 		if _, err := s.exec(ctx, `
 			insert into billing_subscriptions (user_id, provider, provider_subscription_id, provider_customer_id, status,
 				interval, amount_cents, currency, mandate_id, start_date, next_payment_date, canceled_at, first_payment_id,
-				provider_created_at, created_at, updated_at)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)
+				provider_created_at, created_at, updated_at, ended_by)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16)
 			on conflict (provider, provider_subscription_id) do update set status = excluded.status,
 				interval = excluded.interval, amount_cents = excluded.amount_cents, currency = excluded.currency,
 				mandate_id = excluded.mandate_id, start_date = excluded.start_date,
 				next_payment_date = excluded.next_payment_date, canceled_at = excluded.canceled_at,
-				updated_at = excluded.updated_at
+				ended_by = coalesce(billing_subscriptions.ended_by, excluded.ended_by), updated_at = excluded.updated_at
 			where billing_subscriptions.user_id = excluded.user_id`,
 			userID, sync.Provider, sub.ID, sub.CustomerID, string(sub.Status), string(sub.Interval), sub.Amount.Cents,
 			sub.Amount.Currency, text(sub.MandateID), date(sub.StartDate), date(sub.NextPaymentDate), utc(sub.CanceledAt),
-			text(sub.Metadata.FirstPayment), sub.CreatedAt.UTC(), now); err != nil {
+			text(sub.Metadata.FirstPayment), sub.CreatedAt.UTC(), now, text(sync.EndedBy[sub.ID])); err != nil {
 			return false, false, "", nil, err
 		}
 	}
@@ -261,7 +269,12 @@ func (s *Store) FinishBillingSync(ctx context.Context, userID int64, start Billi
 				paid_at = excluded.paid_at, failed_at = excluded.failed_at,
 				charged_back_at = case when excluded.charged_back_cents > 0
 					then coalesce(billing_payments.charged_back_at, excluded.charged_back_at) end,
-				period_start = excluded.period_start, period_end = excluded.period_end,
+				-- A charged-back payment keeps the period it paid for, so the
+				-- lost period stays visible (receipts, admin).
+				period_start = case when excluded.charged_back_cents > 0
+					then coalesce(billing_payments.period_start, excluded.period_start) else excluded.period_start end,
+				period_end = case when excluded.charged_back_cents > 0
+					then coalesce(billing_payments.period_end, excluded.period_end) else excluded.period_end end,
 				vat_country = coalesce(billing_payments.vat_country, excluded.vat_country),
 				vat_evidence = coalesce(billing_payments.vat_evidence, excluded.vat_evidence),
 				vat_rate_basis_points = coalesce(billing_payments.vat_rate_basis_points, excluded.vat_rate_basis_points),
@@ -335,16 +348,27 @@ const receiptColumns = `number, coalesce(user_id, 0), provider_payment_id, email
 	vat_rate_basis_points, tax_mode, vat_country, vat_evidence, interval, period_start, period_end, paid_at, created_at`
 
 func scanReceipts(rows *sql.Rows) ([]Receipt, error) {
+	return scanReceiptsWith(rows, false)
+}
+
+// scanReceiptsWith scans receiptColumns, and with fate the payment's
+// refunded and charged-back cents after them.
+func scanReceiptsWith(rows *sql.Rows, fate bool) ([]Receipt, error) {
 	defer rows.Close()
 	receipts := []Receipt{}
 	for rows.Next() {
 		var r Receipt
 		var currency string
-		if err := rows.Scan(&r.Number, &r.UserID, &r.PaymentID, &r.Email, &r.Amount.Cents, &currency, &r.Net.Cents, &r.Tax.Cents,
-			&r.RateBasisPoints, &r.TaxMode, &r.Country, &r.Evidence, &r.Interval, &r.PeriodStart, &r.PeriodEnd, &r.PaidAt, &r.CreatedAt); err != nil {
+		dest := []any{&r.Number, &r.UserID, &r.PaymentID, &r.Email, &r.Amount.Cents, &currency, &r.Net.Cents, &r.Tax.Cents,
+			&r.RateBasisPoints, &r.TaxMode, &r.Country, &r.Evidence, &r.Interval, &r.PeriodStart, &r.PeriodEnd, &r.PaidAt, &r.CreatedAt}
+		if fate {
+			dest = append(dest, &r.Refunded.Cents, &r.ChargedBack.Cents)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 		r.Amount.Currency, r.Net.Currency, r.Tax.Currency = currency, currency, currency
+		r.Refunded.Currency, r.ChargedBack.Currency = currency, currency
 		r.PeriodStart, r.PeriodEnd, r.PaidAt, r.CreatedAt = r.PeriodStart.UTC(), r.PeriodEnd.UTC(), r.PaidAt.UTC(), r.CreatedAt.UTC()
 		receipts = append(receipts, r)
 	}
@@ -352,15 +376,22 @@ func scanReceipts(rows *sql.Rows) ([]Receipt, error) {
 	return receipts, rows.Err()
 }
 
-// BillingReceipts returns the person's receipts, newest first.
+// BillingReceipts returns the person's receipts, newest first, each with
+// what became of its payment (refunded, charged back): a period lost to a
+// chargeback stays listed, marked.
 func (s *Store) BillingReceipts(ctx context.Context, userID int64, limit int) ([]Receipt, error) {
-	rows, err := s.db(ctx).QueryContext(ctx, `select `+receiptColumns+` from billing_receipts
-		where user_id = $1 order by number desc limit $2`, userID, limit)
+	rows, err := s.db(ctx).QueryContext(ctx, `select `+receiptColumns+`,
+			coalesce(p.refunded_cents, 0), coalesce(p.charged_back_cents, 0)
+		from billing_receipts left join lateral (
+			select refunded_cents, charged_back_cents from billing_payments p
+			where p.provider = billing_receipts.provider and p.provider_payment_id = billing_receipts.provider_payment_id
+		) p on true
+		where billing_receipts.user_id = $1 order by number desc limit $2`, userID, limit)
 	if err != nil {
 		return nil, err
 	}
 
-	return scanReceipts(rows)
+	return scanReceiptsWith(rows, true)
 }
 
 func utc(t *time.Time) any {
@@ -405,15 +436,6 @@ func (s *Store) NoteBillingSyncFailure(ctx context.Context, userID int64) (failu
 	return failures, err
 }
 
-// NoteCheckoutReturn records that the person came back from the
-// provider's checkout; until their payment is processed, the Upgrade
-// buttons stay hidden for a while.
-func (s *Store) NoteCheckoutReturn(ctx context.Context, userID int64) error {
-	_, err := s.exec(ctx, `update billing_customers set checkout_returned_at = $2 where user_id = $1`, userID, s.now(ctx))
-
-	return err
-}
-
 // CheckoutPendingFor is how long after coming back from the checkout the
 // Upgrade buttons wait for the payment.
 const CheckoutPendingFor = 2 * time.Minute
@@ -449,7 +471,7 @@ func (s *Store) BillingStateOf(ctx context.Context, userID int64) (BillingState,
 				'') as status
 		)
 		select
-			exists (select from billing_subscriptions where user_id = $1 and status in ('pending', 'active', 'suspended')),
+			exists (select from billing_subscriptions where user_id = $1 and status in ('pending', 'active')),
 			-- Back from the checkout a moment ago, while Mollie hasn't
 			-- settled it either way.
 			coalesce((select c.checkout_returned_at > $2 from c), false)
@@ -480,6 +502,9 @@ type BillingSubscription struct {
 	StartDate       *time.Time                 `json:"startDate"`
 	NextPaymentDate *time.Time                 `json:"nextPaymentDate"`
 	CanceledAt      *time.Time                 `json:"canceledAt"`
+	// EndedBy is store.EndedByPerson, EndedByApp, or "" (still live, or
+	// ended by Mollie after the bank declined).
+	EndedBy string `json:"-"`
 }
 
 // Live reports whether the subscription still charges.
@@ -492,9 +517,9 @@ func (b BillingSubscription) Live() bool {
 func (s *Store) BillingSubscriptions(ctx context.Context, userID int64) ([]BillingSubscription, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		select provider_subscription_id, status, interval, amount_cents, currency, coalesce(mandate_id, ''), start_date,
-			next_payment_date, canceled_at
+			next_payment_date, canceled_at, coalesce(ended_by, '')
 		from billing_subscriptions where user_id = $1
-		order by status not in ('pending', 'active', 'suspended'), provider_created_at desc, id desc`, userID)
+		order by status not in ('pending', 'active'), provider_created_at desc, id desc`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -504,7 +529,8 @@ func (s *Store) BillingSubscriptions(ctx context.Context, userID int64) ([]Billi
 		var b BillingSubscription
 		var status, interval string
 		var start, next, canceled sql.NullTime
-		if err := rows.Scan(&b.ID, &status, &interval, &b.Amount.Cents, &b.Amount.Currency, &b.MandateID, &start, &next, &canceled); err != nil {
+		if err := rows.Scan(&b.ID, &status, &interval, &b.Amount.Cents, &b.Amount.Currency, &b.MandateID, &start, &next, &canceled,
+			&b.EndedBy); err != nil {
 			return nil, err
 		}
 		b.Status, b.Interval = billing.SubscriptionStatus(status), billing.Interval(interval)
@@ -523,6 +549,9 @@ type BillingAccount struct {
 	PastDueSince  *time.Time
 	GraceEnds     *time.Time
 	PaymentMethod string
+	// MandateInvalid: the live subscription's payment method no longer
+	// works.
+	MandateInvalid bool
 }
 
 // BillingAccountOf returns the person's stored standing; ok is false
@@ -531,9 +560,9 @@ func (s *Store) BillingAccountOf(ctx context.Context, userID int64) (a BillingAc
 	var dashboard, method sql.NullString
 	var paidUntil, pastDue, graceEnds sql.NullTime
 	err = s.db(ctx).QueryRowContext(ctx, `
-		select provider_customer_id, dashboard_url, paid_until, past_due_since, grace_ends, payment_method
+		select provider_customer_id, dashboard_url, paid_until, past_due_since, grace_ends, payment_method, mandate_invalid
 		from billing_customers where user_id = $1`, userID).
-		Scan(&a.CustomerID, &dashboard, &paidUntil, &pastDue, &graceEnds, &method)
+		Scan(&a.CustomerID, &dashboard, &paidUntil, &pastDue, &graceEnds, &method, &a.MandateInvalid)
 	if isNoRows(err) {
 		return a, false, nil
 	}
@@ -663,7 +692,7 @@ func (s *Store) DueBillingCustomers(ctx context.Context, now time.Time, limit in
 			and ((c.plan_paid_through <= $1 and c.plan_paid_through > $1 - interval '7 days'
 					and (c.synced_at is null or c.synced_at < c.plan_paid_through))
 				or (c.grace_ends <= $1 and exists (select from billing_subscriptions s
-					where s.user_id = c.user_id and s.status in ('pending', 'active', 'suspended'))))
+					where s.user_id = c.user_id and s.status in ('pending', 'active'))))
 		order by least(c.plan_paid_through, c.grace_ends) nulls first, c.user_id
 		limit $2`, now.UTC(), limit)
 	if err != nil {
@@ -679,7 +708,7 @@ func (s *Store) DueBillingCustomers(ctx context.Context, now time.Time, limit in
 func (s *Store) UnsyncedCustomers(ctx context.Context, before, now time.Time, limit int) ([]int64, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		select user_id from billing_customers
-		where (synced_at is null or synced_at < $1) and (sync_retry_at is null or sync_retry_at <= $2)
+		where user_id is not null and (synced_at is null or synced_at < $1) and (sync_retry_at is null or sync_retry_at <= $2)
 		order by synced_at nulls first, user_id
 		limit $3`, before.UTC(), now.UTC(), limit)
 	if err != nil {
@@ -692,7 +721,7 @@ func (s *Store) UnsyncedCustomers(ctx context.Context, before, now time.Time, li
 // CountBillingCustomers counts the people with a customer.
 func (s *Store) CountBillingCustomers(ctx context.Context) (int64, error) {
 	var n int64
-	err := s.db(ctx).QueryRowContext(ctx, `select count(*) from billing_customers`).Scan(&n)
+	err := s.db(ctx).QueryRowContext(ctx, `select count(*) from billing_customers where user_id is not null`).Scan(&n)
 
 	return n, err
 }
@@ -701,15 +730,23 @@ func (s *Store) CountBillingCustomers(ctx context.Context) (int64, error) {
 const (
 	DuplicatePayment      = "payment"
 	DuplicateSubscription = "subscription"
+	// RefundMethod: the check amount of a payment-method change (only the
+	// 0.01 EUR ones from before the zero-amount change were charged).
+	RefundMethod = "method"
+	// RefundClosed: a payment of a closed account, which gave no service.
+	RefundClosed = "closed"
 )
 
 // BillingDuplicate is a payment the person made twice, or a second live
-// subscription, which the app refunded or ended.
+// subscription, which the app refunded or ended; or another refund the
+// app made (RefundMethod, RefundClosed).
 type BillingDuplicate struct {
+	// UserID is 0 for a closed account.
 	UserID     int64
 	Provider   string
 	CustomerID string
-	// Kind is DuplicatePayment or DuplicateSubscription.
+	// Kind is DuplicatePayment, DuplicateSubscription, RefundMethod or
+	// RefundClosed.
 	Kind     string
 	ObjectID string
 	KeptID   string
@@ -735,36 +772,18 @@ func (s *Store) RecordBillingDuplicate(ctx context.Context, d BillingDuplicate) 
 		on conflict (provider, provider_object_id) do update set refund_payment_id = excluded.refund_payment_id,
 			refund_cents = excluded.refund_cents, refund_currency = excluded.refund_currency,
 			refund_error = excluded.refund_error, updated_at = excluded.updated_at`,
-		d.UserID, d.Provider, d.CustomerID, d.Kind, d.ObjectID, d.KeptID, text(d.Refund.PaymentID), amount,
+		nullID(d.UserID), d.Provider, d.CustomerID, d.Kind, d.ObjectID, text(d.KeptID), text(d.Refund.PaymentID), amount,
 		text(d.Refund.Amount.Currency), text(d.RefundError), now)
 
 	return err
 }
 
-// DeleteBilling removes the person's billing rows (after their
-// subscriptions were ended at the provider, for account deletion). The
-// receipts stay, for the books; they lose the link to the person when the
-// account is deleted.
-func (s *Store) DeleteBilling(ctx context.Context, userID int64) error {
-	for _, table := range []string{"billing_duplicates", "billing_payments", "billing_subscriptions", "billing_customers"} {
-		if _, err := s.exec(ctx, `delete from `+table+` where user_id = $1`, userID); err != nil {
-			return err
-		}
+func nullID(id int64) any {
+	if id == 0 {
+		return nil
 	}
 
-	return nil
-}
-
-// RecordBillingEvent notes a webhook call for an object: a new row, or one
-// more delivery of a known object (Mollie calls again on each change).
-func (s *Store) RecordBillingEvent(ctx context.Context, provider, id, kind string) error {
-	_, err := s.exec(ctx, `
-		insert into billing_events (id, provider, kind, received_at) values ($1, $2, $3, $4)
-		on conflict (id) do update set deliveries = billing_events.deliveries + 1, received_at = excluded.received_at,
-			attempts = 0, retry_at = null`,
-		id, provider, kind, s.now(ctx))
-
-	return err
+	return id
 }
 
 // BillingEventDeliveries returns how often an object's webhook was called
@@ -863,10 +882,22 @@ type BillingPerson struct {
 	PaidUntil          *time.Time `json:"paidUntil"`
 	PastDueSince       *time.Time `json:"pastDueSince"`
 	// Duplicates counts the duplicates the app refunded; RefundFailed is
-	// set when a refund didn't go through (an admin acts).
-	Duplicates   int       `json:"duplicates"`
-	RefundFailed bool      `json:"refundFailed"`
-	CreatedAt    time.Time `json:"createdAt"`
+	// set when a refund didn't go through (it is tried again; an admin
+	// looks if it stays).
+	Duplicates   int  `json:"duplicates"`
+	RefundFailed bool `json:"refundFailed"`
+	// ChargedBack is the latest period whose payment the bank took back,
+	// also an older one while later renewals are paid.
+	ChargedBack *ChargedBackPeriod `json:"chargedBack"`
+	CreatedAt   time.Time          `json:"createdAt"`
+}
+
+// ChargedBackPeriod is a paid period whose payment was charged back.
+type ChargedBackPeriod struct {
+	Start time.Time `json:"start"`
+	End   time.Time `json:"end"`
+	// At is when the app first saw the chargeback.
+	At *time.Time `json:"at"`
 }
 
 // BillingPeople lists people for the admin, newest first, from before the
@@ -878,17 +909,22 @@ func (s *Store) BillingPeople(ctx context.Context, prefix string, paidOnly bool,
 		select u.id, u.handle::text, `+planNow("$5")+`, u.plan_override is not null, u.plan_override_until,
 			coalesce(c.provider_customer_id, ''), coalesce(c.dashboard_url, ''), coalesce(bs.status, ''),
 			coalesce(bs.interval, ''), c.paid_until, c.past_due_since,
-			coalesce(d.n, 0), coalesce(d.failed, false), u.created_at
+			coalesce(d.n, 0), coalesce(d.failed, false), cb.period_start, cb.period_end, cb.charged_back_at, u.created_at
 		from users u
 		left join billing_customers c on c.user_id = u.id
 		left join lateral (
 			select status, interval from billing_subscriptions
 			where user_id = u.id
-			order by status not in ('pending', 'active', 'suspended'), provider_created_at desc, id desc limit 1
+			order by status not in ('pending', 'active'), provider_created_at desc, id desc limit 1
 		) bs on true
 		left join lateral (
 			select count(*) as n, bool_or(refund_error is not null) as failed from billing_duplicates where user_id = u.id
 		) d on true
+		left join lateral (
+			select period_start, period_end, charged_back_at from billing_payments
+			where user_id = u.id and charged_back_cents > 0 and period_start is not null
+			order by charged_back_at desc nulls last, period_start desc limit 1
+		) cb on true
 		where ($1 = '' or u.handle::text like $1 || '%') and (not $2 or `+planNow("$5")+` = 'paid') and ($3 = 0 or u.id < $3)
 		order by u.id desc limit $4`,
 		strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(prefix), paidOnly, after, limit, s.now(ctx))
@@ -899,10 +935,14 @@ func (s *Store) BillingPeople(ctx context.Context, prefix string, paidOnly bool,
 	people := []BillingPerson{}
 	for rows.Next() {
 		var p BillingPerson
-		var paidUntil, pastDue, until sql.NullTime
+		var paidUntil, pastDue, until, cbStart, cbEnd, cbAt sql.NullTime
 		if err := rows.Scan(&p.ID, &p.Handle, &p.Plan, &p.PlanOverride, &until, &p.CustomerID, &p.DashboardURL,
-			&p.SubscriptionStatus, &p.Interval, &paidUntil, &pastDue, &p.Duplicates, &p.RefundFailed, &p.CreatedAt); err != nil {
+			&p.SubscriptionStatus, &p.Interval, &paidUntil, &pastDue, &p.Duplicates, &p.RefundFailed, &cbStart, &cbEnd, &cbAt,
+			&p.CreatedAt); err != nil {
 			return nil, err
+		}
+		if cbStart.Valid && cbEnd.Valid {
+			p.ChargedBack = &ChargedBackPeriod{Start: cbStart.Time.UTC(), End: cbEnd.Time.UTC(), At: nullTime(cbAt)}
 		}
 		p.PaidUntil, p.PastDueSince, p.PlanOverrideUntil = nullTime(paidUntil), nullTime(pastDue), nullTime(until)
 		p.CreatedAt = p.CreatedAt.UTC()
@@ -928,28 +968,57 @@ func (s *Store) HasLiveSubscription(ctx context.Context, userID int64) (bool, er
 	return st.Live, err
 }
 
-// BillingYear is what people paid in one calendar year, after refunds
-// and chargebacks: in all, and to other EU countries by the country
-// evidence (the small business rule stops working past a threshold for
-// those, docs/how-to/billing.md).
+// BillingYear is what people paid in one calendar year (Europe/Berlin),
+// from the receipts (which stay when an account is closed), after
+// refunds and chargebacks: in all, to other EU countries by the country
+// evidence, and without evidence of a country (the receipt fell back to
+// the home country). Under the small business rule the total to other EU
+// countries decides when the rule stops working (docs/how-to/billing.md);
+// AtMost counts the payments without evidence to it as well, the figure
+// to watch.
 type BillingYear struct {
-	Year   int           `json:"year"`
-	All    billing.Money `json:"all"`
-	Abroad billing.Money `json:"abroad"`
+	Year    int           `json:"year"`
+	All     billing.Money `json:"all"`
+	Abroad  billing.Money `json:"abroad"`
+	Unknown billing.Money `json:"unknown"`
+	AtMost  billing.Money `json:"atMost"`
 }
 
-// BillingYearOf sums the paid periods of a calendar year (UTC); abroad
-// lists the other EU countries.
+// berlin is where the business's calendar year starts and ends.
+var berlin = mustLocation("Europe/Berlin")
+
+func mustLocation(name string) *time.Location {
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		panic(err)
+	}
+
+	return loc
+}
+
+// BillingYearOf sums the receipts paid in a calendar year in Berlin;
+// abroad lists the other EU countries.
 func (s *Store) BillingYearOf(ctx context.Context, year int, abroad []string) (BillingYear, error) {
-	y := BillingYear{Year: year, All: billing.Money{Currency: "EUR"}, Abroad: billing.Money{Currency: "EUR"}}
-	from := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
+	eur := billing.Money{Currency: "EUR"}
+	y := BillingYear{Year: year, All: eur, Abroad: eur, Unknown: eur, AtMost: eur}
+	from := time.Date(year, 1, 1, 0, 0, 0, 0, berlin)
 	err := s.db(ctx).QueryRowContext(ctx, `
-		select coalesce(sum(kept), 0), coalesce(sum(kept) filter (where vat_country = any($3)), 0)
+		select coalesce(sum(kept), 0),
+			coalesce(sum(kept) filter (where vat_country = any($3) and vat_evidence <> 'default'), 0),
+			coalesce(sum(kept) filter (where vat_evidence = 'default'), 0)
 		from (
-			select greatest(amount_cents - refunded_cents - charged_back_cents, 0) as kept, vat_country
-			from billing_payments
-			where period_start is not null and currency = 'EUR' and paid_at >= $1 and paid_at < $2
-		) p`, from, from.AddDate(1, 0, 0), labelsArg(abroad)).Scan(&y.All.Cents, &y.Abroad.Cents)
+			select greatest(r.amount_cents - coalesce(p.refunded_cents, 0) - coalesce(p.charged_back_cents, 0), 0) as kept,
+				r.vat_country, r.vat_evidence
+			from billing_receipts r
+			left join billing_payments p on p.provider = r.provider and p.provider_payment_id = r.provider_payment_id
+			where r.currency = 'EUR' and r.paid_at >= $1 and r.paid_at < $2
+		) x`, from.UTC(), from.AddDate(1, 0, 0).UTC(), labelsArg(abroad)).Scan(&y.All.Cents, &y.Abroad.Cents, &y.Unknown.Cents)
+	y.AtMost.Cents = y.Abroad.Cents + y.Unknown.Cents
 
 	return y, err
+}
+
+// BerlinYear is the calendar year in Berlin at t.
+func BerlinYear(t time.Time) int {
+	return t.In(berlin).Year()
 }

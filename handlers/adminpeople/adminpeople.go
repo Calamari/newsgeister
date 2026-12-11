@@ -15,6 +15,7 @@ import (
 	"app/billing"
 	internalbilling "app/internal/billing"
 	"app/internal/domain"
+	"app/internal/store"
 	"app/services"
 )
 
@@ -58,14 +59,28 @@ func Index(r *web.Request) *web.Response {
 			paid, all, err := st.CountPlans(ctx)
 			return map[string]int64{"paid": paid, "all": all}, err
 		},
-		// What people paid this calendar year, and how much of it to other
-		// EU countries: under the small business rule that total decides
-		// when the rule stops working (docs/how-to/billing.md).
-		"year": func(ctx context.Context) (map[string]any, error) {
+		// What people paid this calendar year and the last (in Berlin), from
+		// the receipts, and how much of it to other EU countries: under the
+		// small business rule that total decides when the rule stops
+		// working (docs/how-to/billing.md). Payments without evidence of a
+		// country are shown apart, and counted into the "at most" figure.
+		"years": func(ctx context.Context) (map[string]any, error) {
 			cfg := services.From(ctx).Billing
-			y, err := st.BillingYearOf(ctx, date.Now(ctx).UTC().Year(), cfg.Tax.Rates.Abroad())
-			return map[string]any{"year": y.Year, "all": y.All.Cents, "abroad": y.Abroad.Cents,
-				"smallBusiness": cfg.Tax.Mode != internalbilling.TaxVAT}, err
+			this := store.BerlinYear(date.Now(ctx))
+			years := []store.BillingYear{}
+			for _, year := range []int{this, this - 1} {
+				y, err := st.BillingYearOf(ctx, year, cfg.Tax.Rates.Abroad())
+				if err != nil {
+					return nil, err
+				}
+				years = append(years, y)
+			}
+			return map[string]any{"years": years, "smallBusiness": cfg.Tax.Mode != internalbilling.TaxVAT}, nil
+		},
+		// Refunds Mollie refused, also those of closed accounts; each is
+		// tried again until it goes through.
+		"failedRefunds": func(ctx context.Context) ([]store.FailedRefund, error) {
+			return st.FailedRefunds(ctx, 20)
 		},
 	})
 }

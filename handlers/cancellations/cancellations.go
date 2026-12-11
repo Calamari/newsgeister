@@ -11,6 +11,8 @@ import (
 	"errors"
 	"log/slog"
 
+	"go.laravel.com/date"
+
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
 
@@ -40,11 +42,13 @@ func Store(r *web.Request) *web.Response {
 		return web.RedirectRoute("settings.show")
 	case err != nil:
 		slog.ErrorContext(r, "Cancelling the subscription at Mollie failed.", "user", user.ID, "error", err)
-		inertia.Flash(r, "toast", "Mollie didn't answer, so the cancellation may not have gone through. Try again in a minute.")
+		inertia.Flash(r, "toast", "Mollie didn't answer, so the cancellation may not have gone through. Try again in a moment.")
 		return web.RedirectRoute("billing.cancellation.create")
 	}
+	// The paid plan's end only when it is still ahead: while a payment is
+	// owed, the period paid for has ended already.
 	sub, err := billing.CurrentView(r, user.ID)
-	if err == nil && sub != nil && sub.PaidUntil != nil {
+	if err == nil && sub != nil && sub.PaidUntil != nil && sub.PaidUntil.After(date.Now(r)) {
 		inertia.Flash(r, "toast", "Your subscription is cancelled. Nothing more is charged; you keep the paid plan until "+billing.Date(*sub.PaidUntil)+".")
 	} else {
 		inertia.Flash(r, "toast", "Your subscription is cancelled. Nothing more is charged.")
@@ -67,9 +71,11 @@ func Destroy(r *web.Request) *web.Response {
 		inertia.Flash(r, "toast", "A payment is being processed. Try again once it has gone through.")
 	case errors.Is(err, billing.ErrNoMandate):
 		inertia.Flash(r, "toast", "Your payment method can't be charged any more; upgrade again when your paid period ends.")
+	case errors.Is(err, billing.ErrCancelled):
+		inertia.Flash(r, "toast", "You cancelled at the same moment, so your subscription stays cancelled. Keep it again if you want it to go on.")
 	default:
 		slog.ErrorContext(r, "Keeping the subscription at Mollie failed.", "user", user.ID, "error", err)
-		inertia.Flash(r, "toast", "Mollie didn't answer, so your subscription may not go on. Try again in a minute.")
+		inertia.Flash(r, "toast", "Mollie didn't answer, so your subscription may not go on. Try again in a moment.")
 	}
 
 	return web.RedirectRoute("settings.show")

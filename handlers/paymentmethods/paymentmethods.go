@@ -1,7 +1,9 @@
 // Package paymentmethods sends the person to Mollie's checkout to give a
 // new payment method ("Change payment method" in Settings). While a payment
-// is owed, that checkout takes it; otherwise it takes 0.01 EUR, refunded
-// at once. The subscription charges the new method from then on.
+// is owed, that checkout takes it, with any method; otherwise it is a zero
+// payment by card or PayPal (the methods Mollie takes a zero amount with),
+// which charges nothing. The subscription charges the new method from then
+// on.
 package paymentmethods
 
 import (
@@ -27,7 +29,7 @@ func Store(r *web.Request) *web.Response {
 		inertia.Flash(r, "toast", "A payment is being processed. Try again once it has gone through.")
 	default:
 		slog.ErrorContext(r, "Starting a payment method change at Mollie failed.", "user", user.ID, "error", err)
-		inertia.Flash(r, "toast", "Mollie didn't answer. Nothing was charged. Try again in a minute.")
+		inertia.Flash(r, "toast", "Mollie didn't answer, so the payment method couldn't be changed. Nothing was charged. Try again in a moment.")
 	}
 
 	return web.RedirectRoute("settings.show")

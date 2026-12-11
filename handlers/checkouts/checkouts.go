@@ -45,7 +45,7 @@ func Store(r *web.Request) *web.Response {
 		inertia.Flash(r, "toast", "You are on the paid plan already.")
 	default:
 		slog.ErrorContext(r, "Starting the upgrade at Mollie failed.", "user", user.ID, "error", err)
-		inertia.Flash(r, "toast", "Mollie didn't answer, so the upgrade couldn't start. Nothing was charged. Try again in a minute.")
+		inertia.Flash(r, "toast", "Mollie didn't answer, so the upgrade couldn't start. Nothing was charged. Try again in a moment.")
 	}
 
 	return web.RedirectRoute("settings.show")

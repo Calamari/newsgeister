@@ -38,7 +38,21 @@ type Provider interface {
 	// CancelSubscription ends the subscription at once: nothing more is
 	// charged. One that ended already is returned as it is.
 	CancelSubscription(ctx context.Context, customerID, id string) (Subscription, error)
-	UpdateSubscriptionMandate(ctx context.Context, customerID, id, mandateID string) (Subscription, error)
+	// UpdateSubscription changes a live subscription in place (a
+	// cancelled one can't be): what u sets, nothing else.
+	UpdateSubscription(ctx context.Context, customerID, id string, u SubscriptionUpdate) (Subscription, error)
+}
+
+// SubscriptionUpdate is a change to a live subscription; zero fields stay
+// as they are.
+type SubscriptionUpdate struct {
+	Amount      Money
+	Interval    Interval
+	StartDate   *time.Time
+	Description string
+	MandateID   string
+	// IdempotencyKey makes a repeat give the first answer.
+	IdempotencyKey string
 }
 
 // ErrNotFound is returned for an object the provider doesn't have (or
@@ -131,8 +145,9 @@ const (
 	// PurposeMakeUp: the period a failed or charged-back payment left
 	// unpaid, with a new payment method.
 	PurposeMakeUp Purpose = "makeup"
-	// PurposeMethod: a new payment method while nothing is owed; the
-	// smallest amount, refunded at once.
+	// PurposeMethod: a new payment method while nothing is owed: a first
+	// payment of 0.00 EUR by card or PayPal (the methods Mollie takes a
+	// zero amount with), which charges nothing.
 	PurposeMethod Purpose = "method"
 )
 
@@ -151,8 +166,11 @@ type Metadata struct {
 
 // NewFirstPayment is a first payment to start.
 type NewFirstPayment struct {
-	CustomerID     string
-	Amount         Money
+	CustomerID string
+	Amount     Money
+	// Methods limits the methods offered on the checkout (none: every
+	// method the profile has).
+	Methods        []string
 	Description    string
 	RedirectURL    string
 	WebhookURL     string
@@ -265,9 +283,11 @@ const (
 	SubscriptionCompleted SubscriptionStatus = "completed"
 )
 
-// Live reports whether the subscription still charges (or will).
+// Live reports whether the subscription still charges (or will). A
+// suspended one doesn't: Mollie stopped it after its mandate's payments
+// kept failing, and the app ends it like one Mollie cancelled.
 func (s SubscriptionStatus) Live() bool {
-	return s == SubscriptionPending || s == SubscriptionActive || s == SubscriptionSuspended
+	return s == SubscriptionPending || s == SubscriptionActive
 }
 
 // NewSubscription is a subscription to make on a mandate.

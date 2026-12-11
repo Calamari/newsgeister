@@ -27,7 +27,8 @@ type MollieConfig struct {
 	// three times.
 	Timeout time.Duration
 	// InteractiveTimeout bounds each request made while a person waits,
-	// which is tried twice at most.
+	// which is tried once, and a second time only if the request's
+	// deadline leaves room for it.
 	InteractiveTimeout time.Duration
 }
 
@@ -69,7 +70,7 @@ func NewMollie(cfg MollieConfig) *Mollie {
 }
 
 // Interactive returns the client for requests a person waits for: a short
-// timeout and two attempts at most.
+// timeout, and a second attempt only if the deadline leaves room for it.
 func (m *Mollie) Interactive() *Mollie {
 	return m.quick
 }
@@ -124,10 +125,16 @@ func (m *Mollie) call(ctx context.Context, method, path, key string, body, out a
 	var err error
 	for attempt := range m.attempts {
 		if attempt > 0 {
+			wait := time.Duration(attempt) * 300 * time.Millisecond
+			// A retry only when the caller's deadline leaves room for a
+			// whole request: a person waiting gets an answer in time.
+			if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < wait+m.http.Timeout {
+				return err
+			}
 			select {
 			case <-ctx.Done():
 				return err
-			case <-time.After(time.Duration(attempt) * 300 * time.Millisecond):
+			case <-time.After(wait):
 			}
 		}
 		if err = m.once(ctx, method, path, key, payload, out); err == nil || !retryable(err) {
@@ -334,7 +341,7 @@ func isLetters(s string) bool {
 
 func (m *Mollie) CreateFirstPayment(ctx context.Context, p NewFirstPayment) (Payment, error) {
 	var out paymentJSON
-	err := m.call(ctx, http.MethodPost, "/payments", p.IdempotencyKey, map[string]any{
+	body := map[string]any{
 		"amount":       toAmount(p.Amount),
 		"description":  p.Description,
 		"redirectUrl":  p.RedirectURL,
@@ -342,7 +349,11 @@ func (m *Mollie) CreateFirstPayment(ctx context.Context, p NewFirstPayment) (Pay
 		"customerId":   p.CustomerID,
 		"sequenceType": "first",
 		"metadata":     p.Metadata,
-	}, &out)
+	}
+	if len(p.Methods) > 0 {
+		body["method"] = p.Methods
+	}
+	err := m.call(ctx, http.MethodPost, "/payments", p.IdempotencyKey, body, &out)
 
 	return out.payment(), err
 }
@@ -355,21 +366,43 @@ func (m *Mollie) Payment(ctx context.Context, id string) (Payment, error) {
 }
 
 func (m *Mollie) CustomerPayments(ctx context.Context, customerID string, limit int) ([]Payment, error) {
-	var out struct {
-		Embedded struct {
-			Payments []paymentJSON `json:"payments"`
-		} `json:"_embedded"`
-	}
-	path := "/customers/" + url.PathEscape(customerID) + "/payments?limit=" + strconv.Itoa(min(max(limit, 1), 250))
-	if err := m.call(ctx, http.MethodGet, path, "", nil, &out); err != nil {
-		return nil, err
-	}
-	payments := make([]Payment, 0, len(out.Embedded.Payments))
-	for _, p := range out.Embedded.Payments {
-		payments = append(payments, p.payment())
+	limit = max(limit, 1)
+	payments := []Payment{}
+	path := "/customers/" + url.PathEscape(customerID) + "/payments?limit=" + strconv.Itoa(min(limit, 250))
+	for path != "" && len(payments) < limit {
+		var out struct {
+			Embedded struct {
+				Payments []paymentJSON `json:"payments"`
+			} `json:"_embedded"`
+			Links pageLinks `json:"_links"`
+		}
+		if err := m.call(ctx, http.MethodGet, path, "", nil, &out); err != nil {
+			return nil, err
+		}
+		for _, p := range out.Embedded.Payments {
+			if len(payments) < limit {
+				payments = append(payments, p.payment())
+			}
+		}
+		path = m.next(out.Links)
 	}
 
 	return payments, nil
+}
+
+// pageLinks are a list page's links: the next page, if any.
+type pageLinks struct {
+	Next *link `json:"next"`
+}
+
+// next is the path of the next page of a list, or "" on the last; a link
+// elsewhere than the API is not followed.
+func (m *Mollie) next(l pageLinks) string {
+	if l.Next == nil || !strings.HasPrefix(l.Next.Href, m.base+"/") {
+		return ""
+	}
+
+	return strings.TrimPrefix(l.Next.Href, m.base)
 }
 
 func (m *Mollie) CancelPayment(ctx context.Context, id string) error {
@@ -392,6 +425,21 @@ func (m *Mollie) Refund(ctx context.Context, r NewRefund) (Refund, error) {
 // Mandates.
 
 func (m *Mollie) Mandates(ctx context.Context, customerID string) ([]Mandate, error) {
+	mandates := []Mandate{}
+	path := "/customers/" + url.PathEscape(customerID) + "/mandates?limit=250"
+	for path != "" {
+		page, links, err := m.mandatePage(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		mandates = append(mandates, page...)
+		path = m.next(links)
+	}
+
+	return mandates, nil
+}
+
+func (m *Mollie) mandatePage(ctx context.Context, path string) ([]Mandate, pageLinks, error) {
 	var out struct {
 		Embedded struct {
 			Mandates []struct {
@@ -406,9 +454,10 @@ func (m *Mollie) Mandates(ctx context.Context, customerID string) ([]Mandate, er
 				} `json:"details"`
 			} `json:"mandates"`
 		} `json:"_embedded"`
+		Links pageLinks `json:"_links"`
 	}
-	if err := m.call(ctx, http.MethodGet, "/customers/"+url.PathEscape(customerID)+"/mandates?limit=250", "", nil, &out); err != nil {
-		return nil, err
+	if err := m.call(ctx, http.MethodGet, path, "", nil, &out); err != nil {
+		return nil, pageLinks{}, err
 	}
 	mandates := []Mandate{}
 	for _, md := range out.Embedded.Mandates {
@@ -420,7 +469,7 @@ func (m *Mollie) Mandates(ctx context.Context, customerID string) ([]Mandate, er
 		mandates = append(mandates, mandate)
 	}
 
-	return mandates, nil
+	return mandates, out.Links, nil
 }
 
 // MandateSummary describes a mandate without giving the whole number
@@ -525,9 +574,7 @@ func (m *Mollie) Subscriptions(ctx context.Context, customerID string) ([]Subscr
 			Embedded struct {
 				Subscriptions []subscriptionJSON `json:"subscriptions"`
 			} `json:"_embedded"`
-			Links struct {
-				Next *link `json:"next"`
-			} `json:"_links"`
+			Links pageLinks `json:"_links"`
 		}
 		if err := m.call(ctx, http.MethodGet, path, "", nil, &out); err != nil {
 			return nil, err
@@ -535,10 +582,7 @@ func (m *Mollie) Subscriptions(ctx context.Context, customerID string) ([]Subscr
 		for _, s := range out.Embedded.Subscriptions {
 			subs = append(subs, s.subscription())
 		}
-		path = ""
-		if out.Links.Next != nil && strings.HasPrefix(out.Links.Next.Href, m.base) {
-			path = strings.TrimPrefix(out.Links.Next.Href, m.base)
-		}
+		path = m.next(out.Links)
 	}
 
 	return subs, nil
@@ -564,10 +608,26 @@ func (m *Mollie) CancelSubscription(ctx context.Context, customerID, id string) 
 	return Subscription{}, err
 }
 
-func (m *Mollie) UpdateSubscriptionMandate(ctx context.Context, customerID, id, mandateID string) (Subscription, error) {
+func (m *Mollie) UpdateSubscription(ctx context.Context, customerID, id string, u SubscriptionUpdate) (Subscription, error) {
+	body := map[string]any{}
+	if u.Amount.Cents > 0 {
+		body["amount"] = toAmount(u.Amount)
+	}
+	if u.Interval != "" {
+		body["interval"] = mollieInterval(u.Interval)
+	}
+	if u.StartDate != nil {
+		body["startDate"] = u.StartDate.UTC().Format(time.DateOnly)
+	}
+	if u.Description != "" {
+		body["description"] = u.Description
+	}
+	if u.MandateID != "" {
+		body["mandateId"] = u.MandateID
+	}
 	var out subscriptionJSON
-	err := m.call(ctx, http.MethodPatch, "/customers/"+url.PathEscape(customerID)+"/subscriptions/"+url.PathEscape(id), "",
-		map[string]any{"mandateId": mandateID}, &out)
+	err := m.call(ctx, http.MethodPatch, "/customers/"+url.PathEscape(customerID)+"/subscriptions/"+url.PathEscape(id), u.IdempotencyKey,
+		body, &out)
 
 	return out.subscription(), err
 }

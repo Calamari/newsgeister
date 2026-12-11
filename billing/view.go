@@ -16,8 +16,8 @@ import (
 // SubscriptionView is the person's subscription as Settings and the
 // cancel page show it.
 type SubscriptionView struct {
-	// Status is Mollie's: active, pending (starts later), suspended,
-	// canceled.
+	// Status is Mollie's: active, pending (starts later), canceled
+	// (a suspended one is ended like a cancelled one).
 	Status   string `json:"status"`
 	Live     bool   `json:"live"`
 	Interval string `json:"interval"`
@@ -39,6 +39,15 @@ type SubscriptionView struct {
 	PaymentMethod string `json:"paymentMethod"`
 	// CanSwitch: monthly and yearly can be swapped (live, nothing owed).
 	CanSwitch bool `json:"canSwitch"`
+	// CanChangeMethod: the payment method can be changed (live), also
+	// while a payment is owed, when the checkout takes it.
+	CanChangeMethod bool `json:"canChangeMethod"`
+	// MethodInvalid: the bank revoked the payment method; the next payment
+	// fails unless it is changed.
+	MethodInvalid bool `json:"methodInvalid"`
+	// PaidAhead: the period paid for still runs (the cancel page promises
+	// the plan until PaidUntil only then).
+	PaidAhead bool `json:"paidAhead"`
 }
 
 // ReceiptView is a receipt in Settings.
@@ -53,6 +62,10 @@ type ReceiptView struct {
 	Country       string    `json:"country"`
 	PeriodStart   time.Time `json:"periodStart"`
 	PeriodEnd     time.Time `json:"periodEnd"`
+	// ChargedBack: the bank took the payment back, so the period wasn't
+	// paid for after all; Refunded: some or all of it was refunded.
+	ChargedBack bool `json:"chargedBack"`
+	Refunded    bool `json:"refunded"`
 }
 
 // View is the billing part of Settings.
@@ -80,7 +93,15 @@ type View struct {
 	CanUpgrade bool `json:"canUpgrade"`
 	// Receipts are the person's receipts, newest first.
 	Receipts []ReceiptView `json:"receipts"`
+	// EndedByBank: the person's subscription ended on Mollie's side (the
+	// bank declined its payments, or the mandate was revoked) in the last
+	// 90 days, and nothing charges now: Settings says so calmly.
+	EndedByBank bool `json:"endedByBank"`
 }
+
+// endedByBankShown is how long Settings mentions a subscription Mollie
+// ended.
+const endedByBankShown = 90 * 24 * time.Hour
 
 // receiptsShown bounds the receipts listed in Settings.
 const receiptsShown = 50
@@ -112,8 +133,11 @@ func CurrentView(ctx context.Context, userID int64) (*SubscriptionView, error) {
 		v.NextPaymentDate = sub.NextPaymentDate
 	}
 	v.Cancelled = !sub.Live()
-	v.CanKeep = v.Cancelled && paidAhead
-	v.CanSwitch = sub.Live() && !v.PastDue && paidAhead && sub.Status != billing.SubscriptionSuspended
+	v.PaidAhead = paidAhead
+	v.CanKeep = v.Cancelled && paidAhead && sub.EndedBy != ""
+	v.CanSwitch = sub.Live() && !v.PastDue && paidAhead
+	v.CanChangeMethod = sub.Live()
+	v.MethodInvalid = sub.Live() && acct.MandateInvalid
 	if !v.PastDue {
 		v.GraceEnds = nil
 	}
@@ -138,6 +162,16 @@ func ViewFor(ctx context.Context, user *models.User) (View, error) {
 	if v.Subscription, err = CurrentView(ctx, user.ID); err != nil {
 		return v, err
 	}
+	if v.Subscription == nil || !v.Subscription.Live {
+		subs, err := svc.Store.BillingSubscriptions(ctx, user.ID)
+		if err != nil {
+			return v, err
+		}
+		if len(subs) > 0 && !subs[0].Live() && subs[0].EndedBy == "" && subs[0].CanceledAt != nil &&
+			date.Now(ctx).Sub(*subs[0].CanceledAt) < endedByBankShown {
+			v.EndedByBank = true
+		}
+	}
 	state, err := svc.Store.BillingStateOf(ctx, user.ID)
 	if err != nil {
 		return v, err
@@ -154,6 +188,7 @@ func receiptView(ctx context.Context, r store.Receipt) ReceiptView {
 	v := ReceiptView{
 		Number: ReceiptNumber(ctx, r.Number), PaidAt: r.PaidAt, Amount: r.Amount.String(), Country: r.Country,
 		PeriodStart: r.PeriodStart, PeriodEnd: r.PeriodEnd, SmallBusiness: r.TaxMode == billing.TaxSmallBusiness,
+		ChargedBack: r.ChargedBack.Cents > 0, Refunded: r.Refunded.Cents > 0,
 	}
 	if !v.SmallBusiness {
 		v.Tax, v.Rate = r.Tax.String(), billing.FormatRate(r.RateBasisPoints)
@@ -179,20 +214,18 @@ func CanUpgrade(ctx context.Context, user *models.User) (bool, error) {
 }
 
 // CheckoutReturned notes that the person came back from Mollie's checkout,
-// so the Upgrade buttons wait for the payment, and syncs them at once:
+// so the Upgrade buttons wait for the payment, and queues a sync of them:
 // the webhook may come later (or, in development, not reach the app).
+// Once per checkout: the page strips ?payment=return after the first
+// load, and its polling (or a reload) reads the stored rows only.
 func CheckoutReturned(ctx context.Context, user *models.User) error {
 	svc := services.From(ctx)
 	if !svc.Billing.Enabled {
 		return nil
 	}
-	if _, ok, err := svc.Store.BillingCustomer(ctx, user.ID); err != nil || !ok {
+	first, err := svc.Store.NoteCheckoutReturnOnce(ctx, user.ID)
+	if err != nil || !first {
 		return err
-	}
-	if user.CurrentPlan(ctx) != domain.PlanPaid {
-		if err := svc.Store.NoteCheckoutReturn(ctx, user.ID); err != nil {
-			return err
-		}
 	}
 	storeNow(ctx, user.ID)
 

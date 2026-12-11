@@ -3,9 +3,9 @@
 // checkout, the subscription the app makes on the mandate that payment
 // gives, cancelling, keeping, switching between monthly and yearly and
 // changing the payment method on our own pages, the webhook and the jobs
-// that keep users.plan in step with the payments, and the receipts. The
-// browser never says which plan someone is on: the plan is derived from
-// the payments as Mollie reports them.
+// that keep the paid period in step with the payments, and the receipts.
+// The browser never says which plan someone is on: the plan is worked out
+// from the period the payments pay for, as Mollie reports them.
 package billing
 
 import (
@@ -20,6 +20,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
+	gosync "sync"
 	"time"
 
 	"go.laravel.com/date"
@@ -38,7 +39,7 @@ import (
 const Queue = "billing"
 
 // Jobs are the queued jobs of this package.
-var Jobs = []any{SyncPayment{}, SyncCustomer{}, CheckSubscriptions{}, UpdateCustomerEmail{}}
+var Jobs = []any{SyncPayment{}, SyncCustomer{}, SyncClosed{}, CheckSubscriptions{}, UpdateCustomerEmail{}}
 
 // Intervals the person can pick in Settings.
 const (
@@ -91,7 +92,21 @@ var (
 	// ErrBusy is returned when other syncs of the same person kept writing
 	// first; the job tries again.
 	ErrBusy = errors.New("billing: the person's payments kept changing while being synced")
+	// ErrCancelled is returned by Keep when the person cancelled at the
+	// same moment: the cancellation wins, and what Keep made is ended.
+	ErrCancelled = errors.New("the subscription was cancelled at the same moment")
 )
+
+// expected are the answers an action gives on purpose; anything else is
+// Mollie failing or not answering in time.
+var expected = []error{ErrOff, ErrSubscribed, ErrNoSubscription, ErrPaid, ErrPaymentPending, ErrNotPaidThrough,
+	ErrSameInterval, ErrNoMandate, ErrCancelled}
+
+// Expected reports whether err is one of the answers an action gives on
+// purpose (not Mollie failing).
+func Expected(err error) bool {
+	return slices.ContainsFunc(expected, func(e error) bool { return errors.Is(err, e) })
+}
 
 // Enabled reports whether billing is set up.
 func Enabled(ctx context.Context) bool {
@@ -141,26 +156,75 @@ func key(ctx context.Context, format string, args ...any) string {
 	return "ng-" + hex.EncodeToString(mac.Sum(nil))[:40]
 }
 
-// customer returns the person's Mollie customer, making it on first use.
-// Mollie is asked outside any transaction; the customer is made under an
-// idempotency key of the person's own and stored at once, so two requests
-// at once (or a retry after a failed upgrade) get the same customer, which
-// the insert keeps once.
-func customer(ctx context.Context, client billing.Provider, user *models.User) (string, error) {
+// action is one thing a person asked for in Settings. Mollie is asked
+// within the action's deadline (mollie: services.Billing.ActionTimeout,
+// 20 seconds, well within the route's 30, so the person always gets the
+// app's own answer, "Mollie didn't answer, try again in a moment") with
+// the interactive client: one
+// attempt per call, a second only if the deadline leaves room. The
+// database is read with the request's context and written with stored(),
+// so what Mollie changed is stored even if the request ends meanwhile.
+type action struct {
+	ctx    context.Context
+	mollie context.Context
+	client billing.Provider
+	user   *models.User
+}
+
+// begin starts an action; finish must be deferred with the action's
+// error. When the action failed other than on purpose (Mollie failed or
+// didn't answer in time), the person is synced in the background, so the
+// stored rows catch up with whatever Mollie did.
+func begin(ctx context.Context, user *models.User) (*action, func(*error), error) {
 	svc := services.From(ctx)
-	id, ok, err := svc.Store.BillingCustomer(ctx, user.ID)
-	if err != nil || ok {
-		return id, err
+	if !svc.Billing.Enabled {
+		return nil, nil, ErrOff
 	}
-	made, err := client.CreateCustomer(ctx, billing.NewCustomer{UserID: user.ID, Email: user.Email,
-		IdempotencyKey: key(ctx, "customer:%d:%s", user.ID, user.Email)})
+	mollie, cancel := context.WithTimeout(ctx, svc.Billing.ActionTimeout)
+	a := &action{ctx: ctx, mollie: mollie, client: svc.Billing.Interactive, user: user}
+
+	return a, func(err *error) {
+		cancel()
+		if *err != nil && !Expected(*err) {
+			storeNow(a.stored(), user.ID)
+		}
+	}, nil
+}
+
+// stored is the context to write what Mollie just changed with: the
+// request's values without its end.
+func (a *action) stored() context.Context {
+	return context.WithoutCancel(a.ctx)
+}
+
+// note stores a subscription the action changed at Mollie at once, with
+// when the paid plan ends now (store.NoteBillingSubscription).
+func (a *action) note(sub billing.Subscription, endedBy string) error {
+	return noteSubscription(a.stored(), a.client.Name(), a.user.ID, sub, endedBy)
+}
+
+func noteSubscription(ctx context.Context, provider string, userID int64, sub billing.Subscription, endedBy string) error {
+	svc := services.From(ctx)
+
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		return svc.Store.NoteBillingSubscription(ctx, userID, provider, sub, endedBy, svc.Billing.Grace)
+	})
+}
+
+// newCustomer makes the person's Mollie customer, under an idempotency key
+// of the person's own, and stores it: two first clicks at once get the
+// same customer, which the insert keeps once.
+func (a *action) newCustomer() (string, error) {
+	svc := services.From(a.ctx)
+	made, err := a.client.CreateCustomer(a.mollie, billing.NewCustomer{UserID: a.user.ID, Email: a.user.Email,
+		IdempotencyKey: key(a.ctx, "customer:%d:%s", a.user.ID, a.user.Email)})
 	if err != nil {
 		return "", err
 	}
-	id, err = svc.Store.AddBillingCustomer(ctx, user.ID, client.Name(), made)
+	id, err := svc.Store.AddBillingCustomer(a.stored(), a.user.ID, a.client.Name(), made)
 	if err == nil && id != made.ID {
 		// Only when the email changed between two first clicks at once.
-		slog.WarnContext(ctx, "A second Mollie customer was made for a person and isn't used.", "user", user.ID, "customer", made.ID, "kept", id)
+		slog.WarnContext(a.ctx, "A second Mollie customer was made for a person and isn't used.", "user", a.user.ID, "customer", made.ID, "kept", id)
 	}
 
 	return id, err
@@ -198,32 +262,39 @@ type account struct {
 // twenty years of monthly payments.
 const paymentsRead = 250
 
+// read asks Mollie for the customer's subscriptions, payments and
+// mandates, the three at once.
 func read(ctx context.Context, client billing.Provider, customerID string) (account, error) {
 	var a account
-	var err error
-	if a.subs, err = client.Subscriptions(ctx, customerID); err != nil {
-		return a, err
-	}
-	if a.payments, err = client.CustomerPayments(ctx, customerID, paymentsRead); err != nil {
-		return a, err
-	}
-	a.mandates, err = client.Mandates(ctx, customerID)
+	var errs [3]error
+	var wg gosync.WaitGroup
+	wg.Go(func() { a.subs, errs[0] = client.Subscriptions(ctx, customerID) })
+	wg.Go(func() { a.payments, errs[1] = client.CustomerPayments(ctx, customerID, paymentsRead) })
+	wg.Go(func() { a.mandates, errs[2] = client.Mandates(ctx, customerID) })
+	wg.Wait()
 
-	return a, err
+	return a, errors.Join(errs[:]...)
 }
 
 func (a account) live() []billing.Subscription {
+	return liveOf(a.subs)
+}
+
+// liveOf returns the subscriptions that still charge, oldest first.
+func liveOf(subs []billing.Subscription) []billing.Subscription {
 	live := []billing.Subscription{}
-	for _, s := range a.subs {
+	for _, s := range subs {
 		if s.Live() {
 			live = append(live, s)
 		}
 	}
-	slices.SortFunc(live, func(x, y billing.Subscription) int {
-		return cmp.Or(x.CreatedAt.Compare(y.CreatedAt), strings.Compare(x.ID, y.ID))
-	})
+	slices.SortFunc(live, older)
 
 	return live
+}
+
+func older(x, y billing.Subscription) int {
+	return cmp.Or(x.CreatedAt.Compare(y.CreatedAt), strings.Compare(x.ID, y.ID))
 }
 
 func (a account) standing(ctx context.Context) billing.Standing {
@@ -275,90 +346,126 @@ func (a account) newestFirstPayment() (billing.Payment, bool) {
 }
 
 func (a account) madeFor(paymentID string) bool {
-	return slices.ContainsFunc(a.subs, func(s billing.Subscription) bool { return s.Metadata.FirstPayment == paymentID })
+	return madeFor(a.subs, paymentID)
+}
+
+func madeFor(subs []billing.Subscription, paymentID string) bool {
+	return slices.ContainsFunc(subs, func(s billing.Subscription) bool { return s.Metadata.FirstPayment == paymentID })
 }
 
 // StartUpgrade starts the upgrade of the signed-in person and returns
 // Mollie's checkout to send them to: a first payment of the first
 // period's price, which gives a mandate; the subscription is made on it
-// when the payment is paid (Sync). It asks Mollie, not the stored rows:
-// someone with a subscription that still charges gets ErrSubscribed, and
-// someone with a payment on its way ErrPaymentPending. An open first
-// payment of the same choice is reused; another open one is cancelled
-// where Mollie lets it be (else it expires). Whatever slips through (two
-// checkouts paid at once) is refunded by Sync.
-func StartUpgrade(ctx context.Context, user *models.User, interval string) (string, error) {
-	svc := services.From(ctx)
-	if !svc.Billing.Enabled {
-		return "", ErrOff
+// when the payment is paid (Sync). Someone with a subscription that still
+// charges gets ErrSubscribed, someone with a payment on its way
+// ErrPaymentPending (checkout).
+func StartUpgrade(ctx context.Context, user *models.User, interval string) (url string, err error) {
+	a, finish, err := begin(ctx, user)
+	if err != nil {
+		return "", err
 	}
+	defer finish(&err)
 	if user.CurrentPlan(ctx) == domain.PlanPaid {
 		return "", ErrPaid
 	}
-	client := svc.Billing.Interactive
-	customerID, err := customer(ctx, client, user)
-	if err != nil {
-		return "", err
-	}
-	subs, err := client.Subscriptions(ctx, customerID)
-	if err != nil {
-		return "", err
-	}
-	if slices.ContainsFunc(subs, billing.Subscription.Live) {
-		storeNow(ctx, user.ID)
-		return "", ErrSubscribed
-	}
 	i := IntervalOf(interval)
+	price := services.From(ctx).Billing.Price(i)
 
-	return checkout(ctx, client, user, customerID, subs, billing.NewFirstPayment{
-		Amount:      svc.Billing.Price(i),
-		Description: description(i),
-		Metadata:    billing.Metadata{UserID: user.ID, Purpose: billing.PurposeUpgrade, Interval: i},
+	return a.checkout(func(live []billing.Subscription) (billing.NewFirstPayment, error) {
+		if len(live) > 0 {
+			storeNow(a.stored(), user.ID)
+			return billing.NewFirstPayment{}, ErrSubscribed
+		}
+		return billing.NewFirstPayment{Amount: price, Description: description(i),
+			Metadata: billing.Metadata{UserID: user.ID, Purpose: billing.PurposeUpgrade, Interval: i}}, nil
 	})
 }
 
-// checkout starts a first payment (or reuses an open one of the same
-// choice) and returns its checkout page.
-func checkout(ctx context.Context, client billing.Provider, user *models.User, customerID string, subs []billing.Subscription, want billing.NewFirstPayment) (string, error) {
-	payments, err := client.CustomerPayments(ctx, customerID, 25)
+// checkout sends the person to Mollie's checkout for the first payment
+// want gives for their live subscriptions, with as few calls as it can.
+// For a person without a customer: making the customer, then the payment.
+// Otherwise, at the same time, their subscriptions and the payment they
+// were last sent to the checkout for (the stored checkout_payment_id says
+// all that matters of their payments): one on its way gives
+// ErrPaymentPending; an open one of the same choice is reused; another
+// open one is cancelled once the new one is made, where Mollie lets it
+// (else it expires). Whatever slips through (two checkouts paid at once)
+// is refunded by Sync.
+func (a *action) checkout(want func(live []billing.Subscription) (billing.NewFirstPayment, error)) (string, error) {
+	svc := services.From(a.ctx)
+	customerID, known, err := svc.Store.BillingCustomer(a.ctx, a.user.ID)
 	if err != nil {
 		return "", err
 	}
-	a := account{subs: subs, payments: payments}
-	latest := ""
-	if len(payments) > 0 {
-		latest = payments[0].ID
-	}
-	for _, p := range payments {
-		if p.SequenceType != "first" || p.Metadata.Purpose == "" {
-			continue
+	if !known {
+		if customerID, err = a.newCustomer(); err != nil {
+			return "", err
 		}
+	}
+	var subs []billing.Subscription
+	var last billing.Payment
+	lastID := ""
+	if known {
+		if lastID, err = svc.Store.CheckoutPayment(a.ctx, a.user.ID); err != nil {
+			return "", err
+		}
+		var subsErr, lastErr error
+		var wg gosync.WaitGroup
+		wg.Go(func() { subs, subsErr = a.client.Subscriptions(a.mollie, customerID) })
+		if lastID != "" {
+			wg.Go(func() { last, lastErr = a.client.Payment(a.mollie, lastID) })
+		}
+		wg.Wait()
+		if errors.Is(lastErr, billing.ErrNotFound) {
+			lastErr, last = nil, billing.Payment{}
+		}
+		if err := errors.Join(subsErr, lastErr); err != nil {
+			return "", err
+		}
+	}
+	first, err := want(liveOf(subs))
+	if err != nil {
+		return "", err
+	}
+	cancelOld := ""
+	if last.ID != "" && last.SequenceType == "first" {
 		switch {
-		case p.Status == billing.PaymentPending || p.Status == billing.PaymentAuthorized:
-			storeNow(ctx, user.ID)
+		case last.Status == billing.PaymentPending || last.Status == billing.PaymentAuthorized:
+			storeNow(a.stored(), a.user.ID)
 			return "", ErrPaymentPending
-		case p.Settled() && p.Metadata.Purpose == billing.PurposeUpgrade && !a.madeFor(p.ID) && time.Since(p.CreatedAt) < 48*time.Hour:
+		case last.Settled() && last.Metadata.Purpose == billing.PurposeUpgrade && !madeFor(subs, last.ID) &&
+			date.Now(a.ctx).Sub(last.CreatedAt) < 48*time.Hour:
 			// Paid a moment ago; the webhook's job hasn't made the
 			// subscription yet.
-			storeNow(ctx, user.ID)
+			storeNow(a.stored(), a.user.ID)
 			return "", ErrPaymentPending
-		case p.Status == billing.PaymentOpen:
-			if p.CheckoutURL != "" && p.Metadata == want.Metadata && p.Amount == want.Amount {
-				return p.CheckoutURL, services.From(ctx).Store.NoteCheckoutStarted(ctx, user.ID, p.ID)
-			}
-			if p.Cancelable {
-				if err := client.CancelPayment(ctx, p.ID); err != nil && !errors.Is(err, billing.ErrNotFound) {
-					return "", err
-				}
-			}
+		case last.Status == billing.PaymentOpen && last.CheckoutURL != "" && last.Metadata == first.Metadata && last.Amount == first.Amount:
+			return last.CheckoutURL, nil
+		case last.Status == billing.PaymentOpen && last.Cancelable:
+			cancelOld = last.ID
 		}
 	}
+	url, err := a.firstPayment(customerID, lastID, first)
+	if err == nil && cancelOld != "" {
+		if cerr := a.client.CancelPayment(a.mollie, cancelOld); cerr != nil && !errors.Is(cerr, billing.ErrNotFound) {
+			slog.WarnContext(a.ctx, "An earlier checkout couldn't be cancelled; it expires on its own.", "user", a.user.ID,
+				"payment", cancelOld, "error", cerr)
+		}
+	}
+
+	return url, err
+}
+
+// firstPayment makes a first payment and returns its checkout page. The
+// idempotency key names the checkout before it, so two clicks at once make
+// one payment, and a click after a checkout was left makes a new one.
+func (a *action) firstPayment(customerID, lastID string, want billing.NewFirstPayment) (string, error) {
 	want.CustomerID = customerID
-	want.RedirectURL = urls.To(ctx, "/settings?payment=return#plan")
-	want.WebhookURL = webhookURL(ctx)
+	want.RedirectURL = urls.To(a.ctx, "/settings?payment=return#plan")
+	want.WebhookURL = webhookURL(a.ctx)
 	md := want.Metadata
-	want.IdempotencyKey = key(ctx, "first:%d:%s:%s:%s:%d:%s", user.ID, md.Purpose, md.Interval, md.Subscription, want.Amount.Cents, latest)
-	p, err := client.CreateFirstPayment(ctx, want)
+	want.IdempotencyKey = key(a.ctx, "first:%d:%s:%s:%s:%d:%s", a.user.ID, md.Purpose, md.Interval, md.Subscription, want.Amount.Cents, lastID)
+	p, err := a.client.CreateFirstPayment(a.mollie, want)
 	if err != nil {
 		return "", err
 	}
@@ -366,7 +473,7 @@ func checkout(ctx context.Context, client billing.Provider, user *models.User, c
 		return "", fmt.Errorf("billing: Mollie gave payment %s no checkout page", p.ID)
 	}
 
-	return p.CheckoutURL, services.From(ctx).Store.NoteCheckoutStarted(ctx, user.ID, p.ID)
+	return p.CheckoutURL, services.From(a.ctx).Store.NoteCheckoutStarted(a.stored(), a.user.ID, p.ID)
 }
 
 // storeNow syncs the person in the background when Mollie has something
@@ -377,62 +484,75 @@ func storeNow(ctx context.Context, userID int64) {
 	}
 }
 
-// MethodChange is the method payment's amount: the smallest Mollie takes
-// for a first payment with every method, refunded as soon as it is paid.
-var MethodChange = billing.Money{Cents: 1, Currency: "EUR"}
+// MethodChange is the amount of the first payment that changes the
+// payment method while nothing is owed: nothing. Mollie takes a zero
+// amount for a first payment by card or PayPal only ("For credit card and
+// PayPal payments, you can create a payment with a zero amount"), so the
+// checkout offers those (MethodChangeMethods); nothing is charged and
+// nothing needs refunding. While a payment is owed, the checkout takes it
+// instead, with any method.
+var (
+	MethodChange        = billing.Money{Cents: 0, Currency: "EUR"}
+	MethodChangeMethods = []string{"creditcard", "paypal"}
+)
 
 // ChangePaymentMethod sends the person to Mollie's checkout to give a new
-// payment method. While a payment is owed, the checkout takes it (the
-// period left unpaid, at the subscription's price), and the subscription
-// charges the new method from then on. Otherwise it takes 0.01 EUR, which
-// is refunded at once; the new mandate then replaces the subscription's.
-func ChangePaymentMethod(ctx context.Context, user *models.User) (string, error) {
-	svc := services.From(ctx)
-	if !svc.Billing.Enabled {
-		return "", ErrOff
+// payment method. While a payment is owed (the stored standing says so),
+// the checkout takes it (the period left unpaid, at the subscription's
+// price, with any method), and the subscription charges the new method
+// from then on. Otherwise it is a zero first payment by card or PayPal;
+// the new mandate then replaces the subscription's (Sync).
+func ChangePaymentMethod(ctx context.Context, user *models.User) (url string, err error) {
+	a, finish, err := begin(ctx, user)
+	if err != nil {
+		return "", err
 	}
-	customerID, ok, err := svc.Store.BillingCustomer(ctx, user.ID)
+	defer finish(&err)
+	svc := services.From(ctx)
+	acct, ok, err := svc.Store.BillingAccountOf(ctx, user.ID)
 	if err != nil {
 		return "", err
 	}
 	if !ok {
 		return "", ErrNoSubscription
 	}
-	client := svc.Billing.Interactive
-	a, err := read(ctx, client, customerID)
-	if err != nil {
-		return "", err
-	}
-	live := a.live()
-	if len(live) == 0 {
-		return "", ErrNoSubscription
-	}
-	sub := live[0]
-	st := a.standing(ctx)
-	want := billing.NewFirstPayment{
-		Amount:      MethodChange,
-		Description: "NewsGeister: new payment method (0.01 EUR, refunded at once)",
-		Metadata:    billing.Metadata{UserID: user.ID, Purpose: billing.PurposeMethod, Subscription: sub.ID},
-	}
-	if st.PastDueSince != nil {
-		want = billing.NewFirstPayment{
-			Amount:      sub.Amount,
-			Description: description(sub.Interval) + ": the open payment",
-			Metadata:    billing.Metadata{UserID: user.ID, Purpose: billing.PurposeMakeUp, Interval: sub.Interval, Subscription: sub.ID},
-		}
-	}
 
-	return checkout(ctx, client, user, customerID, a.subs, want)
+	return a.checkout(func(live []billing.Subscription) (billing.NewFirstPayment, error) {
+		if len(live) == 0 {
+			return billing.NewFirstPayment{}, ErrNoSubscription
+		}
+		sub := live[0]
+		if acct.PastDueSince != nil {
+			return billing.NewFirstPayment{
+				Amount:      sub.Amount,
+				Description: description(sub.Interval) + ": the open payment",
+				Metadata:    billing.Metadata{UserID: user.ID, Purpose: billing.PurposeMakeUp, Interval: sub.Interval, Subscription: sub.ID},
+			}, nil
+		}
+		return billing.NewFirstPayment{
+			Amount:      MethodChange,
+			Methods:     MethodChangeMethods,
+			Description: "NewsGeister: new payment method (nothing is charged)",
+			Metadata:    billing.Metadata{UserID: user.ID, Purpose: billing.PurposeMethod, Subscription: sub.ID},
+		}, nil
+	})
 }
 
 // Cancel ends every live subscription of the person at Mollie, which
 // cancels at once: nothing more is charged. The person keeps the paid plan
 // until the end of the period they paid for, and can Keep until then.
-func Cancel(ctx context.Context, user *models.User) error {
-	svc := services.From(ctx)
-	if !svc.Billing.Enabled {
-		return ErrOff
+// The intent version moves first, so a Keep or a sync making a
+// subscription at the same moment ends it again (keepUnlessCancelled); a
+// switch at the same moment changes the subscription in place, which
+// Mollie refuses once it is cancelled. Each cancellation is stored the
+// moment Mollie confirms it.
+func Cancel(ctx context.Context, user *models.User) (err error) {
+	a, finish, err := begin(ctx, user)
+	if err != nil {
+		return err
 	}
+	defer finish(&err)
+	svc := services.From(ctx)
 	customerID, ok, err := svc.Store.BillingCustomer(ctx, user.ID)
 	if err != nil {
 		return err
@@ -440,31 +560,37 @@ func Cancel(ctx context.Context, user *models.User) error {
 	if !ok {
 		return ErrNoSubscription
 	}
-	client := svc.Billing.Interactive
-	subs, err := client.Subscriptions(ctx, customerID)
+	if err := svc.Store.BumpBillingIntent(a.stored(), user.ID); err != nil {
+		return err
+	}
+	subs, err := a.client.Subscriptions(a.mollie, customerID)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	cancelled := false
-	for _, sub := range subs {
-		if !sub.Live() {
-			continue
-		}
-		if _, err := client.CancelSubscription(ctx, customerID, sub.ID); err != nil {
+	for _, sub := range liveOf(subs) {
+		ended, err := a.client.CancelSubscription(a.mollie, customerID, sub.ID)
+		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		cancelled = true
+		if ended.ID == "" {
+			now := date.Now(ctx)
+			ended, ended.Status, ended.CanceledAt = sub, billing.SubscriptionCanceled, &now
+		}
+		errs = append(errs, a.note(ended, store.EndedByPerson))
 	}
 	if !cancelled && len(errs) == 0 {
 		return ErrNoSubscription
 	}
-	if cancelled {
-		errs = append(errs, sync(ctx, user.ID, client))
+	if err := errors.Join(errs...); err != nil {
+		return err
 	}
+	storeNow(a.stored(), user.ID)
 
-	return errors.Join(errs...)
+	return nil
 }
 
 // Keep takes a cancellation back before the paid period ends: a new
@@ -474,91 +600,150 @@ func Keep(ctx context.Context, user *models.User) error {
 	return resume(ctx, user, "")
 }
 
-// SwitchInterval changes between monthly and yearly: the subscription is
-// cancelled and a new one at the configured price of the other interval
-// starts on the same mandate when the paid period ends.
+// SwitchInterval changes between monthly and yearly: the live
+// subscription is changed in place at Mollie (interval, the configured
+// price of the other interval, and the start of its next period: when the
+// paid period ends). Nothing is charged now.
 func SwitchInterval(ctx context.Context, user *models.User, interval string) error {
 	return resume(ctx, user, IntervalOf(interval))
 }
 
-func resume(ctx context.Context, user *models.User, to billing.Interval) error {
-	svc := services.From(ctx)
-	if !svc.Billing.Enabled {
-		return ErrOff
+func resume(ctx context.Context, user *models.User, to billing.Interval) (err error) {
+	a, finish, err := begin(ctx, user)
+	if err != nil {
+		return err
 	}
-	customerID, ok, err := svc.Store.BillingCustomer(ctx, user.ID)
+	defer finish(&err)
+	svc := services.From(ctx)
+	start, ok, err := svc.Store.StartBillingSync(ctx, user.ID)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return ErrNoSubscription
 	}
-	client := svc.Billing.Interactive
-	a, err := read(ctx, client, customerID)
+	customerID := start.CustomerID
+	acct, err := read(a.mollie, a.client, customerID)
 	if err != nil {
 		return err
 	}
-	if len(a.subs) == 0 {
+	if len(acct.subs) == 0 {
 		return ErrNoSubscription
 	}
-	live := a.live()
+	live := acct.live()
 	if to == "" && len(live) > 0 {
 		// Nothing to take back: it goes on.
-		return sync(ctx, user.ID, client)
+		storeNow(a.stored(), user.ID)
+		return nil
 	}
 	if to != "" && len(live) == 0 {
 		return ErrNoSubscription
 	}
-	st := a.standing(ctx)
+	st := acct.standing(ctx)
 	if st.PaidUntil == nil || !st.PaidUntil.After(date.Now(ctx)) || st.PastDueSince != nil {
 		return ErrNotPaidThrough
 	}
-	if a.pending() {
+	if acct.pending() {
 		return ErrPaymentPending
 	}
-	last := slices.MaxFunc(a.subs, func(x, y billing.Subscription) int {
-		return cmp.Or(x.CreatedAt.Compare(y.CreatedAt), strings.Compare(x.ID, y.ID))
-	})
-	interval, amount := last.Interval, last.Amount
+	from := st.PaidUntil.UTC()
 	if to != "" {
-		if to == live[0].Interval {
+		sub := live[0]
+		if to == sub.Interval {
 			return ErrSameInterval
 		}
-		interval, amount = to, svc.Billing.Price(to)
+		updated, err := a.client.UpdateSubscription(a.mollie, customerID, sub.ID, billing.SubscriptionUpdate{
+			Amount: svc.Billing.Price(to), Interval: to, StartDate: &from, Description: description(to),
+			IdempotencyKey: key(ctx, "switch:%d:%s:%s:%s", user.ID, sub.ID, to, from.Format(time.DateOnly)),
+		})
+		if err != nil {
+			return err
+		}
+		if err := a.note(updated, ""); err != nil {
+			return err
+		}
+		storeNow(a.stored(), user.ID)
+		return nil
 	}
-	mandate, ok := a.mandate()
+	// The subscription to continue: the newest the person had, never a
+	// second one the app ended as a duplicate (and refunded).
+	dups, err := svc.Store.BillingDuplicateIDs(ctx, user.ID, store.DuplicateSubscription)
+	if err != nil {
+		return err
+	}
+	var last billing.Subscription
+	for _, s := range acct.subs {
+		if !dups[s.ID] && (last.ID == "" || older(last, s) < 0) {
+			last = s
+		}
+	}
+	if last.ID == "" {
+		return ErrNoSubscription
+	}
+	mandate, ok := acct.mandate()
 	if !ok {
 		return ErrNoMandate
 	}
-	for _, sub := range live {
-		if _, err := client.CancelSubscription(ctx, customerID, sub.ID); err != nil {
+	made, err := a.client.CreateSubscription(a.mollie, billing.NewSubscription{
+		CustomerID: customerID, MandateID: mandate.ID, Amount: last.Amount, Interval: last.Interval,
+		StartDate: from, Description: description(last.Interval), WebhookURL: webhookURL(ctx),
+		Metadata:       billing.Metadata{UserID: user.ID},
+		IdempotencyKey: key(ctx, "resume:%d:%s:%s", user.ID, last.ID, last.Interval),
+	})
+	if err != nil {
+		return err
+	}
+	if err := keepUnlessCancelled(a.stored(), a.client, user.ID, customerID, made, start.Intent); err != nil {
+		return err
+	}
+	if err := a.note(made, ""); err != nil {
+		return err
+	}
+	storeNow(a.stored(), user.ID)
+
+	return nil
+}
+
+// keepUnlessCancelled is the check after a subscription was made (by Keep,
+// or by a sync after a first payment): if the person cancelled since
+// intent was read, or closed the account, it is ended again at once and
+// ErrCancelled returned. Cancel moves the version before it reads the
+// subscriptions, so whichever comes first, nothing is left charging.
+func keepUnlessCancelled(ctx context.Context, client billing.Provider, userID int64, customerID string, sub billing.Subscription, intent int64) error {
+	svc := services.From(ctx)
+	now, ok, err := svc.Store.BillingIntent(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if ok && now == intent {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), svc.Billing.ActionTimeout)
+	defer cancel()
+	ended, err := client.CancelSubscription(ctx, customerID, sub.ID)
+	slog.WarnContext(ctx, "A subscription made while the person cancelled was ended again.", "user", userID,
+		"subscription", sub.ID, "error", err)
+	if err != nil {
+		return err
+	}
+	if ok {
+		if err := noteSubscription(ctx, client.Name(), userID, ended, store.EndedByPerson); err != nil {
 			return err
 		}
 	}
-	_, err = client.CreateSubscription(ctx, billing.NewSubscription{
-		CustomerID: customerID, MandateID: mandate.ID, Amount: amount, Interval: interval,
-		StartDate: st.PaidUntil.UTC(), Description: description(interval), WebhookURL: webhookURL(ctx),
-		Metadata:       billing.Metadata{UserID: user.ID},
-		IdempotencyKey: key(ctx, "resume:%d:%s:%s", user.ID, last.ID, interval),
-	})
-	if err != nil {
-		// The old one is cancelled: the person keeps the paid period and
-		// can Keep from Settings.
-		slog.ErrorContext(ctx, "Making the continuing subscription at Mollie failed.", "user", user.ID, "interval", interval, "error", err)
-		return errors.Join(err, sync(ctx, user.ID, client))
-	}
 
-	return sync(ctx, user.ID, client)
+	return ErrCancelled
 }
 
 // Sync reads the person's subscriptions, payments and mandates from
 // Mollie, acts on them (makes the subscription for a paid first payment,
 // refunds a payment made twice, ends a second subscription, moves the
 // subscription to a new mandate, cancels it after the grace), and stores
-// the result: where the person stands, their receipts and their plan.
-// Mollie is read and changed outside any transaction; the write happens
-// only if no other sync wrote since this one started, else it reads again:
-// whatever order the webhooks come in, what stays is Mollie's latest state.
+// the result: where the person stands, their receipts and when their paid
+// period ends. Mollie is read and changed outside any transaction; the
+// write happens only if no other sync wrote since this one started, else
+// it reads again: whatever order the webhooks come in, what stays is
+// Mollie's latest state.
 func Sync(ctx context.Context, userID int64) error {
 	return sync(ctx, userID, services.From(ctx).Billing.Provider)
 }
@@ -588,11 +773,12 @@ func sync(ctx context.Context, userID int64, client billing.Provider) error {
 		}
 		var a account
 		failed := map[string]error{}
+		ended := map[string]string{}
 		for range settleRounds {
 			if a, err = read(ctx, client, start.CustomerID); err != nil {
 				return err
 			}
-			if !settle(ctx, client, userID, start.CustomerID, a, failed) {
+			if !settle(ctx, client, userID, start, a, failed, ended) {
 				break
 			}
 		}
@@ -615,10 +801,12 @@ func sync(ctx context.Context, userID int64, client billing.Provider) error {
 		if m, ok := a.mandate(); ok {
 			method = m.Summary
 		}
+		mandateInvalid := false
 		if live := a.live(); len(live) > 0 {
+			mandateInvalid = true
 			for _, m := range a.mandates {
 				if m.ID == live[0].MandateID {
-					method = m.Summary
+					method, mandateInvalid = m.Summary, !m.Valid()
 				}
 			}
 		}
@@ -628,7 +816,7 @@ func sync(ctx context.Context, userID int64, client billing.Provider) error {
 		if err := db.Transaction(ctx, func(ctx context.Context) error {
 			written, changed, plan, receipts, err = svc.Store.FinishBillingSync(ctx, userID, start, store.BillingSync{
 				Provider: client.Name(), Standing: st, Subscriptions: a.subs, Payments: a.payments,
-				PaymentMethod: method, Tax: svc.Billing.Tax,
+				PaymentMethod: method, MandateInvalid: mandateInvalid, EndedBy: ended, Tax: svc.Billing.Tax,
 			})
 			return err
 		}); err != nil {
@@ -653,8 +841,10 @@ func sync(ctx context.Context, userID int64, client billing.Provider) error {
 // for, and reports whether it tried one (the caller reads again). A change
 // that fails is noted in failed by the object's id and left alone for the
 // rest of the sync, so one refund Mollie refuses doesn't hold up the rest;
-// the sync then reports the failures, and its job tries again later.
-func settle(ctx context.Context, client billing.Provider, userID int64, customerID string, a account, failed map[string]error) bool {
+// the sync then reports the failures, and its job tries again later (with
+// a growing wait). The subscriptions the app ends are noted in ended.
+func settle(ctx context.Context, client billing.Provider, userID int64, start store.BillingSyncStart, a account, failed map[string]error, ended map[string]string) bool {
+	customerID := start.CustomerID
 	try := func(id string, err error) bool {
 		if err != nil {
 			failed[id] = err
@@ -663,7 +853,17 @@ func settle(ctx context.Context, client billing.Provider, userID int64, customer
 	}
 	live := a.live()
 	if len(live) > 1 && failed[live[1].ID] == nil {
+		ended[live[1].ID] = store.EndedByApp
 		return try(live[1].ID, endDuplicate(ctx, client, userID, customerID, a, live[0], live[1]))
+	}
+	// Mollie suspended a subscription after its mandate's payments kept
+	// failing: it charges nothing more, and is ended like one Mollie
+	// cancelled (Settings says the bank declined).
+	for _, s := range a.subs {
+		if s.Status == billing.SubscriptionSuspended && failed[s.ID] == nil {
+			_, err := client.CancelSubscription(ctx, customerID, s.ID)
+			return try(s.ID, err)
+		}
 	}
 	firsts := []billing.Payment{}
 	for _, p := range a.payments {
@@ -677,11 +877,12 @@ func settle(ctx context.Context, client billing.Provider, userID int64, customer
 	for _, p := range firsts {
 		switch p.Metadata.Purpose {
 		case billing.PurposeMethod:
-			// Only there to give the mandate: refunded in full.
+			// Only there to give the mandate. A method change is a zero
+			// payment now; one of the 0.01 EUR ones from before is
+			// refunded in full, and the refund recorded.
 			if left := p.Amount.Cents - p.Refunded.Cents - p.ChargedBack.Cents; left > 0 {
-				_, err := client.Refund(ctx, billing.NewRefund{PaymentID: p.ID, Amount: billing.Money{Cents: left, Currency: p.Amount.Currency},
-					Description: "New payment method: the check amount back", IdempotencyKey: key(ctx, "refund-method:%s", p.ID)})
-				return try(p.ID, err)
+				return try(p.ID, refund(ctx, client, store.BillingDuplicate{UserID: userID, CustomerID: customerID,
+					Kind: store.RefundMethod, ObjectID: p.ID}, p, left, "New payment method: the check amount back", "refund-method:%s"))
 			}
 		case billing.PurposeUpgrade, billing.PurposeMakeUp:
 			if !p.Settled() || a.madeFor(p.ID) {
@@ -696,19 +897,22 @@ func settle(ctx context.Context, client billing.Provider, userID int64, customer
 			if p.MandateID == "" {
 				return try(p.ID, fmt.Errorf("billing: paid first payment %s has no mandate; no subscription was made", p.ID))
 			}
-			start := date.Now(ctx)
-			if period, ok := a.standing(ctx).Periods[p.ID]; ok && period.End.After(start) {
-				start = period.End
+			from := date.Now(ctx)
+			if period, ok := a.standing(ctx).Periods[p.ID]; ok && period.End.After(from) {
+				from = period.End
 			}
 			interval := cmp.Or(p.Metadata.Interval, billing.Monthly)
-			_, err := client.CreateSubscription(ctx, billing.NewSubscription{
+			made, err := client.CreateSubscription(ctx, billing.NewSubscription{
 				CustomerID: customerID, MandateID: p.MandateID, Amount: p.Amount, Interval: interval,
-				StartDate: start.UTC(), Description: description(interval), WebhookURL: webhookURL(ctx),
+				StartDate: from.UTC(), Description: description(interval), WebhookURL: webhookURL(ctx),
 				Metadata:       billing.Metadata{UserID: userID, FirstPayment: p.ID},
 				IdempotencyKey: key(ctx, "subscription:%s", p.ID),
 			})
 			if err == nil {
 				slog.InfoContext(ctx, "A subscription was made after the first payment.", "user", userID, "payment", p.ID, "interval", interval)
+				if err = keepUnlessCancelled(ctx, client, userID, customerID, made, start.Intent); errors.Is(err, ErrCancelled) {
+					err = nil
+				}
 			}
 			return try(p.ID, err)
 		}
@@ -718,12 +922,13 @@ func settle(ctx context.Context, client billing.Provider, userID int64, customer
 		p.PaidAt != nil && !live[0].CreatedAt.After(*p.PaidAt) && slices.ContainsFunc(a.mandates, func(m billing.Mandate) bool {
 		return m.ID == p.MandateID && m.Valid()
 	}) {
-		_, err := client.UpdateSubscriptionMandate(ctx, customerID, live[0].ID, p.MandateID)
+		_, err := client.UpdateSubscription(ctx, customerID, live[0].ID, billing.SubscriptionUpdate{MandateID: p.MandateID})
 		return try(live[0].ID, err)
 	}
 	if st := a.standing(ctx); st.CancelNow && len(live) > 0 && failed[live[0].ID] == nil {
 		slog.WarnContext(ctx, "A payment stayed unpaid beyond the grace: the subscription is cancelled.", "user", userID,
 			"subscription", live[0].ID, "past_due_since", st.PastDueSince)
+		ended[live[0].ID] = store.EndedByApp
 		_, err := client.CancelSubscription(ctx, customerID, live[0].ID)
 		return try(live[0].ID, err)
 	}
@@ -745,23 +950,34 @@ func paidFor(subs []billing.Subscription, p billing.Payment) bool {
 	})
 }
 
-// refundDuplicate refunds a first payment in full that was paid while the
-// person already had a subscription (two checkouts paid at once).
-func refundDuplicate(ctx context.Context, client billing.Provider, userID int64, customerID string, p billing.Payment, kept string) error {
-	record := store.BillingDuplicate{UserID: userID, Provider: client.Name(), CustomerID: customerID,
-		Kind: store.DuplicatePayment, ObjectID: p.ID, KeptID: kept}
-	left := billing.Money{Cents: p.Amount.Cents - p.Refunded.Cents, Currency: p.Amount.Currency}
-	refund, err := client.Refund(ctx, billing.NewRefund{PaymentID: p.ID, Amount: left,
-		Description: "Paid twice: refunded in full", IdempotencyKey: key(ctx, "refund-duplicate:%s", p.ID)})
-	record.Refund = refund
+// refund refunds left of a payment under an idempotency key of the
+// payment's own (format names it) and records it for the admin, with the
+// error if Mollie refused: a failed refund shows in /admin/people and is
+// tried again by the next sync (the job's retries, then the hourly check,
+// backing off).
+func refund(ctx context.Context, client billing.Provider, record store.BillingDuplicate, p billing.Payment, left int64, why, format string) error {
+	record.Provider = client.Name()
+	made, err := client.Refund(ctx, billing.NewRefund{PaymentID: p.ID, Amount: billing.Money{Cents: left, Currency: p.Amount.Currency},
+		Description: why, IdempotencyKey: key(ctx, format, p.ID)})
+	record.Refund = made
 	if err != nil {
 		record.RefundError = err.Error()
 	}
-	slog.ErrorContext(ctx, "A person paid twice for the plan: the second payment was refunded in full.",
-		"user", userID, "customer", customerID, "kept", kept, "payment", p.ID, "amount", left.String(), "refund_error", record.RefundError)
 	if rerr := services.From(ctx).Store.RecordBillingDuplicate(ctx, record); rerr != nil {
 		err = errors.Join(err, rerr)
 	}
+
+	return err
+}
+
+// refundDuplicate refunds a first payment in full that was paid while the
+// person already had a subscription (two checkouts paid at once).
+func refundDuplicate(ctx context.Context, client billing.Provider, userID int64, customerID string, p billing.Payment, kept string) error {
+	left := p.Amount.Cents - p.Refunded.Cents
+	err := refund(ctx, client, store.BillingDuplicate{UserID: userID, CustomerID: customerID, Kind: store.DuplicatePayment,
+		ObjectID: p.ID, KeptID: kept}, p, left, "Paid twice: refunded in full", "refund-duplicate:%s")
+	slog.ErrorContext(ctx, "A person paid twice for the plan: the second payment was refunded in full.",
+		"user", userID, "customer", customerID, "kept", kept, "payment", p.ID, "cents", left, "error", err)
 
 	return err
 }
@@ -783,9 +999,9 @@ func endDuplicate(ctx context.Context, client billing.Provider, userID int64, cu
 		if !own || p.Status != billing.PaymentPaid || left <= 0 {
 			continue
 		}
-		refund, err := client.Refund(ctx, billing.NewRefund{PaymentID: p.ID, Amount: billing.Money{Cents: left, Currency: p.Amount.Currency},
+		made, err := client.Refund(ctx, billing.NewRefund{PaymentID: p.ID, Amount: billing.Money{Cents: left, Currency: p.Amount.Currency},
 			Description: "Second subscription: refunded in full", IdempotencyKey: key(ctx, "refund-duplicate:%s", p.ID)})
-		record.Refund = refund
+		record.Refund = made
 		if err != nil {
 			record.RefundError = err.Error()
 			errs = append(errs, err)
@@ -801,20 +1017,21 @@ func endDuplicate(ctx context.Context, client billing.Provider, userID int64, cu
 	return err
 }
 
-// CloseAccount ends the person's Mollie subscriptions and cancels their
-// open payments, then removes their billing rows. Account deletion (phase
-// 8) must call it before deleting the user: the billing tables refuse the
-// deletion otherwise, so nobody is charged for an account that no longer
-// exists. It asks Mollie, not the stored rows, so a subscription the app
-// hasn't stored yet is ended too. Mollie keeps the customer and its
-// payments, and the app keeps the receipts, as bookkeeping requires.
+// CloseAccount closes the person's billing for account deletion (phase
+// 8), which must call it before deleting the user: the billing tables
+// refuse the deletion otherwise. The customer becomes a tombstone at once
+// (store.CloseBillingCustomer): it keeps its payments, subscriptions and
+// the receipts for the books, without the person. Then Mollie is gone
+// through (closedSync): every live subscription is ended, open payments
+// are cancelled where Mollie lets them, and a paid payment that gave no
+// service is refunded in full. A payment that arrives later (a checkout
+// left open in another tab) is refunded the same way by its webhook; the
+// hourly check goes through the customer daily for 30 days and retries a
+// failed refund. If Mollie doesn't answer now, a job tries again; the
+// account can be deleted all the same.
 func CloseAccount(ctx context.Context, userID int64) error {
 	svc := services.From(ctx)
-	customerID, ok, err := svc.Store.BillingCustomer(ctx, userID)
-	if err != nil {
-		return err
-	}
-	if ok && !svc.Billing.Enabled {
+	if !svc.Billing.Enabled {
 		live, err := svc.Store.HasLiveSubscription(ctx, userID)
 		if err != nil {
 			return err
@@ -823,25 +1040,78 @@ func CloseAccount(ctx context.Context, userID int64) error {
 			return fmt.Errorf("billing: user %d has a live subscription but billing is off; end it in the Mollie dashboard first", userID)
 		}
 	}
-	if ok && svc.Billing.Enabled {
-		client := svc.Billing.Provider
-		a, err := read(ctx, client, customerID)
-		if err != nil {
-			return err
-		}
-		for _, sub := range a.live() {
-			if _, err := client.CancelSubscription(ctx, customerID, sub.ID); err != nil {
-				return err
-			}
-		}
-		for _, p := range a.payments {
-			if p.Status == billing.PaymentOpen && p.Cancelable {
-				if err := client.CancelPayment(ctx, p.ID); err != nil && !errors.Is(err, billing.ErrNotFound) {
-					return err
-				}
-			}
+	var customerID string
+	var ok bool
+	if err := db.Transaction(ctx, func(ctx context.Context) error {
+		var err error
+		customerID, ok, err = svc.Store.CloseBillingCustomer(ctx, userID)
+		return err
+	}); err != nil || !ok || !svc.Billing.Enabled {
+		return err
+	}
+	if err := closedSync(ctx, svc.Billing.Provider, customerID); err != nil {
+		slog.ErrorContext(ctx, "Going through a closed account's payments at Mollie failed; a job tries again.",
+			"customer", customerID, "error", err)
+		if _, qerr := queue.Dispatch(ctx, SyncClosed{CustomerID: customerID}); qerr != nil {
+			slog.ErrorContext(ctx, "Queueing a closed account's sync failed; the hourly check catches it.", "customer", customerID, "error", qerr)
 		}
 	}
 
-	return svc.Store.DeleteBilling(ctx, userID)
+	return nil
+}
+
+// closedSync goes through a closed account's customer at Mollie: it ends
+// every live subscription, cancels open payments where Mollie lets it, and
+// refunds in full every paid payment that has no receipt, that is, that
+// paid for no period the person had (a checkout paid after closing, or
+// paid but not yet synced when the account was closed). Payments with a
+// receipt stay as they are: those periods were had, and the receipts are
+// kept for the books. A refund that fails is recorded for the admin and
+// tried again by the hourly check.
+func closedSync(ctx context.Context, client billing.Provider, customerID string) error {
+	svc := services.From(ctx)
+	a, err := read(ctx, client, customerID)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, sub := range a.live() {
+		if _, err := client.CancelSubscription(ctx, customerID, sub.ID); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	paid := []string{}
+	for _, p := range a.payments {
+		switch {
+		case p.Status == billing.PaymentOpen && p.Cancelable:
+			if err := client.CancelPayment(ctx, p.ID); err != nil && !errors.Is(err, billing.ErrNotFound) {
+				errs = append(errs, err)
+			}
+		case p.Status == billing.PaymentPaid:
+			paid = append(paid, p.ID)
+		}
+	}
+	receipted, err := svc.Store.ReceiptedPayments(ctx, client.Name(), paid)
+	if err != nil {
+		return err
+	}
+	for _, p := range a.payments {
+		left := p.Amount.Cents - p.Refunded.Cents - p.ChargedBack.Cents
+		if p.Status != billing.PaymentPaid || left <= 0 || receipted[p.ID] {
+			continue
+		}
+		err := refund(ctx, client, store.BillingDuplicate{CustomerID: customerID, Kind: store.RefundClosed, ObjectID: p.ID},
+			p, left, "Account closed: refunded in full", "refund-closed:%s")
+		slog.WarnContext(ctx, "A payment of a closed account was refunded in full.", "customer", customerID, "payment", p.ID,
+			"cents", left, "error", err)
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	errs = append(errs, svc.Store.UpdateClosedPayments(ctx, client.Name(), a.payments))
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+
+	return svc.Store.NoteClosedSynced(ctx, client.Name(), customerID)
 }

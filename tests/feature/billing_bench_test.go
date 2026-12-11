@@ -20,8 +20,8 @@ import (
 )
 
 // billingBenchSeed is 10,000 people, 3,000 of them with a Mollie customer
-// and a subscription (2,400 paid), 36,000 payments, and 300,000 processed
-// webhook calls.
+// and a subscription (2,400 paid), 36,000 payments with their receipts, and
+// 300,000 processed webhook calls.
 var billingBenchSeed = []string{
 	`insert into users (handle, email, password, email_verified_at, plan, plan_paid_through, created_at, updated_at)
 		select case g when 1 then 'payer' when 2 then 'free' else 'person_' || g end,
@@ -46,6 +46,13 @@ var billingBenchSeed = []string{
 			'recurring', 'month', 'paid', 490, 'EUR', now() - (m || ' months')::interval, now() - (m || ' months')::interval,
 			now() - (m || ' months')::interval, now() - ((m - 1) || ' months')::interval, 'DE', 'card', 1900, 412, 78, now(), now()
 		from billing_customers c, generate_series(1, 12) m`,
+	`insert into billing_receipts (number, user_id, provider, provider_payment_id, email, amount_cents, currency, net_cents,
+			tax_cents, vat_rate_basis_points, vat_country, vat_evidence, interval, period_start, period_end, paid_at, created_at,
+			mail_queued_at)
+		select row_number() over (order by p.id), p.user_id, 'mollie', p.provider_payment_id, 'p' || p.user_id || '@example.com',
+			p.amount_cents, 'EUR', p.amount_cents, 0, 0, case when p.user_id % 7 = 0 then 'AT' else 'DE' end, 'card', 'month',
+			p.period_start, p.period_end, p.paid_at, p.paid_at, p.paid_at
+		from billing_payments p`,
 	`insert into billing_events (id, provider, kind, received_at, processed_at, deliveries, processed)
 		select 'tr_seed' || g, 'mollie', 'payment', now() - (g || ' seconds')::interval, now() - (g || ' seconds')::interval, 1, 1
 		from generate_series(1, 300000) g`,
