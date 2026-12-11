@@ -145,7 +145,7 @@ func TestTheAgentReadsProposesRepairsAndOnlyThePersonApplies(t *testing.T) {
 	if d := answer.Proposals[0].Description; d != "Strongly turn down stories labelled “Funding announcement”, from any source." {
 		t.Errorf("description %q", d)
 	}
-	if e := answer.Proposals[0].Effect; e != "Would have turned down 1 of the 2 stories from the last 7 days." {
+	if e := answer.Proposals[0].Effect; e != "Would have turned down 1 of the 2 stories your stream showed in the last 7 days." {
 		t.Errorf("effect %q", e)
 	}
 	client.AssertDatabaseCount("rules", 0)
@@ -225,7 +225,7 @@ func TestAnArticleCannotMakeTheAgentApplyAnything(t *testing.T) {
 		t.Errorf("the stream changed from %d to %d stories", before, after)
 	}
 	c := latestConversation(t, client, reader, user.ID)
-	if p := c.Messages[1].Proposals; len(p) != 1 || p[0].Applied || p[0].Effect != "Would have hidden 1 of the 1 story from the last 7 days." {
+	if p := c.Messages[1].Proposals; len(p) != 1 || p[0].Applied || p[0].Effect != "Would have hidden 1 of the 1 story your stream showed in the last 7 days." {
 		t.Errorf("proposals %+v", p)
 	}
 }

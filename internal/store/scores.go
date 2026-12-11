@@ -291,9 +291,12 @@ func (s *Store) SaveSummary(ctx context.Context, id int64, language, summary, mo
 		values ($1, $2, $3, $4, $5)
 		on conflict (item_id, language) do update set what = excluded.what, model = excluded.model,
 			created_at = excluded.created_at`,
-		id, language, summary, model, s.now(ctx))
+		id, language, domain.CleanText(summary), model, s.now(ctx))
+	if err != nil {
+		return err
+	}
 
-	return err
+	return s.RefreshMatchWords(ctx, id)
 }
 
 func (s *Store) OtherSummary(ctx context.Context, id int64, language string) (string, error) {

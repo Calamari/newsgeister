@@ -19,6 +19,7 @@ import (
 	"app/internal/domain"
 	"app/jobs"
 	"app/models"
+	"app/services"
 	"app/tests"
 )
 
@@ -147,6 +148,9 @@ func addStory(t *testing.T, client *laraveltest.Client, s fixtureStory) int64 {
 	for language, what := range s.Summaries {
 		exec(t, ctx, `insert into item_summaries (item_id, language, what, model, created_at) values ($1, $2, $3, 'test', now())`,
 			id, language, what)
+	}
+	if err := services.From(ctx).Store.RefreshMatchWords(ctx, id); err != nil {
+		t.Fatal(err)
 	}
 
 	return id

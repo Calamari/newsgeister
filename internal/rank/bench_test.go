@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"app/internal/domain"
 	"app/internal/rank"
 )
 
@@ -27,7 +28,7 @@ func BenchmarkRank(b *testing.B) {
 		}
 		if source%3 == 0 {
 			c.Topics = topics
-			c.Text = fmt.Sprintf("Story %d about something What story %d reports, in one sentence.", i, i)
+			c.Words = domain.MatchWords(fmt.Sprintf("Story %d about something", i), fmt.Sprintf("What story %d reports, in one sentence.", i))
 			c.Labels = []string{"housing", "local"}
 		}
 		candidates[i] = c

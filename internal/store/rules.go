@@ -217,3 +217,28 @@ func (s *Store) ItemText(ctx context.Context, id int64) (title, text string, err
 
 	return title, text, err
 }
+
+// FollowedSources are the names of the person's sources, by id, paused
+// ones included.
+func (s *Store) FollowedSources(ctx context.Context, userID int64) (map[int64]string, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select so.id, coalesce(nullif(so.title, ''), so.url)
+		from subscriptions sub join sources so on so.id = sub.source_id
+		where sub.user_id = $1`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	names := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		names[id] = name
+	}
+
+	return names, rows.Err()
+}

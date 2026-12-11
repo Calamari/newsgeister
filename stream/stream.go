@@ -224,7 +224,7 @@ func Candidates(ctx context.Context, user *models.User, since, until time.Time, 
 		affinities, affinitiesErr = svc.Store.SourceAffinities(db.Concurrent(ctx), user.ID, until.Add(-AffinityWindow))
 	})
 	candidates, err := svc.Store.StreamCandidates(db.Concurrent(ctx), user.ID, store.CandidateQuery{
-		Since: since, Until: until, Language: settings.SummaryLanguage,
+		Since: since, Until: until,
 		Limits: rank.LimitsOf(settings), Weights: rank.DefaultWeights, TasteModel: svc.Stream.TasteModel,
 		Rules: set, Unfiltered: unfiltered,
 	})
@@ -247,23 +247,75 @@ const SimulationWindow = 7 * 24 * time.Hour
 // the rule with id except, when it is one of them) over the stories
 // published between since and until, ranking them as the stream does.
 func Simulate(ctx context.Context, user *models.User, rule rules.Rule, except int64, since, until time.Time) (rank.Effect, error) {
-	stored, err := services.From(ctx).Store.Rules(ctx, user.ID)
-	if err != nil {
-		return rank.Effect{}, err
-	}
-	var others []rules.Rule
-	for _, r := range stored {
-		if r.Rule.Enabled && r.ID != except {
-			others = append(others, r.Rule)
-		}
-	}
-	rule.Enabled = true
-	candidates, err := Candidates(ctx, user, since, until, rules.Compile(append(slices.Clip(others), rule)), true)
+	sim, err := NewSimulator(ctx, user, except, since, until)
 	if err != nil {
 		return rank.Effect{}, err
 	}
 
-	return rank.Simulate(candidates, rank.LimitsOf(user.StreamSettings()), rank.DefaultWeights, others, rule, until), nil
+	return sim.Simulate(ctx, rule)
+}
+
+// Simulator tries rules one after another over the same stories, as the
+// proposals of one answer of the agent: the candidates are read once (and
+// again only when a rule reads what they don't bring, such as another
+// source's labels), and the ranking with the person's rules is reused.
+type Simulator struct {
+	user         *models.User
+	since, until time.Time
+	others       []rules.Rule
+	// fetched are the rules the candidates were read for; needs says
+	// what they read.
+	fetched []rules.Rule
+	needs   string
+	base    *rank.Base
+}
+
+// NewSimulator loads the person's other enabled rules (all but the one with
+// id except).
+func NewSimulator(ctx context.Context, user *models.User, except int64, since, until time.Time) (*Simulator, error) {
+	stored, err := services.From(ctx).Store.Rules(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	sim := &Simulator{user: user, since: since, until: until}
+	for _, r := range stored {
+		if r.Rule.Enabled && r.ID != except {
+			sim.others = append(sim.others, r.Rule)
+		}
+	}
+
+	return sim, nil
+}
+
+// Simulate counts what adding rule to the person's rules changes.
+func (s *Simulator) Simulate(ctx context.Context, rule rules.Rule) (rank.Effect, error) {
+	rule.Enabled = true
+	if s.base == nil || needsOf(rules.Compile(append(slices.Clip(s.fetched), rule))) != s.needs {
+		// The candidates leave out what the Settings filters drop, unless
+		// one of the rules always shows it.
+		fetched := append(slices.Clip(s.others), rule)
+		if s.base != nil {
+			fetched = append(slices.Clip(s.fetched), rule)
+		}
+		set := rules.Compile(fetched)
+		candidates, err := Candidates(ctx, s.user, s.since, s.until, set, false)
+		if err != nil {
+			return rank.Effect{}, err
+		}
+		s.fetched, s.needs = fetched, needsOf(set)
+		s.base = rank.NewBase(candidates, rank.LimitsOf(s.user.StreamSettings()), rank.DefaultWeights, s.others, s.until)
+	}
+
+	return s.base.Simulate(rule), nil
+}
+
+// needsOf says what the candidates read for set bring.
+func needsOf(set *rules.Set) string {
+	content, allContent := set.ContentSources()
+	always, alwaysAny := set.AlwaysShowSources()
+	content, always, labels := slices.Sorted(slices.Values(content)), slices.Sorted(slices.Values(always)), slices.Sorted(slices.Values(set.Labels()))
+
+	return fmt.Sprint(content, allContent, set.NeedsContent(), set.NeedsText(), always, alwaysAny, labels)
 }
 
 // Story is a tile of the stream.

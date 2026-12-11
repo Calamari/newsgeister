@@ -321,5 +321,5 @@ func answer(ctx context.Context, user *models.User, conversation store.Conversat
 	}
 	route := svc.AI.Config.Tasks[ai.TaskAgent]
 
-	return agent.Reply(ctx, history, tools{user: user, story: story, maxChars: route.Int("max_chars", 6000)})
+	return agent.Reply(ctx, history, tools{user: user, story: story, maxChars: route.Int("max_chars", 6000), sim: &simulator{}})
 }

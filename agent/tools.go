@@ -24,6 +24,8 @@ type tools struct {
 	user     *models.User
 	story    *Story
 	maxChars int
+	// sim simulates the rules of one answer over the same stories.
+	sim *simulator
 }
 
 var _ llm.Tools = tools{}
@@ -162,5 +164,5 @@ func (t tools) Propose(ctx context.Context, proposed llm.Proposed) (llm.Proposal
 		return llm.Proposal{}, err
 	}
 
-	return ruleProposal(ctx, t.user, b, r, labels)
+	return ruleProposal(ctx, t.user, b, t.sim, r, labels)
 }

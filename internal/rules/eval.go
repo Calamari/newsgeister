@@ -23,10 +23,9 @@ type Item struct {
 	// Type is empty when no trusted scorer gave one.
 	Type     string
 	Language string
-	// Text is the title and the "what" line, for topics; Norm is Text
-	// normalized (domain.Normalize), worked out on first use when empty.
-	Text string
-	Norm string
+	// Words are the words of the title and the summaries, normalized
+	// (domain.MatchWords), for topics.
+	Words string
 }
 
 // Set is a person's enabled rules, ready to evaluate.
@@ -352,11 +351,7 @@ func (item *Item) matchesTopic(topic, key string) bool {
 	if slices.Contains(item.Labels, key) {
 		return true
 	}
-	if item.Norm == "" {
-		item.Norm = domain.Normalize(item.Text)
-	}
-
-	return strings.Contains(item.Norm, topic)
+	return strings.Contains(item.Words, topic)
 }
 
 func of(b bool) truth {

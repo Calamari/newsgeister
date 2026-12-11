@@ -1,16 +1,21 @@
 package feature_test
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"go.laravel.com/cache"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 
 	"app/internal/rank"
+	"app/internal/rules"
 	"app/internal/store"
 	"app/models"
 	"app/services"
@@ -38,6 +43,24 @@ func TestStreamBenchmark(t *testing.T) {
 		for _, statement := range benchSeed {
 			if _, err := db.Exec(ctx, statement); err != nil {
 				t.Fatalf("%v\n%s", err, statement)
+			}
+		}
+		// The match words, as MarkReady and SaveSummary keep them.
+		ids, err := db.Select[int64](ctx, "select id from items order by id")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for chunk := range slices.Chunk(ids, 5000) {
+			if err := services.From(ctx).Store.RefreshMatchWords(ctx, chunk...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The updates above stand in for what the pipeline writes as an
+		// item goes along, between autovacuum's rounds: the tables are
+		// compacted to the live rows, as inserting them would have left them.
+		for _, statement := range []string{"vacuum full items", "vacuum full item_enrichments", "analyze"} {
+			if _, err := db.Exec(ctx, statement); err != nil {
+				t.Fatal(err)
 			}
 		}
 		t.Logf("seeded in %s", time.Since(start).Round(time.Second))
@@ -75,7 +98,7 @@ func TestStreamBenchmark(t *testing.T) {
 	var candidates []rank.Candidate
 	measure("candidates query", 40, func() int {
 		candidates, err = svc.Store.StreamCandidates(ctx, userID, store.CandidateQuery{
-			Since: now.Add(-svc.Stream.Window), Until: now, Language: settings.SummaryLanguage,
+			Since: now.Add(-svc.Stream.Window), Until: now,
 			Limits: rank.LimitsOf(settings), Weights: rank.DefaultWeights, TasteModel: svc.Stream.TasteModel,
 		})
 		if err != nil {
@@ -115,8 +138,10 @@ func TestStreamBenchmark(t *testing.T) {
 }
 
 // benchSeed makes 30 sources with 50,000 ready items in the last three days
-// (random 1,024-dim embeddings, a tenth in clusters of two, half with a
-// summary) and a user with 30 subscriptions, a taste, votes and events.
+// and 67,000 older ones of the four days before (117,000 in the 7 days
+// simulations read; random 1,024-dim embeddings, a tenth in clusters of
+// two, half with a summary) and a user with 30 subscriptions, a taste,
+// votes and events.
 var benchSeed = []string{
 	`insert into users (handle, email, password, email_verified_at, created_at, updated_at)
 		values ('bench', 'bench@example.com', 'x', now(), now(), now())`,
@@ -131,6 +156,11 @@ var benchSeed = []string{
 			'Story ' || g || case when g % 17 = 0 then ' about transit' else '' end,
 			now() - random() * interval '71 hours', 'ready', 'en', 'A short teaser of story ' || g, 3, now(), now()
 		from generate_series(1, 50000) g`,
+	`insert into items (source_id, url, title, published_at, state, language, feed_content, reading_minutes, created_at, updated_at)
+		select (select min(id) from sources) + g % 30, 'https://bench.example/older/' || g,
+			'Older story ' || g || case when g % 17 = 0 then ' about transit' else '' end,
+			now() - interval '73 hours' - random() * interval '94 hours', 'ready', 'en', 'A short teaser of older story ' || g, 3, now(), now()
+		from generate_series(1, 67000) g`,
 	`update items set cluster_id = case when id % 10 = 0 then id - 1 else id end`,
 	`insert into item_enrichments (item_id, facts_density, facts_sourcing, hype, ai_likelihood, confidences, type, labels, embedding, embedding_model, scorer, model, rubric_version)
 		select i.id, 20 + (random() * 75)::int, 20 + (random() * 75)::int, (random() * 100)::int, (random() * 100)::int,
@@ -138,6 +168,9 @@ var benchSeed = []string{
 			case when i.id % 7 = 0 then array['housing', 'local'] else array['economy'] end,
 			(select array_agg(random() - 0.5)::vector from generate_series(1, 1024) d where i.id > 0), 'voyage-4', 'llm-sonnet', 'bench', 'v1'
 		from items i`,
+	// The LLM labeller's labels: the seed's labels, all labels asked.
+	`update item_enrichments set trusted_labels = labels, labels_checked = array(select key from labels where active order by key)`,
+	`update items set language = case when id % 4 = 0 then 'de' else 'en' end`,
 	`insert into item_summaries (item_id, language, what, model, created_at)
 		select id, 'en', 'What story ' || id || ' reports, in one sentence.', 'bench', now() from items where id % 2 = 0`,
 	`insert into user_tastes (user_id, vector, votes, updated_at)
@@ -150,4 +183,122 @@ var benchSeed = []string{
 		from users u cross join (select id, row_number() over () as n from (select id from items order by random() limit 3000) r) i
 		where u.handle = 'bench'`,
 	`analyze`,
+}
+
+// realisticRules are five rules a person makes early on: two on labels, a
+// topic, two on signals.
+var realisticRules = []string{
+	`{"version":1,"name":"q1","enabled":true,"when":{"signal":"ai","gt":80},"scope":{"sources":"any"},"action":{"type":"hide"}}`,
+	`{"version":1,"name":"q2","enabled":true,"when":{"label":"economy"},"scope":{"sources":"any"},"action":{"type":"downrank","factor":0.5}}`,
+	`{"version":1,"name":"q3","enabled":true,"when":{"label":"funding_announcement"},"scope":{"sources":"any"},"action":{"type":"hide"}}`,
+	`{"version":1,"name":"q4","enabled":true,"when":{"topic":"transit"},"scope":{"sources":[%[1]d]},"action":{"type":"always_show"}}`,
+	`{"version":1,"name":"q5","enabled":true,"when":{"signal":"hype","gt":70},"scope":{"sources":"any"},"action":{"type":"downrank","factor":0.6}}`,
+}
+
+// TestStreamHTTPBenchmark times GET /stream for the stream benchmark's
+// person (STREAM_BENCH_DATABASE_URL, see TestStreamBenchmark, which seeds
+// it), with the cached ranking forgotten before each request, with 0, 5
+// and 20 rules; then GET /rules with 20 rules and its counts not cached,
+// and a simulation over 7 days.
+func TestStreamHTTPBenchmark(t *testing.T) {
+	url := os.Getenv("STREAM_BENCH_DATABASE_URL")
+	if url == "" {
+		t.Skip("set STREAM_BENCH_DATABASE_URL to the stream benchmark's database")
+	}
+	client := tests.NewOn(t, url)
+	ctx := client.Context()
+	var userID int64
+	if err := db.From(ctx).QueryRowContext(ctx, "select id from users where handle = 'bench'").Scan(&userID); err != nil {
+		t.Fatal("run TestStreamBenchmark first to seed the database: ", err)
+	}
+	user, err := model.Find[models.User](ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources, err := db.Select[int64](ctx, `select source_id from subscriptions where user_id = $1 order by source_id limit 6`, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := make([]any, len(sources))
+	for i, id := range sources {
+		args[i] = id
+	}
+	setRules := func(dsl []string) {
+		exec(t, ctx, `delete from rules where user_id = $1`, userID)
+		for _, r := range dsl {
+			if strings.Contains(r, "%[") {
+				r = fmt.Sprintf(r, args...)
+			}
+			exec(t, ctx, `insert into rules (user_id, name, dsl, enabled, created_at, updated_at)
+				values ($1, $2::jsonb ->> 'name', $2, true, now() - interval '3 days', now())`, userID, r)
+		}
+	}
+	t.Cleanup(func() { exec(t, context.WithoutCancel(ctx), `delete from rules where user_id = $1`, userID) })
+	reader := client.ActingAs(&user)
+	now := date.Now(ctx)
+
+	for _, set := range []struct {
+		name  string
+		rules []string
+		limit time.Duration
+	}{{"0 rules", nil, 150 * time.Millisecond}, {"5 rules", realisticRules, 150 * time.Millisecond}, {"20 rules", benchRules, 180 * time.Millisecond}} {
+		setRules(set.rules)
+		get := func() int {
+			if err := stream.Forget(ctx, userID); err != nil {
+				t.Fatal(err)
+			}
+			reader.Get("/stream").AssertOK()
+			return len(set.rules)
+		}
+		// PostgreSQL's buffers warm to the new rules' columns first; the
+		// ranking cache misses on every request.
+		for range 5 {
+			get()
+		}
+		p95 := timed(t, "GET /stream, cache miss, "+set.name, 60, get)
+		if p95 > set.limit {
+			t.Errorf("GET /stream p95 %s with %s is above %s", p95, set.name, set.limit)
+		}
+	}
+
+	// benchRules are still the person's.
+	if p95 := timed(t, "GET /rules, counts not cached, 20 rules", 30, func() int {
+		if err := cache.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+		reader.Get("/rules").AssertOK().LoadDeferredProps()
+		return 20
+	}); p95 > 300*time.Millisecond {
+		t.Errorf("GET /rules p95 %s is above 300 ms", p95)
+	}
+	proposed := rules.Rule{Version: 1, Name: "Hide hype above 60", When: rules.Condition{Signal: rules.Hype, Gt: new(60)},
+		Action: rules.Action{Type: rules.Hide}}
+	if p95 := timed(t, "simulate a rule over 7 days, 20 rules", 40, func() int {
+		effect, err := stream.Simulate(ctx, &user, proposed, 0, now.Add(-stream.SimulationWindow), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return effect.Hidden
+	}); p95 > 300*time.Millisecond {
+		t.Errorf("simulation p95 %s is above 300 ms", p95)
+	}
+	// The proposals of one answer share the stories and the ranking with
+	// the person's rules: a quick answer's three rules.
+	timed(t, "simulate 3 rules of one answer", 20, func() int {
+		sim, err := stream.NewSimulator(ctx, &user, 0, now.Add(-stream.SimulationWindow), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, gt := range []int{60, 70, 80} {
+			r := proposed
+			r.When.Gt = new(gt)
+			effect, err := sim.Simulate(ctx, r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n += effect.Hidden
+		}
+		return n
+	})
 }

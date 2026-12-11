@@ -32,9 +32,10 @@ type Candidate struct {
 	// Mode and Topics are the person's subscription to the item's source.
 	Mode   string
 	Topics []string
-	// Text is the title and the "what" line, which topics are matched
-	// against along with the labels.
-	Text string
+	// Words are the words of the title and the summaries, normalized
+	// (domain.MatchWords), which topics are matched against along with the
+	// labels; empty when no topic or rule reads them.
+	Words string
 	// Labels are the labels of the language model labeller, which topics
 	// match too. Rule has what only rules read, when they do.
 	Labels  []string
@@ -123,8 +124,10 @@ type Story struct {
 	Rules    []RuleEffect
 }
 
-// RuleEffect is one of the person's rules acting on a story.
+// RuleEffect is one of the person's rules acting on a story; Index is the
+// rule's place among the enabled rules ranked with.
 type RuleEffect struct {
+	Index  int
 	Name   string
 	Action string
 }
@@ -143,14 +146,13 @@ func Hidden(c *Candidate, l Limits) bool {
 
 // Measure computes a candidate's features at now.
 func Measure(c *Candidate, l Limits, w Weights, now time.Time) Features {
-	return measure(c, l, w, now, words{}, "")
+	return measure(c, l, w, now, words{})
 }
 
-// measure computes the features; text is the candidate's normalized text
-// when the rules worked it out already.
-func measure(c *Candidate, l Limits, w Weights, now time.Time, norm words, text string) Features {
+// measure computes the features.
+func measure(c *Candidate, l Limits, w Weights, now time.Time, norm words) Features {
 	f := Features{
-		Topics:    matchedTopics(c, norm, text),
+		Topics:    matchedTopics(c, norm),
 		Affinity:  max(-1, min(1, c.Affinity)),
 		Freshness: Freshness(c.PublishedAt, now, w.HalfLife),
 		HighHype:  c.Signals.Hype != nil && *c.Signals.Hype > l.HypeMax,
@@ -201,47 +203,14 @@ func Rank(candidates []Candidate, l Limits, w Weights, set *rules.Set, now time.
 	// picked in order.
 	scored := make([]Story, len(candidates))
 	keep := make([]bool, len(candidates))
-	chunks := 1
-	if len(candidates) >= parallelFrom {
-		chunks = runtime.GOMAXPROCS(0)
-	}
-	size := (len(candidates) + chunks - 1) / max(chunks, 1)
-	var wg sync.WaitGroup
-	for start := 0; start < len(candidates); start += size {
-		end := min(start+size, len(candidates))
-		wg.Go(func() {
-			norm := words{}
-			for i := start; i < end; i++ {
-				scored[i], keep[i] = score(&candidates[i], l, w, set, now, norm)
-			}
-		})
-	}
-	wg.Wait()
-
-	best := make(map[int64]int, len(candidates))
-	stories := make([]Story, 0, len(candidates))
-	for i := range scored {
-		if !keep[i] {
-			continue
+	inParallel(len(candidates), func(start, end int) {
+		norm := words{}
+		for i := start; i < end; i++ {
+			scored[i], keep[i] = score(&candidates[i], l, w, set, now, norm)
 		}
-		story := scored[i]
-		c := story.Candidate
-		cluster := c.ClusterID
-		if cluster == 0 {
-			cluster = -c.ItemID
-		}
-		if i, ok := best[cluster]; ok {
-			if order(&story, &stories[i]) < 0 {
-				stories[i] = story
-			}
+	})
 
-			continue
-		}
-		best[cluster] = len(stories)
-		stories = append(stories, story)
-	}
-
-	stories = sorted(stories)
+	stories := sorted(bestOfClusters(scored, keep))
 	for i := range stories {
 		s := &stories[i]
 		s.Features.HypeLowered = s.Features.HighHype && i > 0 && s.Score+w.Hype > stories[i-1].Score
@@ -254,20 +223,58 @@ func Rank(candidates []Candidate, l Limits, w Weights, set *rules.Set, now time.
 // parallel.
 const parallelFrom = 4096
 
+// inParallel calls work on chunks of the indexes 0 to n, in parallel from
+// parallelFrom on.
+func inParallel(n int, work func(start, end int)) {
+	chunks := 1
+	if n >= parallelFrom {
+		chunks = runtime.GOMAXPROCS(0)
+	}
+	size := (n + chunks - 1) / max(chunks, 1)
+	var wg sync.WaitGroup
+	for start := 0; start < n; start += size {
+		wg.Go(func() { work(start, min(start+size, n)) })
+	}
+	wg.Wait()
+}
+
+// bestOfClusters keeps the best-scored kept story of each cluster, in the
+// order the clusters first come.
+func bestOfClusters(scored []Story, keep []bool) []Story {
+	best := make(map[int64]int, len(scored))
+	stories := make([]Story, 0, len(scored))
+	for i := range scored {
+		if !keep[i] {
+			continue
+		}
+		story := scored[i]
+		cluster := clusterOf(story.Candidate)
+		if i, ok := best[cluster]; ok {
+			if order(&story, &stories[i]) < 0 {
+				stories[i] = story
+			}
+
+			continue
+		}
+		best[cluster] = len(stories)
+		stories = append(stories, story)
+	}
+
+	return stories
+}
+
 // score applies the rules and the filters to a candidate and scores it;
 // keep is false when it is left out.
 func score(c *Candidate, l Limits, w Weights, set *rules.Set, now time.Time, norm words) (Story, bool) {
 	out := rules.Outcome{Factor: 1}
-	var text string
 	if set.Len() > 0 {
 		item := ruleItem(c)
 		out = set.Apply(&item)
-		text = item.Norm
 	}
 	if !out.AlwaysShow && (out.Hide || Hidden(c, l)) {
 		return Story{}, false
 	}
-	f := measure(c, l, w, now, norm, text)
+	f := measure(c, l, w, now, norm)
 	if !out.AlwaysShow && c.Mode == ModeStrongOnly && !f.Strong(w) {
 		return Story{}, false
 	}
@@ -290,7 +297,7 @@ func RuleItem(c *Candidate) *rules.Item {
 }
 
 func ruleItem(c *Candidate) rules.Item {
-	item := rules.Item{SourceID: c.SourceID, Signals: c.Signals, Labels: c.Labels, Text: c.Text}
+	item := rules.Item{SourceID: c.SourceID, Signals: c.Signals, Labels: c.Labels, Words: c.Words}
 	if r := c.Rule; r != nil {
 		item.Labelled, item.Unchecked, item.Type, item.Language = r.Labelled, r.Unchecked, r.Type, r.Language
 	}
@@ -302,7 +309,7 @@ func effects(set *rules.Set, matched []int) []RuleEffect {
 	out := make([]RuleEffect, len(matched))
 	for i, m := range matched {
 		r := set.Rule(m)
-		out[i] = RuleEffect{Name: r.Name, Action: r.Action.Type}
+		out[i] = RuleEffect{Index: m, Name: r.Name, Action: r.Action.Type}
 	}
 
 	return out
@@ -409,15 +416,12 @@ func order(a, b *Story) int {
 // MatchedTopics are the subscription's topics found in the item's labels or
 // text, as whole words without regard to case.
 func MatchedTopics(c *Candidate) []string {
-	return matchedTopics(c, words{}, "")
+	return matchedTopics(c, words{})
 }
 
-func matchedTopics(c *Candidate, norm words, text string) []string {
+func matchedTopics(c *Candidate, norm words) []string {
 	if len(c.Topics) == 0 {
 		return nil
-	}
-	if text == "" {
-		text = domain.Normalize(c.Text)
 	}
 	var matched []string
 	for _, topic := range c.Topics {
@@ -425,7 +429,7 @@ func matchedTopics(c *Candidate, norm words, text string) []string {
 		if t == " " {
 			continue
 		}
-		if slices.ContainsFunc(c.Labels, func(label string) bool { return norm.of(label) == t }) || strings.Contains(text, t) {
+		if slices.ContainsFunc(c.Labels, func(label string) bool { return norm.of(label) == t }) || strings.Contains(c.Words, t) {
 			matched = append(matched, topic)
 		}
 	}

@@ -70,7 +70,7 @@ func quickAnswer(t *testing.T, client, reader *laraveltest.Client, userID, itemI
 	return last
 }
 
-var effectNumbers = regexp.MustCompile(`Would have (hidden|turned down|turned up|shown) (\d+) (more )?of the (\d+) stor`)
+var effectNumbers = regexp.MustCompile(`Would have (hidden|turned down|turned up|shown) (\d+) (more next to|of) the (\d+) stor`)
 
 func effectOf(t *testing.T, p agentProposal) (verb string, n, of int) {
 	t.Helper()
@@ -118,8 +118,8 @@ func TestAQuickAnswerRuleChangesTheStreamExactlyAsSimulated(t *testing.T) {
 
 	answer := quickAnswer(t, client, reader, user.ID, target, "hype")
 	hide := proposalTitled(t, answer, "Hide hype above 70 from LifeLoop")
-	verb, hidden, arrived := effectOf(t, answer.Proposals[hide])
-	if verb != "hidden" || hidden != 3 || arrived != 10 {
+	verb, hidden, ranked := effectOf(t, answer.Proposals[hide])
+	if verb != "hidden" || hidden != 3 || ranked != before {
 		t.Fatalf("effect %q", answer.Proposals[hide].Effect)
 	}
 	if d := answer.Proposals[hide].Description; d != "Hide stories with hype above 70, from LifeLoop." {
@@ -305,7 +305,7 @@ func TestYourRulesRenameSwitchOffAndDelete(t *testing.T) {
 		Hidden int    `json:"hidden"`
 		Text   string `json:"text"`
 	}]("ruleCounts")
-	if c := counts[strconv.FormatInt(ruleID, 10)]; c.Hidden != 1 || c.Text != "hid 1 story since" {
+	if c := counts[strconv.FormatInt(ruleID, 10)]; c.Hidden != 1 || c.Text != "would hide 1 story since" {
 		t.Errorf("counts %+v", counts)
 	}
 

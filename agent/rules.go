@@ -33,7 +33,7 @@ type book struct {
 
 func load(ctx context.Context, user *models.User) (book, error) {
 	svc := services.From(ctx)
-	weeks, err := svc.Store.SourceWeeks(ctx, user.ID, time.Time{})
+	names, err := svc.Store.FollowedSources(ctx, user.ID)
 	if err != nil {
 		return book{}, err
 	}
@@ -46,8 +46,8 @@ func load(ctx context.Context, user *models.User) (book, error) {
 		sources: map[int64]string{},
 		labels:  map[string]store.LabelInfo{},
 	}
-	for id, w := range weeks {
-		b.rules.Sources[id], b.sources[id] = w.Name, w.Name
+	for id, name := range names {
+		b.rules.Sources[id], b.sources[id] = name, name
 	}
 	for _, l := range all {
 		b.labels[l.Key] = l
@@ -141,11 +141,29 @@ func newLabelsFit(ctx context.Context, user *models.User, n int) error {
 	return nil
 }
 
+// simulator simulates the rules of one answer over the last 7 days, reading
+// the stories once (stream.Simulator), from its first rule on.
+type simulator struct {
+	sim *stream.Simulator
+}
+
+func (s *simulator) simulate(ctx context.Context, user *models.User, r rules.Rule) (rank.Effect, error) {
+	if s.sim == nil {
+		now := date.Now(ctx)
+		sim, err := stream.NewSimulator(ctx, user, 0, now.Add(-stream.SimulationWindow), now)
+		if err != nil {
+			return rank.Effect{}, err
+		}
+		s.sim = sim
+	}
+
+	return s.sim.Simulate(ctx, r)
+}
+
 // ruleProposal turns a checked rule into a proposal with its explanation
 // and its simulation over the last 7 days.
-func ruleProposal(ctx context.Context, user *models.User, b book, r rules.Rule, labels []llm.NewLabel) (llm.Proposal, error) {
-	now := date.Now(ctx)
-	effect, err := stream.Simulate(ctx, user, r, 0, now.Add(-stream.SimulationWindow), now)
+func ruleProposal(ctx context.Context, user *models.User, b book, sim *simulator, r rules.Rule, labels []llm.NewLabel) (llm.Proposal, error) {
+	effect, err := sim.simulate(ctx, user, r)
 	if err != nil {
 		return llm.Proposal{}, err
 	}
@@ -163,16 +181,16 @@ func ruleProposal(ctx context.Context, user *models.User, b book, r rules.Rule, 
 // EffectLine says what a rule would have done over the last 7 days.
 func EffectLine(r rules.Rule, e rank.Effect, newLabels []llm.NewLabel, labeller bool) string {
 	var line string
-	stories := plural(e.Arrived, "story", "stories")
+	stories := plural(e.Ranked, "story", "stories")
 	switch r.Action.Type {
 	case rules.Hide:
-		line = fmt.Sprintf("Would have hidden %d of the %s from the last 7 days.", e.Hidden, stories)
+		line = fmt.Sprintf("Would have hidden %d of the %s your stream showed in the last 7 days.", e.Hidden, stories)
 	case rules.AlwaysShow:
-		line = fmt.Sprintf("Would have shown %d more of the %s from the last 7 days.", e.Shown, stories)
+		line = fmt.Sprintf("Would have shown %d more next to the %s your stream showed in the last 7 days.", e.Shown, stories)
 	case rules.Downrank:
-		line = fmt.Sprintf("Would have turned down %d of the %s from the last 7 days.", e.Lowered, stories)
+		line = fmt.Sprintf("Would have turned down %d of the %s your stream showed in the last 7 days.", e.Lowered, stories)
 	case rules.Boost:
-		line = fmt.Sprintf("Would have turned up %d of the %s from the last 7 days.", e.Raised, stories)
+		line = fmt.Sprintf("Would have turned up %d of the %s your stream showed in the last 7 days.", e.Raised, stories)
 	}
 	switch {
 	case len(r.Labels()) > 0 && !labeller:

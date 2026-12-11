@@ -46,3 +46,61 @@ func Normalize(s string) string {
 
 	return b.String()
 }
+
+// CleanLine takes control characters (C0 and DEL) out of a one-line text
+// such as a title: tabs and line breaks become spaces, the others go.
+func CleanLine(s string) string {
+	if !hasControl(s) {
+		return s
+	}
+
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\t' || r == '\n' || r == '\r':
+			return ' '
+		case r < 0x20 || r == 0x7f:
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// CleanText takes control characters (C0 and DEL) out of a text, keeping
+// tabs and line breaks.
+func CleanText(s string) string {
+	if !hasControl(s) {
+		return s
+	}
+
+	return strings.Map(func(r rune) rune {
+		if (r < 0x20 && r != '\t' && r != '\n' && r != '\r') || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func hasControl(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c < 0x20 || c == 0x7f {
+			return true
+		}
+	}
+
+	return false
+}
+
+// MatchWords are the words topics and rules match in a story: its title
+// and summaries, each normalized (Normalize), so that a phrase doesn't run
+// from one into the next.
+func MatchWords(title string, summaries ...string) string {
+	var b strings.Builder
+	b.WriteString(Normalize(title))
+	for _, s := range summaries {
+		if strings.TrimSpace(s) != "" {
+			b.WriteString(Normalize(s))
+		}
+	}
+
+	return b.String()
+}

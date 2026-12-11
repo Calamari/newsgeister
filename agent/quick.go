@@ -54,7 +54,7 @@ func Quick(ctx context.Context, user *models.User, story Story, key string) (str
 	if err != nil {
 		return "", nil, err
 	}
-	q := quick{ctx: ctx, user: user, story: story, book: b}
+	q := quick{ctx: ctx, user: user, story: story, book: b, sim: &simulator{}}
 	switch key {
 	case "hype":
 		return q.hype()
@@ -77,6 +77,7 @@ type quick struct {
 	user  *models.User
 	story Story
 	book  book
+	sim   *simulator
 }
 
 func (q quick) follows() bool {
@@ -92,7 +93,7 @@ func (q quick) proposals(rs ...rules.Rule) ([]llm.Proposal, error) {
 		if err != nil {
 			continue
 		}
-		p, err := ruleProposal(q.ctx, q.user, q.book, r, labels)
+		p, err := ruleProposal(q.ctx, q.user, q.book, q.sim, r, labels)
 		if err != nil {
 			return nil, err
 		}

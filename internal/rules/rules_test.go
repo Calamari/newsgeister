@@ -121,7 +121,7 @@ func TestEveryConditionMatchesOnlyWhatItSays(t *testing.T) {
 		Labels:   []string{"crypto"},
 		Type:     "listicle",
 		Language: "de",
-		Text:     "Ten coins that will change your mornings",
+		Words:    domain.Normalize("Ten coins that will change your mornings"),
 	}
 	cases := []struct {
 		when string

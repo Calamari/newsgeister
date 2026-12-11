@@ -109,10 +109,6 @@ func TestRulesBenchmark(t *testing.T) {
 			}
 			exec(t, ctx, `insert into rules (user_id, name, dsl, enabled, created_at, updated_at) values ($1, $2::jsonb ->> 'name', $2, true, now() - interval '3 days', now())`, userID, r)
 		}
-		// The LLM labeller's labels: the seed's labels, all labels asked.
-		exec(t, ctx, `update item_enrichments set trusted_labels = labels, labels_checked = array(select key from labels where active order by key)`)
-		exec(t, ctx, `update items set language = case when id % 4 = 0 then 'de' else 'en' end`)
-		exec(t, ctx, `analyze`)
 	}
 	user, err := model.Find[models.User](ctx, userID)
 	if err != nil {
