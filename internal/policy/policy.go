@@ -1,0 +1,229 @@
+package policy
+
+import "app/internal/domain"
+
+// Relation is what the viewer is to the owner of what they look at, as the
+// web layer loaded it: who they are, whether they are friends now, and
+// whether either blocked the other. Viewer 0 is someone signed out.
+type Relation struct {
+	Viewer int64
+	Owner  int64
+	// Friends: both directed edges are accepted.
+	Friends bool
+	// Blocking: the viewer blocked the owner. BlockedBy: the owner blocked
+	// the viewer.
+	Blocking  bool
+	BlockedBy bool
+}
+
+// Anonymous reports whether the viewer is signed out.
+func (r Relation) Anonymous() bool { return r.Viewer == 0 }
+
+// Self reports whether the viewer is the owner.
+func (r Relation) Self() bool { return r.Viewer != 0 && r.Viewer == r.Owner }
+
+// Hidden reports whether a block, either way, hides the two from each
+// other. Signed out, nobody is hidden: a block is between two accounts.
+func (r Relation) Hidden() bool {
+	return !r.Anonymous() && !r.Self() && (r.Blocking || r.BlockedBy)
+}
+
+// Recommendation is what the policy needs of a recommendation besides its
+// owner (in the Relation): whether it is public, and whether the viewer is
+// one of its recipients.
+type Recommendation struct {
+	Public    bool
+	Recipient bool
+}
+
+// RecommendationPublic is whether a new recommendation is public: always on
+// the free plan; on the paid plan as the person chose.
+func RecommendationPublic(plan domain.Plan, wantPublic bool) bool {
+	return !plan.IsPaid() || wantPublic
+}
+
+// SeeRecommendation decides whether the viewer may see a recommendation:
+// its owner always, anyone a public one, its recipients a recipients-only
+// one, and nobody across a block. A recipient keeps it after unfriending.
+func SeeRecommendation(r Relation, rec Recommendation) bool {
+	switch {
+	case r.Self():
+		return true
+	case r.Hidden():
+		return false
+	case rec.Public:
+		return true
+	default:
+		return !r.Anonymous() && rec.Recipient
+	}
+}
+
+// SeeStoryDetails decides whether the viewer sees the generated summary of
+// the recommended story and the rest of the tile. The public surface for
+// signed-out visitors and strangers stays minimal (title, source, date,
+// link, note, signals); friends, recipients and the owner see the summary.
+func SeeStoryDetails(r Relation, rec Recommendation) bool {
+	if !SeeRecommendation(r, rec) || r.Anonymous() {
+		return false
+	}
+
+	return r.Self() || r.Friends || rec.Recipient
+}
+
+// InInbox decides whether a recommendation is in the viewer's "Recommended
+// to you": sent to them and not hidden by a block. It stays after the two
+// stop being friends.
+func InInbox(r Relation, rec Recommendation) bool {
+	return rec.Recipient && !r.Self() && !r.Anonymous() && SeeRecommendation(r, rec)
+}
+
+// InFriendsFeed decides whether a recommendation of the owner belongs in the
+// viewer's combined friends' feed: the owner is a friend now, and the viewer
+// may see it.
+func InFriendsFeed(r Relation, rec Recommendation) bool {
+	return r.Friends && !r.Self() && SeeRecommendation(r, rec)
+}
+
+// SeeCombinedFeed decides whether the viewer may open the combined feed of
+// the owner's friends' recommendations: only the owner, on the paid plan.
+func SeeCombinedFeed(r Relation, plan domain.Plan) bool {
+	return r.Self() && plan.IsPaid()
+}
+
+// SeePublicPage decides whether the viewer may open the owner's page of
+// recommendations, /@handle/recommends. Signed out it is open; signed in, a
+// block either way hides it.
+func SeePublicPage(r Relation) bool {
+	return !r.Hidden()
+}
+
+// ReadComments decides whether the viewer reads the comments on a
+// recommendation: the owner, and on a public recommendation all the owner's
+// current friends, on a recipients-only one the recipients who are still
+// friends. Never signed out, never across a block.
+func ReadComments(r Relation, rec Recommendation) bool {
+	switch {
+	case r.Self():
+		return true
+	case r.Anonymous(), r.Hidden(), !r.Friends:
+		return false
+	case rec.Public:
+		return true
+	default:
+		return rec.Recipient
+	}
+}
+
+// WriteComment decides whether the viewer may comment: whoever may read the
+// comments.
+func WriteComment(r Relation, rec Recommendation) bool {
+	return ReadComments(r, rec)
+}
+
+// SeeCommentBy decides whether the viewer sees a comment by the owner (here
+// the commenter): hidden across a block either way, and only to someone
+// signed in, since comments never show signed out.
+func SeeCommentBy(r Relation) bool {
+	return !r.Anonymous() && !r.Hidden()
+}
+
+// DeleteComment decides whether the viewer may delete a comment by author on
+// a recommendation by recommender: their own, or any on their own
+// recommendation.
+func DeleteComment(viewer, author, recommender int64) bool {
+	return viewer != 0 && (viewer == author || viewer == recommender)
+}
+
+// Private is something of a person's that only they see.
+type Private string
+
+const (
+	Sources Private = "sources"
+	Reads   Private = "reads"
+	Likes   Private = "likes"
+	Votes   Private = "votes"
+	Rules   Private = "rules"
+	Stats   Private = "stats"
+)
+
+// SeePrivate decides whether the viewer may see the owner's private data:
+// sources, reads, likes, votes, rules and stats are the owner's only, for
+// friends too (ADR 0006).
+func SeePrivate(r Relation, _ Private) bool {
+	return r.Self()
+}
+
+// OpenItem decides whether the viewer may open, in the app, the item of a
+// recommendation they reach it through, even without a subscription to its
+// source: whoever may see the recommendation, signed in. Signed out, the
+// public page links to the original article instead.
+func OpenItem(r Relation, rec Recommendation) bool {
+	return !r.Anonymous() && SeeRecommendation(r, rec)
+}
+
+// FindInSearch decides whether the handle search shows the owner to the
+// viewer: not themselves, not across a block.
+func FindInSearch(r Relation) bool {
+	return !r.Anonymous() && !r.Self() && !r.Hidden()
+}
+
+// SeeRequest decides whether a friend request between the two shows to the
+// viewer (in either list): not across a block.
+func SeeRequest(r Relation) bool {
+	return !r.Anonymous() && !r.Self() && !r.Hidden()
+}
+
+// RecommendTo decides whether the viewer may send a recommendation to the
+// owner (here the recipient) in the app: only to a friend, never across a
+// block.
+func RecommendTo(r Relation) bool {
+	return !r.Anonymous() && !r.Self() && !r.Hidden() && r.Friends
+}
+
+// RequestOutcome is what becomes of a friend request.
+type RequestOutcome int
+
+const (
+	// RequestRefused: not possible (oneself, signed out, or a person the
+	// sender blocked: they unblock first). The sender is told.
+	RequestRefused RequestOutcome = iota
+	// RequestDropped: the recipient blocked the sender. It is stored as if
+	// declined, so the sender sees "requested" and is not told.
+	RequestDropped
+	// RequestSent: it goes to the recipient (or makes them friends when the
+	// recipient had asked first).
+	RequestSent
+	// RequestNotNeeded: they are friends already.
+	RequestNotNeeded
+)
+
+func (o RequestOutcome) String() string {
+	return [...]string{"refused", "dropped", "sent", "not needed"}[o]
+}
+
+// FriendRequest decides what becomes of a friend request from the viewer to
+// the owner.
+func FriendRequest(r Relation) RequestOutcome {
+	switch {
+	case r.Anonymous(), r.Self(), r.Blocking:
+		return RequestRefused
+	case r.BlockedBy:
+		return RequestDropped
+	case r.Friends:
+		return RequestNotNeeded
+	default:
+		return RequestSent
+	}
+}
+
+// ReportNote decides whether the viewer may report the note of a
+// recommendation: whoever sees it, signed out too, except its owner.
+func ReportNote(r Relation, rec Recommendation) bool {
+	return !r.Self() && SeeRecommendation(r, rec)
+}
+
+// ReportComment decides whether the viewer may report a comment on a
+// recommendation: whoever reads its comments.
+func ReportComment(r Relation, rec Recommendation) bool {
+	return ReadComments(r, rec)
+}
