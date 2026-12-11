@@ -243,7 +243,10 @@ func rule(t *testing.T, js string) rules.Rule {
 func TestRulesComeBeforeTheScore(t *testing.T) {
 	candidates := []rank.Candidate{
 		candidate(1),
-		candidate(2, func(c *rank.Candidate) { c.Labelled = true; c.Labels = []string{"funding_announcement"} }),
+		candidate(2, func(c *rank.Candidate) {
+			c.Rule = &rank.RuleContent{Labelled: true}
+			c.Labels = []string{"funding_announcement"}
+		}),
 		candidate(3, func(c *rank.Candidate) { c.Signals = signals(10, 20, 10) }), // below the facts limit
 		candidate(4, func(c *rank.Candidate) { c.SourceID = 2; c.Source = "LifeLoop" }),
 		candidate(5, func(c *rank.Candidate) { c.Mode = rank.ModeStrongOnly; c.Text = "Tram timetable" }),

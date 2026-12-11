@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -82,6 +83,21 @@ func (s *Store) StreamCandidates(ctx context.Context, userID int64, q CandidateQ
 			strongOnly = append(strongOnly, id)
 		}
 	}
+	// The "what" line is matched against topics: those of subscriptions,
+	// and those of rules. It comes from a query of its own that runs
+	// while the candidates query does.
+	summarized := []int64{}
+	for id, sub := range subs {
+		if len(sub.topics) > 0 || (q.Rules.NeedsText() && slices.Contains(content, id)) {
+			summarized = append(summarized, id)
+		}
+	}
+	// Stories that rules always show reach the ranking even where the
+	// Settings filters would drop them.
+	alwaysSources, alwaysAny := q.Rules.AlwaysShowSources()
+	if alwaysSources == nil {
+		alwaysSources = []int64{}
+	}
 	ruleLabels := q.Rules.Labels()
 	if ruleLabels == nil {
 		ruleLabels = []string{}
@@ -98,8 +114,22 @@ func (s *Store) StreamCandidates(ctx context.Context, userID int64, q CandidateQ
 	//
 	// Doubling, not append's slower growth for large slices: a stream can
 	// have tens of thousands of candidates, and copying them added up.
-	candidates := make([]rank.Candidate, 0, 1024)
-	var withText []int
+	candidates := make([]rank.Candidate, 0, 8192)
+	// Few distinct label lists repeat over thousands of rows: each is split
+	// once. Rule contents are allocated in chunks.
+	lists := map[string][]string{}
+	list := func(s string) []string {
+		if s == "" {
+			return nil
+		}
+		l, ok := lists[s]
+		if !ok {
+			l = splitList(s)
+			lists[s] = l
+		}
+		return l
+	}
+	var contents []rank.RuleContent
 	err = s.scanMany(ctx, func(rows rowScanner) error {
 		var c rank.Candidate
 		var text string
@@ -111,10 +141,21 @@ func (s *Store) StreamCandidates(ctx context.Context, userID int64, q CandidateQ
 		sub := subs[c.SourceID]
 		c.Source, c.Mode, c.Topics = sub.name, sub.mode, sub.topics
 		if text != "" {
-			parts := strings.SplitN(text, "\x1e", 6)
-			c.Text, c.Labels, c.Type, c.Language = parts[0], splitList(parts[1]), parts[2], parts[3]
-			c.Labelled, c.Unchecked = parts[4] == "1", splitList(parts[5])
-			withText = append(withText, len(candidates))
+			// The title and labels, and for rules the type, the language,
+			// whether the labeller has looked and what it hasn't asked.
+			title, rest, _ := strings.Cut(text, "\x1e")
+			labels, rest, more := strings.Cut(rest, "\x1e")
+			c.Text, c.Labels = title, list(labels)
+			if more {
+				if len(contents) == cap(contents) {
+					contents = make([]rank.RuleContent, 0, 1024)
+				}
+				typ, rest, _ := strings.Cut(rest, "\x1e")
+				language, rest, _ := strings.Cut(rest, "\x1e")
+				labelled, unchecked, _ := strings.Cut(rest, "\x1e")
+				contents = append(contents, rank.RuleContent{Type: typ, Language: language, Labelled: labelled == "1", Unchecked: list(unchecked)})
+				c.Rule = &contents[len(contents)-1]
+			}
 		}
 		// One allocation for the values the candidate points to, not four.
 		v := &packed{}
@@ -140,31 +181,71 @@ func (s *Store) StreamCandidates(ctx context.Context, userID int64, q CandidateQ
 			similarity, published_at
 		from (
 			select i.id, i.source_id, coalesce(i.cluster_id, i.id) as cluster_id,
-				case when i.source_id = any($10::bigint[]) then concat_ws(chr(30),
-					coalesce(i.title, ''), coalesce(array_to_string(e.trusted_labels, chr(31)), ''),
-					case when e.llm_scored then coalesce(e.type, '') else '' end, coalesce(i.language, ''),
-					(e.labels_checked is not null)::int,
-					case when cardinality($12::text[]) > 0 then coalesce(array_to_string(
-						array(select unnest($12::text[]) except select unnest(e.labels_checked)), chr(31)), '') else '' end)
-				else '' end as text,
+				case when i.source_id <> all($10::bigint[]) then ''
+					when not $14 then coalesce(i.title, '') || coalesce(' ' || su.what, '') || chr(30) || coalesce(array_to_string(e.trusted_labels, chr(31)), '')
+					else concat_ws(chr(30),
+						coalesce(i.title, '') || coalesce(' ' || su.what, ''), coalesce(array_to_string(e.trusted_labels, chr(31)), ''),
+						case when e.llm_scored then coalesce(e.type, '') else '' end, coalesce(i.language, ''),
+						(e.labels_checked is not null)::int,
+						`+uncheckedLabels(len(ruleLabels))+`)
+				end as text,
 				e.facts, e.hype, e.ai_likelihood as ai, `+aiTrust+` as ai_trust,
 				case when e.embedding_model = $8 then 1 - (e.taste_embedding <=> (select vector from taste)) end as similarity,
 				coalesce(i.published_at, i.created_at) as published_at
 			from items i
 			left join item_enrichments e on e.item_id = i.id
+			left join item_summaries su on su.item_id = i.id and su.language = $16 and i.source_id = any($17::bigint[])
 			where i.source_id = any($9::bigint[]) and i.state = 'ready'
 				and coalesce(i.published_at, i.created_at) >= $2 and coalesce(i.published_at, i.created_at) <= $7
 			offset 0
 		) c
-		where $13 or (coalesce(facts >= $3, true) and (coalesce(ai <= $4, true) or ai_trust < $5)
+		where $13 or source_id = any($15::bigint[]) or (coalesce(facts >= $3, true) and (coalesce(ai <= $4, true) or ai_trust < $5)
 			and (source_id <> all($11::bigint[]) or coalesce(similarity >= $6, false)))`,
 		customPlan, userID, q.Since.UTC(), q.Limits.FactsMin, q.Limits.AIMax, domain.AIConfidenceMin, q.Weights.StrongSimilarity,
-		q.Until.UTC(), q.TasteModel, sources, content, strongOnly, ruleLabels, q.Unfiltered || q.Rules.HasAlwaysShow())
+		q.Until.UTC(), q.TasteModel, sources, content, strongOnly, ruleLabels, q.Unfiltered || alwaysAny,
+		q.Rules.NeedsContent(), alwaysSources, q.Language, summarized)
 	if err != nil {
 		return nil, err
 	}
 
-	return candidates, s.addSummaries(ctx, candidates, withText, q.Language)
+	return candidates, nil
+}
+
+// uncheckedLabels lists, joined by chr(31), which of the n rule labels in
+// $12 the labeller hasn't answered for the item; one cheap test per label,
+// so that the projection runs in the parallel workers.
+func uncheckedLabels(n int) string {
+	if n == 0 {
+		return "coalesce(($12::text[])[0], '')" // $12 still needs its type
+	}
+	tests := make([]string, n)
+	for k := range n {
+		tests[k] = fmt.Sprintf("case when e.labels_checked @> ($12::text[])[%[1]d:%[1]d] then null else ($12::text[])[%[1]d] end", k+1)
+	}
+
+	return "concat_ws(chr(31), " + strings.Join(tests, ", ") + ")"
+}
+
+// summaries are the "what" lines in the language of the ready items of the
+// sources published in the query's window.
+func (s *Store) summaries(ctx context.Context, sources []int64, q CandidateQuery) (map[int64]string, error) {
+	summaries := map[int64]string{}
+	err := s.scanMany(ctx, func(rows rowScanner) error {
+		var id int64
+		var what string
+		if err := rows.Scan(&id, &what); err != nil {
+			return err
+		}
+		summaries[id] = what
+
+		return nil
+	}, `
+		select su.item_id, su.what from items i join item_summaries su on su.item_id = i.id and su.language = $4
+		where i.source_id = any($1::bigint[]) and i.state = 'ready'
+			and coalesce(i.published_at, i.created_at) >= $2 and coalesce(i.published_at, i.created_at) <= $3`,
+		customPlan, sources, q.Since.UTC(), q.Until.UTC(), q.Language)
+
+	return summaries, err
 }
 
 // rowScanner is what scanMany's callback reads a row with.
@@ -287,38 +368,6 @@ func (s *Store) activeSubscriptions(ctx context.Context, userID int64) (map[int6
 	}
 
 	return subs, rows.Err()
-}
-
-// addSummaries adds the "what" line to the text of the candidates whose
-// content is read. A query of its own: joined into the candidates query, a
-// generic plan hashed all candidates to find a few thousand summaries.
-func (s *Store) addSummaries(ctx context.Context, candidates []rank.Candidate, withText []int, language string) error {
-	byID := make(map[int64]int, len(withText))
-	ids := make([]int64, 0, len(withText))
-	for _, i := range withText {
-		byID[candidates[i].ItemID] = i
-		ids = append(ids, candidates[i].ItemID)
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	rows, err := s.db(ctx).QueryContext(ctx, `
-		select item_id, what from item_summaries where item_id = any($1::bigint[]) and language = $2`, ids, language)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id int64
-		var what string
-		if err := rows.Scan(&id, &what); err != nil {
-			return err
-		}
-		c := &candidates[byID[id]]
-		c.Text += " " + what
-	}
-
-	return rows.Err()
 }
 
 // SourceAffinity is the person's leaning towards one of their sources from

@@ -23,16 +23,17 @@ type Item struct {
 	// Type is empty when no trusted scorer gave one.
 	Type     string
 	Language string
-	// Text is the title and the "what" line, for topics.
+	// Text is the title and the "what" line, for topics; Norm is Text
+	// normalized (domain.Normalize), worked out on first use when empty.
 	Text string
-
-	norm string
+	Norm string
 }
 
 // Set is a person's enabled rules, ready to evaluate.
 type Set struct {
 	rules   []compiled
 	content bool
+	text    bool
 	always  bool
 }
 
@@ -66,6 +67,7 @@ func Compile(rs []Rule) *Set {
 			slices.Sort(c.scope)
 		}
 		set.content = set.content || r.NeedsContent()
+		r.When.walk(func(c Condition) { set.text = set.text || c.Topic != "" })
 		set.always = set.always || r.Action.Type == AlwaysShow
 		set.rules = append(set.rules, c)
 	}
@@ -89,6 +91,9 @@ func (s *Set) Rule(i int) Rule { return s.rules[i].rule }
 // words.
 func (s *Set) NeedsContent() bool { return s != nil && s.content }
 
+// NeedsText reports whether some rule matches topics in the text.
+func (s *Set) NeedsText() bool { return s != nil && s.text }
+
 // HasAlwaysShow reports whether some rule always shows stories, which then
 // must reach the ranking even when the Settings filters would drop them.
 func (s *Set) HasAlwaysShow() bool { return s != nil && s.always }
@@ -108,6 +113,29 @@ func (s *Set) Labels() []string {
 	}
 
 	return labels
+}
+
+// AlwaysShowSources are the sources of the rules that always show
+// stories; any is true when such a rule covers every source.
+func (s *Set) AlwaysShowSources() (sources []int64, any bool) {
+	if s == nil {
+		return nil, false
+	}
+	for _, c := range s.rules {
+		if c.rule.Action.Type != AlwaysShow {
+			continue
+		}
+		if c.scope == nil {
+			return nil, true
+		}
+		for _, id := range c.scope {
+			if !slices.Contains(sources, id) {
+				sources = append(sources, id)
+			}
+		}
+	}
+
+	return sources, false
 }
 
 // ContentSources are the sources whose stories some rule reads the content
@@ -198,6 +226,7 @@ type node struct {
 	signal   string
 	lo, hi   int
 	text     string
+	key      string
 	source   int64
 	language string
 }
@@ -224,7 +253,8 @@ func compile(c Condition) node {
 	case c.Language != "":
 		return node{op: opLanguage, language: c.Language}
 	case c.Topic != "":
-		return node{op: opTopic, text: domain.Normalize(c.Topic)}
+		text := domain.Normalize(c.Topic)
+		return node{op: opTopic, text: text, key: strings.ReplaceAll(strings.TrimSpace(text), " ", "_")}
 	default:
 		n := node{op: opAll}
 		for _, child := range c.All {
@@ -290,7 +320,7 @@ func (n *node) eval(item *Item) truth {
 		}
 		return of(item.Language == n.language)
 	case opTopic:
-		return of(item.matchesTopic(n.text))
+		return of(item.matchesTopic(n.text, n.key))
 	}
 
 	return unknown
@@ -313,21 +343,20 @@ func signalValue(item *Item, signal string) *int {
 }
 
 // matchesTopic matches a normalized topic like a subscription topic: a
-// trusted label of the same words, or the words in the title or summary.
-func (item *Item) matchesTopic(topic string) bool {
+// trusted label of the same words (key is the topic in a label's form), or
+// the words in the title or summary.
+func (item *Item) matchesTopic(topic, key string) bool {
 	if topic == " " {
 		return false
 	}
-	for _, l := range item.Labels {
-		if domain.Normalize(l) == topic {
-			return true
-		}
+	if slices.Contains(item.Labels, key) {
+		return true
 	}
-	if item.norm == "" {
-		item.norm = domain.Normalize(item.Text)
+	if item.Norm == "" {
+		item.Norm = domain.Normalize(item.Text)
 	}
 
-	return strings.Contains(item.norm, topic)
+	return strings.Contains(item.Norm, topic)
 }
 
 func of(b bool) truth {

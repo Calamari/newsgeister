@@ -71,7 +71,7 @@ func whyShown(ctx context.Context, user *models.User, tile store.StreamStory) (s
 	if len(ranked) == 1 {
 		return rank.Why(ranked[0], rank.DefaultWeights), nil
 	}
-	if out := set.Apply(itemOf(&candidates[i])); out.Hide {
+	if out := set.Apply(rank.RuleItem(&candidates[i])); out.Hide {
 		for _, m := range out.Matched {
 			if r := set.Rule(m); r.Action.Type == rules.Hide {
 				return "Your rule “" + r.Name + "” hides it now.", nil
@@ -80,11 +80,4 @@ func whyShown(ctx context.Context, user *models.User, tile store.StreamStory) (s
 	}
 
 	return "Your filters hide it now.", nil
-}
-
-func itemOf(c *rank.Candidate) *rules.Item {
-	return &rules.Item{
-		SourceID: c.SourceID, Signals: c.Signals, Labelled: c.Labelled, Labels: c.Labels,
-		Unchecked: c.Unchecked, Type: c.Type, Language: c.Language, Text: c.Text,
-	}
 }
