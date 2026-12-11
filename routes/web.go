@@ -82,6 +82,7 @@ import (
 	"app/handlers/votes"
 	"app/handlers/welcome"
 	"app/internal/legal"
+	"app/limits"
 	"app/social"
 )
 
@@ -102,7 +103,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		Middleware(middleware.ThrottlePerMinute(20).WithBucket("social-callback")).Name("social.callback")
 	route.Get("/email/verify", emailverifications.Show).Name("verification.notice")
 	route.Post("/email/verification-notification", emailverifications.Store).
-		Middleware(middleware.ThrottlePerMinute(6).WithBucket("verification-resend")).Name("verification.send")
+		Middleware(middleware.ThrottlePerMinute(6).WithLimits(limits.VerificationLinksPerDay).WithBucket("verification-resend")).Name("verification.send")
 	route.Get("/settings/email/{user}/{hash}", emailchanges.Show).
 		Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(6).WithBucket("email-changes")).
 		Name("email-changes.show")
@@ -156,10 +157,10 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Get("/login", sessions.Create).Name("login")
 		route.Post("/login", sessions.Store).Middleware(middleware.ThrottlePerMinute(20).WithBucket("login"))
 		route.Get("/register", registrations.Create).Name("register")
-		route.Post("/register", registrations.Store).Middleware(middleware.ThrottlePerMinute(5).WithBucket("register"))
+		route.Post("/register", registrations.Store).Middleware(middleware.ThrottlePerMinute(5).WithLimits(limits.RegistrationsPerIPDay).WithBucket("register"))
 		route.Get("/forgot-password", passwordlinks.Create).Name("password.request")
 		route.Post("/forgot-password", passwordlinks.Store).
-			Middleware(middleware.ThrottlePerMinute(5).WithBucket("password-links"))
+			Middleware(middleware.ThrottlePerMinute(5).WithLimits(limits.PasswordLinksPerIPDay).WithBucket("password-links"))
 		route.Get("/reset-password/{token}", passwordresets.Create).Name("password.reset")
 		route.Post("/reset-password", passwordresets.Store).
 			Middleware(middleware.ThrottlePerMinute(10).WithBucket("password-resets"))
@@ -180,7 +181,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Put("/settings", settings.Update).Name("settings.update").
 			Middleware(middleware.ThrottlePerMinute(10).WithBucket("settings"))
 		route.Post("/settings/email", emailchanges.Store).Name("email-changes.store").
-			Middleware(middleware.ThrottlePerMinute(5).WithBucket("email-change-requests"))
+			Middleware(middleware.ThrottlePerMinute(5).WithLimits(limits.EmailChangesPerDay).WithBucket("email-change-requests"))
 		route.Get("/settings/email/confirmation", socialconfirmations.Create).Name("social-confirmations.create")
 
 		// "Download my data" and "Delete my account" (docs/how-to/accounts.md).

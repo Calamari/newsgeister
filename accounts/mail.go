@@ -7,6 +7,7 @@ import (
 	"go.laravel.com/mail"
 	"go.laravel.com/web"
 
+	"app/limits"
 	"app/models"
 )
 
@@ -21,8 +22,14 @@ func SendVerificationLink(r *web.Request, user *models.User) error {
 	})
 }
 
-// SendResetLink is auth.SendResetLink on the mail queue.
+// SendResetLink is auth.SendResetLink on the mail queue, within the
+// address's limits (limits.PasswordLinks), counted whether or not the
+// address has an account.
 func SendResetLink(r *web.Request, email string) error {
+	if !limits.Recipient(r, limits.PasswordLinks, email) {
+		return nil
+	}
+
 	return auth.SendResetLinkWith(r, email, func(ctx context.Context, user *models.User, link string) error {
 		return mail.To(user).OnQueue(MailQueue).Queue(ctx, auth.ResetPasswordEmail{URL: link})
 	})

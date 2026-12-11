@@ -339,3 +339,12 @@ func labelsArg(labels []string) []string {
 
 	return labels
 }
+
+// AISpentSince is what the model calls since since cost, in US dollars
+// (the gateway's daily budget).
+func (s *Store) AISpentSince(ctx context.Context, since time.Time) (float64, error) {
+	var spent float64
+	err := s.db(ctx).QueryRowContext(ctx, `select coalesce(sum(cost), 0)::float8 from ai_calls where at >= $1`, since.UTC()).Scan(&spent)
+
+	return spent, err
+}

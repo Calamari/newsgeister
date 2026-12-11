@@ -12,6 +12,7 @@ import (
 
 	"app/database/factories"
 	"app/internal/domain"
+	"app/limits"
 	"app/models"
 	"app/moderation"
 	"app/notices"
@@ -79,15 +80,15 @@ func TestOneAddressGetsAFewConfirmationsADay(t *testing.T) {
 	client := tests.New(t)
 	emails := mailtest.New(client)
 	person(t, client, "mara")
-	for range moderation.ReceiptsPerAddress + 1 {
+	for range limits.ReportReceiptsPerDay + 1 {
 		client.PostJSON("/reports", notice(site+"/@mara/recommends", "victim@example.org")).AssertNoContent()
 	}
-	if got := queuedTo(emails, "victim@example.org", ""); len(got) != moderation.ReceiptsPerAddress {
-		t.Errorf("want %d confirmations, got %d", moderation.ReceiptsPerAddress, len(got))
+	if got := queuedTo(emails, "victim@example.org", ""); len(got) != limits.ReportReceiptsPerDay {
+		t.Errorf("want %d confirmations, got %d", limits.ReportReceiptsPerDay, len(got))
 	}
 	client.Travel(domain.Day + 1)
 	client.PostJSON("/reports", notice(site+"/@mara/recommends", "victim@example.org")).AssertNoContent()
-	if got := queuedTo(emails, "victim@example.org", ""); len(got) != moderation.ReceiptsPerAddress+1 {
+	if got := queuedTo(emails, "victim@example.org", ""); len(got) != limits.ReportReceiptsPerDay+1 {
 		t.Errorf("the next day: want one more confirmation, got %d in all", len(got))
 	}
 }

@@ -92,8 +92,15 @@ type Gateway struct {
 	Disabled map[string]string
 	// Sleep waits between retries; tests replace it.
 	Sleep func(ctx context.Context, d time.Duration) error
+	// DailyBudget caps what the model calls of a UTC day may cost, in US
+	// dollars, across all tasks and processes (AI_DAILY_BUDGET_USD); 0
+	// turns the cap off. Spent reads the day's spend from the call log.
+	// Calls to models without a price (Laya) don't count.
+	DailyBudget float64
+	Spent       func(ctx context.Context, since time.Time) (float64, error)
 
 	limits map[string]chan struct{}
+	budget budget
 }
 
 // NewGateway returns a gateway with a concurrency limit per configured
@@ -121,6 +128,9 @@ func (g *Gateway) Enabled(provider string) bool {
 func (g *Gateway) Do(ctx context.Context, task, provider, model string, fn func(ctx context.Context) (Usage, error)) error {
 	if reason, disabled := g.Disabled[provider]; disabled {
 		return fmt.Errorf("%s: %w (%s)", provider, ErrDisabled, reason)
+	}
+	if err := g.allow(ctx); err != nil {
+		return fmt.Errorf("%s: %w", provider, err)
 	}
 	settings := g.Config.Providers[provider]
 
@@ -181,6 +191,7 @@ func (g *Gateway) attempt(ctx context.Context, task, provider, model string, set
 	}
 	if usage.InputTokens != nil {
 		call.Cost = g.Config.Cost(provider, call.Model, usage)
+		g.spend(call.At, call.Cost)
 	}
 	if err != nil {
 		call.Error = err.Error()

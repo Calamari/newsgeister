@@ -95,6 +95,9 @@ func newAI(env *config.Env, appEnv config.Environment, st *store.Store) *AI {
 	} else if !a.Fake {
 		a.Gateway.Disabled["anthropic"] = NoAnthropicKey
 	}
+	// The global cap on model spend per UTC day (docs/how-to/limits.md).
+	a.Gateway.DailyBudget = env.Value("AI_DAILY_BUDGET_USD", DefaultDailyBudget, parseDollars)
+	a.Gateway.Spent = st.AISpentSince
 	if a.Voyage.APIKey == "" && !a.Fake {
 		a.Gateway.Disabled["voyage"] = "VOYAGE_API_KEY is not set"
 	}
@@ -106,6 +109,19 @@ func newAI(env *config.Env, appEnv config.Environment, st *store.Store) *AI {
 	slog.Debug("Signals scorers.", "active", a.Config.Tasks[ai.TaskSignals].Scorer, "shadow", a.Config.Tasks[ai.TaskSignalsShadow].Scorer)
 
 	return a
+}
+
+// DefaultDailyBudget is AI_DAILY_BUDGET_USD's default: what the model
+// calls of a UTC day may cost together, in US dollars.
+const DefaultDailyBudget = 25.0
+
+func parseDollars(s string) (float64, error) {
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || v < 0 {
+		return 0, fmt.Errorf("want an amount in US dollars, 0 or more (0 turns the cap off), got %q", s)
+	}
+
+	return v, nil
 }
 
 // NoAnthropicKey is why Anthropic is disabled without a key.

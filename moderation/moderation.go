@@ -16,7 +16,6 @@ package moderation
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -25,11 +24,11 @@ import (
 
 	"go.laravel.com/crypt"
 	"go.laravel.com/mail"
-	"go.laravel.com/rate"
 	"go.laravel.com/urls"
 
 	"app/internal/domain"
 	"app/internal/store"
+	"app/limits"
 	"app/notices"
 	"app/services"
 )
@@ -45,10 +44,6 @@ const DecideWithin = 7 * domain.Day
 // ObjectionWindow is how long a decision can be objected to (Art. 20 (1)
 // DSA: at least six months).
 const ObjectionWindow = 183 * domain.Day
-
-// ReceiptsPerAddress is how many confirmations one address gets a day,
-// whoever sends the reports: the form can name anyone's address.
-const ReceiptsPerAddress = 3
 
 // Parties of a report who may object.
 const (
@@ -87,7 +82,7 @@ func ValidGround(basis, ground string) bool {
 
 // Received sends the reporter a confirmation of receipt (Art. 16 (4)
 // DSA), to their account's address or the address they gave, at most
-// ReceiptsPerAddress a day per address.
+// limits.ReportReceiptsPerDay a day per address.
 func Received(ctx context.Context, reportID int64, lang string) error {
 	p, ok, err := services.From(ctx).Store.ReportParties(ctx, reportID)
 	if err != nil || !ok {
@@ -97,7 +92,7 @@ func Received(ctx context.Context, reportID int64, lang string) error {
 	if err != nil || to == "" {
 		return err
 	}
-	if !allowReceipt(ctx, to) {
+	if !limits.Recipient(ctx, limits.ReportReceipts, to) {
 		slog.InfoContext(ctx, "A report's confirmation wasn't sent: the address had enough today.", "report", reportID)
 		return nil
 	}
@@ -302,13 +297,6 @@ func reporterAddress(ctx context.Context, p store.ReportParty) (string, error) {
 	}
 
 	return address, nil
-}
-
-func allowReceipt(ctx context.Context, address string) bool {
-	mac := domain.EmailHMAC(services.From(ctx).Social.EmailKey, address)
-	_, err := rate.Attempt(ctx, "report-receipts:"+hex.EncodeToString(mac), rate.PerDay(ReceiptsPerAddress))
-
-	return err == nil
 }
 
 func locationOf(p store.ReportParty) string {
