@@ -1,5 +1,5 @@
-# Local development services. Start with `make start`, stop with `make stop`.
-# Host ports come from .env (FORWARD_*_PORT); credentials are for local development only.
+# Local development: the app and its services. Start with `make start`, stop with `make stop`.
+# Host ports come from .env (APP_PORT, VITE_PORT, FORWARD_*_PORT); credentials are for local development only.
 name: newsgeister
 
 services:
@@ -50,6 +50,49 @@ services:
             mc mb --ignore-existing local/newsgeister
             "
         restart: 'no'
+
+    # The app with reload: web server, queue workers and Vite (`npm run dev`),
+    # migrated on every start (scripts/docker-dev.sh). Runs as the host user so
+    # the files it writes into the source (public/hot, storage/, .env) stay
+    # yours; `make start` sets HOST_UID and HOST_GID. The variables below
+    # point the app at the other services and win over .env.
+    app:
+        build: docker/dev
+        image: newsgeister-dev
+        command: ['scripts/docker-dev.sh']
+        user: '${HOST_UID:-1000}:${HOST_GID:-1000}'
+        init: true
+        environment:
+            APP_URL: http://localhost:${APP_PORT:-8004}
+            SERVER_HOST: 0.0.0.0
+            SERVER_PORT: '8000'
+            DATABASE_URL: postgres://postgres:postgres@postgres:5432/newsgeister
+            AWS_ENDPOINT: http://minio:9000
+            LAYA_URL: http://laya:8000
+            # laravel-vite-plugin's container mode: listen on all addresses on
+            # VITE_PORT and tell the pages http://localhost:VITE_PORT.
+            LARAVEL_SAIL: '1'
+            VITE_PORT: ${VITE_PORT:-5173}
+        ports:
+            - '127.0.0.1:${APP_PORT:-8004}:8000'
+            - '127.0.0.1:${VITE_PORT:-5173}:${VITE_PORT:-5173}'
+        volumes:
+            - .:/app
+            - node_modules:/app/node_modules
+            - cache:/cache
+        depends_on:
+            postgres:
+                condition: service_healthy
+            minio-setup:
+                condition: service_completed_successfully
+        healthcheck:
+            test: ['CMD', 'curl', '-fsS', '-o', '/dev/null', 'http://127.0.0.1:8000/up']
+            interval: 10s
+            timeout: 5s
+            retries: 3
+            # The first start installs the npm packages and compiles everything.
+            start_period: 15m
+            start_interval: 2s
 
     mailpit:
         image: axllent/mailpit:latest
@@ -116,3 +159,5 @@ volumes:
     postgres:
     minio:
     laya_models:
+    node_modules:
+    cache:

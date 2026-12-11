@@ -195,7 +195,7 @@ Locally, the fake Mollie (`internal/billing/molliefake`, the one the tests use) 
 make mollie-fake    # prints the lines for .env; APP_ENV=local
 ```
 
-Put the printed lines into `.env` and restart the web server and the worker.
+Put the printed lines into `.env` and restart the web server and the worker. The fake listens on your machine's 127.0.0.1, which the app container of `make start` can't reach: to try billing, run the app on your machine (`docker compose stop app`, then `make dev`; see `docs/how-to/local-setup.md`).
 
 - **Upgrade** goes to the fake's checkout page, which says nothing is charged. Its buttons pay with a German card, an Austrian card, PayPal, a Dutch iDEAL/SEPA account or a SEPA payment that stays pending, fail the payment, or cancel it. A payment-method change offers card and PayPal only, as Mollie does for a zero amount.
 - `make mollie-fake` lets the app cancel open payments; `go run ./cmd/molliefake -cancelable=false` doesn't, like a card checkout at Mollie, so a checkout can still be paid after the app gave up on it.
@@ -215,7 +215,7 @@ One checklist for the product owner, in this order. Until it is done, billing st
    - In the profile, turn on **cards** (Mollie must approve them for recurring payments; check the profile's status) and **SEPA Direct Debit**. Other first-payment methods such as iDEAL or Bancontact give a SEPA mandate for the renewals, so SEPA Direct Debit must be on for them.
    - There are no webhooks to register: the app sends the webhook URL with each payment and subscription. Mollie's own customer emails can stay on or off; our receipts are the ones that count.
 2. **Test key.** Developers → API keys: put the **test** key (`test_…`) into `MOLLIE_API_KEY` on a staging or local setup that Mollie can reach.
-   - Mollie can't call `localhost`. Use a tunnel (for example `cloudflared tunnel --url http://localhost:8000`) and set `BILLING_WEBHOOK_BASE_URL` to its HTTPS address.
+   - Mollie can't call `localhost`. Use a tunnel (for example `cloudflared tunnel --url http://localhost:8004`) and set `BILLING_WEBHOOK_BASE_URL` to its HTTPS address.
    - Run a worker for the `billing` and `mail` queues (`make worker` does) and the scheduler.
 3. **Test payments with card and SEPA,** in Mollie's test mode (its test checkout lets you pick each outcome):
    - **Card:** upgrade monthly. The plan is Paid; Settings shows "Paid until" a month ahead, "Visa ••…" and the receipt; the receipt mail arrives; the Mollie dashboard shows the customer, the mandate and one subscription starting in a month.

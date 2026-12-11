@@ -6,11 +6,23 @@ Laravel Go needs Go 1.27+. `go.mod` pins `toolchain go1.27.5`, which an older go
 
 ## Port already in use when running `make start`
 
-Another Postgres, MinIO, Mailpit or Laya is using the host port. Change the `FORWARD_*_PORT` value in `.env`, update the matching URL (`DATABASE_URL` for Postgres, `AWS_ENDPOINT` for MinIO), then `make start` again. Defaults: Postgres 5436, MinIO 9100/9101, Mailpit 1125/8125, Laya 8706 (`FORWARD_LAYA_PORT`; change `LAYA_URL` with it).
+Something else uses one of the host ports. For the app, change `APP_PORT` (default 8004) or `VITE_PORT` (default 5173) in `.env`; `APP_URL` follows `APP_PORT`. For the services, change the `FORWARD_*_PORT` value and the matching URL (`DATABASE_URL` for Postgres, `AWS_ENDPOINT` for MinIO). Then `make start` again. Defaults: Postgres 5436, MinIO 9100/9101, Mailpit 1125/8125, Laya 8706 (`FORWARD_LAYA_PORT`; change `LAYA_URL` with it). `make dev` and the `app` container use the same ports: run one of them.
+
+## `localhost:5173` shows a Vite page instead of the app
+
+That is the Vite dev server: it only serves the scripts and styles. The app is on `APP_PORT`: http://localhost:8004.
+
+## `make start` waits a long time, or the app container stops
+
+The first start installs the npm packages, downloads the Go modules and compiles the app, which takes a few minutes. `make logs` shows how far it is. If the container stops, the log ends with the reason, for example a failed migration. After a change to `docker/dev/Dockerfile`, `make start` rebuilds the image; `docker compose down -v` also clears its npm and Go caches.
+
+## An empty `node_modules` owned by root
+
+Docker creates it as the mount point of the app container's own `node_modules` volume. It is harmless; `npm ci` on your machine works once the container is stopped (`docker compose stop app`).
 
 ## Tests fail with a connection error
 
-The tests need the Postgres container: run `make start`. They read `DATABASE_URL` from `.env` (or the environment) and create `newsgeister_test_N` copies, so the user needs permission to create databases (the compose user `postgres` has it).
+The tests need the Postgres container: run `make start` (or `make services`). They read `DATABASE_URL` from `.env` (or the environment) and create `newsgeister_test_N` copies, so the user needs permission to create databases (the compose user `postgres` has it).
 
 ## `laravel new --go` fails with `couldn't find https://github.com/laravel/go (HTTP 403)`
 

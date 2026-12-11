@@ -4,7 +4,7 @@ The stream ranks the recent stories of a person's subscriptions at read time (`i
 
 ## See it locally
 
-Sign up and verify (`docs/how-to/accounts.md`), subscribe to sources on http://127.0.0.1:8000/sources, then open http://127.0.0.1:8000/stream. Stories need to be `ready` (`make worker`, `make fetcher`, `make scoring`; see `docs/how-to/scoring.md`).
+Sign up and verify (`docs/how-to/accounts.md`), subscribe to sources on http://localhost:8004/sources, then open http://localhost:8004/stream. Stories need to be `ready` (the worker of `make start`, `make fetcher`, `make scoring`; see `docs/how-to/scoring.md`).
 
 ## Ranking v0
 

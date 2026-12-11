@@ -5,18 +5,16 @@ Accounts use the framework's own auth: registration, email verification, login, 
 ## Sign up locally
 
 ```shell
-make start && make migrate
-make web       # or make dev
-make worker    # sends account mail (mail queue), so it must run
+make start     # the app on http://localhost:8004, with the queue worker that sends account mail
 ```
 
-1. Open http://127.0.0.1:8000/register and pick a handle, an email and a password.
-2. The next page says to check your email; you are not signed in yet. Account mail goes through the queue, so the **worker** writes it to its log (`MAIL_MAILER=log`). Copy the verification link from the worker's output (`/email/verify/…`) and open it.
+1. Open http://localhost:8004/register and pick a handle, an email and a password.
+2. The next page says to check your email; you are not signed in yet. Account mail goes through the queue, so the **worker** writes it to its log (`MAIL_MAILER=log`). Copy the verification link from the worker's output (`make logs`, `/email/verify/…`) and open it.
 3. Sign in; the link then verifies the address and you land on Sources. Subscribe to a few sources; the stream fills from their recent stories.
 
 Sign-up never says whether an address already has an account: it answers the same, and the owner of that address gets a note (at most once an hour) instead of a link. That's why sign-up doesn't sign anyone in.
 
-Password reset works the same way: http://127.0.0.1:8000/forgot-password, then the link in the worker's log.
+Password reset works the same way: http://localhost:8004/forgot-password, then the link in the worker's log.
 
 ## Handles
 

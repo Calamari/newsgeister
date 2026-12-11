@@ -30,7 +30,10 @@ export default defineConfig({
         },
     },
     server: {
-        host: 'localhost',
+        // In the app container (LARAVEL_SAIL) the plugin listens on all addresses on
+        // VITE_PORT. Docker publishes it on 127.0.0.1 only, so the pages load it from
+        // there: `localhost` may reach another Vite on ::1.
+        ...(process.env.LARAVEL_SAIL ? { hmr: { host: '127.0.0.1' } } : { host: 'localhost' }),
         watch: { ignored: ['**/storage/**'] },
     },
 });

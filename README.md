@@ -10,14 +10,13 @@ A news and feed aggregator with a social layer: personal ranked stream, AI summa
 
 ## Getting started
 
-Needs Go 1.27+ (an older `go` downloads it automatically), Node.js 22.18+ and Docker.
+Needs Docker. `make start` runs the app (migrated, reloading on changes) with Postgres + pgvector, MinIO and Mailpit, all in containers:
 
 ```shell
-make setup     # .env with an app key, npm packages
-make start     # Postgres + pgvector (port 5436), MinIO, Mailpit
-make migrate
-make dev       # http://127.0.0.1:8000 with queue worker and Vite
-make test
+make start     # then open http://localhost:8004 (APP_PORT in .env)
+make stop
 ```
+
+For `make test`, and to run the app on your machine with `make dev`, you also need Go 1.27+ (an older `go` downloads it automatically) and Node.js 22.18+.
 
 `make help` lists all targets. Details: [docs/how-to/local-setup.md](docs/how-to/local-setup.md), problems: [docs/troubleshooting.md](docs/troubleshooting.md). Built on [Laravel Go](https://laravel.com/go) (v0.3.0); conventions for coding agents are in [AGENTS.md](AGENTS.md).

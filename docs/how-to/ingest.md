@@ -5,14 +5,12 @@ Phase 1 collects articles from RSS and Atom feeds: the fetcher polls feeds and q
 ## Run it locally
 
 ```shell
-make start        # Postgres, MinIO, Mailpit
-make migrate
+make start        # the app with its queue worker, which processes the queued items; Postgres, MinIO, Mailpit
 make seed         # the feeds in database/seeders/data/sources.json
 make fetch-once   # poll every due feed once, queue new items, exit
-make worker       # process the queued items (Ctrl+C to stop)
 ```
 
-For a continuous run, start `make fetcher` and `make worker` in two terminals. Then open http://localhost:8000/admin/sources (`make web` or `make dev`) signed in as an admin (`docs/how-to/accounts.md`).
+For a continuous run, start `make fetcher` instead of `make fetch-once`. Then open http://localhost:8004/admin/sources signed in as an admin (`docs/how-to/accounts.md`).
 
 The worker takes `queue:work` options, e.g. `go run ./cmd/worker --concurrency=8`.
 

@@ -5,10 +5,8 @@ Phase 2 enriches every article that passed dedup: language, signals (facts, hype
 ## Run it locally
 
 ```shell
-make start          # Postgres, MinIO, Mailpit
+make start          # the app with its queue worker (ingest jobs and the rest), Postgres, MinIO, Mailpit
 make laya           # the Laya decision server (the first start builds it, see below)
-make migrate
-make worker         # ingest jobs (default queue)
 make scoring        # two workers: enrich, and summaries + shadow
 make score-backfill # queue scoring for items from before phase 2 (SINCE=7d, SCORER=name)
 ```

@@ -5,10 +5,10 @@ The Agent turns "what is wrong with this story" into rules the stream applies; Y
 ## See it locally
 
 1. Sign in, subscribe to sources, open the stream (`docs/how-to/stream.md`).
-2. On a tile, the agent button ("Tell the agent what is wrong with it") opens http://127.0.0.1:8000/agent?item={id}. Without a story, the Agent is in the side nav.
+2. On a tile, the agent button ("Tell the agent what is wrong with it") opens http://localhost:8004/agent?item={id}. Without a story, the Agent is in the side nav.
 3. Pick a quick answer, apply a proposal, and reload the stream: it ranks with the rule from the next request.
-4. Your rules: http://127.0.0.1:8000/rules (also linked from Settings and the Agent page). Stats: http://127.0.0.1:8000/stats.
-5. Admins: http://127.0.0.1:8000/admin/labels, and "Flagged by readers" on http://127.0.0.1:8000/admin/eval.
+4. Your rules: http://localhost:8004/rules (also linked from Settings and the Agent page). Stats: http://localhost:8004/stats.
+5. Admins: http://localhost:8004/admin/labels, and "Flagged by readers" on http://localhost:8004/admin/eval.
 
 ## Quick answers (no language model)
 

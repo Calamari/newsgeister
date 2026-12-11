@@ -2,25 +2,42 @@
 
 ## Requirements
 
-- Go 1.27+. An older `go` works too: `go.mod` pins `toolchain go1.27.5`, and with the default `GOTOOLCHAIN=auto` the go command downloads it on first use.
-- Node.js 22.18+ and npm.
-- Docker with Compose.
+- Docker with Compose and `make`. That is enough for `make start`.
+- To run the tests, `make dev` or the other Go and npm targets on your machine as well: Go 1.27+ (an older `go` works too: `go.mod` pins `toolchain go1.27.5`, and with the default `GOTOOLCHAIN=auto` the go command downloads it on first use) and Node.js 22.18+ with npm.
 - Optional: the [Laravel CLI](https://laravel.com/go/docs/installation#installing-the-laravel-cli) (`laravel migrate`, `laravel dev`). Without it, use `go run . <command>` or the make targets.
 
-## First run
+## Start
+
+```shell
+make start     # everything in Docker; then open http://localhost:8004
+```
+
+`make start` builds and starts the `app` container next to Postgres, MinIO and Mailpit, and returns once the app answers. The container installs the npm packages when `package-lock.json` changed, creates `.env` with an app key on the first run, runs pending migrations, then runs the web server, the queue workers and Vite (`npm run dev`). Your checkout is mounted into it, so Go and frontend changes reload as with `make dev`. The first start takes a few minutes (packages, Go modules, compiling); later ones take seconds. `make logs` follows the output, `make stop` stops everything.
+
+The app is on `APP_PORT` (default 8004) and Vite on `VITE_PORT` (default 5173), both set in `.env`. In the container `APP_URL` is always `http://localhost:APP_PORT`, and the database, MinIO and Laya addresses point at the other containers (`docker-compose.yml`), whatever `.env` says.
+
+Commands run inside the container with `make shell`, for example `go run . db:seed sources` or `go run . users:make-admin <handle>`. With Go on your machine they work from there too (`make seed`, `laravel …`): Postgres is published on port 5436.
+
+Next steps:
+
+- `make seed` loads the seed news feeds. To collect articles, run `make fetcher` (or `make fetch-once`) as well; see `docs/how-to/ingest.md`.
+- The worker in the container handles account mail, billing, discovery and ingest. For signals, embeddings and summaries, run `make laya` and `make scoring` (`docs/how-to/scoring.md`, keys `VOYAGE_API_KEY` and `NEWSGEISTER_ANTHROPIC_API_KEY` or `ANTHROPIC_API_KEY`).
+- Admin pages (http://localhost:8004/admin/sources) are for signed-in admins: sign up at http://localhost:8004/register, open the verification link the queue worker writes to its log (`make logs`; the `log` mailer), then run `users:make-admin <handle>` (see `docs/how-to/accounts.md`).
+
+`make help` lists every target. `make stop` stops the app processes started through make (`dev`, `web`, `worker`, `fetcher`, `scoring`) and then the containers.
+
+## Without Docker for the app
+
+To run the app on your machine instead (with Go and Node installed):
 
 ```shell
 make setup     # .env from .env.example with a new APP_KEY, npm packages
-make start     # Postgres + pgvector, MinIO, Mailpit
-make laya      # only for scoring: the Laya decision server (the first start builds it: see below)
+make services  # only Postgres + pgvector, MinIO, Mailpit
 make migrate
-make seed      # the seed news feeds
-make dev       # web on http://127.0.0.1:8000, queue worker, Vite; reloads on changes
+make dev       # web on http://localhost:8004, queue worker, Vite; reloads on changes
 ```
 
-To collect articles, run `make fetcher` (or `make fetch-once`) next to it; see `docs/how-to/ingest.md`. `make dev` runs one worker for account mail, billing, discovery and ingest: run `make scoring` next to it for signals, embeddings and summaries (`docs/how-to/scoring.md`, keys `VOYAGE_API_KEY` and `NEWSGEISTER_ANTHROPIC_API_KEY` or `ANTHROPIC_API_KEY`). The admin pages are at http://127.0.0.1:8000/admin/sources. They are for signed-in admins: sign up at http://127.0.0.1:8000/register, open the verification link that the queue worker writes to its log (`log` mailer), then run `laravel users:make-admin <handle>` (see `docs/how-to/accounts.md`).
-
-`make help` lists every target. `make stop` stops the app processes started through make (`dev`, `web`, `worker`, `fetcher`, `scoring`) and then the containers.
+`make dev` and the `app` container use the same ports, so run one or the other: `docker compose stop app` stops the container.
 
 ## Services and ports
 
@@ -28,6 +45,8 @@ Host ports are set in `.env` (`FORWARD_*_PORT`) and avoid the usual defaults. If
 
 | Service | Host port | Notes |
 | --- | --- | --- |
+| App (web server) | 8004 | `APP_PORT`; `make start` (container `app`) or `make dev` |
+| Vite dev server | 5173 | `VITE_PORT`; serves the scripts and styles to the pages, not a page of its own |
 | Postgres 17 + pgvector | 5436 | `DATABASE_URL`, user/password `postgres`, database `newsgeister`. `make psql` opens a shell. |
 | MinIO S3 API | 9100 | `AWS_ENDPOINT`, bucket `newsgeister` (created by `minio-setup`) |
 | MinIO console | 9101 | http://127.0.0.1:9101, user `newsgeister` / `newsgeister-secret` |
@@ -35,7 +54,7 @@ Host ports are set in `.env` (`FORWARD_*_PORT`) and avoid the usual defaults. If
 | Mailpit UI | 8125 | http://127.0.0.1:8125 |
 | Laya | 8706 | `LAYA_URL`; decision model for the signals (`docs/how-to/scoring.md`); started by `make laya` only |
 
-`make logs` follows the container logs. Data lives in the `newsgeister_postgres`, `newsgeister_minio` and `newsgeister_laya_models` volumes; `docker compose down -v` deletes them.
+`make logs` follows the container logs. Data lives in the `newsgeister_postgres`, `newsgeister_minio` and `newsgeister_laya_models` volumes, the app container's npm packages and Go caches in `newsgeister_node_modules` and `newsgeister_cache`; `docker compose down -v` deletes them.
 
 Laya is in the compose profile `laya`: `make start` leaves it out, `make laya` builds and starts it. The first `make laya` builds the image from its upstream repository: it downloads about 1 GB (Python, CPU torch) and takes a few minutes; the image is about 3.1 GB. Laya then downloads its checkpoint (about 680 MB) into its volume before it reports healthy, which is why `make laya` waits up to 20 minutes the first time. Then set `LAYA_HF_OFFLINE=1`. The tests and CI don't need Laya.
 
@@ -43,7 +62,7 @@ Laya is in the compose profile `laya`: `make start` leaves it out, `make laya` b
 
 - `make migrate` runs pending migrations; `make migrate-fresh` (or `make db-reset`) drops everything and runs all migrations again.
 - Migrations live in `database/migrations/` and are listed in `database/migrations/migrations.go`. Create one with `laravel make:migration <name>` or `go run . make:migration <name>`.
-- Tests don't touch the dev database: they create numbered copies next to it (`newsgeister_test_1`, …), so the containers must be running for `make test`.
+- Tests don't touch the dev database: they create numbered copies next to it (`newsgeister_test_1`, …), so the containers must be running for `make test` (`make start` or `make services`).
 
 ## Binaries
 
@@ -88,7 +107,7 @@ To check the queue end to end: `go run . queue:ping`, then `go run ./cmd/worker 
 
 ## Component library
 
-`make components` builds the frontend, starts the web server and prints the URL of `/dev/components`: every design system component and every one of our own (`resources/js/components/`) with a few variants. The page exists only with `APP_ENV=local`. With `make dev` running, open http://127.0.0.1:8000/dev/components instead; it reloads on changes. Add every new component there.
+`make components` builds the frontend, starts the web server and prints the URL of `/dev/components`: every design system component and every one of our own (`resources/js/components/`) with a few variants. The page exists only with `APP_ENV=local`. With `make start` or `make dev` running, open http://localhost:8004/dev/components instead; it reloads on changes. Add every new component there.
 
 ## Checks
 

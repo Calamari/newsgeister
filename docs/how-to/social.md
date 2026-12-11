@@ -5,10 +5,8 @@ Friends, recommendations, comments, invites by email and reports. Architecture: 
 ## Try it with the seed people
 
 ```shell
-make start && make migrate
+make start         # the app on http://localhost:8004, with the queue worker that sends invite emails
 make seed-social   # refuses in production and when @mara exists
-make web           # or make dev
-make worker        # sends invite emails (mail queue)
 ```
 
 | Handle | Email | Plan | Password |
