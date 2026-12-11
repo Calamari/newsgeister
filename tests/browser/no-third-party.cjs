@@ -22,6 +22,7 @@ const guestPages = [
     '/privacy',
     '/terms',
     '/reports/new',
+    '/contact',
     '/no-such-page',
 ];
 const userPages = [
