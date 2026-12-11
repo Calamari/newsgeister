@@ -292,7 +292,7 @@ My readings where the decisions left room:
 
 ## Review findings and fixes
 
-The independent review of the Mollie build found 5 majors, 12 minors and some nits, no blockers. Its reproductions (`zz_review_mollie_test.go`, R1 to R9) are kept as regression tests in `tests/feature/billing_review_test.go` under proper names, with more tests for each finding. Commits of this round: `c59acee`, `af40d5c`, `549fd8c`, `b9b98df`, `9bc1190`, `ae47fa2`, `7dd653f`, `5bf71bc`, `cf91ea0`, `95ff7b5` and this file's.
+The independent review of the Mollie build found 5 majors, 12 minors and some nits, no blockers. Its reproductions (`zz_review_mollie_test.go`, R1 to R9) are kept as regression tests in `tests/feature/billing_review_test.go` under proper names, with more tests for each finding. Commits of this round: `c59acee`, `af40d5c`, `549fd8c`, `b9b98df`, `9bc1190`, `ae47fa2`, `7dd653f`, `5bf71bc`, `cf91ea0`, `95ff7b5`, `8ad92fe` and `2101bf3` (this file).
 
 ### Majors
 
