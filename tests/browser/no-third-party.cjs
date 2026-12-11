@@ -31,7 +31,7 @@ const userPages = [
     '/sources/add',
     '/rules',
     '/friends',
-    '/people',
+    '/agent',
     '/stats',
     '/settings',
     '/impressum',
