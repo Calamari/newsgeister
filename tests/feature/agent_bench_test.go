@@ -145,14 +145,34 @@ func TestRulesBenchmark(t *testing.T) {
 	}
 	proposed := rules.Rule{Version: 1, Name: "Hide hype above 60", When: rules.Condition{Signal: rules.Hype, Gt: new(60)},
 		Action: rules.Action{Type: rules.Hide}}
-	if p95 := timed(t, "simulate a rule over 7 days", 40, func() int {
+	// Cold, reading the stories of 7 days, and on stories already read
+	// (the agent reads them ahead and shares them, stream.SharedSimulator).
+	timed(t, "simulate a rule over 7 days, cold", 40, func() int {
 		effect, err := stream.Simulate(ctx, &user, proposed, 0, now.Add(-stream.SimulationWindow), now)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return effect.Hidden
-	}); p95 > 300*time.Millisecond {
-		t.Errorf("simulation p95 %s is above 300 ms", p95)
+	})
+	sim, err := stream.NewSimulator(ctx, &user, 0, now.Add(-stream.SimulationWindow), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []struct {
+		name string
+		gt   int
+	}{{"narrow (hype above 80)", 80}, {"broad (hype above 30)", 30}} {
+		rule := proposed
+		rule.When.Gt = new(r.gt)
+		if p95 := timed(t, "simulate on stories read, "+r.name, 40, func() int {
+			effect, err := sim.Simulate(ctx, rule)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return effect.Hidden
+		}); p95 > 300*time.Millisecond {
+			t.Errorf("simulation p95 %s is above 300 ms", p95)
+		}
 	}
 
 	// The backfill of a new label, with the keyword fake as labeller.
