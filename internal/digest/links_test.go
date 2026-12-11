@@ -1,0 +1,64 @@
+package digest
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAStoryLinkCarriesItsPersonItemAndExpiry(t *testing.T) {
+	keys := KeysFrom([]byte("an email key"))
+	link := Link{UserID: 42, ItemID: 9001, Expires: utc("2027-06-15T05:00:00Z")}
+	token := keys.Token(link)
+
+	got, ok := keys.ParseToken(token)
+	if !ok || got != link {
+		t.Fatalf("parsed %+v, %v", got, ok)
+	}
+	if len(token) > 60 {
+		t.Errorf("token %q is long", token)
+	}
+
+	// Another person or item can't be put in without the key.
+	forged := keys.Token(Link{UserID: 43, ItemID: 9001, Expires: link.Expires})
+	data, _, _ := strings.Cut(forged, ".")
+	_, sig, _ := strings.Cut(token, ".")
+	for _, bad := range []string{
+		data + "." + sig, token + "x", "x" + token, "", ".", token[:len(token)-1],
+		KeysFrom([]byte("another key")).Token(link),
+	} {
+		if _, ok := keys.ParseToken(bad); ok {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestEachLinkKindHasAKeyOfItsOwn(t *testing.T) {
+	keys := KeysFrom([]byte("an email key"))
+	// The same payload bytes signed for one kind don't pass as the other.
+	code := keys.UnsubscribeCode(42)
+	if _, ok := keys.ParseToken(code); ok {
+		t.Error("an unsubscribe code passed as a story link")
+	}
+	token := keys.Token(Link{UserID: 42, ItemID: 1, Expires: time.Unix(1, 0)})
+	if _, ok := keys.ParseUnsubscribeCode(token); ok {
+		t.Error("a story link passed as an unsubscribe code")
+	}
+	if string(keys.link) == string(keys.unsubscribe) || string(keys.link) == "an email key" {
+		t.Error("the keys aren't derived apart")
+	}
+}
+
+func TestAnUnsubscribeCodeNamesOnePerson(t *testing.T) {
+	keys := KeysFrom([]byte("an email key"))
+	code := keys.UnsubscribeCode(7)
+	if id, ok := keys.ParseUnsubscribeCode(code); !ok || id != 7 {
+		t.Fatalf("parsed %d, %v", id, ok)
+	}
+	other := keys.UnsubscribeCode(8)
+	data, _, _ := strings.Cut(other, ".")
+	_, sig, _ := strings.Cut(code, ".")
+	if _, ok := keys.ParseUnsubscribeCode(data + "." + sig); ok {
+		t.Error("a swapped person passed")
+	}
+}
