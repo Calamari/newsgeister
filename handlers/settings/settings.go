@@ -66,9 +66,10 @@ func Show(r *web.Request) *web.Response {
 	s := user.StreamSettings()
 	entitled := user.Entitlements(r)
 	caps := services.From(r).Agent.Caps
-	if r.URL.Query().Get("checkout") == "done" {
-		// Back from a paid Checkout: the Upgrade buttons wait for the
-		// subscription.
+	if r.URL.Query().Get("payment") == "return" {
+		// Back from Mollie's checkout (paid or not; the redirect doesn't
+		// say): the Upgrade buttons wait a moment and the payment is
+		// fetched.
 		if err := billing.CheckoutReturned(r, user); err != nil {
 			return web.Fail(err)
 		}

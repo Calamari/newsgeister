@@ -53,9 +53,9 @@ func (m *MakeAdmin) Run(ctx context.Context, c *console.Console) error {
 
 // SetPlan puts an account on the paid plan by hand (plan_override), for
 // good or until a date: testing the paid features, a gift. While set it
-// wins over Stripe; "free" takes it back, and the plan is then what the
-// Stripe subscription gives (free without one). An account with a live
-// Stripe subscription needs --force for a hand-set plan, since it pays
+// wins over Mollie; "free" takes it back, and the plan is then what the
+// Mollie subscription gives (free without one). An account with a live
+// Mollie subscription needs --force for a hand-set plan, since it pays
 // already. Recommendations made earlier keep their audience: going back to
 // free doesn't make recipients-only ones public.
 type SetPlan struct {
@@ -69,7 +69,7 @@ func (*SetPlan) Description() string {
 }
 
 func (s *SetPlan) Flags(flags *flag.FlagSet) {
-	flags.BoolVar(&s.force, "force", false, "Set the paid plan by hand even though the account has a Stripe subscription")
+	flags.BoolVar(&s.force, "force", false, "Set the paid plan by hand even though the account has a Mollie subscription")
 	flags.StringVar(&s.until, "until", "", "With paid: the day (YYYY-MM-DD, UTC) the hand-set plan ends; it lasts until taken back otherwise")
 }
 
@@ -113,7 +113,7 @@ func (s *SetPlan) Run(ctx context.Context, c *console.Console) error {
 		return err
 	}
 	if plan == domain.PlanPaid && live && !s.force {
-		return fmt.Errorf("@%s has a Stripe subscription and pays for the paid plan already; pass --force to set it by hand anyway (it then wins over Stripe until taken back)", handle)
+		return fmt.Errorf("@%s has a Mollie subscription and pays for the paid plan already; pass --force to set it by hand anyway (it then wins over Mollie until taken back)", handle)
 	}
 	now, err := st.SetPlanOverride(ctx, id, plan == domain.PlanPaid, until)
 	if err != nil {
@@ -121,9 +121,9 @@ func (s *SetPlan) Run(ctx context.Context, c *console.Console) error {
 	}
 	switch {
 	case plan == domain.PlanPaid && live:
-		c.Warnf("@%s has a Stripe subscription: they keep paying for it. Cancel it in Stripe if the hand-set plan replaces it.", handle)
+		c.Warnf("@%s has a Mollie subscription: they keep paying for it. Cancel it in Settings or the Mollie dashboard if the hand-set plan replaces it.", handle)
 	case plan == domain.PlanFree && now == domain.PlanPaid:
-		c.Warnf("@%s stays on the paid plan through their Stripe subscription; cancel it in Stripe to end it.", handle)
+		c.Warnf("@%s stays on the paid plan through their Mollie subscription and the period they paid for; cancel the subscription to end it at the period's end.", handle)
 	}
 	if until != nil {
 		c.Successf("@%s is on the %s plan now, set by hand until %s.", handle, now, until.Format(time.DateOnly))

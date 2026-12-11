@@ -1,6 +1,7 @@
-// Package checkouts starts Stripe Checkout for the paid plan: the signed-in
-// person picks monthly or yearly, and is sent to Stripe's page. The plan
-// changes only when Stripe's webhook says the subscription is paid.
+// Package checkouts starts the upgrade to the paid plan: the signed-in
+// person picks monthly or yearly and is sent to Mollie's hosted checkout
+// for the first payment. The plan changes only when Mollie reports the
+// payment paid.
 package checkouts
 
 import (
@@ -30,21 +31,21 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	user := models.CurrentUser(r)
-	url, err := billing.StartCheckout(r, user, form.Interval)
+	url, err := billing.StartUpgrade(r, user, form.Interval)
 	switch {
 	case err == nil:
 		return inertia.Location(url)
 	case errors.Is(err, billing.ErrOff):
 		inertia.Flash(r, "toast", "Paying for the plan isn't possible yet.")
 	case errors.Is(err, billing.ErrSubscribed):
-		inertia.Flash(r, "toast", "You already have a subscription; see it here in Settings. Change it under Manage billing.")
+		inertia.Flash(r, "toast", "You already have a subscription; see it here in Settings.")
+	case errors.Is(err, billing.ErrPaymentPending):
+		inertia.Flash(r, "toast", "Your payment is being processed. The paid plan starts as soon as it goes through.")
 	case errors.Is(err, billing.ErrPaid):
 		inertia.Flash(r, "toast", "You are on the paid plan already.")
-	case errors.Is(err, billing.ErrNoPrice):
-		inertia.Flash(r, "toast", "The price can't be read from Stripe right now, so the upgrade couldn't start. Nothing was charged. Try again in a minute.")
 	default:
-		slog.ErrorContext(r, "Starting Stripe Checkout failed.", "user", user.ID, "error", err)
-		inertia.Flash(r, "toast", "Stripe didn't answer, so the upgrade couldn't start. Nothing was charged. Try again in a minute.")
+		slog.ErrorContext(r, "Starting the upgrade at Mollie failed.", "user", user.ID, "error", err)
+		inertia.Flash(r, "toast", "Mollie didn't answer, so the upgrade couldn't start. Nothing was charged. Try again in a minute.")
 	}
 
 	return web.RedirectRoute("settings.show")

@@ -24,7 +24,7 @@ import (
 	"app/handlers/agent"
 	"app/handlers/agentapplications"
 	"app/handlers/agentmessages"
-	"app/handlers/billingportals"
+	"app/handlers/billingintervals"
 	"app/handlers/blocks"
 	"app/handlers/cancellations"
 	"app/handlers/checkouts"
@@ -44,6 +44,7 @@ import (
 	"app/handlers/optouts"
 	"app/handlers/passwordlinks"
 	"app/handlers/passwordresets"
+	"app/handlers/paymentmethods"
 	"app/handlers/recommendationpages"
 	"app/handlers/recommendations"
 	"app/handlers/registrations"
@@ -184,11 +185,13 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Get("/stats", stats.Index).Name("stats")
 
 			// Billing: the plan is never taken from the browser; these only
-			// send the person to Stripe or change their own subscription
-			// there, and the webhook sets the plan.
+			// send the person to Mollie's checkout or change their own
+			// subscription there, and the payments set the plan.
 			route.Post("/billing/checkout", checkouts.Store).Name("billing.checkout.store").
 				Middleware(middleware.ThrottlePerMinute(10).WithBucket("billing"))
-			route.Post("/billing/portal", billingportals.Store).Name("billing.portal.store").
+			route.Post("/billing/payment-method", paymentmethods.Store).Name("billing.payment-method.store").
+				Middleware(middleware.ThrottlePerMinute(10).WithBucket("billing"))
+			route.Put("/billing/interval", billingintervals.Update).Name("billing.interval.update").
 				Middleware(middleware.ThrottlePerMinute(10).WithBucket("billing"))
 			route.Get("/billing/cancel", cancellations.Create).Name("billing.cancellation.create")
 			route.Post("/billing/cancel", cancellations.Store).Name("billing.cancellation.store").

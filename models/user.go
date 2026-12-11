@@ -67,7 +67,7 @@ func (u User) MailAddress() mail.Address {
 }
 
 // CurrentPlan is the person's plan; it reads the column, which only billing
-// (from the Stripe subscription) and users:plan write. Features ask
+// (from the payments at Mollie) and users:plan write. Features ask
 // Entitlements instead.
 func (u User) CurrentPlan() domain.Plan {
 	plan, _ := domain.ParsePlan(u.Plan)

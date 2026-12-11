@@ -146,7 +146,7 @@ func ConfirmEmailChange(ctx context.Context, user *models.User, hash string) (bo
 		domain.EmailHMAC(services.From(ctx).Social.EmailKey, user.Email), user.ID); err != nil {
 		return false, err
 	}
-	// Stripe's receipts and invoices go to the new address too.
+	// Mollie's customer gets the new address too (the app's receipts go to it anyway).
 	err = billing.EmailChanged(ctx, user.ID)
 
 	return err == nil, err

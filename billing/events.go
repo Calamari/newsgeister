@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"strings"
+	"regexp"
 	"time"
 
 	"go.laravel.com/config"
@@ -15,139 +15,146 @@ import (
 	"go.laravel.com/queue"
 
 	"app/internal/billing"
-	"app/internal/store"
 	"app/services"
 )
 
-// ErrSignature is returned for a webhook request that isn't Stripe's.
-var ErrSignature = billing.ErrSignature
+// paymentID is the shape of a Mollie payment id. Mollie's webhook posts
+// nothing but an id; anything else is ignored without asking Mollie.
+var paymentID = regexp.MustCompile(`^tr_[A-Za-z0-9]{1,64}$`)
 
-// Receive takes a webhook request: it verifies the signature, queues the
-// event's work on the billing queue and notes the event by its id. The
-// answer is quick; the work (reading the subscription from Stripe) is the
-// job's. An event processed before does nothing; one noted but not
-// processed is queued again unless its job is still waiting in the
-// database queue (any other queue gets it again, which is safe: a sync
-// only reads Stripe's current state).
+// Receive takes a webhook call. Mollie signs nothing and sends only the
+// payment's id, so the call is never trusted beyond that id: the job
+// fetches the payment from Mollie with the app's key, and what Mollie
+// answers is what counts (ADR 0008). A forged or unknown id costs one
+// fetch and changes nothing.
 //
-// The job is queued before the event is noted, so a noted event always has
-// had a job: if queueing fails, nothing is noted and Stripe's redelivery
-// finds the event new; if noting fails, the job runs anyway and marks the
-// event processed itself. (Laravel Go's Dispatch queues after the commit,
-// on the queue's own connection, so the two can't share a transaction.)
-func Receive(ctx context.Context, payload []byte, signature string) error {
+// The answer is quick; the work is queued on the billing queue. Mollie
+// calls again for the same payment on each change (paid, refunded,
+// charged back), so a call is never done for good. While a job for the
+// payment is still waiting in the database queue, it will fetch the latest
+// state anyway and no second one is queued.
+//
+// The job is queued before the call is noted, so a noted call always has
+// had a job: if queueing fails, nothing is noted and the answer makes
+// Mollie call again; if noting fails, the job runs anyway. (Laravel Go's
+// Dispatch queues after the commit, on the queue's own connection, so the
+// two can't share a transaction.)
+func Receive(ctx context.Context, id string) error {
 	svc := services.From(ctx)
-	if !svc.Billing.Enabled {
-		return ErrOff
+	if !svc.Billing.Enabled || !paymentID.MatchString(id) {
+		return nil
 	}
-	event, err := billing.ParseEvent(payload, signature, svc.Billing.WebhookSecret)
+	waiting, err := jobWaiting(ctx, id)
 	if err != nil {
 		return err
 	}
-	if !event.Handled() {
-		return nil
-	}
-	if event.CustomerID == "" {
-		slog.WarnContext(ctx, "A Stripe event without a customer was ignored.", "event", event.ID, "type", event.Type)
-		return nil
-	}
-	state, err := svc.Store.StripeEventState(ctx, event.ID)
-	if err != nil || state == store.EventDone {
-		return err
-	}
-	if state == store.EventPending {
-		waiting, err := jobWaiting(ctx, event.ID)
-		if err != nil || waiting {
+	if !waiting {
+		if _, err := queue.Dispatch(ctx, SyncPayment{PaymentID: id}); err != nil {
 			return err
 		}
 	}
-	job := SyncCustomer{EventID: event.ID, EventType: event.Type, CustomerID: event.CustomerID, ClientReferenceID: event.ClientReferenceID}
-	if _, err := queue.Dispatch(ctx, job); err != nil {
-		return err
-	}
-	_, err = svc.Store.RecordStripeEvent(ctx, event.ID, event.Type, event.CustomerID)
 
-	return err
+	return svc.Store.RecordBillingEvent(ctx, svc.Billing.Provider.Name(), id, "payment")
 }
 
-// jobWaiting reports whether the database queue holds the job of an event
-// (waiting, delayed for a retry, or running). Other queues can't be asked.
-func jobWaiting(ctx context.Context, eventID string) (bool, error) {
+// jobWaiting reports whether the database queue holds a job for the
+// payment that hasn't started (waiting, or delayed for a retry). Other
+// queues can't be asked.
+func jobWaiting(ctx context.Context, id string) (bool, error) {
 	cfg := config.From(ctx).Queue
 	conn, ok := cfg.Connections[queue.From(ctx).DefaultConnection()]
 	if !ok || conn.Driver != "database" {
 		return false, nil
 	}
-	needle, err := json.Marshal(eventID)
+	needle, err := json.Marshal(id)
 	if err != nil {
 		return false, err
 	}
 
-	return db.Table(cmp.Or(conn.Table, "jobs")).WhereEq("queue", Queue).
-		WhereRaw("position(? in payload) > 0", `"event_id":`+string(needle)).Exists(ctx)
+	return db.Table(cmp.Or(conn.Table, "jobs")).WhereEq("queue", Queue).WhereNull("reserved_at").
+		WhereRaw("position(? in payload) > 0", `"payment_id":`+string(needle)).Exists(ctx)
 }
 
-// SyncCustomer is the work of a webhook event: read the customer's
-// subscriptions from Stripe, store them and set the person's plan. The
-// person is found through billing_customers, which only the signed-in
-// person's own Checkout start writes; an event can't reach anyone else.
-// Without an event, it syncs UserID (Checkout found a subscription the
-// stored rows may lack).
+var retryBackoff = []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour}
+
+// SyncPayment is the work of a webhook call: fetch the payment from Mollie,
+// find its customer's person and sync them. The person is found through
+// billing_customers, which only the signed-in person's own upgrade writes;
+// a call can't reach anyone else.
+type SyncPayment struct {
+	PaymentID string `json:"payment_id"`
+}
+
+func (SyncPayment) JobName() string { return "billing.payment" }
+
+func (SyncPayment) JobOptions() queue.Options {
+	return queue.Options{Queue: Queue, Tries: 6, Backoff: retryBackoff, Timeout: 2 * time.Minute}
+}
+
+func (j SyncPayment) Handle(ctx context.Context) error {
+	svc := services.From(ctx)
+	if !svc.Billing.Enabled {
+		return nil
+	}
+	provider := svc.Billing.Provider
+	deliveries, err := svc.Store.BillingEventDeliveries(ctx, j.PaymentID)
+	if err != nil {
+		return err
+	}
+	p, err := provider.Payment(ctx, j.PaymentID)
+	switch {
+	case errors.Is(err, billing.ErrNotFound):
+		slog.WarnContext(ctx, "A webhook call named a payment Mollie doesn't know; it was ignored.", "payment", j.PaymentID)
+	case err != nil:
+		return err
+	case p.CustomerID == "":
+		slog.WarnContext(ctx, "A webhook call named a payment without a customer; it was ignored.", "payment", j.PaymentID)
+	default:
+		userID, ok, err := svc.Store.BillingCustomerUser(ctx, provider.Name(), p.CustomerID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			// A customer made outside the app (in the dashboard, or by an
+			// account whose billing was closed): nobody's plan to change.
+			slog.WarnContext(ctx, "A webhook call named a payment of a customer the app doesn't know; it was ignored.",
+				"payment", j.PaymentID, "customer", p.CustomerID)
+			break
+		}
+		if p.Metadata.UserID != 0 && p.Metadata.UserID != userID {
+			slog.WarnContext(ctx, "A payment's person isn't its customer's; the customer's person is synced.",
+				"payment", j.PaymentID, "customer", p.CustomerID, "user", userID)
+		}
+		if err := Sync(ctx, userID); err != nil {
+			return err
+		}
+	}
+
+	return svc.Store.MarkBillingEventProcessed(ctx, provider.Name(), j.PaymentID, "payment", deliveries)
+}
+
+// SyncCustomer syncs one person: after they came back from the checkout,
+// or when the upgrade found something at Mollie the stored rows may lack.
 type SyncCustomer struct {
-	EventID    string `json:"event_id,omitempty"`
-	EventType  string `json:"event_type,omitempty"`
-	CustomerID string `json:"customer_id,omitempty"`
-	// ClientReferenceID is the person a Checkout session was made for; it
-	// must be the customer's person.
-	ClientReferenceID string `json:"client_reference_id,omitempty"`
-	UserID            int64  `json:"user_id,omitempty"`
+	UserID int64 `json:"user_id"`
 }
 
 func (SyncCustomer) JobName() string { return "billing.sync" }
 
 func (SyncCustomer) JobOptions() queue.Options {
-	return queue.Options{
-		Queue:   Queue,
-		Tries:   6,
-		Backoff: []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour},
-		Timeout: time.Minute,
-	}
+	return queue.Options{Queue: Queue, Tries: 6, Backoff: retryBackoff, Timeout: 2 * time.Minute}
 }
 
 func (j SyncCustomer) Handle(ctx context.Context) error {
-	svc := services.From(ctx)
-	if j.UserID != 0 {
-		return Sync(ctx, j.UserID)
-	}
-	userID, ok, err := svc.Store.BillingCustomerUser(ctx, j.CustomerID)
-	if err != nil {
-		return err
-	}
-	switch {
-	case !ok:
-		// A customer made outside the app (in the dashboard, or by an
-		// account whose billing was closed): nobody's plan to change.
-		slog.WarnContext(ctx, "A Stripe event for a customer the app doesn't know was ignored.", "event", j.EventID, "customer", j.CustomerID)
-	case j.ClientReferenceID != "" && j.ClientReferenceID != userIDString(userID):
-		// The session was made for someone else than the customer's person.
-		// The sync below reads and writes only the customer's own person.
-		slog.WarnContext(ctx, "A Checkout session's person isn't its customer's; the customer's person is synced.",
-			"event", j.EventID, "customer", j.CustomerID, "user", userID)
-		fallthrough
-	default:
-		if err := Sync(ctx, userID); err != nil {
-			return err
-		}
-	}
-	if j.EventID == "" {
+	if !Enabled(ctx) {
 		return nil
 	}
 
-	return svc.Store.MarkStripeEventProcessed(ctx, j.EventID, j.EventType, j.CustomerID)
+	return Sync(ctx, j.UserID)
 }
 
-// UpdateCustomerEmail sets the person's Stripe customer to their email,
-// after they confirmed a new one (receipts and invoices go there).
+// UpdateCustomerEmail sets the person's Mollie customer to their email,
+// after they confirmed a new one.
 type UpdateCustomerEmail struct {
 	UserID int64 `json:"user_id"`
 }
@@ -155,12 +162,7 @@ type UpdateCustomerEmail struct {
 func (UpdateCustomerEmail) JobName() string { return "billing.customer-email" }
 
 func (UpdateCustomerEmail) JobOptions() queue.Options {
-	return queue.Options{
-		Queue:   Queue,
-		Tries:   6,
-		Backoff: []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour},
-		Timeout: time.Minute,
-	}
+	return queue.Options{Queue: Queue, Tries: 6, Backoff: retryBackoff, Timeout: time.Minute}
 }
 
 func (j UpdateCustomerEmail) Handle(ctx context.Context) error {
@@ -178,10 +180,10 @@ func (j UpdateCustomerEmail) Handle(ctx context.Context) error {
 		return err
 	}
 
-	return svc.Billing.Stripe.UpdateCustomerEmail(ctx, customerID, email)
+	return svc.Billing.Provider.UpdateCustomerEmail(ctx, customerID, email)
 }
 
-// EmailChanged queues the update of the person's Stripe customer after
+// EmailChanged queues the update of the person's Mollie customer after
 // they confirmed a new email; nothing when they have no customer.
 func EmailChanged(ctx context.Context, userID int64) error {
 	svc := services.From(ctx)
@@ -209,14 +211,14 @@ const (
 	FullSweepEvery = 24 * time.Hour
 )
 
-// CheckSubscriptions runs hourly. It syncs the people whose paid
-// subscription should have renewed or ended more than an hour ago (a lost
-// webhook would leave them paid for good), processes events whose job was
-// lost, re-syncs every billing customer at least once a day in batches (a
-// subscription the app never heard of is caught), ends hand-set paid
-// plans whose date passed, and forgets processed events after 30 days. A
-// person or event that fails is counted and left alone for a while (an
-// hour, doubling up to a day), and the sweep goes on with the next.
+// CheckSubscriptions runs hourly. It syncs the people whose paid plan ran
+// out (a renewal's webhook may have been lost) or whose grace ended with a
+// subscription still charging (it is cancelled), processes webhook calls
+// whose job was lost, re-syncs every billing customer at least once a day
+// in batches (a payment the app never heard of is caught), ends hand-set
+// paid plans whose date passed, and forgets processed calls after 30
+// days. A person or call that fails is counted and left alone for a while
+// (an hour, doubling up to a day), and the sweep goes on with the next.
 type CheckSubscriptions struct{}
 
 func (CheckSubscriptions) JobName() string { return "billing.check" }
@@ -254,15 +256,15 @@ func (CheckSubscriptions) Handle(ctx context.Context) error {
 		}
 	}
 
-	overdue, err := svc.Store.OverdueSubscriptions(ctx, now, time.Hour, sweepLimit)
+	due, err := svc.Store.DueBillingCustomers(ctx, now, sweepLimit)
 	if err != nil {
 		errs = append(errs, err)
 	}
-	for _, userID := range overdue {
+	for _, userID := range due {
 		syncUser(userID)
 	}
 
-	lost, err := svc.Store.UnprocessedStripeEvents(ctx, now.Add(-3*24*time.Hour), now.Add(-15*time.Minute), sweepLimit)
+	lost, err := svc.Store.UnprocessedBillingEvents(ctx, now.Add(-3*24*time.Hour), now.Add(-15*time.Minute), sweepLimit)
 	if err != nil {
 		errs = append(errs, err)
 	}
@@ -270,9 +272,9 @@ func (CheckSubscriptions) Handle(ctx context.Context) error {
 		if time.Now().After(deadline) {
 			break
 		}
-		if err := (SyncCustomer{EventID: e.ID, EventType: e.Type, CustomerID: e.CustomerID}).Handle(ctx); err != nil {
+		if err := (SyncPayment{PaymentID: e.ID}).Handle(ctx); err != nil {
 			errs = append(errs, err)
-			if nerr := svc.Store.NoteStripeEventFailure(ctx, e.ID); nerr != nil {
+			if nerr := svc.Store.NoteBillingEventFailure(ctx, e.ID); nerr != nil {
 				errs = append(errs, nerr)
 			}
 		}
@@ -293,7 +295,7 @@ func (CheckSubscriptions) Handle(ctx context.Context) error {
 		syncUser(userID)
 	}
 
-	if _, err := svc.Store.PruneStripeEvents(ctx, now.Add(-30*24*time.Hour)); err != nil {
+	if _, err := svc.Store.PruneBillingEvents(ctx, now.Add(-30*24*time.Hour)); err != nil {
 		errs = append(errs, err)
 	}
 	if len(errs) > 0 {
@@ -302,23 +304,4 @@ func (CheckSubscriptions) Handle(ctx context.Context) error {
 	}
 
 	return nil
-}
-
-// dashboardPath is the Stripe dashboard's path for an object, for the admin.
-func dashboardPath(ctx context.Context, kind, id string) string {
-	base := "https://dashboard.stripe.com/"
-	if services.From(ctx).Billing.Test {
-		base += "test/"
-	}
-
-	return base + kind + "/" + strings.TrimSpace(id)
-}
-
-// CustomerDashboardURL links a customer in the Stripe dashboard.
-func CustomerDashboardURL(ctx context.Context, customerID string) string {
-	if customerID == "" {
-		return ""
-	}
-
-	return dashboardPath(ctx, "customers", customerID)
 }

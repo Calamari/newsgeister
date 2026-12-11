@@ -4,52 +4,53 @@ import (
 	"context"
 	"time"
 
+	"go.laravel.com/date"
+
+	"app/internal/billing"
 	"app/internal/domain"
 	"app/internal/store"
 	"app/models"
 	"app/services"
 )
 
-// SubscriptionView is a subscription as Settings and the cancel page show
-// it.
+// SubscriptionView is the person's subscription as Settings and the
+// cancel page show it.
 type SubscriptionView struct {
-	Status    domain.SubscriptionStatus `json:"status"`
-	Interval  string                    `json:"interval"`
-	PeriodEnd *time.Time                `json:"periodEnd"`
-	// Cancelling: set to end at EndsAt; paid until then.
-	Cancelling bool       `json:"cancelling"`
-	EndsAt     *time.Time `json:"endsAt"`
-	// PastDue: a payment failed and Stripe retries; the person should
-	// update their payment method.
-	PastDue bool `json:"pastDue"`
-	// Unpaid: Stripe gave up retrying; the plan is free until a payment
-	// goes through.
-	Unpaid bool `json:"unpaid"`
-	// Incomplete: the first payment hasn't gone through (yet).
-	Incomplete bool `json:"incomplete"`
-	// Paused: Stripe pauses no payment of the app's own; one paused in the
-	// dashboard (a trial without a payment method) is resumed in the
-	// portal.
-	Paused bool `json:"paused"`
+	// Status is Mollie's: active, pending (starts later), suspended,
+	// canceled.
+	Status   string `json:"status"`
+	Live     bool   `json:"live"`
+	Interval string `json:"interval"`
+	// Amount is what each period costs (the price when it was made).
+	Amount *Price `json:"amount"`
+	// PaidUntil is the end of the period paid for.
+	PaidUntil       *time.Time `json:"paidUntil"`
+	NextPaymentDate *time.Time `json:"nextPaymentDate"`
+	// Cancelled: nothing more is charged; the paid plan runs until
+	// PaidUntil. CanKeep: it can still be taken back.
+	Cancelled bool `json:"cancelled"`
+	CanKeep   bool `json:"canKeep"`
+	// PastDue: a payment failed or was charged back; the plan stays paid
+	// until GraceEnds, when the subscription is cancelled unless the
+	// person pays with a new method.
+	PastDue   bool       `json:"pastDue"`
+	GraceEnds *time.Time `json:"graceEnds"`
+	// PaymentMethod describes the mandate: "Visa ••4242", "SEPA DE…1234".
+	PaymentMethod string `json:"paymentMethod"`
+	// CanSwitch: monthly and yearly can be swapped (live, nothing owed).
+	CanSwitch bool `json:"canSwitch"`
 }
 
-// ViewOf returns how a stored subscription is shown; nil for none.
-func ViewOf(sub *store.BillingSubscription) *SubscriptionView {
-	if sub == nil {
-		return nil
-	}
-
-	return &SubscriptionView{
-		Status:     sub.Status,
-		Interval:   sub.Interval,
-		PeriodEnd:  sub.CurrentPeriodEnd,
-		Cancelling: sub.Cancelling(),
-		EndsAt:     sub.EndsAt(),
-		PastDue:    sub.Status == domain.SubscriptionPastDue,
-		Unpaid:     sub.Status == domain.SubscriptionUnpaid,
-		Incomplete: sub.Status == domain.SubscriptionIncomplete,
-		Paused:     sub.Status == domain.SubscriptionPaused,
-	}
+// ReceiptView is a receipt in Settings.
+type ReceiptView struct {
+	Number      string    `json:"number"`
+	PaidAt      time.Time `json:"paidAt"`
+	Amount      string    `json:"amount"`
+	Tax         string    `json:"tax"`
+	Rate        string    `json:"rate"`
+	Country     string    `json:"country"`
+	PeriodStart time.Time `json:"periodStart"`
+	PeriodEnd   time.Time `json:"periodEnd"`
 }
 
 // View is the billing part of Settings.
@@ -57,35 +58,75 @@ type View struct {
 	// Enabled: billing is set up; without it the Upgrade button says
 	// "Coming soon".
 	Enabled bool `json:"enabled"`
-	// Prices come from Stripe; nil amounts when unknown.
+	// Prices come from the configuration.
 	Prices Prices `json:"prices"`
-	// Subscription is the person's subscription that hasn't ended, if any.
+	// Subscription is the person's subscription while it charges or a
+	// paid period runs; nil otherwise.
 	Subscription *SubscriptionView `json:"subscription"`
-	// CanManage: the person has a Stripe customer, so the portal opens
-	// (invoices stay there after a subscription ends).
-	CanManage bool `json:"canManage"`
-	// Pending: a Checkout was paid and its subscription isn't stored yet.
+	// Pending: a first payment is being processed.
 	Pending bool `json:"pending"`
 	// CanUpgrade: the Upgrade buttons show. Not while the person is on the
-	// paid plan, has a subscription that hasn't ended (paid or not), or a
-	// Checkout is being processed.
+	// paid plan, has a subscription that still charges, or a payment is
+	// being processed.
 	CanUpgrade bool `json:"canUpgrade"`
+	// Receipts are the person's receipts, newest first.
+	Receipts []ReceiptView `json:"receipts"`
+}
+
+// receiptsShown bounds the receipts listed in Settings.
+const receiptsShown = 50
+
+// CurrentView returns the person's subscription as Settings shows it, from
+// the stored rows; nil without one.
+func CurrentView(ctx context.Context, userID int64) (*SubscriptionView, error) {
+	st := services.From(ctx).Store
+	acct, ok, err := st.BillingAccountOf(ctx, userID)
+	if err != nil || !ok {
+		return nil, err
+	}
+	subs, err := st.BillingSubscriptions(ctx, userID)
+	if err != nil || len(subs) == 0 {
+		return nil, err
+	}
+	now := date.Now(ctx)
+	sub := subs[0]
+	paidAhead := acct.PaidUntil != nil && acct.PaidUntil.After(now)
+	if !sub.Live() && !paidAhead {
+		return nil, nil
+	}
+	v := &SubscriptionView{
+		Status: string(sub.Status), Live: sub.Live(), Interval: FormInterval(sub.Interval), Amount: priceOf(sub.Amount),
+		PaidUntil: acct.PaidUntil, PaymentMethod: acct.PaymentMethod,
+		PastDue: sub.Live() && acct.PastDueSince != nil, GraceEnds: acct.GraceEnds,
+	}
+	if sub.Live() {
+		v.NextPaymentDate = sub.NextPaymentDate
+	}
+	v.Cancelled = !sub.Live()
+	v.CanKeep = v.Cancelled && paidAhead
+	v.CanSwitch = sub.Live() && !v.PastDue && paidAhead && sub.Status != billing.SubscriptionSuspended
+	if !v.PastDue {
+		v.GraceEnds = nil
+	}
+
+	return v, nil
 }
 
 // ViewFor returns the billing part of Settings for the person.
 func ViewFor(ctx context.Context, user *models.User) (View, error) {
 	svc := services.From(ctx)
-	v := View{Enabled: svc.Billing.Enabled}
-	if !v.Enabled {
-		return v, nil
-	}
-	current, err := Current(ctx, user.ID)
+	v := View{Enabled: svc.Billing.Enabled, Receipts: []ReceiptView{}}
+	receipts, err := svc.Store.BillingReceipts(ctx, user.ID, receiptsShown)
 	if err != nil {
 		return v, err
 	}
-	v.Subscription = ViewOf(current)
-	_, v.CanManage, err = svc.Store.BillingCustomer(ctx, user.ID)
-	if err != nil {
+	for _, r := range receipts {
+		v.Receipts = append(v.Receipts, receiptView(ctx, r))
+	}
+	if !v.Enabled {
+		return v, nil
+	}
+	if v.Subscription, err = CurrentView(ctx, user.ID); err != nil {
 		return v, err
 	}
 	state, err := svc.Store.BillingStateOf(ctx, user.ID)
@@ -97,6 +138,13 @@ func ViewFor(ctx context.Context, user *models.User) (View, error) {
 	v.Prices = ReadPrices(ctx)
 
 	return v, nil
+}
+
+func receiptView(ctx context.Context, r store.Receipt) ReceiptView {
+	return ReceiptView{
+		Number: ReceiptNumber(ctx, r.Number), PaidAt: r.PaidAt, Amount: r.Amount.String(), Tax: r.Tax.String(),
+		Rate: billing.FormatRate(r.RateBasisPoints), Country: r.Country, PeriodStart: r.PeriodStart, PeriodEnd: r.PeriodEnd,
+	}
 }
 
 // CanUpgrade reports whether the Upgrade buttons show for the person (see
@@ -115,18 +163,23 @@ func CanUpgrade(ctx context.Context, user *models.User) (bool, error) {
 	return !state.Live && !state.Pending, err
 }
 
-// CheckoutReturned notes that the person came back from a paid Checkout,
-// so the Upgrade buttons wait for the subscription.
+// CheckoutReturned notes that the person came back from Mollie's checkout,
+// so the Upgrade buttons wait for the payment, and syncs them at once:
+// the webhook may come later (or, in development, not reach the app).
 func CheckoutReturned(ctx context.Context, user *models.User) error {
-	if !Enabled(ctx) || user.CurrentPlan() == domain.PlanPaid {
+	svc := services.From(ctx)
+	if !svc.Billing.Enabled {
 		return nil
 	}
+	if _, ok, err := svc.Store.BillingCustomer(ctx, user.ID); err != nil || !ok {
+		return err
+	}
+	if user.CurrentPlan() != domain.PlanPaid {
+		if err := svc.Store.NoteCheckoutReturn(ctx, user.ID); err != nil {
+			return err
+		}
+	}
+	storeNow(ctx, user.ID)
 
-	return services.From(ctx).Store.NoteCheckoutReturn(ctx, user.ID)
-}
-
-// Date writes a day the way the app's messages do: "12 January 2027", in
-// UTC like the rest of the app's dates on the server.
-func Date(t time.Time) string {
-	return t.UTC().Format("2 January 2006")
+	return nil
 }

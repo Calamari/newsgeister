@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,82 +16,156 @@ import (
 	"app/internal/billing"
 )
 
-// Billing holds the Stripe settings (docs/how-to/billing.md). Billing is on
-// only when the secret key, the webhook secret and both prices are set;
-// otherwise the Upgrade buttons say "Coming soon" and users:plan is the way
-// to the paid plan.
+// Billing holds the Mollie settings (docs/how-to/billing.md). Billing is on
+// only when the API key and both prices are set; otherwise the Upgrade
+// buttons say "Coming soon" and users:plan is the way to the paid plan.
 type Billing struct {
 	Enabled bool
-	// Stripe is the API client; nil when billing is off.
-	Stripe *billing.Client
-	// WebhookSecret verifies the events posted to /stripe/webhook.
-	WebhookSecret string
-	// PriceMonthly and PriceYearly name the Stripe prices of the paid plan:
-	// a lookup key (a new price takes it over in the dashboard, no deploy
-	// needed) or a Price id (price_…). The amounts the app shows come from
-	// Stripe.
-	PriceMonthly string
-	PriceYearly  string
-	// PriceTTL is how long the amounts read from Stripe are fresh; they
-	// are served for up to a day while being read again in the background.
-	PriceTTL time.Duration
-	// TermsConsent makes Checkout ask for consent to the terms of service,
-	// which needs the terms URL in Stripe's public details.
-	TermsConsent bool
-	// Test is true for a test-mode key; the admin's dashboard links then go
-	// to the test dashboard.
+	// Provider is the Mollie client for background work; Interactive the
+	// same with short timeouts, for requests a person waits for. nil when
+	// billing is off.
+	Provider    billing.Provider
+	Interactive billing.Provider
+	// Test is true for a test-mode key.
 	Test bool
-	// CustomerKey keys the idempotency keys of the Stripe customers, so
-	// they are the install's own (derived from APP_KEY).
+	// PriceMonthly and PriceYearly are the plan's gross prices in EUR (VAT
+	// included). A new price applies to new subscriptions only.
+	PriceMonthly billing.Money
+	PriceYearly  billing.Money
+	// WebhookBase is the address Mollie calls the webhook at
+	// (BILLING_WEBHOOK_BASE_URL, for a tunnel in development); empty means
+	// APP_URL.
+	WebhookBase string
+	// Grace is how long a failed or charged-back payment may stay unpaid
+	// before the subscription is cancelled and the plan drops to free.
+	Grace time.Duration
+	// VAT are the rates of the receipts (vat_rates.json, or
+	// BILLING_VAT_RATES_FILE).
+	VAT billing.VATRates
+	// Business is who the receipts are from.
+	Business Business
+	// CustomerKey keys the idempotency keys sent to Mollie, so they are the
+	// install's own (derived from APP_KEY).
 	CustomerKey []byte
 }
 
+// Business is the seller's details on the receipts. Placeholders until the
+// product owner sets them; production refuses billing without them.
+type Business struct {
+	Name          string
+	Address       string
+	VATID         string
+	Email         string
+	ReceiptPrefix string
+}
+
+// Price returns the gross price of an interval.
+func (b Billing) Price(interval billing.Interval) billing.Money {
+	if interval == billing.Yearly {
+		return b.PriceYearly
+	}
+
+	return b.PriceMonthly
+}
+
 // billingNames are the variables that billing needs together.
-var billingNames = []string{"STRIPE_SECRET", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRICE_MONTHLY", "STRIPE_PRICE_YEARLY"}
+var billingNames = []string{"MOLLIE_API_KEY", "BILLING_PRICE_MONTHLY", "BILLING_PRICE_YEARLY"}
+
+// businessNames are needed on top in production (the receipts name the
+// seller).
+var businessNames = []string{"BILLING_BUSINESS_NAME", "BILLING_BUSINESS_ADDRESS"}
+
+// DefaultGrace is the grace after a failed payment.
+const DefaultGrace = 7 * 24 * time.Hour
 
 func newBilling(env *config.Env, app config.App) Billing {
-	secret := env.String("STRIPE_SECRET", "")
+	key := env.String("MOLLIE_API_KEY", "")
 	b := Billing{
-		WebhookSecret: env.String("STRIPE_WEBHOOK_SECRET", ""),
-		PriceMonthly:  env.String("STRIPE_PRICE_MONTHLY", ""),
-		PriceYearly:   env.String("STRIPE_PRICE_YEARLY", ""),
-		PriceTTL:      env.Value("STRIPE_PRICE_TTL", time.Hour, time.ParseDuration),
-		TermsConsent:  env.Bool("STRIPE_TERMS_CONSENT", false),
-		Test:          isTestKey(secret),
-		CustomerKey:   customerKey(app.Key),
+		Test:        strings.HasPrefix(key, "test_"),
+		WebhookBase: strings.TrimSuffix(env.String("BILLING_WEBHOOK_BASE_URL", ""), "/"),
+		Grace:       env.Value("BILLING_GRACE", DefaultGrace, parseDays),
+		VAT:         billing.DefaultVATRates(),
+		Business: Business{
+			Name:          env.String("BILLING_BUSINESS_NAME", "NewsGeister (placeholder business name)"),
+			Address:       env.String("BILLING_BUSINESS_ADDRESS", "Placeholder street 1, 10115 Berlin, Germany"),
+			VATID:         env.String("BILLING_BUSINESS_VAT_ID", ""),
+			Email:         env.String("BILLING_BUSINESS_EMAIL", ""),
+			ReceiptPrefix: env.String("BILLING_RECEIPT_PREFIX", "NG-"),
+		},
+		CustomerKey: customerKey(app.Key),
 	}
-	if missing := missingBilling(env); len(missing) > 0 {
+	if file := env.String("BILLING_VAT_RATES_FILE", ""); file != "" {
+		b.VAT = env.Value("BILLING_VAT_RATES_FILE", b.VAT, readVATRates)
+	}
+	if missing := missingNames(env, billingNames); len(missing) > 0 {
 		if len(missing) < len(billingNames) {
-			slog.Warn("Billing is off: some Stripe settings are missing.", "missing", strings.Join(missing, ", "))
+			slog.Warn("Billing is off: some Mollie settings are missing.", "missing", strings.Join(missing, ", "))
 		}
 		return b
 	}
+	b.PriceMonthly = env.Value("BILLING_PRICE_MONTHLY", billing.Money{}, parseEUR)
+	b.PriceYearly = env.Value("BILLING_PRICE_YEARLY", billing.Money{}, parseEUR)
+	if b.PriceMonthly.Cents == 0 || b.PriceYearly.Cents == 0 {
+		return b
+	}
 	apiBase := ""
-	if app.Env != config.Production {
-		apiBase = env.String("STRIPE_API_BASE", "")
+	if app.Env != config.Production && b.Test {
+		apiBase = env.String("MOLLIE_API_BASE", "")
 	}
 	b.Enabled = true
-	b.Stripe = billing.NewClient(billing.Config{
-		SecretKey: secret,
-		APIBase:   apiBase,
-		Timeout:   env.Value("STRIPE_TIMEOUT", 20*time.Second, time.ParseDuration),
-		// A person waits for these: Checkout, the portal, cancelling.
-		InteractiveTimeout: env.Value("STRIPE_INTERACTIVE_TIMEOUT", 10*time.Second, time.ParseDuration),
+	client := billing.NewMollie(billing.MollieConfig{
+		APIKey:  key,
+		APIBase: apiBase,
+		Timeout: env.Value("MOLLIE_TIMEOUT", 20*time.Second, time.ParseDuration),
+		// A person waits for these: the upgrade, cancelling, keeping.
+		InteractiveTimeout: env.Value("MOLLIE_INTERACTIVE_TIMEOUT", 10*time.Second, time.ParseDuration),
 	})
+	b.Provider, b.Interactive = client, client.Interactive()
 
 	return b
 }
 
+func parseEUR(s string) (billing.Money, error) {
+	m, err := billing.ParseMoney(s, "EUR")
+	if err == nil && m.Cents < 100 {
+		err = errors.New("a price below 1.00 EUR")
+	}
+
+	return m, err
+}
+
+// parseDays reads "7d" or a Go duration ("168h").
+func parseDays(s string) (time.Duration, error) {
+	if days, ok := strings.CutSuffix(s, "d"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil || n < 0 {
+			return 0, errors.New("not a number of days")
+		}
+		return time.Duration(n) * 24 * time.Hour, nil
+	}
+
+	return time.ParseDuration(s)
+}
+
+func readVATRates(path string) (billing.VATRates, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return billing.VATRates{}, err
+	}
+
+	return billing.ParseVATRates(data)
+}
+
 func customerKey(appKey string) []byte {
 	mac := hmac.New(sha256.New, []byte(appKey))
-	mac.Write([]byte("newsgeister stripe customer idempotency"))
+	mac.Write([]byte("newsgeister billing idempotency"))
 
 	return mac.Sum(nil)
 }
 
-func missingBilling(env *config.Env) []string {
+func missingNames(env *config.Env, names []string) []string {
 	missing := []string{}
-	for _, name := range billingNames {
+	for _, name := range names {
 		if env.String(name, "") == "" {
 			missing = append(missing, name)
 		}
@@ -98,31 +174,47 @@ func missingBilling(env *config.Env) []string {
 	return missing
 }
 
-func isTestKey(key string) bool {
-	return strings.HasPrefix(key, "sk_test_") || strings.HasPrefix(key, "rk_test_")
-}
-
 // CheckBilling refuses settings that would charge the wrong account or
-// nobody: in production, billing set up halfway and STRIPE_API_BASE (which
-// sends Stripe calls elsewhere); outside production, a live key, so that
-// trying things out can never charge a real card. The errors name the
+// nobody. Everywhere: a key that isn't a Mollie API key, and a live key
+// with MOLLIE_API_BASE (which sends the calls elsewhere). In production:
+// billing set up halfway, MOLLIE_API_BASE at all, and billing without the
+// seller's details for the receipts. Outside production: a live key, so
+// that trying things out can never charge anyone. The errors name the
 // variables, never their values.
 func CheckBilling(env *config.Env, app config.App) error {
-	secret := env.String("STRIPE_SECRET", "")
+	key := env.String("MOLLIE_API_KEY", "")
+	base := env.String("MOLLIE_API_BASE", "")
+	live := strings.HasPrefix(key, "live_")
 	var errs []error
+	if key != "" && !live && !strings.HasPrefix(key, "test_") {
+		errs = append(errs, errors.New("config: MOLLIE_API_KEY is not a Mollie API key (test_… or live_…)"))
+	}
+	if live && base != "" {
+		errs = append(errs, errors.New("config: MOLLIE_API_BASE is set with a live key; a live key only ever talks to Mollie itself"))
+	}
 	if app.Env == config.Production {
-		if missing := missingBilling(env); len(missing) > 0 && len(missing) < len(billingNames) {
+		missing := missingNames(env, billingNames)
+		if len(missing) > 0 && len(missing) < len(billingNames) {
 			errs = append(errs, fmt.Errorf("config: billing is set up halfway; set %s too, or none of %s",
 				strings.Join(missing, ", "), strings.Join(billingNames, ", ")))
 		}
-		if env.String("STRIPE_API_BASE", "") != "" {
-			errs = append(errs, errors.New("config: STRIPE_API_BASE is for tests and the local Stripe fake; production talks to Stripe itself"))
+		if len(missing) == 0 {
+			if m := missingNames(env, businessNames); len(m) > 0 {
+				errs = append(errs, fmt.Errorf("config: billing needs the seller's details for the receipts; set %s", strings.Join(m, ", ")))
+			}
 		}
-	} else if secret != "" && !isTestKey(secret) {
-		errs = append(errs, errors.New("config: STRIPE_SECRET is not a test-mode key (sk_test_ or rk_test_); live keys are for production only"))
+		if base != "" {
+			errs = append(errs, errors.New("config: MOLLIE_API_BASE is for tests and the local Mollie fake; production talks to Mollie itself"))
+		}
+	} else if live {
+		errs = append(errs, errors.New("config: MOLLIE_API_KEY is a live key; outside production only test keys (test_…) are allowed"))
 	}
-	if secret != "" && !strings.HasPrefix(secret, "sk_") && !strings.HasPrefix(secret, "rk_") {
-		errs = append(errs, errors.New("config: STRIPE_SECRET is not a Stripe secret key (sk_… or rk_…); the publishable key goes in STRIPE_KEY"))
+	for _, name := range []string{"BILLING_PRICE_MONTHLY", "BILLING_PRICE_YEARLY"} {
+		if v := env.String(name, ""); v != "" {
+			if _, err := parseEUR(v); err != nil {
+				errs = append(errs, fmt.Errorf("config: %s is not a price in EUR like 4.90 (at least 1.00)", name))
+			}
+		}
 	}
 
 	return errors.Join(errs...)

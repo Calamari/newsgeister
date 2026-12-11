@@ -1,7 +1,7 @@
 // Command worker runs the queue worker, which processes queued jobs and
 // workflows. It is `laravel queue:work`: arguments are queue:work options,
 // such as --concurrency=4 or --stop-when-empty. Without --queue it works
-// every queue, in order: account mail, billing (Stripe's events), then jobs.Queues (discovery, reading,
+// every queue, in order: account mail, billing (Mollie's webhook calls), then jobs.Queues (discovery, reading,
 // agent, ingest, then scoring). `worker agent` is `laravel agent:work`
 // instead: the agent queue alone, checked every 250 ms.
 package main

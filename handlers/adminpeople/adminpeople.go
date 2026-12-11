@@ -1,6 +1,7 @@
 // Package adminpeople lists people with their plan and subscription for
-// admins: the Stripe status, a link to the customer in the Stripe
-// dashboard, and how many are on the paid plan.
+// admins: the subscription's status at Mollie, paid until, past due, a
+// link to the customer in the Mollie dashboard, and how many are on the
+// paid plan.
 package adminpeople
 
 import (
@@ -12,7 +13,6 @@ import (
 
 	"app/billing"
 	"app/internal/domain"
-	"app/internal/store"
 	"app/services"
 )
 
@@ -24,12 +24,6 @@ type Filter struct {
 	// After is the id the page starts after (keyset paging, newest
 	// first); empty for the first page.
 	After string `json:"after"`
-}
-
-// Person is a row of the list.
-type Person struct {
-	store.BillingPerson
-	DashboardURL string `json:"dashboardUrl"`
 }
 
 func Index(r *web.Request) *web.Response {
@@ -44,10 +38,7 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	people := make([]Person, 0, min(len(rows), pageSize))
-	for _, p := range rows[:min(len(rows), pageSize)] {
-		people = append(people, Person{BillingPerson: p, DashboardURL: billing.CustomerDashboardURL(r, p.CustomerID)})
-	}
+	people := rows[:min(len(rows), pageSize)]
 	// The next page starts after the last person shown.
 	var next int64
 	if len(rows) > pageSize {
