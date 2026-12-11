@@ -13,7 +13,10 @@ const (
 )
 
 // CreateReport stores a report of a recommendation's note, or of a comment
-// on it when commentID is set. reporterID is 0 for someone signed out.
+// on it when commentID is set, with a copy of the reported text and its
+// author: the report outlives the comment or recommendation, and the admin
+// sees what was reported, not what it became. reporterID is 0 for someone
+// signed out.
 func (s *Store) CreateReport(ctx context.Context, reporterID, recommendationID int64, commentID *int64, reason string) (int64, error) {
 	var reporter any
 	if reporterID != 0 {
@@ -21,14 +24,18 @@ func (s *Store) CreateReport(ctx context.Context, reporterID, recommendationID i
 	}
 	var id int64
 	err := s.db(ctx).QueryRowContext(ctx, `
-		insert into reports (reporter_id, recommendation_id, comment_id, reason, created_at)
-		values ($1, $2, $3, $4, $5) returning id`, reporter, recommendationID, commentID, reason, s.now(ctx)).Scan(&id)
+		insert into reports (reporter_id, recommendation_id, comment_id, target, snapshot, author_id, reason, created_at)
+		select $1, r.id, c.id, case when c.id is null then 'note' else 'comment' end,
+			coalesce(c.body, r.note, ''), coalesce(c.user_id, r.from_user_id), $4, $5
+		from recommendations r left join comments c on c.id = $3 and c.recommendation_id = r.id
+		where r.id = $2 and ($3::bigint is null or c.id is not null)
+		returning id`, reporter, recommendationID, commentID, reason, s.now(ctx)).Scan(&id)
 
 	return id, err
 }
 
-// AdminReport is a report as /admin/reports lists it: the reported text and
-// whose it is, never who reported it.
+// AdminReport is a report as /admin/reports lists it: the reported text as
+// it was reported and whose it is, never who reported it.
 type AdminReport struct {
 	ID               int64     `json:"id"`
 	RecommendationID int64     `json:"recommendationId"`
@@ -39,6 +46,7 @@ type AdminReport struct {
 	Reason           string    `json:"reason"`
 	Status           string    `json:"status"`
 	Removed          bool      `json:"removed"`
+	Deleted          bool      `json:"deleted"`
 	ItemTitle        string    `json:"itemTitle"`
 	CreatedAt        time.Time `json:"createdAt"`
 	SignedOut        bool      `json:"signedOut"`
@@ -47,19 +55,16 @@ type AdminReport struct {
 // Reports lists reports with the status, newest first.
 func (s *Store) Reports(ctx context.Context, status string, limit int) ([]AdminReport, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		select rp.id, rp.recommendation_id, rp.comment_id,
-			case when rp.comment_id is null then 'note' else 'comment' end,
-			coalesce(cu.handle, ru.handle)::text,
-			coalesce(c.body, r.note, ''),
-			rp.reason, rp.status,
-			case when rp.comment_id is null then r.note_hidden_at is not null else c.hidden_at is not null end,
+		select rp.id, coalesce(rp.recommendation_id, 0), rp.comment_id, rp.target,
+			coalesce(au.handle, '')::text, rp.snapshot, rp.reason, rp.status,
+			case when rp.target = 'comment' then c.hidden_at is not null else r.note_hidden_at is not null end,
+			case when rp.target = 'comment' then c.id is null else r.id is null end,
 			coalesce(i.title, ''), rp.created_at, rp.reporter_id is null
 		from reports rp
-		join recommendations r on r.id = rp.recommendation_id
-		join users ru on ru.id = r.from_user_id
-		join items i on i.id = r.item_id
+		left join recommendations r on r.id = rp.recommendation_id
+		left join items i on i.id = r.item_id
 		left join comments c on c.id = rp.comment_id
-		left join users cu on cu.id = c.user_id
+		left join users au on au.id = rp.author_id
 		where rp.status = $1
 		order by rp.created_at desc, rp.id desc limit $2`, status, limit)
 	if err != nil {
@@ -70,7 +75,7 @@ func (s *Store) Reports(ctx context.Context, status string, limit int) ([]AdminR
 	for rows.Next() {
 		var r AdminReport
 		if err := rows.Scan(&r.ID, &r.RecommendationID, &r.CommentID, &r.Kind, &r.Author, &r.Text, &r.Reason, &r.Status,
-			&r.Removed, &r.ItemTitle, &r.CreatedAt, &r.SignedOut); err != nil {
+			&r.Removed, &r.Deleted, &r.ItemTitle, &r.CreatedAt, &r.SignedOut); err != nil {
 			return nil, err
 		}
 		r.CreatedAt = r.CreatedAt.UTC()
@@ -101,12 +106,13 @@ func (s *Store) CountReports(ctx context.Context) (map[string]int, error) {
 }
 
 // HandleReport hides the reported note or comment (hide) or leaves it
-// (dismiss), and closes every open report of the same text.
+// (dismiss), and closes every open report of the same text. A deleted
+// comment or recommendation has nothing left to hide; its reports close.
 func (s *Store) HandleReport(ctx context.Context, id, adminID int64, hide bool) (bool, error) {
-	var recommendationID int64
-	var commentID *int64
-	err := s.db(ctx).QueryRowContext(ctx, `select recommendation_id, comment_id from reports where id = $1`, id).
-		Scan(&recommendationID, &commentID)
+	var recommendationID, commentID *int64
+	var target string
+	err := s.db(ctx).QueryRowContext(ctx, `select recommendation_id, comment_id, target from reports where id = $1`, id).
+		Scan(&recommendationID, &commentID, &target)
 	if isNoRows(err) {
 		return false, nil
 	}
@@ -117,20 +123,25 @@ func (s *Store) HandleReport(ctx context.Context, id, adminID int64, hide bool) 
 	status := ReportDismissed
 	if hide {
 		status = ReportHidden
-		if commentID != nil {
+		switch {
+		case target == "comment" && commentID != nil:
 			_, err = s.exec(ctx, `update comments set hidden_at = $2 where id = $1 and hidden_at is null`, *commentID, now)
-		} else {
+		case target == "note" && recommendationID != nil:
 			_, err = s.exec(ctx, `update recommendations set note_hidden_at = $2 where id = $1 and note_hidden_at is null`,
-				recommendationID, now)
+				*recommendationID, now)
 		}
 		if err != nil {
 			return false, err
 		}
 	}
+	// The same text: the same comment, or the same recommendation's note.
+	// What is gone can't be matched, so only this report closes.
 	_, err = s.exec(ctx, `
-		update reports set status = $3, handled_by = $4, handled_at = $5
-		where recommendation_id = $1 and comment_id is not distinct from $2 and (status = 'open' or id = $6)`,
-		recommendationID, commentID, status, adminID, now, id)
+		update reports set status = $2, handled_by = $3, handled_at = $4
+		where id = $1 or (status = 'open' and target = $5 and case $5
+			when 'comment' then comment_id = $6
+			else recommendation_id = $7 end)`,
+		id, status, adminID, now, target, commentID, recommendationID)
 
 	return err == nil, err
 }

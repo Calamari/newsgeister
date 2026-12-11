@@ -14,6 +14,8 @@ interface Report {
     reason: string;
     status: string;
     removed: boolean;
+    /** The comment or recommendation is gone; the text is what was reported. */
+    deleted: boolean;
     itemTitle: string;
     createdAt: string;
     signedOut: boolean;
@@ -25,7 +27,11 @@ interface Props {
     counts: Record<string, number>;
 }
 
-/** Reports of notes and comments: hide the text ("Removed by NewsGeister") or dismiss the report. Who reported is never shown. */
+/**
+ * Reports of notes and comments, with the text as it was when reported: hide
+ * it ("Removed by NewsGeister") or dismiss the report. Who reported is never
+ * shown.
+ */
 export default function Index({ status, reports, counts }: Props) {
     const decide = (id: number, action: 'hide' | 'dismiss') =>
         router.patch(`/admin/reports/${id}`, { action }, { preserveScroll: true });
@@ -52,7 +58,8 @@ export default function Index({ status, reports, counts }: Props) {
                     <Card key={r.id}>
                         <div className="app-cardtop">
                             <CardHeading as="h3">
-                                {r.kind === 'comment' ? 'Comment' : 'Note'} by @{r.author}
+                                {r.kind === 'comment' ? 'Comment' : 'Note'}
+                                {r.author ? ` by @${r.author}` : ' by a deleted account'}
                             </CardHeading>
                             <span className="meta ng-muted">
                                 {new Date(r.createdAt).toLocaleString('en-GB')}
@@ -62,14 +69,17 @@ export default function Index({ status, reports, counts }: Props) {
                         <div className="app-stack app-stack--tight">
                             <p className="body app-usertext">{r.text}</p>
                             <p className="meta ng-muted">
-                                On “{r.itemTitle}” · reason: {r.reason}
+                                {r.itemTitle ? `On “${r.itemTitle}” · ` : ''}reason: {r.reason}
                                 {r.removed ? ' · removed' : ''}
+                                {r.deleted ? ` · the ${r.kind} was deleted since` : ''}
                             </p>
                             {r.status === 'open' && (
                                 <div className="app-buttons">
-                                    <Button size="sm" variant="danger" onClick={() => decide(r.id, 'hide')}>
-                                        Hide
-                                    </Button>
+                                    {!r.deleted && (
+                                        <Button size="sm" variant="danger" onClick={() => decide(r.id, 'hide')}>
+                                            Hide
+                                        </Button>
+                                    )}
                                     <Button size="sm" onClick={() => decide(r.id, 'dismiss')}>
                                         Dismiss
                                     </Button>
