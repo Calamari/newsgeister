@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
@@ -21,6 +22,7 @@ import (
 	stripeapi "app/internal/billing"
 	"app/internal/billing/stripefake"
 	"app/internal/domain"
+	"app/internal/store"
 	"app/models"
 	"app/tests"
 )
@@ -255,6 +257,29 @@ func TestAReplayedEventIsProcessedOnce(t *testing.T) {
 	client.AssertDatabaseCount("stripe_events", 1)
 }
 
+func TestARepeatedDeliveryQueuesAgainOnlyAfterAMinute(t *testing.T) {
+	f, env := fakeStripe(t)
+	client := tests.New(t, env)
+	mara := person(t, client, "mara")
+	subscribe(t, client, f, mara, billing.Monthly)
+	events, _ := f.Flush()
+	paid := events[len(events)-1]
+	// Delivered a moment ago and its job not done yet (still queued).
+	exec(t, client.Context(), `insert into stripe_events (id, type, stripe_customer_id, received_at) values ($1, $2, $3, $4)`,
+		paid.ID, paid.Type, f.Customers()[0], date.Now(client.Context()))
+	reads := f.Requests("GET /v1/subscriptions")
+	deliver(t, client, f, paid)
+	if f.Requests("GET /v1/subscriptions") != reads || planOf(t, client, mara.ID) != domain.PlanFree {
+		t.Fatal("a repeated delivery queued a second job while the first is most likely waiting")
+	}
+	// A minute on, the job counts as lost: Stripe's retry queues another.
+	client.Travel(store.StripeEventRequeueAfter + time.Second)
+	deliver(t, client, f, paid)
+	if planOf(t, client, mara.ID) != domain.PlanPaid {
+		t.Fatal("the retried delivery wasn't processed")
+	}
+}
+
 func TestEventsOutOfOrderLeaveStripesLatestState(t *testing.T) {
 	f, env := fakeStripe(t)
 	client := tests.New(t, env)
@@ -376,7 +401,7 @@ func TestSubscribeUsePaidFeaturesCancelAndDropBackToFree(t *testing.T) {
 	// Free: the dialog and the friends' feed are the free ones, the styles
 	// are locked.
 	reader := client.ActingAs(&lea)
-	if reader.GetJSON("/items/"+strconvID(story)+"/recommendation").AssertOK().JSON[map[string]any]()["paid"] != false {
+	if reader.GetJSON("/items/" + strconvID(story) + "/recommendation").AssertOK().JSON[map[string]any]()["paid"] != false {
 		t.Fatal("free must not offer recipients-only")
 	}
 	reader.PutJSON("/settings", withPresentation(lea, "grid")).AssertInvalid("presentation")

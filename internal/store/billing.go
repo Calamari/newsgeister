@@ -214,13 +214,21 @@ func (s *Store) DeleteBilling(ctx context.Context, userID int64) error {
 	return err
 }
 
+// StripeEventRequeueAfter is how long a delivered event's job is given
+// before a repeated delivery queues another one.
+const StripeEventRequeueAfter = time.Minute
+
 // Webhook event states, from RecordStripeEvent.
 const (
 	// EventNew: first delivery; process it.
 	EventNew = "new"
-	// EventPending: delivered before but not processed yet (its job is
-	// queued, running or failed); processing again is safe.
+	// EventPending: delivered more than a minute ago but not processed
+	// yet (its job was lost, failed or not queued); processing again is
+	// safe.
 	EventPending = "pending"
+	// EventQueued: delivered less than a minute ago and not processed
+	// yet; its job is most likely waiting, so another one isn't queued.
+	EventQueued = "queued"
 	// EventDone: processed already; nothing to do.
 	EventDone = "done"
 )
@@ -236,11 +244,16 @@ func (s *Store) RecordStripeEvent(ctx context.Context, id, kind, customerID stri
 		return EventNew, err
 	}
 	var processed sql.NullTime
-	if err := s.db(ctx).QueryRowContext(ctx, `select processed_at from stripe_events where id = $1`, id).Scan(&processed); err != nil {
+	var received time.Time
+	if err := s.db(ctx).QueryRowContext(ctx, `select processed_at, received_at from stripe_events where id = $1`, id).
+		Scan(&processed, &received); err != nil {
 		return "", err
 	}
-	if processed.Valid {
+	switch {
+	case processed.Valid:
 		return EventDone, nil
+	case s.now(ctx).Sub(received) < StripeEventRequeueAfter:
+		return EventQueued, nil
 	}
 
 	return EventPending, nil

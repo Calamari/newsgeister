@@ -41,7 +41,7 @@ func Receive(ctx context.Context, payload []byte, signature string) error {
 		return nil
 	}
 	state, err := svc.Store.RecordStripeEvent(ctx, event.ID, event.Type, event.CustomerID)
-	if err != nil || state == store.EventDone {
+	if err != nil || state == store.EventDone || state == store.EventQueued {
 		return err
 	}
 	_, err = queue.Dispatch(ctx, SyncCustomer{EventID: event.ID, CustomerID: event.CustomerID, ClientReferenceID: event.ClientReferenceID})
