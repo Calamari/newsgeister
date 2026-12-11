@@ -113,9 +113,25 @@ func (j BuildExport) Handle(ctx context.Context) error {
 		}
 		return err
 	}
+	// Recorded under the lock the deletion takes too: either the deletion
+	// finds this file in the export's row, or the export finds the person
+	// gone and deletes it.
 	expires := date.Now(ctx).Add(domain.RetainExports)
-	if err := svc.Store.ExportReady(ctx, export.ID, path, size, expires); err != nil {
+	var ready bool
+	if err := db.Transaction(ctx, func(ctx context.Context) error {
+		if err := svc.Store.LockPerson(ctx, user.ID); err != nil {
+			return err
+		}
+		var err error
+		ready, err = svc.Store.ExportReady(ctx, export.ID, path, size, expires)
 		return err
+	}); err != nil {
+		_ = storage.Use(svc.Exports.Disk).Delete(context.WithoutCancel(ctx), path)
+		return err
+	}
+	if !ready {
+		slog.InfoContext(ctx, "A data export was finished after its account was deleted; its file is deleted.", "export", export.ID)
+		return storage.Use(svc.Exports.Disk).Delete(ctx, path)
 	}
 	link, err := urls.TemporarySignedRouteUntil(ctx, "exports.show", expires, "export", export.ID)
 	if err != nil {
@@ -129,7 +145,7 @@ func (j BuildExport) Handle(ctx context.Context) error {
 // returns its path and size.
 func Write(ctx context.Context, exportID int64, user *models.User) (string, int64, error) {
 	svc := services.From(ctx)
-	path := fmt.Sprintf("exports/%d/%d-%s.zip", user.ID, exportID, rand.Text())
+	path := fmt.Sprintf("%s/%d-%s.zip", ExportFolder(user.ID), exportID, rand.Text())
 	reader, writer := io.Pipe()
 	counted := &counter{w: writer}
 	go func() {
@@ -147,6 +163,12 @@ func Write(ctx context.Context, exportID int64, user *models.User) (string, int6
 
 	return path, counted.n, nil
 }
+
+// exportsRoot is the folder of every export, one folder per person in it.
+const exportsRoot = "exports"
+
+// ExportFolder is where the person's export files are.
+func ExportFolder(userID int64) string { return fmt.Sprintf("%s/%d", exportsRoot, userID) }
 
 type counter struct {
 	w io.Writer

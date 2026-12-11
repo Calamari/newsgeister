@@ -56,6 +56,11 @@ var Sections = []Section{
 		Query: `select row_to_json(t) from (select u.id, u.handle, u.email, u.pending_email as email_waiting_for_confirmation,
 			u.email_verified_at, u.created_at, u.provider as sign_in_provider, u.plan, u.plan_paid_through,
 			u.settings, u.terms_version, u.terms_accepted_at from users u where u.id = $1) t`},
+	{File: "previous_handles.json",
+		About:   "Handles you used before a rename, which stay reserved for you until the date shown.",
+		AboutDE: "Handles, die du vor einer Umbenennung hattest; sie bleiben bis zum genannten Datum für dich reserviert.",
+		Query: `select row_to_json(t) from (select h.handle, h.reserved_until from handle_reservations h
+			where h.user_id = $1 order by h.reserved_until, h.handle) t`},
 	{File: "subscriptions.json",
 		About:   "The sources you follow, with their feed address, how you follow them and the topics you picked.",
 		AboutDE: "Die Quellen, denen du folgst, mit Feed-Adresse, Art des Folgens und den gewählten Themen.",

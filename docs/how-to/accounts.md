@@ -62,7 +62,7 @@ laravel users:make-admin <handle> --revoke
 
 Settings → "Your data" → **Download my data** (GDPR Art. 15 and 20). Code: `privacy/export.go`, `internal/privacy/export.go`; tests: `tests/feature/export_test.go`.
 
-- It queues `privacy.export` on the `privacy` queue, which writes one ZIP to the exports disk (`EXPORTS_DISK`, by default the raw HTML's disk: MinIO locally): a `README.md` explaining each file, and JSON files for the account, subscriptions, source searches, rules, agent conversations, votes, saved stories, history, stats, taste, label requests, friends, requests, blocks, recommendations sent and received, comments, reports filed, invites, digest settings and sends, billing records, sessions and score flags.
+- It queues `privacy.export` on the `privacy` queue, which writes one ZIP to the exports disk (`EXPORTS_DISK`, by default the raw HTML's disk: MinIO locally): a `README.md` explaining each file, and JSON files for the account, previous handles, subscriptions, source searches, rules, agent conversations, votes, saved stories, history, stats, taste, label requests, friends, requests, blocks, recommendations sent and received, comments, reports filed, invites, digest settings and sends, billing records, sessions and score flags.
 - **Other people appear by handle only**: never another person's email address, and nothing of theirs that the person couldn't see in the app (a test seeds markers in another person's private data and checks they are absent). Invite addresses are stored only as a keyed hash, so the export says an invite went to "an address" and contains none.
 - The email links to `/exports/{id}`, signed and valid for 7 days (`domain.RetainExports`), for the signed-in owner only. The file is deleted by the daily purge after that.
 - **One export per 24 hours** (`domain.ExportEvery`); the button says when the next one is possible.
@@ -74,15 +74,22 @@ Settings → **Delete my account**: type the handle, and the password; an accoun
 
 The person is signed out at once; `users.deletion_requested_at` (and a cleared remember token) keeps any other session from being used until the job has run (`privacy.Deleting`). The `privacy.delete-account` job then runs right away, in this order:
 
-1. `billing.CloseAccount`: cancels at Mollie and refunds per ADR 0008 when billing is on; a no-op when it is off. If a subscription is still live while billing is off, the job waits and retries rather than deleting a paying customer.
+1. `billing.CloseAccount`: cancels at Mollie and refunds per ADR 0008 when billing is on. While billing is off Mollie can't be reached: a subscription that still looks live (often a `pending` one from a checkout that was left) is ended in the database only (`status = canceled`, `ended_by = app`), and an error in the log names it, for an admin to cancel in the Mollie dashboard. The deletion doesn't wait for that: the person was told their account goes.
 2. Signs the person out everywhere (their sessions are deleted).
 3. Deletes or anonymises, in one transaction:
    - deleted with the row (on delete cascade): subscriptions and source searches, rules, votes, saves, events, stats, taste, agent conversations, friends, requests, blocks, recommendations (with their recipients and comments), comments, invites, digest settings and sends, data exports (their files are deleted after the transaction), sessions;
    - **reports they filed** stay, without the reporter (and their name and address);
    - **reports about their content** stay with the snapshot, for the moderation record (`docs/how-to/moderation.md`);
-   - **receipts** stay for 8 years from the end of the year they were issued in (§ 147 AO, § 14b UStG, as amended by BEG IV; a tax adviser should confirm), linked to an `account_tombstones` row that holds only when the account was deleted and until when its receipts are kept. The closed Mollie customer and its payments point to the tombstone too; the daily purge deletes all of it after the period;
+   - **receipts** stay, without the address they were sent to, for 8 years from the end of the year they were issued in (§ 147 AO, § 14b UStG, as amended by BEG IV; a tax adviser should confirm), linked to an `account_tombstones` row that holds only when the account was deleted and until when its receipts are kept. The closed Mollie customer and its payments point to the tombstone too; the daily purge deletes all of it after the period. A closed customer without receipts (nothing was paid for) is deleted, with its payments and subscriptions, 60 days after closing (`domain.RetainClosedBillingCustomers`, after the 30 days in which the hourly check still goes through it);
+   - **a handle kept as text** (`eval_entries.labelled_by`, an admin who labelled eval entries) is cleared. `TestDeletingAnAccountLeavesNothingOfThePerson` scans every text column of every table for the deleted handle and address;
    - **the handle** is reserved for everyone for 90 days (`handle_reservations` with no owner), and handles the person held from earlier renames stay reserved, for everyone, until their 90 days end.
-4. Sends a confirmation to the old address.
+4. Sends a confirmation to the old address, once: a second run of the job (a retry, or a job the sweep queued) finds the account gone and sends nothing.
+
+**A deletion can't get stuck.** The job tries 5 times (10 s, 1 min, 10 min apart). An account whose deletion was asked for more than an hour ago and that still exists is queued again by `privacy:sweep-deletions`, every hour at :41 (`commands/schedule.go`); `/admin` warns about any deletion pending for more than 24 hours, with a link to the failed jobs. The person stays signed out meanwhile.
+
+**Mail queued before the deletion doesn't reach the person after it.** When the deletion is asked for, a keyed hash of the address is kept for 30 days (`domain.RetainGoneAddresses`, in the cache); every mailer drops an email to that address (`privacy.Undeliverable`, wired in `mailers.Register`), except the deletion's confirmation (`privacy.Farewell`).
+
+**An export can't outlive the deletion.** The export job records its file, and the deletion lists the files, under one lock per person (`Store.LockPerson`): an export finished after the deletion finds its row gone, deletes its file and sends no link. The deletion also deletes the person's whole folder (`exports/{id}/`), and the daily purge deletes the folder of anyone who no longer exists.
 
 **Every foreign key a deletion reaches has an index its cascade can use.** `TestEveryCascadeOfADeletionUsesAnIndex` checks all of them, through the cascades, with a generic plan and table scans discouraged; add an index with any new table that references `users` or a table deleted with it. Deleting the benchmark person above takes about 50 ms.
 
@@ -97,11 +104,13 @@ The person is signed out at once; `users.deletion_requested_at` (and a cleared r
 | digest records | digest records after 90 days, link hits after a day |
 | raw HTML | fetched pages after `RAW_HTML_RETENTION_DAYS` (30) |
 | data exports | export files and rows 7 days after they were ready |
+| export folders | the export folder of anyone who no longer exists |
 | sessions | sessions past their lifetime |
 | expired cache entries | password reset tokens (an hour) and everything else expired in the database cache |
 | schedule runs, failed jobs | after 30 days |
 | handle reservations | when they end (90 days) |
 | deleted accounts' receipts | the receipts, closed customer and tombstone after the receipts' period |
+| closed billing customers | a deleted account's Mollie customer without receipts, with its payments and subscriptions, 60 days after closing |
 | reports | 365 days after the last decision (never while open or while an objection waits) |
 
 Opt-outs from invite emails (an address's keyed hash) are kept as long as the app runs, so the address is never emailed again; the record that a person invited an address stays until that person deletes their account, so the address never gets a second invite from them.

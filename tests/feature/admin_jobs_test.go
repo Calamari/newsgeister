@@ -343,8 +343,8 @@ func TestTheSchedulerRecordsEachTasksLastRun(t *testing.T) {
 		AssertProp("schedule.0.lastRun.succeeded", false).
 		AssertProp("schedule.0.lastRun.durationMs", 1500.0).
 		AssertProp("schedule.0.lastRun.error", "mail to [address] failed").
-		AssertProp("schedule.7.name", "digest:queue-due").
-		AssertProp("schedule.7.lastRun.succeeded", true).
+		AssertProp("schedule.8.name", "digest:queue-due").
+		AssertProp("schedule.8.lastRun.succeeded", true).
 		AssertPropMissing("schedule.1.lastRun.task")
 
 	client.Travel(time.Hour)

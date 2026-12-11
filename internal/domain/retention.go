@@ -42,6 +42,19 @@ const (
 	// RetainEvalFlagReaders: who flagged a score as wrong; the flag stays
 	// without them.
 	RetainEvalFlagReaders = 30 * Day
+	// RetainGoneAddresses: after an account's deletion was asked for, a
+	// keyed hash of its address keeps mail that was already queued for it
+	// from going out (the confirmation of the deletion goes all the same).
+	RetainGoneAddresses = 30 * Day
+	// RetainClosedBillingCustomers: a deleted account's Mollie customer
+	// without receipts (nothing was paid for), with its payments and
+	// subscriptions, from when it was closed. The hourly check goes
+	// through a closed customer for 30 days (a checkout left open may
+	// still be paid and is refunded), so this is longer.
+	RetainClosedBillingCustomers = 60 * Day
+	// RetryDeletionsAfter: an account deletion that hasn't happened this
+	// long after it was asked for is queued again, every hour.
+	RetryDeletionsAfter = time.Hour
 	// RetainDeletedHandles: a deleted account's handle can't be taken.
 	RetainDeletedHandles = HandleReservedFor
 	// RetainReports: a report, after the last decision on it (an

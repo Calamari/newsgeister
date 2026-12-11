@@ -16,6 +16,7 @@ import (
 
 	"app/admin"
 	"app/internal/store"
+	"app/moderation"
 	"app/services"
 )
 
@@ -58,7 +59,7 @@ func Index(r *web.Request) *web.Response {
 	now := date.Now(r)
 	since := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -(costDays - 1))
 	st := services.From(r).Store
-	counts, err := st.AdminCounts(r, now, since)
+	counts, err := st.AdminCounts(r, now, since, moderation.DecideWithin)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -103,6 +104,10 @@ func warnings(c store.AdminCounts, list []admin.Queue) []Warning {
 				q.Queue, admin.Duration(q.OldestWaitSeconds), admin.Duration(q.MaxWaitSeconds)))
 		}
 	}
+	if c.WaitingDeletions > 0 {
+		add("deletions", jobsPage, plural(c.WaitingDeletions, "account deletion has", "account deletions have")+
+			" been pending for more than 24 hours. The hourly sweep tries again; the reason is in the failed jobs and the logs.")
+	}
 	if n := jobs(list).Failed24h; n > 0 {
 		add("failed-jobs", jobsPage, plural(n, "job", "jobs")+" failed in the last 24 hours.")
 	}
@@ -122,7 +127,12 @@ func warnings(c store.AdminCounts, list []admin.Queue) []Warning {
 		add("sources", sourcesPage, plural(c.FailingSources, "source is", "sources are")+" failing.")
 	}
 	if c.OpenReports > 0 {
-		add("reports", reportsPage, plural(c.OpenReports, "report is", "reports are")+" open.")
+		text := plural(c.OpenReports, "report is", "reports are") + " open."
+		if c.LateReports > 0 {
+			text = fmt.Sprintf("%s open, %d of them for more than %d days.", plural(c.OpenReports, "report is", "reports are"),
+				c.LateReports, int(moderation.DecideWithin.Hours()/24))
+		}
+		add("reports", reportsPage, text)
 	}
 
 	return warnings

@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +21,8 @@ import (
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/mail"
+	"go.laravel.com/mail/resend"
+	"go.laravel.com/mail/ses"
 )
 
 // SendTimeout bounds one delivery through smtp or eusend, from
@@ -73,9 +76,16 @@ func Configure(cfg *config.Config, env *config.Env) {
 // other driver with wrong or missing settings is still registered, so a
 // mail.Use of it fails with the reason when it sends, while a log setup
 // (as in CI) needs no SMTP settings at all.
-func Register(app *laravel.Registrar) error {
+//
+// Every mailer, the framework's log, resend and ses included, first asks
+// hold whether an email must not go out (privacy.Undeliverable: mail to
+// a deleted account); such an email is dropped as if sent.
+func Register(app *laravel.Registrar, hold func(context.Context, *mail.Email) bool) error {
 	cfg := app.Config()
 	used := inUse(cfg.Mail)
+	app.Mailer("log", Held{Next: mail.LogTransport{Logger: slog.Default()}, Hold: hold})
+	app.Mailer("resend", Held{Next: &resend.Transport{Key: cfg.Mail.Resend.Key}, Hold: hold})
+	app.Mailer("ses", Held{Next: ses.New(cfg.Mail.SES), Hold: hold})
 
 	var errs []error
 	for _, d := range drivers {
@@ -96,7 +106,7 @@ func Register(app *laravel.Registrar) error {
 			// MAIL_MAILER doesn't add that the mailer doesn't exist.
 			transport = unavailable{err}
 		}
-		app.Mailer(d.Name, transport)
+		app.Mailer(d.Name, Held{Next: transport, Hold: hold})
 	}
 
 	return errors.Join(errs...)
@@ -138,6 +148,25 @@ func inUse(m config.Mail) map[string]bool {
 
 // unavailable is a driver whose settings were refused; it isn't in use,
 // so the app starts, but sending through it says why it can't.
+// Held is a mailer that drops the emails Hold says must not go out, and
+// sends the rest through Next.
+type Held struct {
+	Next mail.Transport
+	Hold func(context.Context, *mail.Email) bool
+}
+
+func (h Held) Send(ctx context.Context, email *mail.Email) error {
+	if h.Hold != nil && h.Hold(ctx, email) {
+		slog.InfoContext(ctx, "An email to a deleted account was dropped.", "id", email.ID, "mailable", email.MailableName)
+		return nil
+	}
+
+	return h.Next.Send(ctx, email)
+}
+
+// Unwrap is the mailer Held sends through.
+func (h Held) Unwrap() mail.Transport { return h.Next }
+
 type unavailable struct{ err error }
 
 func (u unavailable) Send(context.Context, *mail.Email) error {

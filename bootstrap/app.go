@@ -77,7 +77,7 @@ func Options() laravel.Options {
 		},
 		Register: func(app *laravel.Registrar) error {
 			return errors.Join(
-				mailers.Register(app),
+				mailers.Register(app, privacy.Undeliverable),
 				services.CheckEmailKey(app.Env(), app.Config().App),
 				services.CheckQueue(app.Config()),
 				services.CheckBilling(app.Env(), app.Config().App),

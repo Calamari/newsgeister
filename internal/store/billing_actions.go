@@ -278,7 +278,7 @@ func (s *Store) NoteUnknownBillingEvent(ctx context.Context, provider, id, kind 
 // queues them.
 func (s *Store) UnmailedReceipts(ctx context.Context, before time.Time, limit int) ([]Receipt, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `select `+receiptColumns+` from billing_receipts
-		where mail_queued_at is null and created_at < $1 order by number limit $2`, before.UTC(), limit)
+		where mail_queued_at is null and email is not null and created_at < $1 order by number limit $2`, before.UTC(), limit)
 	if err != nil {
 		return nil, err
 	}

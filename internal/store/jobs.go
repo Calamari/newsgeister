@@ -415,11 +415,17 @@ type AdminCounts struct {
 	DuplicateSubscriptions int64 `json:"duplicateSubscriptions"`
 	// DigestsFailed24h failed in the last 24 hours.
 	DigestsFailed24h int64 `json:"digestsFailed24h"`
+	// WaitingDeletions are accounts whose deletion was asked for more
+	// than 24 hours ago and that still exist.
+	WaitingDeletions int64 `json:"waitingDeletions"`
+	// LateReports are reports open for longer than the app's own target
+	// for a decision (moderation.DecideWithin, which the overview passes).
+	LateReports int64 `json:"lateReports"`
 }
 
 // AdminCounts counts what the overview shows, but the cost, in one round
 // trip.
-func (s *Store) AdminCounts(ctx context.Context, now, costSince time.Time) (AdminCounts, error) {
+func (s *Store) AdminCounts(ctx context.Context, now, costSince time.Time, decideWithin time.Duration) (AdminCounts, error) {
 	now = now.UTC()
 	var c AdminCounts
 	err := s.db(ctx).QueryRowContext(ctx, `
@@ -434,10 +440,12 @@ func (s *Store) AdminCounts(ctx context.Context, now, costSince time.Time) (Admi
 			(select count(*) from ai_calls where at >= $2 and cost is null and error is null),
 			(select count(*) from billing_duplicates where refund_error is not null),
 			(select count(*) from billing_duplicates where kind = 'subscription' and created_at >= $3),
-			(select count(*) from digest_sends where status = 'failed' and updated_at >= $4)`,
-		now, costSince.UTC(), now.Add(-7*24*time.Hour), now.Add(-24*time.Hour)).
+			(select count(*) from digest_sends where status = 'failed' and updated_at >= $4),
+			(select count(*) from users where deletion_requested_at < $4),
+			(select count(*) from reports where status = 'open' and created_at < $5)`,
+		now, costSince.UTC(), now.Add(-7*24*time.Hour), now.Add(-24*time.Hour), now.Add(-decideWithin)).
 		Scan(&c.Sources, &c.FailingSources, &c.ActiveLabels, &c.OpenReports, &c.People, &c.Paid, &c.EvalEntries,
-			&c.Unpriced, &c.FailedRefunds, &c.DuplicateSubscriptions, &c.DigestsFailed24h)
+			&c.Unpriced, &c.FailedRefunds, &c.DuplicateSubscriptions, &c.DigestsFailed24h, &c.WaitingDeletions, &c.LateReports)
 
 	return c, err
 }

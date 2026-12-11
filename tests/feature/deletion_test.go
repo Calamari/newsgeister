@@ -35,6 +35,35 @@ func withPassword(t *testing.T, client *laraveltest.Client) func(*models.User) {
 	return func(u *models.User) { u.Password = &hashed }
 }
 
+// textColumns are the text, JSON and array columns of every table but the
+// framework's own (sessions are checked by user_id; the cache holds only
+// keyed hashes) and event partitions.
+func textColumns(t *testing.T, ctx context.Context) [][2]string {
+	t.Helper()
+	rows, err := db.From(ctx).QueryContext(ctx, `
+		select c.table_name, c.column_name from information_schema.columns c
+		join information_schema.tables tb on tb.table_schema = c.table_schema and tb.table_name = c.table_name
+		where c.table_schema = 'public' and tb.table_type = 'BASE TABLE'
+			and (c.data_type in ('text', 'character varying', 'json', 'jsonb', 'ARRAY') or c.udt_name = 'citext')
+			and c.table_name not in ('migrations', 'cache', 'cache_locks', 'jobs', 'job_batches', 'schedule_runs')
+			and not c.table_name ~ '_\d{4}_\d{2}$'
+		order by 1, 2`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out [][2]string
+	for rows.Next() {
+		var table, column string
+		if err := rows.Scan(&table, &column); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, [2]string{table, column})
+	}
+
+	return out
+}
+
 // userColumns are the columns that name a person: every foreign key to
 // users, and the sessions table's user_id (no foreign key).
 func userColumns(t *testing.T, ctx context.Context) [][2]string {
@@ -97,6 +126,9 @@ func TestDeletingAnAccountLeavesNothingOfThePerson(t *testing.T) {
 		net_cents, tax_cents, vat_rate_basis_points, vat_country, vat_evidence, interval, period_start, period_end, paid_at, created_at)
 		values (9001, $1, 'mollie', 'tr_anna', 'anna_del@example.com', 400, 'EUR', 400, 0, 0, 'DE', 'card', 'month',
 			'2026-03-01', '2026-04-01', '2026-03-01', '2026-03-01')`, ana.ID)
+	// She labelled an eval entry once, as an admin (the handle is kept as text).
+	exec(t, ctx, `insert into eval_entries (item_id, title, content_snapshot, expected, rubric_version, split, origin, labelled_by,
+		created_at, updated_at) values ($1, 't', 'c', '{}', '1', 'dev', 'manual', 'Anna_Del', now(), now())`, story)
 	// She asked for an export.
 	emails := mailtest.New(client)
 	client.ActingAs(&ana).From("/settings").Post("/settings/exports", nil).AssertRedirect("/settings")
@@ -112,6 +144,21 @@ func TestDeletingAnAccountLeavesNothingOfThePerson(t *testing.T) {
 		}
 		if n > 0 {
 			t.Errorf("%s.%s still names the deleted person (%d rows)", col[0], col[1], n)
+		}
+	}
+	// No text column names her: not her handle, not her address (her
+	// handle stays reserved for no one, by design).
+	for _, col := range textColumns(t, ctx) {
+		if col == [2]string{"handle_reservations", "handle"} {
+			continue
+		}
+		var n int
+		if err := db.From(ctx).QueryRowContext(ctx, fmt.Sprintf(`select count(*) from %s where %s::text ilike any($1)`, col[0], col[1]),
+			[]string{"%anna_del%", "%anna_del@example.com%"}).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			t.Errorf("%s.%s still names the deleted person by handle or address (%d rows)", col[0], col[1], n)
 		}
 	}
 	var snapshot string
@@ -147,7 +194,7 @@ func TestDeletingAnAccountLeavesNothingOfThePerson(t *testing.T) {
 	}
 
 	var confirmed bool
-	for _, e := range emails.Sent[notices.Email]() {
+	for _, e := range emails.Sent[privacy.Farewell]() {
 		if e.HasTo("anna_del@example.com") && strings.Contains(e.Mailable.Subject, "deleted") {
 			confirmed = true
 		}
@@ -202,10 +249,10 @@ func TestTheConfirmationLinkExpires(t *testing.T) {
 	client.AssertDatabaseHas("users", db.Values{"id": ana.ID})
 }
 
-// §3: billing.CloseAccount runs first and refuses while billing is off and
-// a subscription is live; the account stays until it is ended at Mollie,
-// and its owner can't use it meanwhile.
-func TestDeletionWaitsForALiveSubscriptionWhileBillingIsOff(t *testing.T) {
+// §3: while billing is off, Mollie can't be reached: a subscription that
+// still looks live is ended in the database only (an admin checks it at
+// Mollie, as the log says), and the deletion goes through.
+func TestDeletionEndsALiveSubscriptionLocallyWhileBillingIsOff(t *testing.T) {
 	client := tests.New(t)
 	jobs := queuetest.New(client, queuetest.Only(privacy.DeleteAccount{}))
 	ana := person(t, client, "ana", withPassword(t, client))
@@ -220,18 +267,11 @@ func TestDeletionWaitsForALiveSubscriptionWhileBillingIsOff(t *testing.T) {
 	if len(pushed) != 1 {
 		t.Fatalf("want one deletion job, got %d", len(pushed))
 	}
-	client.Attempt(pushed[0].Job).AssertFailed()
-	client.AssertDatabaseHas("users", db.Values{"id": ana.ID})
-
-	// Signed out, and signing in again signs her out at once.
-	client.Get("/stream").AssertRedirect("/login")
-	signIn(t, client, "ana@example.com")
-	client.Get("/stream").AssertRedirect("/login")
-
-	// Ended at Mollie: the next try deletes.
-	exec(t, ctx, `update billing_subscriptions set status = 'canceled' where provider_subscription_id = 'sub_live'`)
 	client.Attempt(pushed[0].Job).AssertSucceeded()
 	client.AssertDatabaseMissing("users", db.Values{"id": ana.ID})
+	client.AssertDatabaseHas("billing_subscriptions", db.Values{"provider_subscription_id": "sub_live", "status": "canceled",
+		"ended_by": "app", "user_id": nil})
+	client.AssertDatabaseHas("billing_customers", db.Values{"provider_customer_id": "cst_live", "user_id": nil})
 }
 
 func signIn(t *testing.T, client *laraveltest.Client, email string) {

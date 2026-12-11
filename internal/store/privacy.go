@@ -67,12 +67,43 @@ func (s *Store) CreateExport(ctx context.Context, userID int64) (int64, error) {
 	return id, err
 }
 
-// ExportReady records the export's ZIP and until when it is kept.
-func (s *Store) ExportReady(ctx context.Context, id int64, path string, size int64, expires time.Time) error {
-	_, err := s.exec(ctx, `update data_exports set status = 'ready', path = $2, size = $3, ready_at = $4, expires_at = $5,
-		error = null where id = $1`, id, path, size, s.now(ctx).UTC(), expires.UTC())
+// ExportReady records the export's ZIP and until when it is kept. It
+// reports false when the export is gone (the account was deleted while
+// the ZIP was written): the caller deletes the file and tells no one.
+func (s *Store) ExportReady(ctx context.Context, id int64, path string, size int64, expires time.Time) (bool, error) {
+	n, err := s.exec(ctx, `update data_exports set status = 'ready', path = $2, size = $3, ready_at = $4, expires_at = $5,
+		error = null where id = $1 and status = 'pending'`, id, path, size, s.now(ctx).UTC(), expires.UTC())
 
-	return err
+	return n == 1, err
+}
+
+// LockPerson takes the lock that the data export and the account deletion
+// share, until the caller's transaction ends: an export records its file
+// either before the deletion lists the files, or finds the person gone.
+func (s *Store) LockPerson(ctx context.Context, userID int64) error {
+	return s.Lock(ctx, "privacy", userID)
+}
+
+// UsersExist returns which of the IDs are users.
+func (s *Store) UsersExist(ctx context.Context, ids []int64) (map[int64]bool, error) {
+	if len(ids) == 0 {
+		return map[int64]bool{}, nil
+	}
+	rows, err := s.db(ctx).QueryContext(ctx, `select id from users where id = any($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+
+	return out, rows.Err()
 }
 
 // ExportFailed records that building the export failed; the person may ask
@@ -124,6 +155,36 @@ func (s *Store) RequestDeletion(ctx context.Context, userID int64) error {
 	return err
 }
 
+// WaitingDeletion is an account whose deletion was asked for and hasn't
+// happened yet.
+type WaitingDeletion struct {
+	UserID   int64
+	Email    string
+	Language string
+}
+
+// WaitingDeletions returns up to limit accounts whose deletion was asked
+// for before before and that still exist: the deletion job failed for
+// good, or was lost.
+func (s *Store) WaitingDeletions(ctx context.Context, before time.Time, limit int) ([]WaitingDeletion, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `select id, email, coalesce(settings ->> 'summary_language', '') from users
+		where deletion_requested_at < $1 order by deletion_requested_at, id limit $2`, before.UTC(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []WaitingDeletion
+	for rows.Next() {
+		var w WaitingDeletion
+		if err := rows.Scan(&w.UserID, &w.Email, &w.Language); err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+
+	return out, rows.Err()
+}
+
 // ExportPaths returns the files of the person's exports, which deleting
 // the account must delete too.
 func (s *Store) ExportPaths(ctx context.Context, userID int64) ([]string, error) {
@@ -157,7 +218,10 @@ type Deletion struct {
 // billing.CloseAccount took them off their billing rows:
 //
 //   - their receipts and closed billing customer point to a tombstone,
-//     kept until the receipts' retention ends;
+//     kept until the receipts' retention ends, the receipts without the
+//     address they were sent to (a closed customer without receipts goes
+//     with PruneClosedBillingCustomers);
+//   - a handle kept as text (eval_entries.labelled_by) is cleared;
 //   - reports they filed stay without them (reporter_id is set null by
 //     the foreign key; a name and address they gave go too), reports about
 //     their content stay with the snapshot (author_id set null);
@@ -205,7 +269,10 @@ func (s *Store) DeleteAccount(ctx context.Context, userID int64, d Deletion) (bo
 				where r.user_id = $1)`, userID, tombstone); err != nil {
 			return false, err
 		}
-		if _, err := s.exec(ctx, `update billing_receipts set tombstone_id = $2, user_id = null where user_id = $1`,
+		// Kept without the address: a small business's receipt need not
+		// name the buyer's email, and one of at most 250 euros need not
+		// name the buyer at all (docs/how-to/legal.md, for the tax adviser).
+		if _, err := s.exec(ctx, `update billing_receipts set tombstone_id = $2, user_id = null, email = null where user_id = $1`,
 			userID, tombstone); err != nil {
 			return false, err
 		}
@@ -213,6 +280,11 @@ func (s *Store) DeleteAccount(ctx context.Context, userID int64, d Deletion) (bo
 
 	if _, err := s.exec(ctx, `update reports set reporter_name = null, reporter_email = null where reporter_id = $1`,
 		userID); err != nil {
+		return false, err
+	}
+	// Columns that keep a handle as text, not as a foreign key: an admin
+	// who labelled eval entries.
+	if _, err := s.exec(ctx, `update eval_entries set labelled_by = null where lower(labelled_by) = lower($1)`, handle); err != nil {
 		return false, err
 	}
 	if _, err := s.exec(ctx, `update handle_reservations set user_id = null where user_id = $1`, userID); err != nil {
@@ -301,6 +373,44 @@ func (s *Store) PruneTombstones(ctx context.Context, now time.Time) (int64, erro
 				(select provider_customer_id from billing_customers where tombstone_id = $1)`,
 			`delete from billing_customers where tombstone_id = $1`,
 			`delete from account_tombstones where id = $1`,
+		} {
+			if _, err := s.exec(ctx, q, id); err != nil {
+				return 0, err
+			}
+		}
+	}
+
+	return int64(len(ids)), nil
+}
+
+// PruneClosedBillingCustomers deletes the closed customers of deleted
+// accounts that have no receipts (nothing was had for a payment), closed
+// before before, with their payments, subscriptions and duplicates: the
+// customer is no longer gone through by the hourly check, and no refund
+// of theirs is waiting. Those with receipts wait for their tombstone.
+func (s *Store) PruneClosedBillingCustomers(ctx context.Context, before time.Time) (int64, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select c.provider_customer_id from billing_customers c
+		where c.closed_at < $1 and c.user_id is null and c.tombstone_id is null
+			and not exists (select from billing_duplicates d where d.provider_customer_id = c.provider_customer_id
+				and d.refund_error is not null)
+			and not exists (select from billing_payments p join billing_receipts r
+				on r.provider = p.provider and r.provider_payment_id = p.provider_payment_id
+				where p.provider_customer_id = c.provider_customer_id)
+		order by c.id limit 1000`, before.UTC())
+	if err != nil {
+		return 0, err
+	}
+	ids, err := scanStrings(rows)
+	if err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		for _, q := range []string{
+			`delete from billing_payments where user_id is null and provider_customer_id = $1`,
+			`delete from billing_subscriptions where user_id is null and provider_customer_id = $1`,
+			`delete from billing_duplicates where user_id is null and provider_customer_id = $1`,
+			`delete from billing_customers where provider_customer_id = $1 and closed_at is not null`,
 		} {
 			if _, err := s.exec(ctx, q, id); err != nil {
 				return 0, err

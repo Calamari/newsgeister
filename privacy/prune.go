@@ -5,6 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"path"
+	"slices"
+	"strconv"
 	"time"
 
 	"go.laravel.com/config"
@@ -51,6 +55,8 @@ func Steps() []Step {
 			return int64(n), err
 		}},
 		{"data exports", pruneExports},
+		// Export folders of deleted accounts.
+		{"export folders", pruneExportFolders},
 		{"sessions", func(ctx context.Context, now time.Time) (int64, error) {
 			return st(ctx).Store.PruneSessions(ctx, now.Add(-config.From(ctx).Session.Lifetime))
 		}},
@@ -74,6 +80,10 @@ func Steps() []Step {
 		// Receipts of deleted accounts after RetainReceiptYears.
 		{"deleted accounts' receipts", func(ctx context.Context, now time.Time) (int64, error) {
 			return st(ctx).Store.PruneTombstones(ctx, now)
+		}},
+		// A deleted account's Mollie customer without receipts.
+		{"closed billing customers", func(ctx context.Context, now time.Time) (int64, error) {
+			return st(ctx).Store.PruneClosedBillingCustomers(ctx, now.Add(-domain.RetainClosedBillingCustomers))
 		}},
 		{"reports", func(ctx context.Context, now time.Time) (int64, error) {
 			return st(ctx).Store.PruneReports(ctx, now.Add(-domain.RetainReports))
@@ -123,6 +133,44 @@ func pruneExports(ctx context.Context, now time.Time) (int64, error) {
 			n++
 		}
 	}
+}
+
+// pruneExportFolders deletes the export folders of people who no longer
+// exist: what an export job wrote while the account was deleted, should
+// the job and the deletion both have failed to delete it.
+func pruneExportFolders(ctx context.Context, _ time.Time) (int64, error) {
+	svc := services.From(ctx)
+	disk := storage.Use(svc.Exports.Disk)
+	folders := map[int64]string{}
+	for dir, err := range disk.Directories(ctx, exportsRoot) {
+		if err != nil {
+			return 0, err
+		}
+		id, err := strconv.ParseInt(path.Base(dir), 10, 64)
+		if err != nil {
+			continue
+		}
+		folders[id] = dir
+	}
+	ids := slices.Collect(maps.Keys(folders))
+	var n int64
+	for chunk := range slices.Chunk(ids, 500) {
+		exist, err := svc.Store.UsersExist(ctx, chunk)
+		if err != nil {
+			return n, err
+		}
+		for _, id := range chunk {
+			if exist[id] {
+				continue
+			}
+			if err := disk.DeleteDirectory(ctx, folders[id]); err != nil {
+				return n, err
+			}
+			n++
+		}
+	}
+
+	return n, nil
 }
 
 // PruneCommand is privacy:prune, which the scheduler runs daily.
