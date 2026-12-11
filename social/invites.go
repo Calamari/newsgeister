@@ -2,6 +2,7 @@ package social
 
 import (
 	"context"
+	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -80,11 +81,22 @@ func ParseOptOutCode(ctx context.Context, code string) ([]byte, bool) {
 }
 
 func optOutSignature(ctx context.Context, emailHMAC []byte) []byte {
-	m := hmac.New(sha256.New, services.From(ctx).Social.EmailKey)
-	m.Write([]byte("opt-out:"))
+	m := hmac.New(sha256.New, optOutKey(services.From(ctx).Social.EmailKey))
 	m.Write(emailHMAC)
 
 	return m.Sum(nil)[:16]
+}
+
+// optOutKey is the opt-out links' own key, derived from EMAIL_HMAC_KEY, so
+// a signature can never be an address HMAC or the other way round.
+func optOutKey(emailKey []byte) []byte {
+	key, err := hkdf.Key(sha256.New, emailKey, nil, "newsgeister opt-out", sha256.Size)
+	if err != nil {
+		// Only for a length hkdf can't make; sha256.Size always fits.
+		panic(err)
+	}
+
+	return key
 }
 
 // SendInvites queues one job per address, whatever becomes of it: the
