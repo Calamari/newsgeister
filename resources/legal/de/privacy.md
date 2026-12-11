@@ -33,7 +33,7 @@ Eine Datenschutzbeauftragte oder einen Datenschutzbeauftragten haben wir nicht b
 | Der bezahlte Tarif | Deine Kundennummer, dein Abo und deine Zahlungen bei Mollie und deine Belege | Vertrag, Art. 6 Abs. 1 lit. b DSGVO; die Aufbewahrung der Belege ist gesetzliche Pflicht, Art. 6 Abs. 1 lit. c DSGVO mit § 147 AO und § 14b UStG |
 {{- end}}
 | Meldungen und Moderation | Eine Meldung: was gemeldet wurde, wo, warum und, wenn du sie angibst, dein Name und deine E-Mail-Adresse; unsere Entscheidung und ihre Gründe; ein Widerspruch dagegen | Rechtliche Pflicht, Art. 6 Abs. 1 lit. c DSGVO mit Art. 16, 17 und 20 DSA |
-| Sicherheit und Grenzen | IP-Adresse und Zeitpunkt einer Anfrage, für die Grenzen gegen Missbrauch (etwa wie viele Anmeldungen eine Adresse versuchen darf) und in den Server-Logs | Berechtigtes Interesse an einem sicheren Dienst, Art. 6 Abs. 1 lit. f DSGVO |
+| Sicherheit und Grenzen | IP-Adresse und Zeitpunkt einer Anfrage, für die Grenzen gegen Missbrauch (etwa wie viele Anmeldungen eine Adresse versuchen darf) und in den Server-Logs; ein Schlüssel-Hash (HMAC) einer E-Mail-Adresse, an die wir einen Link oder eine Bestätigung schicken, damit keine Adresse mit unseren E-Mails überhäuft werden kann | Berechtigtes Interesse an einem sicheren Dienst, Art. 6 Abs. 1 lit. f DSGVO |
 | Sicherungen | Kopien der Datenbank, um nach einem Ausfall nichts zu verlieren | Berechtigtes Interesse, deine Daten nicht zu verlieren, Art. 6 Abs. 1 lit. f DSGVO |
 | E-Mails an dich | Deine Adresse, um zu senden, worum du gebeten hast (Bestätigungslinks, Passwort zurücksetzen, deinen Export, deinen Digest) | Vertrag, Art. 6 Abs. 1 lit. b DSGVO |
 
@@ -65,6 +65,7 @@ Wir verkaufen keine Daten, zeigen keine Werbung und verwenden kein Tracking. Bei
 | Gespräche mit dem Agenten | {{period .Retain.AgentConversations}} nach der letzten Nachricht |
 | Nicht genutzte Einladungen (das Token und der Schlüssel-Hash der Adresse) | {{period .Retain.Invites}} |
 | Nutzungen der Tagesgrenzen | {{period .Retain.LimitUses}} |
+| Dass du eine Einladung an eine Adresse geschickt hast (nur der Schlüssel-Hash der Adresse) | Bis du dein Konto löschst, damit dieselbe Adresse nie eine zweite Einladung von dir bekommt |
 | Abmeldungen von Einladungs-E-Mails (nur der Schlüssel-Hash der Adresse) | Solange {{.AppName}} läuft, damit wir diese Adresse nie wieder anschreiben |
 | Dein Datenexport | {{period .Retain.Exports}}, nachdem er fertig ist |
 | Links zum Zurücksetzen des Passworts | {{period .Retain.PasswordResets}} |

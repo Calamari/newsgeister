@@ -32,7 +32,7 @@ We have not appointed a data protection officer: the law doesn't require one for
 | The paid plan | Your customer number, subscription and payments at Mollie, and your receipts | Contract, Art. 6 (1)(b) GDPR; keeping receipts is a legal duty, Art. 6 (1)(c) GDPR with § 147 AO and § 14b UStG |
 {{- end}}
 | Reports and moderation | A report: what was reported, where, why, and if you give them your name and email address; our decision and its reasons; an objection to it | Legal duty, Art. 6 (1)(c) GDPR with Art. 16, 17 and 20 DSA |
-| Security and limits | The IP address and the time of a request, for the limits that stop abuse (for example how many sign-ups an address may try) and in the server's logs | Legitimate interest in a secure service, Art. 6 (1)(f) GDPR |
+| Security and limits | The IP address and the time of a request, for the limits that stop abuse (for example how many sign-ups an address may try) and in the server's logs; a keyed hash (HMAC) of an email address we send a link or a confirmation to, so one address can't be flooded with our emails | Legitimate interest in a secure service, Art. 6 (1)(f) GDPR |
 | Backups | Copies of the database, to recover from a failure | Legitimate interest in not losing your data, Art. 6 (1)(f) GDPR |
 | Email we send you | Your address, to send what you asked for (links to confirm your address, reset your password, your export, your digest) | Contract, Art. 6 (1)(b) GDPR |
 
@@ -64,6 +64,7 @@ We don't sell data, show ads or use tracking. Opening a page makes no request to
 | Agent conversations | {{period .Retain.AgentConversations}} after the last message |
 | Unused invites (the token and the address's keyed hash) | {{period .Retain.Invites}} |
 | Uses of the daily limits | {{period .Retain.LimitUses}} |
+| That you sent an invite to an address (only the keyed hash of the address) | Until you delete your account, so the same address never gets a second invite from you |
 | Opt-outs from invite emails (only the keyed hash of the address) | As long as {{.AppName}} runs, so we never email that address again |
 | Your data export | {{period .Retain.Exports}} after it is ready |
 | Password reset links | {{period .Retain.PasswordResets}} |
