@@ -147,21 +147,23 @@ export default function Index(props: Props) {
                                 <CardHeading>All your friends' recommendations in one place</CardHeading>
                                 <Chip tone="lock">Paid</Chip>
                             </div>
-                            <p className="body ng-soft">
-                                The paid plan adds the combined feed of everything your friends recommend. On the free
-                                plan you can open each friend's page.
-                            </p>
-                            {props.billing && !props.billing.subscription && (
-                                <UpgradeChoice
-                                    enabled={props.billing.enabled}
-                                    prices={props.billing.prices}
-                                    choose={false}
-                                    primary={false}
-                                />
-                            )}
-                            <p className="meta">
-                                <TextLink href="/settings#plan">See the plans</TextLink>
-                            </p>
+                            <div className="app-stack app-stack--tight">
+                                <p className="body ng-soft">
+                                    The paid plan adds the combined feed of everything your friends recommend. On the
+                                    free plan you can open each friend's page.
+                                </p>
+                                {props.billing && !props.billing.subscription && (
+                                    <UpgradeChoice
+                                        enabled={props.billing.enabled}
+                                        prices={props.billing.prices}
+                                        choose={false}
+                                        primary={false}
+                                    />
+                                )}
+                                <p className="meta">
+                                    <TextLink href="/settings#plan">See the plans</TextLink>
+                                </p>
+                            </div>
                         </Card>
                     )}
                     {paid && feedMore && (

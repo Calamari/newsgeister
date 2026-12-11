@@ -29,6 +29,12 @@ export function PlanBox({ plan, billing, agentCaps, finishing, slow, cancelled }
     if (plan === 'paid') {
         return (
             <div className="app-stack">
+                {sub?.pastDue && (
+                    <StatusBadge status="warn">
+                        Your last payment didn’t go through. Stripe tries again over the next days; update your payment
+                        method under Manage billing to keep Paid.
+                    </StatusBadge>
+                )}
                 <p className="body ng-soft">
                     You are on <span className="body-strong">Paid</span>.
                 </p>
@@ -84,7 +90,11 @@ export function PlanBox({ plan, billing, agentCaps, finishing, slow, cancelled }
                 !finishing && (
                     <>
                         <UpgradeChoice enabled={billing.enabled} prices={billing.prices} />
-                        {billing.canManage && <ManageBilling label="Invoices" />}
+                        {billing.canManage && (
+                            <div>
+                                <ManageBilling label="Invoices" />
+                            </div>
+                        )}
                     </>
                 )
             )}
@@ -117,12 +127,6 @@ function SubscriptionLines({ billing }: { billing: BillingView }) {
 
     return (
         <div className="app-stack app-stack--tight">
-            {sub.pastDue && (
-                <StatusBadge status="warn">
-                    Your last payment didn’t go through. Stripe tries again over the next days; update your payment
-                    method under Manage billing to keep Paid.
-                </StatusBadge>
-            )}
             {sub.cancelling ? (
                 <p className="body ng-soft">
                     Cancelled. You keep Paid until <span className="body-strong">{formatDay(sub.endsAt)}</span>, then

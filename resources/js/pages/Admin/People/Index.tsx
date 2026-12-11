@@ -111,7 +111,13 @@ export default function Index({ people, page, more, handle, paid, billing, count
                     <Form action="/admin/people" method="get">
                         {paid && <input type="hidden" name="paid" value="1" />}
                         <div className="app-searchrow">
-                            <TextField name="handle" label="Handle starts with" hideLabel defaultValue={handle} />
+                            <TextField
+                                name="handle"
+                                label="Handle starts with"
+                                hideLabel
+                                placeholder="Handle starts with…"
+                                defaultValue={handle}
+                            />
                             <Button type="submit" icon="search">
                                 Search
                             </Button>

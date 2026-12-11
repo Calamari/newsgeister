@@ -551,6 +551,11 @@
         grid-template-columns: calc(var(--space-32) * 2) minmax(0, 1fr);
         align-items: start;
     }
+    .app-list__cover {
+        align-self: start;
+        aspect-ratio: 1;
+        min-height: 0;
+    }
     .app-list__signals,
     .app-list__row .ng-tile__actions {
         grid-column: 1 / -1;
