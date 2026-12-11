@@ -38,6 +38,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { AdminShell } from '../../components/AdminShell';
+import { AdminTile, AdminTiles } from '../../components/AdminTile';
 import { UpgradeChoice } from '../../components/Billing';
 import { PlanBox } from '../../components/PlanBox';
 import { ArticleText } from '../../components/ArticleText';
@@ -1103,6 +1104,18 @@ export default function Components() {
                                 subtitle="The frame of the /admin screens, with links to the admin areas."
                             />
                         </AdminShell>
+                    </Sample>
+                    <Sample name="AdminTile and AdminTiles" column>
+                        <AdminTiles>
+                            <AdminTile href="/admin/sources" label="Sources" value="214" note="3 failing" />
+                            <AdminTile href="/admin/reports" label="Reports" value="2" note="open reports" />
+                            <AdminTile
+                                href="/admin/jobs"
+                                label="Jobs"
+                                value="12"
+                                note="failed in 24 h · 1,204 waiting, 4 running"
+                            />
+                        </AdminTiles>
                     </Sample>
                     <Sample name="StorySignals" column>
                         <StorySignals signals={{ facts: 82, hype: 19, ai: 7, aiUnsure: false }} />

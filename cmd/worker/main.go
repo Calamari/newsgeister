@@ -1,9 +1,9 @@
 // Command worker runs the queue worker, which processes queued jobs and
 // workflows. It is `laravel queue:work`: arguments are queue:work options,
 // such as --concurrency=4 or --stop-when-empty. Without --queue it works
-// every queue, in order: account mail, billing (Mollie's webhook calls), the
-// morning digest, then jobs.Queues (discovery, reading, agent, ingest, then
-// scoring), one job at a time unless --concurrency says otherwise.
+// every queue, in queues.Order: account mail, billing (Mollie's webhook
+// calls), the morning digest, then jobs.Queues (discovery, reading, agent,
+// ingest, then scoring), one job at a time unless --concurrency says otherwise.
 //
 // `worker digest` works the morning digest's queue alone with 2 job slots
 // (--concurrency changes that). Production runs it next to the other
@@ -22,11 +22,9 @@ import (
 
 	laravel "go.laravel.com"
 
-	"app/accounts"
-	"app/billing"
 	"app/bootstrap"
 	"app/digest"
-	"app/jobs"
+	"app/queues"
 )
 
 // digestSlots is how many digests `worker digest` builds and sends at once
@@ -55,7 +53,7 @@ func arguments(args []string) []string {
 	}
 	args = slices.Insert(args, 1, "queue:work")
 	if !slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "--queue") }) {
-		args = append(args, "--queue="+strings.Join(append([]string{accounts.MailQueue, billing.Queue, digest.Queue}, jobs.Queues...), ","))
+		args = append(args, "--queue="+strings.Join(queues.Order, ","))
 	}
 
 	return args

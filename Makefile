@@ -77,7 +77,7 @@ migrate-fresh: ## Drop all tables and run every migration (dev data is lost)
 
 db-reset: migrate-fresh ## Same as migrate-fresh
 
-digest-preview: ## Send a person's morning digest now through the log mailer, recording nothing (handle=mara [language=de])
+digest-preview: ## Send a person's morning digest now to Mailpit (or the log), recording nothing (handle=mara [language=de])
 	@test -n "$(handle)" || { echo "usage: make digest-preview handle=mara [language=de]"; exit 1; }
 	go run . digest:preview $(if $(language),--language=$(language)) $(handle)
 

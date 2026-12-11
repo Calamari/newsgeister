@@ -11,12 +11,12 @@ make worker    # sends account mail (mail queue), so it must run
 ```
 
 1. Open http://127.0.0.1:8000/register and pick a handle, an email and a password.
-2. The next page says to check your email; you are not signed in yet. Account mail goes through the queue, so the **worker** writes it to its log (`MAIL_MAILER=log`). Copy the verification link from the worker's output (`/email/verify/…`) and open it.
+2. The next page says to check your email; you are not signed in yet. Account mail goes through the queue, so the **worker** sends it, to Mailpit with the `.env.example` settings: open the email at http://127.0.0.1:8125 and its verification link (`/email/verify/…`). With `MAIL_MAILER=log` the link is in the worker's output instead.
 3. Sign in; the link then verifies the address and you land on Sources. Subscribe to a few sources; the stream fills from their recent stories.
 
 Sign-up never says whether an address already has an account: it answers the same, and the owner of that address gets a note (at most once an hour) instead of a link. That's why sign-up doesn't sign anyone in.
 
-Password reset works the same way: http://127.0.0.1:8000/forgot-password, then the link in the worker's log.
+Password reset works the same way: http://127.0.0.1:8000/forgot-password, then the link in Mailpit (or the worker's log).
 
 ## Handles
 
@@ -32,15 +32,10 @@ In Settings, a new address needs the current password, or for an account without
 
 ## Mail
 
-Laravel Go v0.3 has no SMTP mailer, so Mailpit stays empty.
+Which mailer sends, and how to set up a provider: `docs/how-to/mail.md`.
 
-- Dev and tests: `MAIL_MAILER=log`. The worker that sends the mail logs it.
-- Production: Resend.
-  ```dotenv
-  MAIL_MAILER=resend
-  RESEND_API_KEY=…                     # from the Resend dashboard
-  MAIL_FROM_ADDRESS=hello@your-domain  # a domain verified at Resend
-  ```
+- Dev: `MAIL_MAILER=smtp` to Mailpit (`.env.example`); read the mail at http://127.0.0.1:8125. Without `.env` the `log` mailer writes it to the worker's log. Tests use the mail fake.
+- Production: a provider's SMTP or API (`smtp`, `eusend`, `resend`, `ses`), with `MAIL_FROM_ADDRESS` on a domain verified there.
 - Account mail (verification, password reset) is queued on its own `mail` queue. `make worker` works it before every other queue (see the queues in `local-setup.md`), so a backlog of articles doesn't hold up a sign-up.
 
 ## Social login
@@ -56,7 +51,7 @@ Each provider's button appears only when both of its keys are set: `GOOGLE_CLIEN
 
 ## Admins
 
-`/admin/*` is for signed-in admins (`users.is_admin`); everyone else gets a 404, and guests are sent to sign in first.
+`/admin` and everything under it is for signed-in admins (`users.is_admin`); everyone else gets a 404, also on the admin actions, and guests are sent to sign in first. The overview and the jobs panel: `docs/how-to/admin.md`.
 
 ```shell
 laravel users:make-admin <handle>            # or: go run . users:make-admin <handle>

@@ -1,8 +1,10 @@
 package digest
 
 import (
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // n3: line breaks and tabs from a feed don't break the text part's lines.
@@ -22,6 +24,16 @@ func TestTheEmailPutsEachFieldOnOneLine(t *testing.T) {
 	}
 	if got := m.Subject(); got != "Your morning: Ferry approved by council" {
 		t.Errorf("subject %q", got)
+	}
+}
+
+// A title of any length makes a subject of a few dozen characters.
+func TestTheSubjectCarriesAShortTitle(t *testing.T) {
+	now := time.Date(2026, 12, 10, 7, 0, 0, 0, time.UTC)
+	m := Email{Language: "en", Now: now, Stories: []EmailStory{{Title: strings.Repeat("Ünïcödé story title ", 200), At: now}, {Title: "Two", At: now}}}
+	subject := m.Subject()
+	if n := utf8.RuneCountInString(subject); n > SubjectTitleLength+40 || !strings.Contains(subject, "…") {
+		t.Errorf("subject of %d characters: %q", n, subject)
 	}
 }
 

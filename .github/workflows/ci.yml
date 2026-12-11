@@ -66,6 +66,18 @@ jobs:
                       echo "production started with a Mollie test key"; exit 1
                   fi
                   echo "$out" | grep -q 'not a live key'
+            - name: Production refuses SMTP to Mailpit
+              env:
+                  EMAIL_HMAC_KEY: ci-only-not-a-secret
+                  MAIL_MAILER: smtp
+                  MAIL_HOST: 127.0.0.1
+                  MAIL_PORT: '1125'
+                  MAIL_ENCRYPTION: none
+              run: |
+                  if out=$(bin/web queue:ping 2>&1); then
+                      echo "production started with SMTP to Mailpit"; exit 1
+                  fi
+                  echo "$out" | grep -q 'MAIL_ENCRYPTION is none'
             - name: go test
               run: go test ./...
 

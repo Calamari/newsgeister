@@ -11,6 +11,7 @@ interface Props {
 }
 
 const areas = [
+    { href: '/admin', label: 'Overview' },
     { href: '/admin/sources', label: 'Sources' },
     { href: '/admin/eval', label: 'Eval' },
     { href: '/admin/eval/runs', label: 'Runs' },
@@ -18,12 +19,15 @@ const areas = [
     { href: '/admin/costs', label: 'Costs' },
     { href: '/admin/reports', label: 'Reports' },
     { href: '/admin/people', label: 'People' },
+    { href: '/admin/jobs', label: 'Jobs' },
 ];
 
-/** The area of the admin a URL belongs to: the longest matching prefix. */
+/** The area of the admin a URL belongs to: the longest matching prefix (Overview only for /admin itself). */
 function activeArea(url: string): string {
     const path = url.split('?')[0];
-    const matches = areas.filter((area) => path === area.href || path.startsWith(`${area.href}/`));
+    const matches = areas.filter(
+        (area) => path === area.href || (area.href !== '/admin' && path.startsWith(`${area.href}/`)),
+    );
 
     return matches.sort((a, b) => b.href.length - a.href.length)[0]?.href ?? '';
 }
@@ -42,7 +46,7 @@ export function AdminShell({ title, children }: Props) {
             <Head title={`${title} · Admin`} />
             <div className="ng-shell__inner">
                 <header className="ng-shell__header">
-                    <Link className="ng-shell__home" href="/admin/sources">
+                    <Link className="ng-shell__home" href="/admin">
                         <Logo />
                     </Link>
                     <nav className="app-adminnav nav" aria-label="Admin areas">

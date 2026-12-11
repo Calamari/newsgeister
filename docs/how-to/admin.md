@@ -1,0 +1,65 @@
+# Admin overview and jobs panel
+
+`/admin` and `/admin/jobs` are for signed-in admins (`laravel users:make-admin <handle>`, see `docs/how-to/accounts.md`). Everyone else gets a 404 on the pages and on their actions. Guests are sent to sign in first, as on every other admin page (`/admin/sources`, `/admin/people`, …): the sign-in page says nothing about what is behind it, and after signing in a reader gets the same 404.
+
+## Overview (`/admin`)
+
+At the top is one warning for each thing that needs an admin now. A warning stays while its condition holds and goes away by itself when it doesn't:
+
+| Warning | Condition | Where to look |
+| --- | --- | --- |
+| The <queue> queue's oldest job has waited … | The oldest waiting job became due longer ago than the queue allows (below) | `/admin/jobs` |
+| N jobs failed in the last 24 hours | `failed_jobs.failed_at` in the last 24 h | `/admin/jobs` |
+| N digests failed to send in the last 24 hours | `digest_sends` rows `failed`, updated in the last 24 h | `digest_sends.error` and the logs (`docs/how-to/digest.md`) |
+| N refunds of a duplicate payment failed at Mollie | `billing_duplicates.refund_error` set; the hourly check tries again | `/admin/people` |
+| N duplicate subscriptions flagged in the last 7 days | `billing_duplicates` of kind `subscription` | `/admin/people` |
+| N sources are failing | `sources.health = 'failing'` | `/admin/sources` |
+| N reports are open | `reports.status = 'open'` | `/admin/reports` |
+
+How long a queue's oldest job may wait (`queues/queues.go`): `mail` 2 min, `billing` 5 min, `digest` 30 min, `discovery` 2 min, `reading` 10 min, `agent` 1 min, `default` 30 min, `enrich-preview` 5 min, `enrich`, `summaries` and `labels` 6 h, `shadow` 24 h, any other queue 30 min.
+
+Each warning's link says where it goes ("Open the jobs", "Open the people", …).
+
+Below are the tiles, one per admin page with its headline number: sources (and how many fail), active labels, open reports, people (and how many pay), what model calls cost in the last 30 days (as on `/admin/costs`), eval entries, and jobs (failed in 24 h, waiting and running). Each tile links to its page. The cost is a sum over every model call of 30 days, so the overview keeps it for a minute (in the app's cache): the tile can be up to a minute behind `/admin/costs`. There is no daily rollup of costs to read instead (`stats_daily` holds reading, not costs). The admin navigation starts with Overview; the logo leads there too.
+
+## Jobs panel (`/admin/jobs`)
+
+It reloads its numbers every 5 seconds while the tab is visible (an Inertia partial reload; a hidden tab doesn't poll).
+
+- **Queues**, in the order workers take them: waiting (can be taken now, including jobs whose worker lost its lease), running (a worker holds the lease), delayed (due later: a delay, a backoff or a release), how long the oldest waiting job (the queue's lowest id that waits, the one a worker takes next) has been due, and failed (in 24 h / all). A queue past its limit above is marked.
+  - **Done counts are not shown.** The database queue deletes a job when it finishes and keeps no count; counting would need a write by every job.
+- **Running now**: job name, queue, attempt, when this attempt started and how long it has run against the job's timeout (its `JobOptions().Timeout`, else the queue's default of a minute). From 75 % of the timeout on it is marked; past it, it says so.
+- **Failed jobs**, newest first, 50 a page, for all queues or one ("Show" on a queue): when, job name, queue and the first line of the error, redacted (`internal/redact`): anything shaped like an email address (also `%40` and quoted forms) becomes `[address]`, a URL's query string `?…`, API keys and bearer tokens `[secret]`.
+  - **Retry** puts the job back on its queue as it was dispatched, with a new dispatch time, and removes it from the failed jobs, in one statement: the job is in one place or the other, never in both or neither, also when the admin closes the tab meanwhile (the retry doesn't follow the request's end). Two admins pressing Retry at once push it once. It doesn't use Laravel Go's `queue.Retry`, which pushes first and then forgets the failed job by its ID, and so can delete a new failure of the same job.
+  - **Forget** (after a confirmation) deletes the failed job; it doesn't run again.
+  - **Retry all** on a queue (after a confirmation) retries the failed jobs the queue had when it was pressed, oldest first, each once, for up to 8 seconds a request; if some are left, the message says so, and pressing again does the rest. A retried job that fails again meanwhile comes back with a new id and waits for the next press. It stops between two retries when the admin leaves the page.
+  - **Paging**: failed jobs page by row id (`?before=`). A retried job leaves the list; if it fails again it is a new row with a higher id, on the first page, so a later page neither repeats nor skips a job.
+  - The actions are POST/DELETE with the CSRF token, throttled to 30 a minute per admin, and logged with the admin's handle (`An admin retried a failed job.`, `… forgot …`, `… retried the failed jobs of a queue.`).
+- **Scheduler**: each scheduled task with its cron expression (UTC) and its last run: when it finished, how long it took, and whether it succeeded (else the error's first line, addresses redacted; after a later success, when it last failed). "not recorded yet" means the scheduler hasn't run the task since this was added, or isn't running (`make scheduler` or `laravel schedule:work`).
+
+**Job payloads are never shown**, not in the HTML and not in the Inertia props: they can hold encrypted addresses and personal data. The panel reads only the job's name out of the payload, in SQL.
+
+## What it stores
+
+- `jobs.started_at`: when the attempt now running began. Workers renew `reserved_at` every 15 seconds, so it can't say that; a trigger copies `reserved_at` when a worker takes a job (its `attempts` goes up). One assignment per attempt. On the reviewer's worker benchmark (`pgbench`, 8 clients taking, renewing and deleting jobs) the trigger costs at most a few percent of throughput, inside the run-to-run noise; the B-tree index on `reserved_at` the first version also had cost about 14 %, because it made every renewal a non-HOT update (see Indexes).
+- `schedule_runs`: one row per task, written by a listener on Laravel Go's `schedule.TaskFinished` event (`listeners/schedule.go`). Laravel Go logs runs but keeps no record of them.
+- Indexes, so the counts don't read 100,000 payloads:
+  - `jobs_reserved_brin`, a BRIN index on `reserved_at` for the running jobs. A worker writes `reserved_at` when it takes a job and every 15 seconds after; a B-tree index on it made each of those writes a non-HOT update, and PostgreSQL (16 and later) keeps a BRIN index up to date without that (migration `2026_12_25_000000`).
+  - `jobs_delayed_index` for the delayed jobs (`available_at` after `created_at`). A job pushed without a delay never enters it, and taking or renewing a job doesn't change its columns (only a release does).
+  - The cost on `ai_calls_at_index` (`include (cost)`), for `/admin/costs`; the overview's cost tile is also cached for a minute.
+
+  The migration `2026_12_24_000000` rebuilt `ai_calls_at_index` with a plain `drop index` and `create index`, which blocks writes to `ai_calls` while it builds. That is acceptable only because production has no data yet. Building concurrently doesn't work in a migration here: `migrate` holds its lock in a transaction whose snapshot a concurrent build waits for, forever.
+
+## Benchmark
+
+`TestAdminBenchmark` (`tests/feature/admin_bench_test.go`) seeds 100,000 waiting, 2,000 delayed and 40 running jobs (payloads of about 400 bytes to 1 kB, every 11th 6 kB), 10,000 failed jobs, 10,000 people, 500 sources, 450,000 model calls and 300,000 digest sends, and measures `/admin`, `/admin/jobs` (also filtered and paged) and the 5-second reload; the targets are p95 below 100 ms.
+
+```shell
+docker exec newsgeister-postgres-1 psql -U postgres -c "create database newsgeister_admin_bench"
+ADMIN_BENCH_DATABASE_URL=postgres://postgres:…@127.0.0.1:5436/newsgeister_admin_bench \
+  go test ./tests/feature -run AdminBenchmark -v
+```
+
+With `ADMIN_BENCH_NO_VACUUM=1` on a new database it seeds without the vacuum autovacuum would do, the worst case for the counts.
+
+The reviewer's own benchmark is harder: after the seed, 30,000 delayed digest jobs replace the 30,000 lowest ids and 2,000 failed digest jobs are added, with autovacuum off ("after churn, no vacuum"). There, p95 is 46 ms for `/admin` and 53 ms for `/admin/jobs` (it was 130 and 114 ms before the review fixes); the numbers are in `docs/planning/results/phase-07a-admin-mail.md`.

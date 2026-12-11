@@ -2,9 +2,15 @@ package social
 
 import (
 	"fmt"
+	"strings"
+	"unicode/utf8"
 
 	"go.laravel.com/mail"
 )
+
+// SubjectTitleLength is the most characters of the article's title an
+// invite's subject carries; the email shows the whole title.
+const SubjectTitleLength = 80
 
 // InviteEmail is the one email an invite sends: personal content only (the
 // sender's handle, the article, their note, one line about NewsGeister),
@@ -89,7 +95,7 @@ func (m InviteEmail) Build() mail.Message {
 	subject := fmt.Sprintf(t.SubjectPlain, m.Sender)
 	heading := fmt.Sprintf(t.HeadingPlain, m.Sender)
 	if m.Title != "" {
-		subject = fmt.Sprintf(t.SubjectStory, m.Sender, m.Title)
+		subject = fmt.Sprintf(t.SubjectStory, m.Sender, shorten(m.Title, SubjectTitleLength))
 		heading = fmt.Sprintf(t.HeadingStory, m.Sender)
 	}
 
@@ -107,4 +113,16 @@ func (m InviteEmail) Build() mail.Message {
 			"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
 		},
 	}
+}
+
+// shorten puts s on one line and cuts it to n characters, the last of
+// them an ellipsis.
+func shorten(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	runes := []rune(s)
+
+	return strings.TrimRight(string(runes[:n-1]), " ,.;:-") + "…"
 }

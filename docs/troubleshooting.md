@@ -20,13 +20,26 @@ The CLI downloads the template as a release archive from github.com. Where only 
 
 The official MinIO images are no longer published on Docker Hub. `docker-compose.yml` uses `pgsty/minio`, a maintained community build of the same server.
 
-## Emails don't show up in Mailpit
+## I don't see the email (Mailpit stays empty)
 
-Laravel Go (v0.3.0) has no SMTP mailer; `MAIL_MAILER=log` writes emails to the log of the process that sends them. Account mail is queued, so look in the queue worker's output, not the web server's (`docs/how-to/accounts.md`).
+Check in this order:
+
+1. **The mailer.** Mailpit only gets mail with `MAIL_MAILER=smtp`, `MAIL_HOST=127.0.0.1`, `MAIL_PORT=1125`, `MAIL_ENCRYPTION=none` (`.env.example`). An `.env` from before has `MAIL_MAILER=log`, and without `.env` it is `log` too: then the email is in the log of the process that sent it. Restart the web server and the workers after changing `.env`.
+2. **The worker.** Account mail, invites, receipts and digests are queued, so nothing goes out until a worker takes them: `make worker` (or `make dev`); a worker with its own `--queue` list must include `mail` (and `digest` for digests). `select queue, count(*) from jobs group by queue` shows what waits; `/admin/jobs` shows the queues and failed jobs.
+3. **Mailpit.** `make start` runs it; `docker compose ps mailpit` should say healthy, and http://127.0.0.1:8125 open. A worker that couldn't reach it logs `smtp: connecting to the server: … connection refused`, and the job is retried, then shows on `/admin/jobs` under failed jobs (Retry puts it back).
+4. **The worker's log** has the mailer's error, with addresses replaced by `[address]`. `smtp: STARTTLS: the server doesn't offer STARTTLS` means `MAIL_ENCRYPTION` isn't `none` for Mailpit.
+
+## The app stops at startup with `config: MAIL_…`
+
+The mailer `MAIL_MAILER` names (or one that `MAIL_FAILOVER` lists) has settings that can't work. `MAIL_HOST is empty`: set the SMTP server. `MAIL_ENCRYPTION is none` (production) or `MAIL_HOST is 127.0.0.1` / `which resolves to 127.0.0.1` / `Mailpit's port`: production sends only over `tls` or `starttls` to the provider's server, never to Mailpit or anything else on this machine. `MAIL_HOST doesn't resolve now` is only a warning: the app starts, and the mailer tries the name when it sends. `MAIL_EUSEND_KEY is a test key`: production needs an `eu_live_…` key. See `docs/how-to/mail.md`.
+
+## The log says `eusend refused an email for now`
+
+eusend took no email because of the account, not the email: `SERVICE_PAUSED` (eusend paused sending for everyone; wait), `SENDING_SUSPENDED` or `ACCOUNT_RESTRICTED` (write to support@eusend.dev), `WORKSPACE_INACTIVE` (choose a plan in eusend's billing settings), `DAILY_LIMIT_EXCEEDED` (until midnight UTC) or `MONTHLY_LIMIT_EXCEEDED`. The email is tried again; once its tries are used up it shows on `/admin/jobs` under failed jobs, and Retry sends it once the account is fine. The codes are in `docs/how-to/mail.md`.
 
 ## The verification or reset link never arrives
 
-Account mail waits on the `mail` queue until a worker takes it: run `make worker` (or `make dev`). A worker started with its own `--queue=…` list must include `mail`. In production, check `MAIL_MAILER=resend`, `RESEND_API_KEY` and that `MAIL_FROM_ADDRESS` is on a domain verified at Resend.
+Account mail waits on the `mail` queue until a worker takes it: run `make worker` (or `make dev`). A worker started with its own `--queue=…` list must include `mail`. In production, check `MAIL_MAILER` and its key or SMTP settings, and that `MAIL_FROM_ADDRESS` is on a domain verified at the provider (`docs/how-to/mail.md`).
 
 ## Pages answer 500 with a Vite manifest error
 
@@ -60,9 +73,25 @@ The site blocks our requests, usually bot protection that dislikes unknown user 
 
 The worker isn't running (`make worker`), or many items share one host: per host all workers together fetch one page at a time with a 2 s gap, and jobs for a busy host put themselves back on the queue with a random delay. After the first fetch of all seed feeds (about 1,000 items) the backlog takes a while to clear; `--concurrency=8` helps across hosts, not within one.
 
-## `/admin/sources` answers 404
+## `/admin` answers 404
 
-`/admin` is only there for signed-in admins; everyone else gets a 404 (guests are sent to sign in first). Make your account an admin with `laravel users:make-admin <handle>`.
+`/admin` and every page and action under it is only there for signed-in admins; everyone else gets a 404 (guests are sent to sign in first, as on every admin page). Make your account an admin with `laravel users:make-admin <handle>`.
+
+## `/admin` warns that a queue's oldest job has waited too long
+
+No worker takes that queue, or too few for the backlog. Check that `make worker` (or `make dev`) runs; a worker started with its own `--queue` list must include the queue (`worker digest` takes only `digest`). `/admin/jobs` shows how many wait and whether any run. Workers take queues in order, so a long `discovery` or `reading` backlog delays the queues after it; more `--concurrency` helps. The limits are in `docs/how-to/admin.md`.
+
+## `/admin` warns that jobs failed
+
+Open `/admin/jobs`: the failed jobs list shows each job's name, queue and the first line of its error (addresses replaced by `[address]`, URL query strings cut to `?…`, keys and tokens replaced by `[secret]`; the full error is in `failed_jobs.error` and the worker's log). Fix the cause first (a key, a provider down, Mailpit not running), then **Retry** the job or **Retry all** on its queue; **Forget** a job that should not run again. `queue: … has run past its RetryFor` means the job kept failing for longer than it may retry: Retry gives it a new dispatch time, so it gets the full window again.
+
+## A running job on `/admin/jobs` is marked, or says "past its timeout"
+
+It has run for 75 % of its timeout or longer. The worker stops an attempt at its timeout and retries it (or fails it after its tries), so "past its timeout" for long means the worker died while holding it: once its lease (60 s) lapses it counts as waiting again and another worker takes it.
+
+## The scheduler on `/admin/jobs` says "not recorded yet"
+
+The scheduler hasn't run that task since `schedule_runs` was added, or doesn't run: start `make scheduler` (`laravel schedule:work`). Tasks with `OnOneRunner` that another scheduler ran are recorded by that one.
 
 ## `/dev/components` answers 404
 
@@ -157,7 +186,7 @@ Without `ANTHROPIC_API_KEY` there are no summaries or translations: tiles show a
 
 ## Friends, recommendations and invites
 
-- **An invite email never arrives**: invites go out from the `social.invite` job on the `mail` queue, so a worker must work `mail` (`make worker`). In development the email is only in the worker's log (`MAIL_MAILER=log`). The sender sees "sent" whatever happened, by design, so check the worker's log: nothing is sent when the address opted out, already has a verified account (it gets the recommendation in its inbox instead, and a hidden request when nothing is between the two; nothing when it declined the sender), has had a delivery from this sender before (ever), or had three deliveries in the last 30 days. "Sending an invite email failed." means the provider refused; the job is tried three times and then dropped.
+- **An invite email never arrives**: invites go out from the `social.invite` job on the `mail` queue, so a worker must work `mail` (`make worker`). In development the email is in Mailpit (http://127.0.0.1:8125), or in the worker's log with `MAIL_MAILER=log`. The sender sees "sent" whatever happened, by design, so check Mailpit and the worker's log: nothing is sent when the address opted out, already has a verified account (it gets the recommendation in its inbox instead, and a hidden request when nothing is between the two; nothing when it declined the sender), has had a delivery from this sender before (ever), or had three deliveries in the last 30 days. "Sending an invite email failed." means the provider refused; the job is tried three times and then dropped.
 - **The app stops at startup with `config: EMAIL_HMAC_KEY is required` or `config: EMAIL_HMAC_KEY is APP_KEY`**: production needs an email key of its own (`openssl rand -base64 32`). Once set, never change it (`docs/how-to/social.md`).
 - **The app stops at startup with `config: QUEUE_CONNECTION is sync`**: production needs a real queue (`database` or `redis`); with `sync` invite deliveries would run in the sender's request.
 - **Opt-out links from before the review fixes say they're invalid**: their signature used `EMAIL_HMAC_KEY` itself; links are now signed with a key derived from it. Newer emails carry working links.
@@ -183,8 +212,8 @@ Look up what the app recorded: `select local_date, status, reason, due_at, attem
 - **`skipped late`**: it would have gone out more than 3 hours after its time (scheduler or workers were down). The next morning's goes out as usual.
 - **`skipped off`**: the digest was turned off after it was queued. **`skipped no_address`**: the account has no email address.
 - **`sending` and it stays so**: the email is built and stored (`digest_sends.email`) and waits for the mailer. `attempts` counts the refused deliveries and `error` holds the last one, with `[address]` for the address. The job retries with backoff, and the scheduler queues another delivery for a row stuck 40 minutes after a failure (15 without one); each delivery uses the same email ID, so the provider sends it once.
-- **`failed mailer`**: still `sending` 3 hours after its time: the mailer refused all along. `error` says why, without the address; check `MAIL_MAILER` and its key. In development the `log` mailer only writes the mail to the worker's log. **`failed error`**: the job failed for another reason before the email was stored; the worker's log has it.
-- **`sent`, but nothing arrived**: the mail provider took it. Look in spam and at the provider's log. Locally, look in the worker's log: `MAIL_MAILER=log`.
+- **`failed mailer`**: still `sending` 3 hours after its time: the mailer refused all along. `error` says why, without the address; check `MAIL_MAILER` and its key. In development the mail goes to Mailpit (or, with `MAIL_MAILER=log`, to the worker's log). **`failed error`**: the job failed for another reason before the email was stored; the worker's log has it.
+- **`sent`, but nothing arrived**: the mail provider took it. Look in spam and at the provider's log. Locally, look in Mailpit (http://127.0.0.1:8125), or in the worker's log with `MAIL_MAILER=log`.
 - **It came at the wrong hour**: check `timezone`. Settings fills it in from the browser only until one is saved; pick the right one in Settings. On the days the clocks change, the digest follows the local time, so its UTC time moves by an hour.
 - **A story link goes to the article but no open was recorded**: links record opens for 14 days, and only for the person the digest was for (or signed out), and only on a GET: link previews (`HEAD`), a mail scanner opening 3 or more of the digest's links within 2 seconds, and a client over 120 links a minute are redirected without a record. A link someone altered, or with a line break in it, is a 404.
 

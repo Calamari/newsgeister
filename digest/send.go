@@ -17,6 +17,7 @@ import (
 	"go.laravel.com/queue"
 
 	core "app/internal/digest"
+	"app/internal/redact"
 	"app/internal/store"
 	"app/models"
 	"app/services"
@@ -368,7 +369,7 @@ func deliver(ctx context.Context, row store.DigestSend, email *mail.Email) error
 	if err := mail.To().SendEmail(ctx, email); err != nil {
 		// The provider's error may quote the address; keep it out of the
 		// logs and the table.
-		message := core.RedactAddresses(err.Error())
+		message := redact.Text(err.Error())
 		slog.WarnContext(ctx, "Delivering a morning digest failed; it is tried again.", "user", row.UserID, "day", row.Day.String(),
 			"error", message)
 		if err := st.DigestDeliveryFailed(ctx, row.ID, message); err != nil {
