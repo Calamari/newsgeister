@@ -37,37 +37,46 @@ Free: every recommendation is public on `/@handle/recommends`, also one sent to 
 
 - A request goes by handle (Friends → "Add a friend": search by handle prefix, at least 2 characters, at most 20 results; blocked people don't show up). A request to someone who already asked you makes you friends at once.
 - Decline is silent: the sender keeps seeing "Requested". Cancel and unfriend are on the Friends page. There is no friend limit.
-- Block (from a friend tile or someone's recommendations page) hides both people from each other everywhere: requests, search, recommendations, comments, public pages (they get a 404). The blocked list is in Settings → Blocked people, with Unblock.
+- Cancelling a request that was declined removes it from the sender's list only: it stays declined (`connections.hidden_from_sender`), so asking again shows "Requested" but never reaches the decliner a second time.
+- Block (from a friend tile or someone's recommendations page) hides both people from each other: requests, search, inbox, feed, comments. On `/@handle/recommends` a signed-in person across a block (either way) gets what someone signed out gets (public recommendations, no comments, no summaries), not a 404, which would tell them about the block; the blocker sees Unblock there. A request to someone who blocked you still says "Request sent". The blocked list is in Settings → Blocked people, with Unblock.
 - After an unfriend, recommendations already in the inbox stay; their comments go away, and new comments need friendship again.
 
 ## Recommendations
 
 - The Recommend dialog opens from a stream tile, from Saved and from the Agent page's story. Pick friends, add up to 5 email addresses (invites, below) and a note of at most 500 characters.
-- Recipients find it in Friends → "Recommended to you". The Friends link in the header shows the unread count; the inbox is marked read when the page shows it.
+- Recipients find it in Friends → "Recommended to you". The Friends link in the header shows the unread count (up to "99+"); the inbox is marked read when the page shows it.
+- "Only these people" needs at least one friend or address after leaving out handles that aren't friends (or are hidden by a block); otherwise one answer for every reason: "Pick at least one friend or address, or make it public."
+- Whoever may see a recommendation may open its story in the app, vote on it, save it and ask the agent about it, strangers on a public one too; that touches only their own stream (`policy.CanOpenRecommendedItem`).
+- The paid combined feed stops after 50 pages ("That's all for now"); older recommendations are on each friend's page. Page numbers on every list are clamped (`domain.PageNumber`).
 - `/@handle/recommends`: public recommendations, 20 a page, `noindex`. Signed out: title, source, date, the original link, the note and the signal bars, never the summary or excerpt. Signed-in friends also see the summary and comments.
-- A recommendation writes an `events` row of kind `recommend` for the sender's own stats. Ranking and "Why?" never read friends or recommendations.
+- A recommendation writes an `events` row of kind `recommend`, recorded for the sender's own stats; Stats doesn't use it yet. Ranking and "Why?" never read friends, recommendations or friends' votes, saves and opens.
 
 ## Comments
 
-Plain text, at most 1,000 characters; links are clickable with `rel="ugc nofollow noopener"`. Who may read and write follows architecture §8.2: the recommender's friends on a public recommendation, the recipients on a recipients-only one, nobody on the signed-out page. You can delete your own comments and any comment on your own recommendation. Comments across a block are hidden both ways.
+Plain text, at most 1,000 characters; links are clickable with `rel="ugc nofollow noopener"`. Who may read and write follows architecture §8.2: the recommender's friends on a public recommendation, the recipients on a recipients-only one, nobody on the signed-out page. You can delete your own comments (hidden ones too) and any comment on your own recommendation. Comments across a block are hidden both ways.
 
 ## Invites by email
 
-Recommending to an email address (or Friends → "Invite a friend", with or without a saved story) queues one `social.invite` job per address on the `mail` queue. The worker decides, and the sender always sees the same "sent" answer:
+Recommending to an email address (or Friends → "Invite a friend", with or without a saved story) queues one `social.invite` job per address on the `mail` queue. The worker decides, and the sender always sees the same "sent" answer; nothing the sender can see differs between "I emailed this person's address" and "I didn't":
 
 | The address… | What happens |
 |---|---|
 | opted out | nothing |
-| belongs to a verified account | a friend request (unless already friends) and the recommendation in their inbox; no email; nothing across a block |
-| is new, within the limits | an invite (30 days) and one email |
-| is over a limit | nothing |
+| is over a limit per address (below) | nothing |
+| belongs to a verified account, nothing between the two | a friend request hidden from the sender (it never shows in their "Sent" list) and the recommendation in the account's inbox; no email |
+| belongs to a verified account, friends or a request either way | the recommendation in the inbox only; edges stay as they are |
+| belongs to a verified account that declined or blocked the sender (or that the sender blocked) | nothing |
+| is new | an invite (30 days) and one email |
+
+An email invite never makes friends and never answers a request. When the sender later asks the same person by handle, the hidden request becomes theirs, dated then, like any other.
 
 - **What is stored**: only `HMAC-SHA256(EMAIL_HMAC_KEY, lowercased trimmed address)`, in `invites`, `invite_sends`, `email_suppressions` and `users.email_hmac`. The job carries the address encrypted with `APP_KEY` and decrypts it only in memory; a failing provider error is logged with the address replaced. An invite email can't be re-sent, since the address is gone.
 - **The email** is in German or English, by the sender's summary language: the sender's handle, the story's title and source, the note, one line about NewsGeister, an accept link and an opt-out button. No reminders.
-- **Opt-out**: the button opens `/opt-out/{code}`, which only asks; the button there (a POST) opts out. Every email has `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058), which mail clients POST to the same URL. The code carries the address HMAC with a signature, so no token is stored.
-- **Accepting**: signing up from the link makes both friends at once and puts the recommendation in the new inbox. Signing up separately with the same address, once verified, turns open invites into friend requests with their recommendations. `INVITES_OPEN_REGISTRATION=true` (the default) lets invited people sign up while `REGISTRATION_OPEN=false`.
-- **Copy a link** (Friends → "Invite a friend"): a single-use link valid 30 days, at most 20 open at once; it is shown once (only its hash is stored).
-- **Limits**: 10 addresses a day per sender (`EMAIL_INVITES_PER_DAY`, counted per submitted address, whatever became of it); one invite per sender and address ever; three per address in 30 days from anyone. Expired invites are deleted daily at 04:53 (`social.prune-invites`).
+- **Opt-out**: the button opens `/opt-out/{code}`, which only asks; the button there (a POST) opts out. Every email has `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058), which mail clients POST to the same URL. The code carries the address HMAC with a signature under a key derived from `EMAIL_HMAC_KEY` (HKDF, label "opt-out"), so no token is stored. The URL therefore carries a pseudonymous hash of the address: stable for that address, meaningless without the key.
+- **Accepting**: signing up from the link makes both friends at once and puts the recommendation in the new inbox; the account and the use of the invite are one transaction. Signing up separately with the same address, once verified, delivers open invites as to an account (above): never a friendship. `INVITES_OPEN_REGISTRATION=true` (the default) lets invited people sign up while `REGISTRATION_OPEN=false`; then a link someone used first refuses the next sign-up with "This invite was already used".
+- **Copy a link** (Friends → "Invite a friend"): a single-use link valid 30 days, at most 20 open at once; it is shown once (only its hash is stored). Single use holds under concurrent sign-ups.
+- **Limits**: 10 addresses per sender in any 24 hours (`EMAIL_INVITES_PER_DAY`, counted per submitted address, whatever became of it). Per address, for every kind of delivery (email or in-app): one per sender ever, and three in 30 days from anyone, by the address HMAC (`invite_sends`). Expired invites and limit uses older than 24 hours are deleted daily at 04:53 (`social.prune-invites`).
+- **Queue**: invites must go through a real queue. `QUEUE_CONNECTION=sync` would run the delivery inside the sender's request, so its timing would tell whether an address has an account; production refuses to start with it.
 
 ### EMAIL_HMAC_KEY
 
@@ -79,16 +88,18 @@ Required in production and must differ from `APP_KEY` (the app refuses to start 
 
 ## Limits
 
+"A day" is any 24 hours, rolling, enforced exactly: each use is a `limit_uses` row, counted and written under a per-person advisory lock in the transaction that writes what it limits, so concurrent requests can't both slip in, and deleting a comment or taking back a request gives no use back. The per-minute throttles are route middleware as before.
+
 | What | Limit |
 |---|---|
-| Friend requests | 30 a day (`FRIEND_REQUESTS_PER_DAY`) |
+| Friend requests | 30 a day (`FRIEND_REQUESTS_PER_DAY`), every request that may go (dropped ones too), 20 a minute |
 | Handle search | 60 a minute |
 | Recommendations | 50 a day (`RECOMMENDATIONS_PER_DAY`), 10 sends a minute |
 | Email invites | 10 addresses a day (`EMAIL_INVITES_PER_DAY`), per address as above |
-| Comments | 10 a minute, 200 a day |
-| Reports | 5 a minute, 50 a day per person or address; 10 a minute per client |
+| Comments | 10 a minute, 200 a day (`COMMENTS_PER_DAY`) |
+| Reports | 5 a minute, 50 a day per person or address (rate limiter); 10 a minute per client |
 | Public pages | 120 a minute per client |
 
 ## Reports
 
-"Report" on a note or comment (also signed out, with a reason: spam, harassment, illegal, other). Admins see them at `/admin/reports` and can **hide** the text (it then reads "Removed by NewsGeister") or **dismiss** the report.
+"Report" on a note or comment (also signed out, with a reason: spam, harassment, illegal, other). Admins see them at `/admin/reports` and can **hide** the text (it then reads "Removed by NewsGeister") or **dismiss** the report. A report keeps a copy of the reported text and its author, and stays when the comment or recommendation is deleted; the admin page then says so and offers Dismiss only.

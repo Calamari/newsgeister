@@ -64,7 +64,7 @@ This only works for embedding models trained so that their leading dimensions ar
 - `open`: `GET /items/{id}/open` records it and redirects to the article (http and https only). A link on another site (`Sec-Fetch-Site: cross-site`) still leads to the article but records nothing, so it can't mark stories read or lift a source's affinity. Browsers that don't send the header are counted.
 - `vote` (`meta.value` 1 or −1; 0 takes the vote back) and `save` / `unsave` (only when something changed).
 
-Events are private: they rank the person's own stream and later feed their own Stats. Opens, votes, saves and impressions are only accepted for stories the person can see: from their subscriptions (paused ones too), their saves, or the preview of their own "Add a source" discovery; anything else is a 404.
+Events are private: they rank the person's own stream and later feed their own Stats. Opens, votes, saves and impressions are only accepted for stories the person can see: from their subscriptions (paused ones too), their saves, the preview of their own "Add a source" discovery, or a recommendation they may see (`policy.CanOpenRecommendedItem`); anything else is a 404.
 
 The taste update after a vote runs on the `reading` queue, ahead of ingest and scoring.
 
