@@ -5,7 +5,7 @@ BINARIES := web worker fetcher eval
 RUN := scripts/run.sh
 
 .DEFAULT_GOAL := help
-.PHONY: help setup start laya stop logs psql dev web components worker fetcher scheduler fetch-once scoring \
+.PHONY: help setup start laya stop logs psql dev web components stripe-fake worker fetcher scheduler fetch-once scoring \
 	score-backfill eval migrate migrate-fresh db-reset seed seed-social test lint check-internal build
 
 help: ## List the make targets
@@ -43,6 +43,9 @@ components: ## Build assets, start the web server and print the component librar
 	npm run build
 	@echo "Component library: $$(grep '^APP_URL=' .env | cut -d= -f2-)/dev/components"
 	$(RUN) web go run ./cmd/web
+
+stripe-fake: ## Run a fake Stripe for trying billing without keys (docs/how-to/billing.md)
+	go run ./cmd/stripefake
 
 worker: ## Run the queue worker on every queue (mail, discovery, reading, agent, ingest, scoring) and the agent worker
 	go build -o storage/framework/worker ./cmd/worker
