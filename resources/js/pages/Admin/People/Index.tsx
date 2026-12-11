@@ -11,14 +11,22 @@ interface Person {
     id: number;
     handle: string;
     plan: 'free' | 'paid';
+    /** The plan was set with users:plan; it wins over Mollie until planOverrideUntil (null: no end). */
+    planOverride: boolean;
+    planOverrideUntil: string | null;
     customerId: string;
+    /** The customer in the Mollie dashboard; empty without one. */
+    dashboardUrl: string;
     subscriptionStatus: string;
     interval: string;
-    periodEnd: string | null;
-    cancelling: boolean;
+    /** The end of the period paid for. */
+    paidUntil: string | null;
+    /** A payment failed or was charged back on this day. */
+    pastDueSince: string | null;
+    /** Duplicate payments or subscriptions the app refunded or ended. */
+    duplicates: number;
+    refundFailed: boolean;
     createdAt: string;
-    /** The customer in the Stripe dashboard; empty without one. */
-    dashboardUrl: string;
 }
 
 interface Props {
@@ -29,7 +37,7 @@ interface Props {
     next: number;
     handle: string;
     paid: boolean;
-    /** Stripe is set up. */
+    /** Mollie is set up. */
     billing: boolean;
     counts: { paid: number; all: number };
 }
@@ -38,15 +46,15 @@ const columns = [
     { key: 'person', label: 'Person' },
     { key: 'plan', label: 'Plan' },
     { key: 'subscription', label: 'Subscription' },
-    { key: 'period', label: 'Period ends' },
-    { key: 'stripe', label: 'Stripe' },
+    { key: 'period', label: 'Paid until' },
+    { key: 'mollie', label: 'Mollie' },
 ];
 
 /**
- * Who is on which plan: the plan the app uses, the newest Stripe
- * subscription behind it and a link to the customer in the Stripe
- * dashboard. Plans change in Stripe (or with `users:plan` on the server),
- * not here.
+ * Who is on which plan: the plan the app uses, the Mollie subscription
+ * behind it, the end of the period paid for and a link to the customer in
+ * the Mollie dashboard. Plans change through Mollie (or with `users:plan` on
+ * the server), not here.
  */
 export default function Index({ people, after, next, handle, paid, billing, counts }: Props) {
     const query = (change: Record<string, string | number | boolean>) => {
@@ -65,34 +73,45 @@ export default function Index({ people, after, next, handle, paid, billing, coun
                 <span className="meta ng-muted">since {formatDay(p.createdAt)}</span>
             </Lines>
         ),
-        plan: p.plan === 'paid' ? <Chip tone="accent">Paid</Chip> : <Chip>Free</Chip>,
+        plan: (
+            <Lines>
+                {p.plan === 'paid' ? <Chip tone="accent">Paid</Chip> : <Chip>Free</Chip>}
+                {p.planOverride && (
+                    <span className="meta ng-muted">
+                        set on the server{p.planOverrideUntil ? ` until ${formatDay(p.planOverrideUntil)}` : ''}
+                    </span>
+                )}
+            </Lines>
+        ),
         subscription: p.subscriptionStatus ? (
             <Lines>
-                <span>{p.subscriptionStatus.replace('_', ' ')}</span>
+                <span>{p.subscriptionStatus}</span>
                 <span className="meta ng-muted">
                     {p.interval === 'year' ? 'yearly' : 'monthly'}
-                    {p.cancelling ? ' · cancelled, runs to the end' : ''}
+                    {p.pastDueSince ? ` · payment failed ${formatDay(p.pastDueSince)}` : ''}
+                    {p.duplicates > 0 ? ` · ${p.duplicates} duplicate${p.duplicates > 1 ? 's' : ''} refunded` : ''}
+                    {p.refundFailed ? ' · a refund failed, check Mollie' : ''}
                 </span>
             </Lines>
         ) : (
             <span className="ng-muted">{p.plan === 'paid' ? 'none (set on the server)' : 'none'}</span>
         ),
-        period: p.periodEnd ? formatDay(p.periodEnd) : '–',
-        stripe: p.dashboardUrl ? (
+        period: p.paidUntil ? formatDay(p.paidUntil) : '–',
+        mollie: p.dashboardUrl ? (
             <TextLink href={p.dashboardUrl} external>
                 {p.customerId}
             </TextLink>
         ) : (
-            '–'
+            p.customerId || '–'
         ),
     }));
 
     return (
         <AdminShell title="People">
-            <PageHeader title="People" subtitle="Plans and Stripe subscriptions" />
+            <PageHeader title="People" subtitle="Plans and Mollie subscriptions" />
             {!billing && (
                 <Notice status="warn">
-                    Stripe is not set up, so nobody can subscribe. Plans set with users:plan still work.
+                    Mollie is not set up, so nobody can subscribe. Plans set with users:plan still work.
                 </Notice>
             )}
             <Row>

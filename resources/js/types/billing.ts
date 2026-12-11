@@ -1,12 +1,9 @@
-/** A Stripe Price as the app shows it; the amount is in the currency's smallest unit. */
+/** A price from the configuration: the gross amount in EUR, VAT included. */
 export interface Price {
-    id: string;
-    amount: number;
+    /** As Mollie writes it: "4.90". */
+    amount: string;
     currency: string;
-    interval: 'month' | 'year';
-    intervalCount: number;
-    /** inclusive: the amount includes VAT; exclusive: VAT is added at checkout. */
-    taxBehavior: 'inclusive' | 'exclusive' | 'unspecified' | '';
+    cents: number;
 }
 
 export interface Prices {
@@ -14,27 +11,58 @@ export interface Prices {
     yearly: Price | null;
 }
 
-/** A subscription that hasn't ended, as Settings and the cancel page show it. */
+export type Interval = 'monthly' | 'yearly';
+
+/** The person's subscription as Settings and the cancel page show it. */
 export interface Subscription {
+    /** Mollie's status: active, pending (starts later), suspended, canceled. */
     status: string;
-    interval: string;
-    periodEnd: string | null;
-    /** Set to end at endsAt; paid until then. */
-    cancelling: boolean;
-    endsAt: string | null;
+    /** It still charges. */
+    live: boolean;
+    interval: Interval;
+    /** What each period costs (the price when the subscription was made). */
+    amount: Price | null;
+    /** The end of the period paid for. */
+    paidUntil: string | null;
+    nextPaymentDate: string | null;
+    /** Nothing more is charged; the paid plan runs until paidUntil. */
+    cancelled: boolean;
+    /** The cancellation can still be taken back. */
+    canKeep: boolean;
+    /** A payment failed or was charged back; the plan stays paid until graceEnds. */
     pastDue: boolean;
-    unpaid: boolean;
-    incomplete: boolean;
+    graceEnds: string | null;
+    /** "Visa ••4242", "SEPA DE…1234"; empty when Mollie hasn't said. */
+    paymentMethod: string;
+    /** Monthly and yearly can be swapped. */
+    canSwitch: boolean;
+}
+
+/** A receipt we sent for a paid payment. */
+export interface Receipt {
+    number: string;
+    paidAt: string;
+    /** "EUR 4.90" */
+    amount: string;
+    tax: string;
+    /** "19%" */
+    rate: string;
+    country: string;
+    periodStart: string;
+    periodEnd: string;
 }
 
 /** The billing part of Settings. */
 export interface BillingView {
-    /** Stripe is set up; without it Upgrade says "Coming soon". */
+    /** Mollie is set up; without it Upgrade says "Coming soon". */
     enabled: boolean;
     prices: Prices;
     subscription: Subscription | null;
-    /** There is a Stripe customer, so "Manage billing" opens the portal. */
-    canManage: boolean;
+    /** A first payment is being processed. */
+    pending: boolean;
+    /** Mollie's status of the newest checkout for the plan; "" without one. */
+    lastCheckout: string;
+    /** The Upgrade buttons show. */
+    canUpgrade: boolean;
+    receipts: Receipt[];
 }
-
-export type Interval = 'monthly' | 'yearly';

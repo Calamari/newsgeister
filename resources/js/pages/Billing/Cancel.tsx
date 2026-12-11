@@ -12,13 +12,14 @@ interface Props {
 }
 
 /**
- * Cancelling on our own site, with one button: the subscription ends at the
- * end of the period paid for, and Paid stays until then. A cancellation can
- * be taken back from Settings until that day.
+ * Cancelling on our own site, with one button: the subscription is cancelled
+ * at Mollie at once, so nothing more is charged, and Paid stays until the end
+ * of the period paid for. A cancellation can be taken back from Settings
+ * until that day.
  */
 export default function Cancel({ subscription }: Props) {
     const [busy, setBusy] = useState(false);
-    const until = formatDay(subscription.endsAt ?? subscription.periodEnd);
+    const until = formatDay(subscription.paidUntil);
 
     function cancel() {
         setBusy(true);
@@ -30,7 +31,7 @@ export default function Cancel({ subscription }: Props) {
             <PageHeader title="Cancel your subscription" subtitle="Ends at the end of the period you paid for" />
             <Card>
                 <div className="app-stack">
-                    {subscription.cancelling ? (
+                    {subscription.cancelled ? (
                         <>
                             <CardHeading>Already cancelled</CardHeading>
                             <p className="body ng-soft">
@@ -59,7 +60,7 @@ export default function Cancel({ subscription }: Props) {
                             </ul>
                             <div className="app-buttons">
                                 <Button type="button" variant="primary" disabled={busy} onClick={cancel}>
-                                    Cancel at the end of the period
+                                    Cancel my subscription
                                 </Button>
                                 <Link className="app-link app-underline" href="/settings#plan">
                                     Keep my subscription

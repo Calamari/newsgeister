@@ -54,7 +54,7 @@ import { PublicStoryBody, RecommendationCard } from '../../components/Recommenda
 import { RecommendDialog } from '../../components/RecommendDialog';
 import { ReportDialog } from '../../components/ReportDialog';
 import { TextArea } from '../../components/TextArea';
-import { Notice } from '../../components/Notice';
+import { Notice, NoticeBox } from '../../components/Notice';
 import { PeriodBars } from '../../components/PeriodBars';
 import { RubricFields } from '../../components/RubricFields';
 import { RuleList } from '../../components/RuleList';
@@ -324,46 +324,66 @@ const sampleRules = [
     },
 ];
 
-/** Made-up amounts for the samples; the real ones come from Stripe. */
+/** Made-up amounts for the samples; the real prices come from the configuration. */
 const samplePrices: BillingView['prices'] = {
-    monthly: {
-        id: 'price_sample_month',
-        amount: 111,
-        currency: 'eur',
-        interval: 'month',
-        intervalCount: 1,
-        taxBehavior: 'inclusive',
-    },
-    yearly: {
-        id: 'price_sample_year',
-        amount: 1111,
-        currency: 'eur',
-        interval: 'year',
-        intervalCount: 1,
-        taxBehavior: 'inclusive',
-    },
+    monthly: { amount: '1.11', currency: 'EUR', cents: 111 },
+    yearly: { amount: '11.11', currency: 'EUR', cents: 1111 },
 };
 const sampleCaps = { free: 20, paid: 100 };
 
-function sampleBilling(sub: Partial<NonNullable<BillingView['subscription']>> | null): BillingView {
+const sampleReceipts: BillingView['receipts'] = [
+    {
+        number: 'NG-000002',
+        paidAt: '2026-12-11T09:00:00Z',
+        amount: 'EUR 1.11',
+        tax: 'EUR 0.18',
+        rate: '19%',
+        country: 'DE',
+        periodStart: '2026-12-11T09:00:00Z',
+        periodEnd: '2027-01-11T09:00:00Z',
+    },
+    {
+        number: 'NG-000001',
+        paidAt: '2026-11-11T09:00:00Z',
+        amount: 'EUR 1.11',
+        tax: 'EUR 0.19',
+        rate: '20%',
+        country: 'AT',
+        periodStart: '2026-11-11T09:00:00Z',
+        periodEnd: '2026-12-11T09:00:00Z',
+    },
+];
+
+function sampleBilling(
+    sub: Partial<NonNullable<BillingView['subscription']>> | null,
+    view: Partial<BillingView> = {},
+): BillingView {
     return {
         enabled: true,
         prices: samplePrices,
-        canManage: sub !== null,
+        pending: false,
+        lastCheckout: '',
+        canUpgrade: sub === null,
+        receipts: sub === null ? [] : sampleReceipts,
         subscription:
             sub === null
                 ? null
                 : {
                       status: 'active',
-                      interval: 'month',
-                      periodEnd: '2027-01-11T09:00:00Z',
-                      cancelling: false,
-                      endsAt: null,
+                      live: true,
+                      interval: 'monthly',
+                      amount: samplePrices.monthly,
+                      paidUntil: '2027-01-11T09:00:00Z',
+                      nextPaymentDate: '2027-01-11T00:00:00Z',
+                      cancelled: false,
+                      canKeep: false,
                       pastDue: false,
-                      unpaid: false,
-                      incomplete: false,
+                      graceEnds: null,
+                      paymentMethod: 'Visa ••4242',
+                      canSwitch: true,
                       ...sub,
                   },
+        ...view,
     };
 }
 
@@ -939,6 +959,19 @@ export default function Components() {
                         <Notice>Queued: the fetcher picks this source up in its next round.</Notice>
                         <Notice status="warn">Last error: HTTP 403 Forbidden</Notice>
                     </Sample>
+                    <Sample name="NoticeBox" column>
+                        <NoticeBox status="agent" title="Finishing your upgrade…">
+                            Mollie tells us about your payment in a moment. This box changes by itself.
+                        </NoticeBox>
+                        <NoticeBox
+                            status="warn"
+                            title="Payment failed"
+                            actions={<Button variant="primary">Update payment method</Button>}
+                        >
+                            Your last payment didn’t go through. You keep Paid for seven more days.
+                        </NoticeBox>
+                        <NoticeBox title="Nothing was charged">The payment was cancelled.</NoticeBox>
+                    </Sample>
                     <Sample name="HealthStatus and ItemStatus (SourceStatus)">
                         <HealthStatus value="ok" />
                         <HealthStatus value="failing" />
@@ -1042,7 +1075,7 @@ export default function Components() {
                         <StreamGrid stories={streamStories.slice(0, 6)} />
                     </Sample>
                     <Sample name="StreamList (paid)" column>
-                        <StreamList stories={streamStories.slice(0, 5)} showWhyEverywhere />
+                        <StreamList stories={streamStories.slice(0, 5)} />
                     </Sample>
                     <Sample name="UpgradeChoice (sample amounts, not the price)" column>
                         <UpgradeChoice enabled prices={samplePrices} />
@@ -1050,21 +1083,50 @@ export default function Components() {
                     </Sample>
                     <Sample name="PlanBox (sample amounts, not the price)" column>
                         <PlanBox plan="free" billing={sampleBilling(null)} agentCaps={sampleCaps} />
-                        <PlanBox plan="free" billing={sampleBilling(null)} agentCaps={sampleCaps} finishing />
-                        <PlanBox plan="paid" billing={sampleBilling({})} agentCaps={sampleCaps} />
                         <PlanBox
-                            plan="paid"
-                            billing={sampleBilling({ cancelling: true, endsAt: '2027-01-11T09:00:00Z' })}
+                            plan="free"
+                            billing={sampleBilling(null, { pending: true, canUpgrade: false })}
                             agentCaps={sampleCaps}
-                        />
-                        <PlanBox
-                            plan="paid"
-                            billing={sampleBilling({ status: 'past_due', pastDue: true })}
-                            agentCaps={sampleCaps}
+                            checkout={{ waiting: true, stopped: false, unpaid: false }}
                         />
                         <PlanBox
                             plan="free"
-                            billing={sampleBilling({ status: 'unpaid', unpaid: true })}
+                            billing={sampleBilling(null)}
+                            agentCaps={sampleCaps}
+                            checkout={{ waiting: true, stopped: true, unpaid: false }}
+                        />
+                        <PlanBox
+                            plan="free"
+                            billing={sampleBilling(null, { lastCheckout: 'canceled' })}
+                            agentCaps={sampleCaps}
+                            checkout={{ waiting: false, stopped: false, unpaid: true }}
+                        />
+                        <PlanBox plan="paid" billing={sampleBilling({})} agentCaps={sampleCaps} />
+                        <PlanBox
+                            plan="paid"
+                            billing={sampleBilling({
+                                status: 'canceled',
+                                live: false,
+                                cancelled: true,
+                                canKeep: true,
+                                nextPaymentDate: null,
+                                canSwitch: false,
+                            })}
+                            agentCaps={sampleCaps}
+                        />
+                        <PlanBox
+                            plan="paid"
+                            billing={sampleBilling({
+                                pastDue: true,
+                                graceEnds: '2027-01-18T09:00:00Z',
+                                canSwitch: false,
+                                paymentMethod: 'SEPA DE…1234',
+                            })}
+                            agentCaps={sampleCaps}
+                        />
+                        <PlanBox
+                            plan="paid"
+                            billing={sampleBilling({ status: 'suspended', canSwitch: false })}
                             agentCaps={sampleCaps}
                         />
                     </Sample>

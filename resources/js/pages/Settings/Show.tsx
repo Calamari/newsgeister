@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { HandleField } from '../../components/HandleField';
-import { PlanBox } from '../../components/PlanBox';
+import { PlanBox, UNPAID_CHECKOUT } from '../../components/PlanBox';
+import type { CheckoutReturn } from '../../components/PlanBox';
 import { HandleAvatar } from '../../components/HandleAvatar';
 import { CardHeading } from '../../components/Layout';
 import { TextLink } from '../../components/TextLink';
@@ -61,9 +62,9 @@ const presentationStyles: { value: Presentation; title: string; description: str
 const presentationTitle = (value: Presentation) =>
     presentationStyles.find((style) => style.value === value)?.title ?? 'Mosaic tiles';
 
-/** How long Settings waits for Stripe's message after Checkout before it says it is slow. */
+/** After Mollie's checkout, Settings asks for the plan every two seconds, for two minutes at most. */
 const FINISH_POLL_MS = 2000;
-const FINISH_SLOW_AFTER = 15;
+const FINISH_TRIES = 60;
 
 const providerNames: Record<string, string> = { google: 'Google', github: 'GitHub', microsoft: 'Microsoft' };
 
@@ -82,7 +83,7 @@ export default function Show({
 }: Props) {
     const form = useForm<Settings>(settings);
     const chosen: Presentation = form.data.presentation || 'mosaic';
-    const { finishing, slow, cancelled } = useFinishingUpgrade(plan);
+    const checkout = useFinishingUpgrade(plan, billing);
 
     function submit(event: FormEvent) {
         event.preventDefault();
@@ -117,14 +118,7 @@ export default function Show({
                         </Card>
                         <Card id="plan">
                             <CardHeading>Plan</CardHeading>
-                            <PlanBox
-                                plan={plan}
-                                billing={billing}
-                                agentCaps={agentCaps}
-                                finishing={finishing}
-                                slow={slow}
-                                cancelled={cancelled}
-                            />
+                            <PlanBox plan={plan} billing={billing} agentCaps={agentCaps} checkout={checkout} />
                         </Card>
                         <Card id="recommendations">
                             <CardHeading>Recommendations</CardHeading>
@@ -305,41 +299,41 @@ export default function Show({
 }
 
 /**
- * Back from Stripe Checkout (?checkout=done) on the free plan: Stripe's
- * message about the payment is on its way, so the plan box says "Finishing
- * your upgrade…" and reloads it every two seconds until the plan is paid.
- * After half a minute it says Stripe is slow and keeps asking, less often.
+ * Back from Mollie's checkout (?payment=return, paid or not) on the free
+ * plan: the server asked Mollie about the payment, so the plan box says
+ * "Finishing your upgrade…" and reloads every two seconds until the plan is
+ * paid or the checkout ended unpaid. After two minutes it stops and says so.
  */
-function useFinishingUpgrade(plan: 'free' | 'paid') {
-    const [checkout] = useState(() =>
-        typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('checkout'),
+function useFinishingUpgrade(plan: 'free' | 'paid', billing: BillingView): CheckoutReturn {
+    const [returned] = useState(
+        () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('payment') === 'return',
     );
-    const returned = checkout === 'done';
     const [tries, setTries] = useState(0);
-    const finishing = returned && plan === 'free';
+    const unpaid = returned && plan === 'free' && UNPAID_CHECKOUT.includes(billing.lastCheckout);
+    const waiting = returned && plan === 'free' && !unpaid && billing.enabled;
+    const stopped = tries >= FINISH_TRIES;
 
     useEffect(() => {
-        if (!finishing) {
+        if (!waiting || stopped) {
             return;
         }
-        const wait = tries < FINISH_SLOW_AFTER ? FINISH_POLL_MS : FINISH_POLL_MS * 5;
         const timer = window.setTimeout(() => {
             router.reload({
                 only: ['plan', 'billing', 'entitlements', 'presentation'],
                 onFinish: () => setTries((n) => n + 1),
             });
-        }, wait);
+        }, FINISH_POLL_MS);
         return () => window.clearTimeout(timer);
-    }, [finishing, tries]);
+    }, [waiting, stopped, tries]);
 
     useEffect(() => {
-        if (returned && plan === 'paid') {
-            // Done: drop ?checkout=done so a reload doesn't wait again.
+        if (returned && !waiting) {
+            // Done: drop ?payment=return so a reload doesn't wait again.
             window.history.replaceState(window.history.state, '', '/settings#plan');
         }
-    }, [returned, plan]);
+    }, [returned, waiting]);
 
-    return { finishing, slow: tries >= FINISH_SLOW_AFTER, cancelled: checkout === 'cancelled' && plan === 'free' };
+    return { waiting, stopped, unpaid };
 }
 
 const EMAIL_FORM = 'email-change';

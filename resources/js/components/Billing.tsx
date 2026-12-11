@@ -18,36 +18,20 @@ export function formatDay(iso: string | null): string {
     });
 }
 
-/** An amount from Stripe in its currency, "€4.99"; whole amounts without cents. */
+/** A price in its currency, "€4.90"; whole amounts without cents. */
 export function formatAmount(price: Price): string {
-    const digits =
-        new Intl.NumberFormat('en', { style: 'currency', currency: price.currency.toUpperCase() }).resolvedOptions()
-            .maximumFractionDigits ?? 2;
-    const value = price.amount / 10 ** digits;
+    const value = price.cents / 100;
 
     return new Intl.NumberFormat('en-GB', {
         style: 'currency',
         currency: price.currency.toUpperCase(),
-        minimumFractionDigits: Number.isInteger(value) ? 0 : digits,
+        minimumFractionDigits: Number.isInteger(value) ? 0 : 2,
     }).format(value);
 }
 
-/** "€4.99 a month, VAT included": the price as Stripe has it. */
-export function priceLine(price: Price): string {
-    const every =
-        price.intervalCount > 1
-            ? ` every ${price.intervalCount} ${price.interval}s`
-            : price.interval === 'year'
-              ? ' a year'
-              : ' a month';
-    const tax =
-        price.taxBehavior === 'inclusive'
-            ? ', VAT included'
-            : price.taxBehavior === 'exclusive'
-              ? ' plus VAT where it applies'
-              : '';
-
-    return `${formatAmount(price)}${every}${tax}`;
+/** "€4.90 a month, VAT included": prices are gross, the same in every country. */
+export function priceLine(price: Price, interval: Interval): string {
+    return `${formatAmount(price)} ${interval === 'yearly' ? 'a year' : 'a month'}, VAT included`;
 }
 
 interface UpgradeProps {
@@ -61,13 +45,12 @@ interface UpgradeProps {
 }
 
 /**
- * Upgrade: the price as Stripe has it and a button that starts Stripe
- * Checkout for the signed-in person. Without Stripe, or while no price can be
- * read, it says "Coming soon" and does nothing; it never shows a made-up
- * price.
+ * Upgrade: the configured price and a button that sends the signed-in
+ * person to Mollie's checkout for the first payment. Without Mollie set up it
+ * says "Coming soon" and does nothing; it never shows a made-up price.
  */
 export function UpgradeChoice({ enabled, prices, choose = true, primary = true }: UpgradeProps) {
-    const [interval, setInterval] = useState<Interval>('monthly');
+    const [interval, setChosenInterval] = useState<Interval>('monthly');
     const [busy, setBusy] = useState(false);
     const price = interval === 'yearly' ? prices.yearly : prices.monthly;
 
@@ -94,15 +77,17 @@ export function UpgradeChoice({ enabled, prices, choose = true, primary = true }
                         { value: 'yearly', label: 'Yearly' },
                     ]}
                     value={interval}
-                    onChange={(value) => setInterval(value as Interval)}
+                    onChange={(value) => setChosenInterval(value as Interval)}
                 />
             )}
-            {price && <p className="body-strong">{priceLine(price)}</p>}
+            {price && <p className="body-strong">{priceLine(price, interval)}</p>}
             <div className="app-buttons">
                 <Button type="button" variant={primary ? 'primary' : 'secondary'} disabled={busy} onClick={start}>
                     Upgrade
                 </Button>
-                <span className="meta ng-muted">Payment by Stripe. Cancel any time in Settings.</span>
+                <span className="meta ng-muted">
+                    Payment by Mollie: card, SEPA Direct Debit and more. Cancel any time in Settings.
+                </span>
             </div>
         </div>
     );

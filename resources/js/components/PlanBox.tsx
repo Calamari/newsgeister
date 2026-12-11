@@ -1,82 +1,118 @@
-import { Button, StatusBadge } from '@ds';
+import { Button, DataTable } from '@ds';
 import { Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
-import { formatDay, priceLine, UpgradeChoice } from './Billing';
-import type { BillingView } from '../types/billing';
+import { formatAmount, formatDay, priceLine, UpgradeChoice } from './Billing';
+import { NoticeBox } from './Notice';
+import type { BillingView, Interval, Receipt, Subscription } from '../types/billing';
+
+/** Where the person is after coming back from Mollie's checkout (Settings?payment=return). */
+export interface CheckoutReturn {
+    /** Waiting for the payment: Settings reloads the box every two seconds. */
+    waiting: boolean;
+    /** Waited two minutes without news; Settings stopped asking. */
+    stopped: boolean;
+    /** The checkout ended without paying (cancelled, failed or expired). */
+    unpaid: boolean;
+}
 
 export interface PlanBoxProps {
     plan: 'free' | 'paid';
     billing: BillingView;
     /** Agent messages a day on each plan. */
     agentCaps: { free: number; paid: number };
-    /** Back from Stripe Checkout and the plan isn't paid yet: waiting for Stripe's message. */
-    finishing?: boolean;
-    /** Waited long enough and Stripe's message hasn't come. */
-    slow?: boolean;
-    /** Back from Stripe Checkout without paying. */
-    cancelled?: boolean;
+    checkout?: CheckoutReturn;
 }
 
-/**
- * The plan part of Settings: what the plan includes, the price as Stripe has
- * it, the subscription's status and period, and Upgrade, Manage billing or
- * Cancel. The plan itself only changes when Stripe says so.
- */
-export function PlanBox({ plan, billing, agentCaps, finishing, slow, cancelled }: PlanBoxProps) {
-    const sub = billing.subscription;
+/** Statuses of a checkout that ended without a payment. */
+export const UNPAID_CHECKOUT = ['canceled', 'expired', 'failed'];
 
-    if (plan === 'paid') {
-        return (
-            <div className="app-stack">
-                {sub?.pastDue && (
-                    <StatusBadge status="warn">
-                        Your last payment didn’t go through. Stripe tries again over the next days; update your payment
-                        method under Manage billing to keep Paid.
-                    </StatusBadge>
-                )}
-                <p className="body ng-soft">
-                    You are on <span className="body-strong">Paid</span>.
-                </p>
-                <PaidFeatures agentCaps={agentCaps} />
-                {sub && <SubscriptionLines billing={billing} />}
-                {!sub && (
-                    <p className="meta ng-muted">
-                        Your plan was set on the server, without a subscription. There is nothing to pay.
-                    </p>
-                )}
-                {sub && <PaidActions billing={billing} />}
-            </div>
-        );
-    }
+/**
+ * The plan part of Settings: what the plan includes, the price, the
+ * subscription's status, the period paid for and the payment method, the
+ * actions (Change payment method, Switch to yearly or monthly, Cancel or
+ * Keep) and the receipts. The plan itself only changes once Mollie confirms
+ * a payment.
+ */
+export function PlanBox({ plan, billing, agentCaps, checkout }: PlanBoxProps) {
+    const sub = billing.subscription;
 
     return (
         <div className="app-stack">
-            {finishing && (
-                <div role="status" className="app-stack app-stack--tight">
-                    <StatusBadge status="agent">Finishing your upgrade…</StatusBadge>
-                    <p className="meta ng-muted">
-                        {slow
-                            ? 'Stripe hasn’t told us about your payment yet. This box changes as soon as it does; you can leave this page meanwhile.'
-                            : 'Stripe tells us about your payment in a moment. This box changes by itself.'}
-                    </p>
-                </div>
+            {plan === 'paid' ? (
+                <PaidPlan billing={billing} agentCaps={agentCaps} />
+            ) : (
+                <FreePlan billing={billing} agentCaps={agentCaps} checkout={checkout} />
             )}
-            {cancelled && !finishing && (
-                <p className="meta ng-muted" role="status">
-                    You left the checkout before paying, so nothing was charged. You can upgrade whenever you like.
+            {sub && plan === 'free' && sub.live && <PaidActions sub={sub} billing={billing} />}
+            {billing.receipts.length > 0 && <Receipts receipts={billing.receipts} />}
+        </div>
+    );
+}
+
+function PaidPlan({ billing, agentCaps }: { billing: BillingView; agentCaps: PlanBoxProps['agentCaps'] }) {
+    const sub = billing.subscription;
+
+    return (
+        <>
+            {sub && <SubscriptionNotice sub={sub} />}
+            <p className="body ng-soft">
+                You are on <span className="body-strong">Paid</span>.
+            </p>
+            <PaidFeatures agentCaps={agentCaps} />
+            {sub ? (
+                <>
+                    <SubscriptionLines sub={sub} />
+                    <PaidActions sub={sub} billing={billing} />
+                </>
+            ) : (
+                <p className="meta ng-muted">
+                    Your plan was set on the server, without a subscription. There is nothing to pay.
                 </p>
             )}
-            {sub?.unpaid && (
-                <StatusBadge status="warn">
-                    Your payments didn’t go through, so you are on Free. Update your payment method under Manage billing
-                    and Paid comes back with the next payment.
-                </StatusBadge>
+        </>
+    );
+}
+
+function FreePlan({
+    billing,
+    agentCaps,
+    checkout,
+}: {
+    billing: BillingView;
+    agentCaps: PlanBoxProps['agentCaps'];
+    checkout?: CheckoutReturn;
+}) {
+    const sub = billing.subscription;
+    const waiting = checkout?.waiting && !checkout.stopped;
+
+    return (
+        <>
+            {waiting && (
+                <NoticeBox status="agent" title="Finishing your upgrade…">
+                    Mollie tells us about your payment in a moment. This box changes by itself.
+                </NoticeBox>
             )}
-            {sub?.incomplete && (
-                <StatusBadge status="warn">
-                    Your first payment hasn’t gone through yet. Finish it under Manage billing.
-                </StatusBadge>
+            {checkout?.waiting && checkout.stopped && (
+                <NoticeBox status="warn" title="Still waiting for Mollie">
+                    This takes longer than usual. Refresh in a moment, or contact us.
+                </NoticeBox>
+            )}
+            {checkout?.unpaid && (
+                <NoticeBox title="Nothing was charged">
+                    The payment was cancelled or didn’t go through. You can upgrade again whenever you like.
+                </NoticeBox>
+            )}
+            {!checkout?.waiting && billing.pending && (
+                <NoticeBox status="agent" title="Payment on its way">
+                    Mollie is processing your payment. Paid starts as soon as it has gone through.
+                </NoticeBox>
+            )}
+            {sub?.live && (
+                <NoticeBox status="warn" title="Payment needed">
+                    Your payments didn’t go through, so you are on Free. Update your payment method to pay the open
+                    period and Paid comes back at once.
+                </NoticeBox>
             )}
             <p className="body ng-soft">
                 You are on <span className="body-strong">Free</span>: ads later on, your recommendations are always
@@ -84,25 +120,14 @@ export function PlanBox({ plan, billing, agentCaps, finishing, slow, cancelled }
             </p>
             <p className="body ng-soft">Paid adds:</p>
             <PaidFeatures agentCaps={agentCaps} />
-            {sub ? (
-                <PaidActions billing={billing} />
-            ) : (
-                !finishing && (
-                    <>
-                        <UpgradeChoice enabled={billing.enabled} prices={billing.prices} />
-                        {billing.canManage && (
-                            <div>
-                                <ManageBilling label="Invoices" />
-                            </div>
-                        )}
-                    </>
-                )
+            {billing.canUpgrade && !checkout?.waiting && (
+                <UpgradeChoice enabled={billing.enabled} prices={billing.prices} />
             )}
-        </div>
+        </>
     );
 }
 
-function PaidFeatures({ agentCaps }: { agentCaps: { free: number; paid: number } }) {
+function PaidFeatures({ agentCaps }: { agentCaps: PlanBoxProps['agentCaps'] }) {
     return (
         <ul className="app-features body ng-soft">
             <li>No ads</li>
@@ -119,73 +144,151 @@ function PaidFeatures({ agentCaps }: { agentCaps: { free: number; paid: number }
     );
 }
 
-/** Status, interval and the end of the period, with the notices that go with them. */
-function SubscriptionLines({ billing }: { billing: BillingView }) {
-    const sub = billing.subscription!;
-    const price = sub.interval === 'year' ? billing.prices.yearly : billing.prices.monthly;
-    const billed = sub.interval === 'year' ? 'yearly' : 'monthly';
+/** A failed or reversed payment, or a subscription Mollie paused, with the fix. */
+function SubscriptionNotice({ sub }: { sub: Subscription }) {
+    if (sub.pastDue) {
+        return (
+            <NoticeBox
+                status="warn"
+                title="Payment failed"
+                actions={<ChangePaymentMethod primary label="Update payment method" />}
+            >
+                Your last payment didn’t go through or was reversed by your bank. You keep Paid until{' '}
+                <span className="body-strong">{formatDay(sub.graceEnds)}</span>. Update your payment method to pay the
+                open period; otherwise the subscription ends that day.
+            </NoticeBox>
+        );
+    }
+    if (sub.live && sub.status === 'suspended') {
+        return (
+            <NoticeBox
+                status="warn"
+                title="Subscription paused"
+                actions={<ChangePaymentMethod primary label="Update payment method" />}
+            >
+                Mollie paused your subscription because your payment method can’t be charged. Update it to go on.
+            </NoticeBox>
+        );
+    }
+
+    return null;
+}
+
+/** Price, interval, the period paid for, the next payment and the payment method. */
+function SubscriptionLines({ sub }: { sub: Subscription }) {
+    if (sub.cancelled) {
+        return (
+            <p className="body ng-soft">
+                Cancelled. You keep Paid until <span className="body-strong">{formatDay(sub.paidUntil)}</span>, then you
+                are on Free. Nothing more is charged.
+            </p>
+        );
+    }
 
     return (
         <div className="app-stack app-stack--tight">
-            {sub.cancelling ? (
-                <p className="body ng-soft">
-                    Cancelled. You keep Paid until <span className="body-strong">{formatDay(sub.endsAt)}</span>, then
-                    you are on Free. Nothing more is charged.
-                </p>
-            ) : (
-                <p className="body ng-soft">
-                    Billed {billed}
-                    {price ? ` (${priceLine(price)})` : ''}.{' '}
-                    {sub.periodEnd && (
-                        <>
-                            The next period starts on <span className="body-strong">{formatDay(sub.periodEnd)}</span>.
-                        </>
-                    )}
-                </p>
-            )}
-            <p className="meta ng-muted">Status at Stripe: {sub.status.replace('_', ' ')}</p>
+            <p className="body ng-soft">
+                Billed {sub.interval}
+                {sub.amount ? ` (${priceLine(sub.amount, sub.interval)})` : ''}.{' '}
+                {sub.paidUntil && (
+                    <>
+                        Paid until <span className="body-strong">{formatDay(sub.paidUntil)}</span>.{' '}
+                    </>
+                )}
+                {sub.nextPaymentDate && !sub.pastDue && <>The next payment is on {formatDay(sub.nextPaymentDate)}.</>}
+            </p>
+            {sub.paymentMethod && <p className="meta ng-muted">Payment method: {sub.paymentMethod}</p>}
         </div>
     );
 }
 
-function PaidActions({ billing }: { billing: BillingView }) {
-    const sub = billing.subscription;
+function PaidActions({ sub, billing }: { sub: Subscription; billing: BillingView }) {
     const [busy, setBusy] = useState(false);
+    const other: Interval = sub.interval === 'yearly' ? 'monthly' : 'yearly';
+    const otherPrice = other === 'yearly' ? billing.prices.yearly : billing.prices.monthly;
 
     function keep() {
         setBusy(true);
         router.delete('/billing/cancel', { preserveScroll: true, onFinish: () => setBusy(false) });
     }
 
-    return (
-        <div className="app-buttons">
-            {billing.canManage && <ManageBilling label="Manage billing" />}
-            {sub && !sub.unpaid && !sub.incomplete && sub.cancelling && (
+    function switchInterval() {
+        setBusy(true);
+        router.put('/billing/interval', { interval: other }, { preserveScroll: true, onFinish: () => setBusy(false) });
+    }
+
+    if (sub.cancelled) {
+        return sub.canKeep ? (
+            <div className="app-buttons">
                 <Button type="button" disabled={busy} onClick={keep}>
                     Keep my subscription
                 </Button>
-            )}
-            {sub && !sub.unpaid && !sub.incomplete && !sub.cancelling && (
+                <span className="meta ng-muted">Nothing is charged before {formatDay(sub.paidUntil)}.</span>
+            </div>
+        ) : null;
+    }
+
+    return (
+        <div className="app-stack app-stack--tight">
+            <div className="app-buttons">
+                {!sub.pastDue && sub.status !== 'suspended' && <ChangePaymentMethod label="Change payment method" />}
+                {sub.canSwitch && otherPrice && (
+                    <Button type="button" disabled={busy} onClick={switchInterval}>
+                        Switch to {other} ({formatAmount(otherPrice)})
+                    </Button>
+                )}
                 <Link className="app-link app-underline meta" href="/billing/cancel">
                     Cancel subscription
                 </Link>
+            </div>
+            {sub.canSwitch && otherPrice && (
+                <p className="meta ng-muted">
+                    A switch starts when your paid period ends; nothing is charged before then.
+                </p>
             )}
         </div>
     );
 }
 
-/** Opens the Stripe customer portal: payment method, invoices, switching between monthly and yearly. */
-function ManageBilling({ label }: { label: string }) {
+/** Sends the person to Mollie's checkout for a new payment method (0.01 EUR, refunded at once, or the open period). */
+function ChangePaymentMethod({ label, primary = false }: { label: string; primary?: boolean }) {
     const [busy, setBusy] = useState(false);
 
     function open() {
         setBusy(true);
-        router.post('/billing/portal', {}, { preserveScroll: true, onFinish: () => setBusy(false) });
+        router.post('/billing/payment-method', {}, { preserveScroll: true, onFinish: () => setBusy(false) });
     }
 
     return (
-        <Button type="button" disabled={busy} onClick={open}>
+        <Button type="button" variant={primary ? 'primary' : 'secondary'} disabled={busy} onClick={open}>
             {label}
         </Button>
+    );
+}
+
+const receiptColumns = [
+    { key: 'number', label: 'Receipt' },
+    { key: 'paidAt', label: 'Paid on' },
+    { key: 'period', label: 'Period' },
+    { key: 'amount', label: 'Amount', align: 'right' as const },
+    { key: 'vat', label: 'VAT', align: 'right' as const },
+];
+
+/** The receipts we sent by email, newest first. */
+function Receipts({ receipts }: { receipts: Receipt[] }) {
+    const rows = receipts.map((r) => ({
+        number: r.number,
+        paidAt: formatDay(r.paidAt),
+        period: `${formatDay(r.periodStart)} – ${formatDay(r.periodEnd)}`,
+        amount: r.amount,
+        vat: `${r.tax} (${r.rate}, ${r.country})`,
+    }));
+
+    return (
+        <div className="app-stack app-stack--tight">
+            <p className="body-strong">Receipts</p>
+            <DataTable columns={receiptColumns} rows={rows} minWidth={560} />
+            <p className="meta ng-muted">Each receipt was also sent to you by email.</p>
+        </div>
     );
 }

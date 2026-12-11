@@ -152,7 +152,7 @@ export default function Index(props: Props) {
                                     The paid plan adds the combined feed of everything your friends recommend. On the
                                     free plan you can open each friend's page.
                                 </p>
-                                {props.billing && !props.billing.subscription && (
+                                {props.billing && (props.billing.canUpgrade || !props.billing.enabled) && (
                                     <UpgradeChoice
                                         enabled={props.billing.enabled}
                                         prices={props.billing.prices}
