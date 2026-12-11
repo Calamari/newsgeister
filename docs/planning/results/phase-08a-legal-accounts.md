@@ -292,3 +292,12 @@ The independent review found 4 Majors, 14 Minors and some nits, and reproduced e
 | Nit: form errors | `aria-invalid`, `aria-describedby` and `role="alert"` (`TextInput`, `TextArea`) | `d58c48e` |
 | Legal additions | Optional `LEGAL_FORM`, `LEGAL_REPRESENTATIVE`, `LEGAL_REGISTER`, `LEGAL_EDITORIAL_ADDRESS`; the `/contact` form; reports about one's own content in the Art. 15 export (`reports_about_you.json`); silence is never acceptance (`TestSilenceNeverAcceptsNewTerms`) | `2eec2cc`, `9b135ac` |
 | Change of plan: legal texts | The product owner writes them: stub pages, production refuses stubs without `LEGAL_ALLOW_STUBS`, drafts moved to `docs/legal/drafts/`; the text-only additions (Anthropic transfer, receipts, DPO, lawyer note) dropped; the legal points listed under "What the product owner should look at" | `edc7875` |
+
+### Accepted by the coordinator after the fix round
+
+- **The legal pages are stubs, at the product owner's request (2026-12-11).** The product owner writes the Impressum, privacy policy and terms before release. Production refuses to start with a stub unless `LEGAL_ALLOW_STUBS=true` (staging only). The unreviewed drafts in `docs/legal/drafts/` are starting material, not legal advice.
+- **Art. 21 (out-of-court dispute settlement) and Art. 24 (transparency reports) DSA are not built.** If the business is a small enterprise, Art. 19 exempts it. The product owner confirms this with the lawyer.
+- **Old `/@handle/recommends` links pass to the new owner** once a deleted handle is released after 90 days. All of the old owner's recommendations are deleted, so nothing of theirs shows. Accepted.
+- **Receipts are kept for 8 years without the email address** (§ 147 AO, § 14b UStG after BEG IV). A tax adviser confirms this before billing is switched on.
+- **The limit numbers and the $25 daily budget for paid models** are first guesses, listed in `docs/how-to/limits.md`. Revisit after launch traffic.
+- **Stream p95 on a fresh seed** is still the phase 3 tail; phase 8b sets `GOGC` in the deployment and measures under load.
