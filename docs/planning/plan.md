@@ -114,6 +114,15 @@ Goal: the morning email with the top stories.
 - [ ] Rate limits everywhere a user can trigger email or model calls.
 - [ ] Backups and restore test, monitoring, alerting, error tracking.
 - [ ] Load check with realistic source and user numbers.
+- [ ] Carried over from phases 3–7:
+  - deployment choices, including `GOGC` for the stream's p95 tail;
+  - self-hosted Lexend font;
+  - a legal look at § 44b UrhG and at what we show of stored content;
+  - the email provider (Resend or SES) with bounce and complaint webhooks, and real invites and digests sent to test inboxes;
+  - account deletion calling `billing.CloseAccount`, and the indexes for the cascades;
+  - the reports flow checked against the notice-and-action rules;
+  - the design-system follow-ups (collapsed phone nav in AppShell, side tiles in Mosaic).
+- Not part of launch readiness: payments. The app launches with billing switched off; turning it on follows the "Turn on billing" checklist in `docs/how-to/billing.md` once the business exists (product owner, 2026-12-11).
 
 ## Phase 9 – Web pages without a feed · M
 
