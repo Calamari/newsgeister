@@ -67,13 +67,9 @@ func Index(r *web.Request) *web.Response {
 		"years": func(ctx context.Context) (map[string]any, error) {
 			cfg := services.From(ctx).Billing
 			this := store.BerlinYear(date.Now(ctx))
-			years := []store.BillingYear{}
-			for _, year := range []int{this, this - 1} {
-				y, err := st.BillingYearOf(ctx, year, cfg.Tax.Rates.Abroad())
-				if err != nil {
-					return nil, err
-				}
-				years = append(years, y)
+			years, err := st.BillingYears(ctx, []int{this, this - 1}, cfg.Tax.Rates.Abroad())
+			if err != nil {
+				return nil, err
 			}
 			return map[string]any{"years": years, "smallBusiness": cfg.Tax.Mode != internalbilling.TaxVAT}, nil
 		},

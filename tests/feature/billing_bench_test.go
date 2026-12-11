@@ -46,6 +46,8 @@ var billingBenchSeed = []string{
 			'recurring', 'month', 'paid', 490, 'EUR', now() - (m || ' months')::interval, now() - (m || ' months')::interval,
 			now() - (m || ' months')::interval, now() - ((m - 1) || ' months')::interval, 'DE', 'card', 1900, 412, 78, now(), now()
 		from billing_customers c, generate_series(1, 12) m`,
+	`update billing_payments set charged_back_cents = amount_cents, charged_back_at = paid_at + interval '20 days'
+		where id % 500 = 0`,
 	`insert into billing_receipts (number, user_id, provider, provider_payment_id, email, amount_cents, currency, net_cents,
 			tax_cents, vat_rate_basis_points, vat_country, vat_evidence, interval, period_start, period_end, paid_at, created_at,
 			mail_queued_at)
@@ -53,6 +55,7 @@ var billingBenchSeed = []string{
 			p.amount_cents, 'EUR', p.amount_cents, 0, 0, case when p.user_id % 7 = 0 then 'AT' else 'DE' end, 'card', 'month',
 			p.period_start, p.period_end, p.paid_at, p.paid_at, p.paid_at
 		from billing_payments p`,
+	`update billing_receipt_numbers set last = (select max(number) from billing_receipts)`,
 	`insert into billing_events (id, provider, kind, received_at, processed_at, deliveries, processed)
 		select 'tr_seed' || g, 'mollie', 'payment', now() - (g || ' seconds')::interval, now() - (g || ' seconds')::interval, 1, 1
 		from generate_series(1, 300000) g`,

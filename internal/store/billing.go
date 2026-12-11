@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"time"
 
@@ -999,23 +1000,73 @@ func mustLocation(name string) *time.Location {
 // BillingYearOf sums the receipts paid in a calendar year in Berlin;
 // abroad lists the other EU countries.
 func (s *Store) BillingYearOf(ctx context.Context, year int, abroad []string) (BillingYear, error) {
+	ys, err := s.BillingYears(ctx, []int{year}, abroad)
+	if err != nil {
+		return BillingYear{}, err
+	}
+
+	return ys[0], nil
+}
+
+// BillingYears sums the receipts of each of the given calendar years in
+// Berlin, in one pass over the receipts; abroad lists the other EU
+// countries. Only the few payments with a refund or a chargeback are
+// joined (billing_payments_lost_index).
+func (s *Store) BillingYears(ctx context.Context, years []int, abroad []string) ([]BillingYear, error) {
 	eur := billing.Money{Currency: "EUR"}
-	y := BillingYear{Year: year, All: eur, Abroad: eur, Unknown: eur, AtMost: eur}
-	from := time.Date(year, 1, 1, 0, 0, 0, 0, berlin)
-	err := s.db(ctx).QueryRowContext(ctx, `
-		select coalesce(sum(kept), 0),
-			coalesce(sum(kept) filter (where vat_country = any($3) and vat_evidence <> 'default'), 0),
+	out := make([]BillingYear, len(years))
+	if len(years) == 0 {
+		return out, nil
+	}
+	args := []any{labelsArg(abroad)}
+	var which strings.Builder
+	which.WriteString("case")
+	lo, hi := time.Time{}, time.Time{}
+	for i, year := range years {
+		out[i] = BillingYear{Year: year, All: eur, Abroad: eur, Unknown: eur, AtMost: eur}
+		from := time.Date(year, 1, 1, 0, 0, 0, 0, berlin).UTC()
+		to := time.Date(year+1, 1, 1, 0, 0, 0, 0, berlin).UTC()
+		args = append(args, from, to)
+		fmt.Fprintf(&which, " when r.paid_at >= $%d and r.paid_at < $%d then %d", len(args)-1, len(args), i)
+		if lo.IsZero() || from.Before(lo) {
+			lo = from
+		}
+		if to.After(hi) {
+			hi = to
+		}
+	}
+	which.WriteString(" end")
+	args = append(args, lo, hi)
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select i, coalesce(sum(kept), 0),
+			coalesce(sum(kept) filter (where vat_country = any($1) and vat_evidence <> 'default'), 0),
 			coalesce(sum(kept) filter (where vat_evidence = 'default'), 0)
 		from (
-			select greatest(r.amount_cents - coalesce(p.refunded_cents, 0) - coalesce(p.charged_back_cents, 0), 0) as kept,
+			select `+which.String()+` as i,
+				greatest(r.amount_cents - coalesce(p.refunded_cents, 0) - coalesce(p.charged_back_cents, 0), 0) as kept,
 				r.vat_country, r.vat_evidence
 			from billing_receipts r
 			left join billing_payments p on p.provider = r.provider and p.provider_payment_id = r.provider_payment_id
-			where r.currency = 'EUR' and r.paid_at >= $1 and r.paid_at < $2
-		) x`, from.UTC(), from.AddDate(1, 0, 0).UTC(), labelsArg(abroad)).Scan(&y.All.Cents, &y.Abroad.Cents, &y.Unknown.Cents)
-	y.AtMost.Cents = y.Abroad.Cents + y.Unknown.Cents
+				and (p.refunded_cents > 0 or p.charged_back_cents > 0)
+			where r.currency = 'EUR' and r.paid_at >= $`+fmt.Sprint(len(args)-1)+` and r.paid_at < $`+fmt.Sprint(len(args))+`
+		) x
+		where i is not null
+		group by i`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var i int
+		var all, abroad, unknown int64
+		if err := rows.Scan(&i, &all, &abroad, &unknown); err != nil {
+			return nil, err
+		}
+		out[i].All.Cents, out[i].Abroad.Cents, out[i].Unknown.Cents = all, abroad, unknown
+		out[i].AtMost.Cents = abroad + unknown
+	}
 
-	return y, err
+	return out, rows.Err()
 }
 
 // BerlinYear is the calendar year in Berlin at t.
