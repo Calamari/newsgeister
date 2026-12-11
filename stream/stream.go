@@ -268,8 +268,8 @@ type Simulator struct {
 	base    *rank.Base
 }
 
-// NewSimulator loads the person's other enabled rules (all but the one with
-// id except).
+// NewSimulator loads the other rules the person's stream applies (all but
+// the one with id except).
 func NewSimulator(ctx context.Context, user *models.User, except int64, since, until time.Time) (*Simulator, error) {
 	stored, err := services.From(ctx).Store.Rules(ctx, user.ID)
 	if err != nil {
@@ -277,7 +277,7 @@ func NewSimulator(ctx context.Context, user *models.User, except int64, since, u
 	}
 	sim := &Simulator{user: user, since: since, until: until}
 	for _, r := range stored {
-		if r.Rule.Enabled && r.ID != except {
+		if r.Applies() && r.ID != except {
 			sim.others = append(sim.others, r.Rule)
 		}
 	}

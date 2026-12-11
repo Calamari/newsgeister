@@ -62,12 +62,15 @@ export function PeriodBars({ bars, unit }: Props) {
                         onBlur={() => setHover(-1)}
                     >
                         <span>{b.arrived}</span>
-                        <div className="ng-daily__total" style={{ height: `${Math.round((b.arrived / max) * 140)}px` }}>
-                            <div
+                        <span
+                            className="ng-daily__total"
+                            style={{ height: `${Math.round((b.arrived / max) * 140)}px` }}
+                        >
+                            <span
                                 className="ng-daily__part"
                                 style={{ height: `${b.arrived ? (b.read / b.arrived) * 100 : 0}%` }}
                             />
-                        </div>
+                        </span>
                     </button>
                 ))}
             </div>

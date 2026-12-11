@@ -290,6 +290,7 @@ const sampleRules = [
         explanation: 'Strongly turn down stories labelled “Funding announcement”, from any source.',
         enabled: true,
         createdAt: '2026-12-02T09:00:00Z',
+        status: 'checking the last 7 days: 120 of 900 stories',
     },
     {
         id: 2,
@@ -297,6 +298,15 @@ const sampleRules = [
         explanation: 'Hide stories with hype above 70, from LifeLoop.',
         enabled: false,
         createdAt: '2026-11-28T09:00:00Z',
+        status: '',
+    },
+    {
+        id: 3,
+        name: 'Hide coin hype',
+        explanation: 'Hide stories labelled “Coin hype”, from any source.',
+        enabled: true,
+        createdAt: '2026-11-30T09:00:00Z',
+        status: 'label “Coin hype” turned off: matches nothing until it is back on',
     },
 ];
 
@@ -821,13 +831,12 @@ export default function Components() {
                             rules={sampleRules}
                             counts={{
                                 1: {
-                                    arrived: 212,
                                     hidden: 0,
                                     shown: 0,
                                     lowered: 11,
                                     raised: 0,
                                     since: '2026-12-02',
-                                    text: 'turned down 11 stories since',
+                                    text: 'would turn down 11 stories since',
                                 },
                             }}
                         />

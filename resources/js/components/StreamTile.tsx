@@ -1,6 +1,5 @@
 import { Chip, CoverArt, IconButton, MOSAIC_LAYOUTS } from '@ds';
 import type { CoverPalette, TileVariant } from '@ds';
-import { router } from '@inertiajs/react';
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
 
@@ -168,7 +167,7 @@ export function StreamTile({
                         <IconButton
                             icon="agent"
                             label="Tell the agent what is wrong with it"
-                            onClick={() => router.visit(`/agent?item=${story.id}`)}
+                            href={`/agent?item=${story.id}`}
                         />
                     )}
                 </div>

@@ -28,8 +28,9 @@ export default function Index({ rules, ruleCounts }: Props) {
                 </Deferred>
             </Card>
             <p className="meta ng-muted">
-                Untick a rule to switch it off from your next visit to the stream. The counts look at the stories since
-                a rule was made, at most 30 days back, ranked as your stream ranks them.
+                Untick a rule to switch it off from your next visit to the stream. Each count is what the rule would do
+                on its own, next to your settings but none of your other rules, to the stories your stream had since the
+                rule was made, at most 7 days back. Two rules that hide the same story both count it.
             </p>
         </UserShell>
     );

@@ -18,8 +18,9 @@ interface Props {
 
 /**
  * Your rules: each rule a design system Checkbox row (on or off, effective
- * from the next stream request) with its explanation, when it was made and
- * what it did since; rename and delete beside it. Rules are made with the
+ * from the next stream request) with its explanation, when it was made,
+ * what it would do on its own and what its labels wait for; rename and
+ * delete beside it. Rules are made with the
  * agent; there is no editor beyond this.
  */
 export function RuleList({ rules, counts }: Props) {
@@ -68,12 +69,15 @@ function RuleItem({ rule, count, loading }: { rule: RuleRow; count?: RuleCount; 
     };
 
     let done = '';
-    if (rule.enabled && count) {
-        done = ` · ${count.text}`;
-    } else if (rule.enabled && loading) {
-        done = ' · counting…';
-    } else if (!rule.enabled) {
+    if (!rule.enabled) {
         done = ' · off';
+    } else if (count) {
+        done = ` · ${count.text}`;
+    } else if (loading && !rule.status.startsWith('label ')) {
+        done = ' · counting…';
+    }
+    if (rule.enabled && rule.status) {
+        done += ` · ${rule.status}`;
     }
 
     return (

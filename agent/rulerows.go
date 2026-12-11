@@ -27,6 +27,10 @@ type RuleRow struct {
 	Explanation string    `json:"explanation"`
 	Enabled     bool      `json:"enabled"`
 	CreatedAt   time.Time `json:"createdAt"`
+	// Status says what the rule's labels wait for, or is empty: a label
+	// turned off (the rule matches nothing), no labeller, or the labeller
+	// still checking the last 7 days for a new label.
+	Status string `json:"status"`
 }
 
 // RuleRows are the person's rules, oldest first.
@@ -39,15 +43,45 @@ func RuleRows(ctx context.Context, user *models.User) ([]RuleRow, error) {
 	if err != nil {
 		return nil, err
 	}
+	labeller := services.From(ctx).Enricher.Labeller != nil
 	rows := make([]RuleRow, len(stored))
 	for i, r := range stored {
 		rows[i] = RuleRow{
 			ID: r.ID, Name: r.Rule.Name, Explanation: rules.Explain(r.Rule, b.sources),
-			Enabled: r.Rule.Enabled, CreatedAt: r.CreatedAt,
+			Enabled: r.Rule.Enabled, CreatedAt: r.CreatedAt, Status: labelWork(r.Rule.Labels(), b.labels, labeller),
 		}
 	}
 
 	return rows, nil
+}
+
+// labelWork says what a rule naming keys waits for, or "": a label turned
+// off (the stream then leaves the rule out, store.StoredRule.Applies), no
+// language model labeller, or the labeller still checking the stories of
+// the last 7 days for a label (its backfill).
+func labelWork(keys []string, labels map[string]store.LabelInfo, labeller bool) string {
+	if len(keys) == 0 {
+		return ""
+	}
+	for _, key := range keys {
+		if l, ok := labels[key]; ok && !l.Active {
+			return fmt.Sprintf("label “%s” turned off: matches nothing until it is back on", rules.LabelName(key))
+		}
+	}
+	if !labeller {
+		return "waits for labelling: without a language model labeller no story has labels yet"
+	}
+	done, total := 0, 0
+	for _, key := range keys {
+		if l := labels[key]; l.Backfilling {
+			done, total = done+l.BackfillDone, total+l.BackfillTotal
+		}
+	}
+	if total > 0 {
+		return fmt.Sprintf("checking the last 7 days: %d of %s", done, plural(total, "story", "stories"))
+	}
+
+	return ""
 }
 
 // CountWindow is the longest time a rule's counts look back: the stories
@@ -70,7 +104,7 @@ type RuleCount struct {
 // a change of subscriptions shows within it.
 const countTTL = time.Hour
 
-// RuleCounts work out what each enabled rule would do on its own, next to
+// RuleCounts work out what each rule the stream applies would do on its own, next to
 // the Settings filters but none of the other rules, so that two rules that
 // hide the same stories both count them. A count is cached per rule, under
 // the rule and the person's settings: adding, changing or deleting a rule
@@ -89,7 +123,7 @@ func RuleCounts(ctx context.Context, user *models.User) (map[int64]RuleCount, er
 	keys := map[int64]string{}
 	var enabled []store.StoredRule
 	for _, r := range stored {
-		if !r.Rule.Enabled {
+		if !r.Applies() {
 			continue
 		}
 		enabled = append(enabled, r)

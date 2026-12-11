@@ -126,7 +126,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Get("/rules", rules.Index).Name("rules.index")
 			route.Patch("/rules/{rule}", rules.Update).Name("rules.update").
 				Middleware(middleware.ThrottlePerMinute(60).WithBucket("rules"))
-			route.Delete("/rules/{rule}", rules.Destroy).Name("rules.destroy")
+			route.Delete("/rules/{rule}", rules.Destroy).Name("rules.destroy").
+				Middleware(middleware.ThrottlePerMinute(60).WithBucket("rules"))
 
 		})
 

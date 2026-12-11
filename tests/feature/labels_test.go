@@ -178,7 +178,7 @@ func TestWithoutALabellerLabelRulesWaitAndNoStoryGetsLabels(t *testing.T) {
 
 	topic := quickAnswer(t, client, reader, user.ID, story, "topic")
 	p := topic.Proposals[proposalTitled(t, topic, "Turn down listicle")]
-	if !strings.Contains(p.Effect, "It waits for labelling") {
+	if !strings.Contains(p.Effect, "Waits for labelling") {
 		t.Errorf("effect %q", p.Effect)
 	}
 	client.AssertDatabaseCount("item_labels", 0)
@@ -332,5 +332,50 @@ func TestAMergeLastsThroughRelabellingAndLaterMerges(t *testing.T) {
 	_ = db.From(ctx).QueryRowContext(ctx, `select array_to_string(trusted_labels, ',') from item_enrichments where item_id = $1`, early).Scan(&trusted)
 	if trusted != "token_hype" {
 		t.Errorf("early story's labels: %s", trusted)
+	}
+}
+
+func TestYourRulesShowLabelWorkAndARuleOnALabelTurnedOffMatchesNothing(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"ANTHROPIC_API_KEY": "test-key"}))
+	user := client.Create(factories.User)
+	admin := client.Create(factories.User, func(u *models.User) { u.IsAdmin = true })
+	ctx := client.Context()
+	var coins int64
+	_ = db.From(ctx).QueryRowContext(ctx, `insert into labels (key, description, created_at, backfill_total, backfill_done, backfill_started_at)
+		values ('coin_hype', 'Coin hype.', now(), 40, 15, now()) returning id`).Scan(&coins)
+	loop := streamSource(t, client, "CoinLoop")
+	follow(t, client, user.ID, loop, "filter")
+	addStory(t, client, fixtureStory{Source: loop, Title: "Coin to the moon", Facts: 50, Hype: 20, Labels: []string{"coin_hype"}})
+	addStory(t, client, fixtureStory{Source: loop, Title: "Council budget", Facts: 50, Hype: 20})
+	exec(t, ctx, `insert into rules (user_id, name, dsl, enabled, created_at, updated_at) values ($1, 'No coins', $2, true, now(), now())`, user.ID,
+		`{"version":1,"name":"No coins","enabled":true,"when":{"label":"coin_hype"},"scope":{"sources":"any"},"action":{"type":"hide"}}`)
+	reader := client.ActingAs(&user)
+	status := func() string {
+		t.Helper()
+		rows := reader.Get("/rules").AssertOK().Prop[[]struct {
+			Status string `json:"status"`
+		}]("rules")
+		if len(rows) != 1 {
+			t.Fatalf("rules %+v", rows)
+		}
+		return rows[0].Status
+	}
+	if got := status(); got != "checking the last 7 days: 15 of 40 stories" {
+		t.Errorf("status while checking: %q", got)
+	}
+	if got := len(streamOf(t, reader, "/stream")); got != 1 {
+		t.Errorf("%d stories with the rule on", got)
+	}
+
+	client.ActingAs(&admin).From("/admin/labels").PatchJSON(fmt.Sprintf("/admin/labels/%d", coins), map[string]any{"active": false}).AssertRedirectBack()
+	if got := status(); got != "label “Coin hype” turned off: matches nothing until it is back on" {
+		t.Errorf("status with the label off: %q", got)
+	}
+	if got := len(streamOf(t, reader, "/stream")); got != 2 {
+		t.Errorf("%d stories with the label off", got)
+	}
+	counts := reader.Get("/rules").AssertOK().LoadDeferredProps().Prop[map[string]any]("ruleCounts")
+	if len(counts) != 0 {
+		t.Errorf("counts for a rule that matches nothing: %v", counts)
 	}
 }

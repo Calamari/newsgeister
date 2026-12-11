@@ -172,14 +172,15 @@ func ruleProposal(ctx context.Context, user *models.User, b book, sim *simulator
 		Kind:        llm.KindRule,
 		Title:       r.Name,
 		Description: rules.Explain(r, b.sources),
-		Effect:      EffectLine(r, effect, labels, services.From(ctx).Enricher.Labeller != nil),
+		Effect:      EffectLine(r, effect, labels, labelWork(r.Labels(), b.labels, services.From(ctx).Enricher.Labeller != nil)),
 		Rule:        r.JSON(),
 		NewLabels:   labels,
 	}, nil
 }
 
-// EffectLine says what a rule would have done over the last 7 days.
-func EffectLine(r rules.Rule, e rank.Effect, newLabels []llm.NewLabel, labeller bool) string {
+// EffectLine says what a rule would have done over the last 7 days, and
+// what its labels wait for (labelWork).
+func EffectLine(r rules.Rule, e rank.Effect, newLabels []llm.NewLabel, work string) string {
 	var line string
 	stories := plural(e.Ranked, "story", "stories")
 	switch r.Action.Type {
@@ -193,8 +194,8 @@ func EffectLine(r rules.Rule, e rank.Effect, newLabels []llm.NewLabel, labeller 
 		line = fmt.Sprintf("Would have turned up %d of the %s your stream showed in the last 7 days.", e.Raised, stories)
 	}
 	switch {
-	case len(r.Labels()) > 0 && !labeller:
-		line += " It waits for labelling: without a language model labeller no story has labels yet."
+	case work != "":
+		line += " " + strings.ToUpper(work[:1]) + work[1:] + "."
 	case len(newLabels) > 0:
 		names := make([]string, len(newLabels))
 		for i, l := range newLabels {

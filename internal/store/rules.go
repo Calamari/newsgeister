@@ -13,7 +13,14 @@ type StoredRule struct {
 	ID        int64
 	Rule      rules.Rule
 	CreatedAt time.Time
+	// LabelsOff are the labels the rule names that are turned off: the
+	// rule then matches no story until they are on again.
+	LabelsOff []string
 }
+
+// Applies says whether the stream applies the rule: it is enabled and
+// none of its labels is turned off.
+func (r StoredRule) Applies() bool { return r.Rule.Enabled && len(r.LabelsOff) == 0 }
 
 func scanRule(row rowScanner) (StoredRule, error) {
 	var r StoredRule
@@ -50,11 +57,51 @@ func (s *Store) Rules(ctx context.Context, userID int64) ([]StoredRule, error) {
 		}
 		list = append(list, r)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 
-	return list, rows.Err()
+	return list, s.markLabelsOff(ctx, list)
 }
 
-// EnabledRules are the rules the person's stream applies.
+// markLabelsOff sets the LabelsOff of the rules.
+func (s *Store) markLabelsOff(ctx context.Context, list []StoredRule) error {
+	var keys []string
+	for _, r := range list {
+		keys = append(keys, r.Rule.Labels()...)
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	rows, err := s.db(ctx).QueryContext(ctx, `select key from labels where not active and key = any($1::text[])`, keys)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	off := map[string]bool{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return err
+		}
+		off[key] = true
+	}
+	if err := rows.Err(); err != nil || len(off) == 0 {
+		return err
+	}
+	for i := range list {
+		for _, key := range list[i].Rule.Labels() {
+			if off[key] {
+				list[i].LabelsOff = append(list[i].LabelsOff, key)
+			}
+		}
+	}
+
+	return nil
+}
+
+// EnabledRules are the rules the person's stream applies: enabled, and
+// with none of their labels turned off.
 func (s *Store) EnabledRules(ctx context.Context, userID int64) ([]rules.Rule, error) {
 	all, err := s.Rules(ctx, userID)
 	if err != nil {
@@ -62,7 +109,7 @@ func (s *Store) EnabledRules(ctx context.Context, userID int64) ([]rules.Rule, e
 	}
 	enabled := make([]rules.Rule, 0, len(all))
 	for _, r := range all {
-		if r.Rule.Enabled {
+		if r.Applies() {
 			enabled = append(enabled, r.Rule)
 		}
 	}

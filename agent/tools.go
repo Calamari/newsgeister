@@ -100,8 +100,11 @@ func (t tools) Rules(ctx context.Context) (string, error) {
 	var out strings.Builder
 	for _, r := range stored {
 		state := "on"
-		if !r.Rule.Enabled {
+		switch {
+		case !r.Rule.Enabled:
 			state = "off"
+		case len(r.LabelsOff) > 0:
+			state = "on, but a label it names is turned off, so it matches nothing"
 		}
 		fmt.Fprintf(&out, "- %s (%s): %s\n", r.Rule.Name, state, rules.Explain(r.Rule, b.sources))
 	}

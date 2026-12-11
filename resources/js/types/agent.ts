@@ -45,16 +45,24 @@ export interface RuleRow {
     explanation: string;
     enabled: boolean;
     createdAt: string;
+    /**
+     * What the rule's labels wait for, or empty: "label “Coin hype” turned
+     * off: matches nothing until it is back on", "waits for labelling",
+     * "checking the last 7 days: 120 of 900 stories".
+     */
+    status: string;
 }
 
-/** What an enabled rule did since it was made, at most 30 days back. */
+/**
+ * What a rule would do on its own (next to the Settings filters, without the
+ * other rules) to the stories since it was made, at most 7 days back.
+ */
 export interface RuleCount {
-    arrived: number;
     hidden: number;
     shown: number;
     lowered: number;
     raised: number;
     since: string;
-    /** "hid 11 stories since". */
+    /** "would hide 11 stories since". */
     text: string;
 }
