@@ -2,6 +2,7 @@ import { Button, Card, PageHeader } from '@ds';
 import { router } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
+import { DigestOffer } from '../../components/Digest';
 import { CardHeading } from '../../components/Layout';
 import { RecommendDialog } from '../../components/RecommendDialog';
 import { StreamGrid, StreamList } from '../../components/StreamLayouts';
@@ -19,6 +20,8 @@ interface Props {
     /** Whether the person follows any source, paused or not. */
     hasSources: boolean;
     showWhyEverywhere: boolean;
+    /** Whether to offer the morning digest: once, until the person answers. */
+    digestOffer?: boolean;
     /** The style the plan allows: Mosaic, or on Paid the even grid or the compact list. */
     presentation: Presentation;
 }
@@ -63,6 +66,7 @@ export default function Index({
     unread,
     hasSources,
     showWhyEverywhere,
+    digestOffer,
     presentation,
 }: Props) {
     const mosaic = presentation === 'mosaic';
@@ -116,6 +120,7 @@ export default function Index({
                     </div>
                 }
             />
+            {digestOffer && <DigestOffer />}
             {blocks.length === 0 ? (
                 <Empty hasSources={hasSources} />
             ) : presentation === 'grid' ? (

@@ -3,6 +3,8 @@ import { router, useForm } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
+import { DigestFields, browserTimezone } from '../../components/Digest';
+import type { DigestChoice } from '../../components/Digest';
 import { HandleField } from '../../components/HandleField';
 import { PlanBox, UNPAID_CHECKOUT } from '../../components/PlanBox';
 import type { CheckoutReturn } from '../../components/PlanBox';
@@ -25,6 +27,16 @@ interface Settings {
     recommendPublic: boolean;
     /** The stored choice; empty until one is picked (Mosaic). */
     presentation: Presentation | '';
+    digest: DigestChoice;
+}
+
+interface DigestView extends DigestChoice {
+    /** False until the person answered the stream's offer or saved this section. */
+    asked: boolean;
+    /** When the next one comes ("tomorrow at 07:00"), empty while off. */
+    next: string;
+    suppressed: string;
+    entitled: boolean;
 }
 
 interface EmailCheck {
@@ -51,6 +63,9 @@ interface Props {
     presentation: Presentation;
     billing: BillingView;
     blocked: Person[];
+    digest: DigestView;
+    /** The digest's times, 05:00 to 11:00 every half hour. */
+    digestTimes: string[];
 }
 
 const presentationStyles: {
@@ -100,10 +115,30 @@ export default function Show({
     presentation,
     billing,
     blocked,
+    digest,
+    digestTimes,
 }: Props) {
-    const form = useForm<Settings>(settings);
+    const form = useForm<Settings>({
+        ...settings,
+        digest: {
+            enabled: digest.enabled,
+            time: digest.time,
+            weekdaysOnly: digest.weekdaysOnly,
+            stories: digest.stories,
+            timezone: digest.timezone,
+        },
+    });
+    const errors = form.errors as Record<string, string | undefined>;
     const chosen: Presentation = form.data.presentation || 'mosaic';
     const checkout = useFinishingUpgrade(plan, billing);
+
+    // Before a timezone is saved, the digest starts in this browser's.
+    useEffect(() => {
+        if (!form.data.digest.timezone) {
+            form.setData('digest', { ...form.data.digest, timezone: browserTimezone() || 'UTC' });
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     function submit(event: FormEvent) {
         event.preventDefault();
@@ -276,6 +311,25 @@ export default function Show({
                                 />
                             </div>
                         </Card>
+                        {digest.entitled && (
+                            <Card id="digest">
+                                <CardHeading>Morning digest</CardHeading>
+                                <DigestFields
+                                    value={form.data.digest}
+                                    onChange={(value) => form.setData('digest', value)}
+                                    times={digestTimes}
+                                    next={digest.next}
+                                    savedTimezone={digest.asked ? digest.timezone : ''}
+                                    suppressed={digest.suppressed}
+                                    errors={{
+                                        enabled: errors['digest.enabled'],
+                                        time: errors['digest.time'],
+                                        stories: errors['digest.stories'],
+                                        timezone: errors['digest.timezone'],
+                                    }}
+                                />
+                            </Card>
+                        )}
                         <Card id="presentation">
                             <CardHeading>Presentation</CardHeading>
                             <div className="app-stack app-stack--tight">
