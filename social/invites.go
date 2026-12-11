@@ -159,6 +159,11 @@ func deliver(ctx context.Context, senderID, recommendationID int64, email string
 	svc := services.From(ctx)
 	st := svc.Store
 	emailHMAC := domain.EmailHMAC(svc.Social.EmailKey, email)
+	// Accounts made before the HMAC column, or outside accounts.Create,
+	// get theirs first, so an address with an account is always found.
+	if err := HashEmails(ctx); err != nil {
+		return err
+	}
 
 	if suppressed, err := st.Suppressed(ctx, emailHMAC); err != nil || suppressed {
 		return err
@@ -238,7 +243,7 @@ func deliverInApp(ctx context.Context, senderID, userID, recommendationID int64)
 			return err
 		}
 		if outcome := policy.FriendRequest(rel); outcome == policy.RequestSent {
-			if _, err := st.RequestFriend(ctx, senderID, userID, outcome); err != nil {
+			if _, err := st.RequestFriend(ctx, senderID, userID, outcome, true); err != nil {
 				return err
 			}
 		}
@@ -380,7 +385,7 @@ func ClaimInvites(ctx context.Context, user *models.User) error {
 				return err
 			}
 			if outcome := policy.FriendRequest(rel); outcome == policy.RequestSent {
-				_, err = st.RequestFriend(ctx, invite.InviterID, user.ID, outcome)
+				_, err = st.RequestFriend(ctx, invite.InviterID, user.ID, outcome, true)
 			}
 
 			return err

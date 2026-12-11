@@ -51,7 +51,7 @@ func RequestFriend(ctx context.Context, from, to int64) (store.Request, error) {
 			}
 			return ErrNoSuchHandle
 		}
-		result, err = st.RequestFriend(ctx, from, to, outcome)
+		result, err = st.RequestFriend(ctx, from, to, outcome, false)
 
 		return err
 	})

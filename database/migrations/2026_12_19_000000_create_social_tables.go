@@ -33,6 +33,7 @@ func createSocialTables(ctx context.Context) error {
 	for _, statement := range []string{
 		`alter table users add column email_hmac bytea`,
 		`create index users_email_hmac_index on users (email_hmac) where email_hmac is not null`,
+		`create index users_email_unhashed_index on users (id) where email_hmac is null`,
 		`create index users_handle_pattern_index on users ((handle::text) text_pattern_ops)`,
 
 		`create table connections (
@@ -43,6 +44,7 @@ func createSocialTables(ctx context.Context) error {
 			created_at timestamp(0) without time zone not null,
 			updated_at timestamp(0) without time zone not null,
 			accepted_at timestamp(0) without time zone,
+			via_email boolean not null default false,
 			primary key (from_user_id, to_user_id, kind),
 			check (from_user_id <> to_user_id)
 		)`,

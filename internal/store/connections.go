@@ -107,7 +107,8 @@ func (s *Store) setEdge(ctx context.Context, from, to int64, status string) erro
 		insert into connections (from_user_id, to_user_id, kind, status, created_at, updated_at, accepted_at)
 		values ($1, $2, 'friend', $3, $4, $4, $5)
 		on conflict (from_user_id, to_user_id, kind) do update
-			set status = excluded.status, updated_at = excluded.updated_at, accepted_at = excluded.accepted_at`,
+			set status = excluded.status, updated_at = excluded.updated_at, accepted_at = excluded.accepted_at,
+				via_email = connections.via_email and excluded.status in ('pending', 'declined')`,
 		from, to, status, now, accepted)
 
 	return err
@@ -145,7 +146,12 @@ const (
 // RequestFriend applies a friend request from one person to another whose
 // outcome the policy decided (policy.FriendRequest): sent or dropped. Call
 // it in a transaction after LockPair.
-func (s *Store) RequestFriend(ctx context.Context, from, to int64, outcome policy.RequestOutcome) (Request, error) {
+//
+// viaEmail marks a request that an email invite made because the address
+// has an account: the sender doesn't see it among their requests (or in the
+// search) while it waits, so it can't tell them whose address it was. A
+// request by handle shows it again.
+func (s *Store) RequestFriend(ctx context.Context, from, to int64, outcome policy.RequestOutcome, viaEmail bool) (Request, error) {
 	mine, err := s.edge(ctx, from, to)
 	if err != nil {
 		return RequestNothing, err
@@ -174,10 +180,21 @@ func (s *Store) RequestFriend(ctx context.Context, from, to int64, outcome polic
 		return RequestFriends, s.setEdge(ctx, from, to, ConnectionAccepted)
 	}
 	if mine == ConnectionPending || mine == ConnectionDeclined || mine == ConnectionAccepted {
+		if !viaEmail {
+			_, err := s.exec(ctx, `
+				update connections set via_email = false
+				where from_user_id = $1 and to_user_id = $2 and kind = 'friend' and via_email`, from, to)
+			return RequestNothing, err
+		}
 		return RequestNothing, nil
 	}
+	if err := s.setEdge(ctx, from, to, ConnectionPending); err != nil {
+		return RequestNothing, err
+	}
+	_, err = s.exec(ctx, `
+		update connections set via_email = $3 where from_user_id = $1 and to_user_id = $2 and kind = 'friend'`, from, to, viaEmail)
 
-	return RequestWaiting, s.setEdge(ctx, from, to, ConnectionPending)
+	return RequestWaiting, err
 }
 
 // AcceptRequest makes the two friends if from's request to me is waiting.
@@ -286,11 +303,11 @@ func (s *Store) IncomingRequests(ctx context.Context, me int64, limit int) ([]Pe
 }
 
 // SentRequests are my requests that wait (or were declined, which looks the
-// same to me), newest first.
+// same to me), newest first, without those an email invite made.
 func (s *Store) SentRequests(ctx context.Context, me int64, limit int) ([]Person, error) {
 	return s.people(ctx, `
 		select u.id, u.handle::text, c.created_at from connections c join users u on u.id = c.to_user_id
-		where c.from_user_id = $1 and c.kind = 'friend' and c.status in ('pending', 'declined')
+		where c.from_user_id = $1 and c.kind = 'friend' and c.status in ('pending', 'declined') and not c.via_email
 			and not `+hasBlocked("$1", "u.id")+`
 		order by c.created_at desc, u.id desc limit $2`, me, limit)
 }
@@ -406,7 +423,8 @@ func (s *Store) SearchHandles(ctx context.Context, me int64, prefix string, limi
 		select u.id, u.handle::text,
 			(select count(*) from recommendations r where r.from_user_id = u.id and r.public),
 			`+relationColumns("$1", "u.id")+`,
-			coalesce((select status from connections where from_user_id = $1 and to_user_id = u.id and kind = 'friend'), ''),
+			coalesce((select status from connections where from_user_id = $1 and to_user_id = u.id and kind = 'friend'
+				and not via_email), ''),
 			coalesce((select status from connections where from_user_id = u.id and to_user_id = $1 and kind = 'friend'), '')
 		from users u
 		where u.handle::text like $2 || '%' and u.id <> $1 and u.email_verified_at is not null
