@@ -21,7 +21,7 @@ func TestArguments(t *testing.T) {
 		}
 	}
 	all := arguments([]string{"worker", "--stop-when-empty"})
-	if all[1] != "queue:work" || !slices.ContainsFunc(all, func(a string) bool { return strings.HasPrefix(a, "--queue=mail,billing,digest,") }) {
+	if all[1] != "queue:work" || !slices.ContainsFunc(all, func(a string) bool { return strings.HasPrefix(a, "--queue=mail,privacy,billing,digest,") }) {
 		t.Errorf("%q", all)
 	}
 }

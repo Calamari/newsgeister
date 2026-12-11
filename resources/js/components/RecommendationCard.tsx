@@ -177,7 +177,11 @@ export function RecommendationCard({ rec, context, onReport, onRecommend }: Prop
                             </Button>
                         </form>
                     )}
-                    {error && <p className="meta app-error">{error}</p>}
+                    {error && (
+                        <p className="meta app-error" role="alert">
+                            {error}
+                        </p>
+                    )}
                 </div>
             )}
         </Card>

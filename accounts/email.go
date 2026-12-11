@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"go.laravel.com/cache"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/mail"
@@ -20,6 +19,7 @@ import (
 
 	"app/billing"
 	"app/internal/domain"
+	"app/limits"
 	"app/models"
 	"app/services"
 )
@@ -76,11 +76,11 @@ func EmailInUse(ctx context.Context, email string) (bool, error) {
 }
 
 // NotifyAddressInUse mails the owner of email that someone tried to use it,
-// at most once an hour per address so the note can't be used to flood them.
+// within the address's limits (limits.AddressInUse) so the note can't be
+// used to flood them.
 func NotifyAddressInUse(ctx context.Context, email, attempt string) error {
-	first, err := cache.Add(ctx, "accounts.address-in-use:"+emailKey(email), true, time.Hour)
-	if err != nil || !first {
-		return err
+	if !limits.Recipient(ctx, limits.AddressInUse, email) {
+		return nil
 	}
 	login, err := urls.Route(ctx, "login")
 	if err != nil {
@@ -115,6 +115,9 @@ func RequestEmailChange(ctx context.Context, user *models.User, email string) er
 		return NotifyAddressInUse(ctx, email, "move an account to")
 	}
 
+	if !limits.Recipient(ctx, limits.EmailChangeLinks, email) {
+		return nil
+	}
 	link, err := urls.TemporarySignedRoute(ctx, "email-changes.show", EmailChangeLifetime,
 		"user", user.ID, "hash", emailKey(email))
 	if err != nil {

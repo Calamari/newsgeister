@@ -209,7 +209,7 @@ func TestTheSocialSeedLoadsOnceAndNeverInProduction(t *testing.T) {
 	client.AssertDatabaseHas("invites", db.Values{"accepted_at": nil})
 	client.Command("db:seed social").AssertFailed()
 
-	production := tests.New(t, laraveltest.Env(map[string]string{"APP_ENV": "production", "QUEUE_CONNECTION": "database",
+	production := tests.New(t, laraveltest.Env(legalEnv), laraveltest.Env(map[string]string{"APP_ENV": "production", "QUEUE_CONNECTION": "database",
 		"EMAIL_HMAC_KEY": "base64:cHJvZHVjdGlvbi1lbWFpbC1rZXktZm9yLXRoZS10ZXN0"}))
 	production.Command("db:seed social").AssertFailed()
 	production.AssertDatabaseMissing("users", db.Values{"handle": "mara"})

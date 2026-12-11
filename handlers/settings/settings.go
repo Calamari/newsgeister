@@ -4,10 +4,13 @@ package settings
 import (
 	"context"
 	"slices"
+	"time"
 
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
+	"go.laravel.com/urls"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -19,6 +22,7 @@ import (
 	"app/internal/domain"
 	"app/internal/store"
 	"app/models"
+	"app/privacy"
 	"app/services"
 	"app/stream"
 )
@@ -178,7 +182,40 @@ func Show(r *web.Request) *web.Response {
 		"blocked": func(ctx context.Context) ([]store.Person, error) {
 			return services.From(ctx).Store.Blocked(ctx, user.ID)
 		},
+		"dataExport": func(ctx context.Context) (ExportView, error) {
+			return exportView(ctx, user)
+		},
+		"hasPassword": user.Password != nil,
 	})
+}
+
+// ExportView is the "Download my data" section: the last export, if one
+// is waiting or ready, and when the next may be asked for.
+type ExportView struct {
+	Status    string     `json:"status"`
+	CreatedAt *time.Time `json:"createdAt"`
+	ExpiresAt *time.Time `json:"expiresAt"`
+	// URL is the signed download link, while the file is there.
+	URL    string     `json:"url"`
+	NextAt *time.Time `json:"nextAt"`
+}
+
+func exportView(ctx context.Context, user *models.User) (ExportView, error) {
+	last, ok, err := services.From(ctx).Store.LatestExport(ctx, user.ID)
+	if err != nil || !ok {
+		return ExportView{}, err
+	}
+	v := ExportView{Status: last.Status, CreatedAt: &last.CreatedAt, ExpiresAt: last.ExpiresAt}
+	if next := privacy.NextExport(ctx, last, ok); !next.IsZero() {
+		v.NextAt = &next
+	}
+	if last.Status == store.ExportReady && last.ExpiresAt != nil && date.Now(ctx).Before(*last.ExpiresAt) {
+		v.URL, err = urls.TemporarySignedRouteUntil(ctx, "exports.show", *last.ExpiresAt, "export", last.ID)
+	} else if last.Status == store.ExportReady {
+		v.Status = "expired"
+	}
+
+	return v, err
 }
 
 func digestTimes() []string {

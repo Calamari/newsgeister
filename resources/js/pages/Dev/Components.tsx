@@ -37,12 +37,15 @@ import { Head } from '@inertiajs/react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
+import { AccountDeletion, DataExport } from '../../components/AccountData';
 import { AdminShell } from '../../components/AdminShell';
 import { AdminTile, AdminTiles } from '../../components/AdminTile';
 import { UpgradeChoice } from '../../components/Billing';
 import { PlanBox } from '../../components/PlanBox';
 import { ArticleText } from '../../components/ArticleText';
+import { ErrorCard } from '../../components/ErrorCard';
 import { FactList } from '../../components/FactList';
+import { Footer, LanguageSwitch } from '../../components/Footer';
 import { GuestShell } from '../../components/GuestShell';
 import { HandleField } from '../../components/HandleField';
 import { Dialog } from '../../components/Dialog';
@@ -57,8 +60,10 @@ import { PublicStoryBody, RecommendationCard } from '../../components/Recommenda
 import { RecommendDialog } from '../../components/RecommendDialog';
 import { ReportDialog } from '../../components/ReportDialog';
 import { TextArea } from '../../components/TextArea';
+import { TextInput } from '../../components/TextInput';
 import { Notice, NoticeBox } from '../../components/Notice';
 import { PeriodBars } from '../../components/PeriodBars';
+import { usePhoneNav } from '../../components/PhoneNav';
 import { RubricFields } from '../../components/RubricFields';
 import { RuleList } from '../../components/RuleList';
 import { SignalsTable } from '../../components/SignalsTable';
@@ -67,8 +72,9 @@ import { StorySignals } from '../../components/StorySignals';
 import { StreamGrid, StreamList } from '../../components/StreamLayouts';
 import { StreamMosaic, StreamTile } from '../../components/StreamTile';
 import { HealthStatus, ItemStatus } from '../../components/SourceStatus';
+import { TermsConsent } from '../../components/TermsConsent';
 import { TextLink } from '../../components/TextLink';
-import { UserShell } from '../../components/UserShell';
+import { TermsBanner, UserShell } from '../../components/UserShell';
 import type { RubricForm, Signals } from '../../types/eval';
 import type { PublicStory, RecommendationCard as Rec } from '../../types/social';
 import type { StreamStory } from '../../types/stream';
@@ -450,6 +456,77 @@ function Sample({ name, column, children }: { name: string; column?: boolean; ch
     );
 }
 
+/** PhoneNav: the Menu button shows below 720px only; narrow the window to try it. */
+function PhoneNavSample() {
+    const phone = usePhoneNav();
+
+    return (
+        <Stack>
+            <Row>
+                {phone.button}
+                <span className="meta ng-muted">The Menu button (below 720px)</span>
+            </Row>
+            {phone.panel({
+                extra: <TextLink href="#phone-nav">A header link</TextLink>,
+                children: (
+                    <SideNav
+                        items={[
+                            { key: 'stream', label: 'Stream', icon: 'stream', href: '#phone-nav' },
+                            { key: 'sources', label: 'Sources', icon: 'sources', href: '#phone-nav' },
+                        ]}
+                        active="stream"
+                    />
+                ),
+            })}
+        </Stack>
+    );
+}
+
+function LegalSamples() {
+    return (
+        <>
+            <Sample name="PhoneNav (usePhoneNav)" column>
+                <PhoneNavSample />
+            </Sample>
+            <Sample name="Footer and LanguageSwitch" column>
+                <Footer />
+                <LanguageSwitch />
+            </Sample>
+            <Sample name="TermsConsent" column>
+                <TermsConsent />
+                <TermsConsent error="Accept the terms to sign up." />
+            </Sample>
+            <Sample name="TermsBanner (UserShell)" column>
+                <TermsBanner
+                    update={{
+                        version: '2027-01-01',
+                        changes: 'Comments can now be reported by guests.',
+                        blocking: false,
+                    }}
+                />
+            </Sample>
+            <Sample name="DataExport and AccountDeletion (AccountData)" column>
+                <DataExport
+                    view={{
+                        status: 'ready',
+                        createdAt: '2026-12-10T08:12:00Z',
+                        expiresAt: '2026-12-17T08:12:00Z',
+                        url: '#data',
+                        nextAt: '2026-12-11T08:12:00Z',
+                    }}
+                />
+                <AccountDeletion handle="mara" hasPassword />
+                <AccountDeletion handle="mara" hasPassword={false} />
+            </Sample>
+            <Sample name="ErrorCard (the error pages)" column>
+                {[404, 419, 429, 500, 503].map((status) => (
+                    <ErrorCard key={status} status={status} />
+                ))}
+            </Sample>
+        </>
+    );
+}
+
 function Forms() {
     const [segment, setSegment] = useState('7');
     const [address, setAddress] = useState('');
@@ -703,7 +780,7 @@ function StoriesGroup() {
                     />
                 ))}
             </Sample>
-            <Sample name="Mosaic" column>
+            <Sample name="Mosaic (side tiles put their picture on top below 720px)" column>
                 {([0, 1, 2] as const).map((layout) => (
                     <Mosaic key={layout} layout={layout} stories={stories} />
                 ))}
@@ -779,6 +856,11 @@ function SocialSamples() {
             </Sample>
             <Sample name="TextArea" column>
                 <TextArea label="Note (optional)" hint="0 / 500" />
+                <TextArea label="Your message" error="The message field must be at least 10 characters." />
+            </Sample>
+            <Sample name="TextInput" column>
+                <TextInput label="Email" type="email" hint="We answer to this address." />
+                <TextInput label="Email" type="email" error="The email field must be a valid email address." />
             </Sample>
             <Sample name="FriendTile">
                 <FriendTile
@@ -1268,6 +1350,7 @@ export default function Components() {
                         </GuestShell>
                     </Sample>
                     <SocialSamples />
+                    <LegalSamples />
                     <Sample name="UserShell" column>
                         <UserShell title="Components" area="stream">
                             <PageHeader

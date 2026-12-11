@@ -31,6 +31,10 @@ type Article struct {
 	// At is when the article came out (or was found), for the cluster
 	// window.
 	At time.Time
+	// Reserved: the rightsholder reserves text and data mining. No model
+	// reads the item: it has no signals, embedding, summary or labels
+	// (ADR 0009).
+	Reserved bool
 }
 
 // Score is one scorer's result for an item. A score with an Error records
@@ -131,6 +135,9 @@ func (p *Pipeline) Enrich(ctx context.Context, id int64) (Next, error) {
 		return Next{}, nil
 	}
 	ctx = ai.WithItem(ctx, id)
+	if article.Reserved {
+		return Next{}, p.reserved(ctx, article)
+	}
 
 	if language := DetectLanguage(article.Title + "\n" + article.Text); language != "" && language != article.Language {
 		article.Language = language
@@ -163,6 +170,21 @@ func (p *Pipeline) Enrich(ctx context.Context, id int64) (Next, error) {
 	next.Summary, err = p.needsSummary(ctx, id, article.Language)
 
 	return next, err
+}
+
+// reserved takes an item whose text no model may read to ready as it is:
+// the language from its title (no model), no signals, no embedding.
+func (p *Pipeline) reserved(ctx context.Context, article Article) error {
+	if language := DetectLanguage(article.Title); language != "" && article.Language == "" {
+		if err := p.Store.SetLanguage(ctx, article.ID, language); err != nil {
+			return err
+		}
+	}
+	if err := p.Store.MarkReady(ctx, article.ID); err != nil {
+		return err
+	}
+
+	return p.Store.UpdateSourceAverages(ctx, article.SourceID)
 }
 
 // signals stores the active scorer's values. The score is asked for only
@@ -354,7 +376,7 @@ func (p *Pipeline) Summarize(ctx context.Context, id int64, language string) err
 	if errors.Is(err, ErrNotFound) {
 		return nil
 	}
-	if err != nil {
+	if err != nil || article.Reserved {
 		return err
 	}
 	if language == "" {
@@ -413,7 +435,7 @@ func (p *Pipeline) Rescore(ctx context.Context, id int64, decider decide.Decider
 	if errors.Is(err, ErrNotFound) {
 		return nil
 	}
-	if err != nil {
+	if err != nil || article.Reserved {
 		return err
 	}
 

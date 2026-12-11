@@ -37,6 +37,12 @@ export default function Index({ sources, windowDays, now }: Props) {
                 <TextLink href={`/admin/sources/${source.id}`}>{source.title || source.url}</TextLink>
                 <span className="meta ng-muted">{source.url}</span>
                 {source.lastError && <span className="meta ng-muted">Last error: {source.lastError}</span>}
+                {source.tdmReservedAt && (
+                    <span className="meta ng-muted">
+                        Reserves text and data mining since {fromNow(source.tdmReservedAt, now)}: title, link and
+                        excerpt only
+                    </span>
+                )}
             </Lines>
         ),
         kind: <Chip>{source.kind.toUpperCase()}</Chip>,

@@ -12,6 +12,7 @@ import (
 	"go.laravel.com/queue"
 
 	"app/internal/billing"
+	"app/internal/domain"
 	"app/services"
 )
 
@@ -370,7 +371,7 @@ func (CheckSubscriptions) Handle(ctx context.Context) error {
 		failed("Queueing receipt mails failed", err, "receipts", len(unmailed))
 	}
 
-	if _, err := svc.Store.PruneBillingEvents(ctx, now.Add(-30*24*time.Hour)); err != nil {
+	if _, err := svc.Store.PruneBillingEvents(ctx, now.Add(-domain.RetainBillingEvents)); err != nil {
 		errs = append(errs, err)
 	}
 	if _, err := svc.Store.PruneUnusedBillingCustomers(ctx, now.Add(-24*time.Hour)); err != nil {

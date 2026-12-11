@@ -118,7 +118,11 @@ export function DigestFields({ value, onChange, times, next, savedTimezone, supp
                 checked={value.enabled}
                 onChange={(event) => set({ enabled: event.target.checked })}
             />
-            {errors.enabled && <p className="app-error meta">{errors.enabled}</p>}
+            {errors.enabled && (
+                <p className="app-error meta" role="alert">
+                    {errors.enabled}
+                </p>
+            )}
             {suppressed && !value.enabled && (
                 <p className="meta ng-muted">
                     We turned it off because your address didn't take it ({suppressed}). Turn it on to try again.
@@ -132,7 +136,11 @@ export function DigestFields({ value, onChange, times, next, savedTimezone, supp
                     disabled={!value.enabled}
                     onChange={(event) => set({ time: event.target.value })}
                 />
-                {errors.time && <p className="app-error meta">{errors.time}</p>}
+                {errors.time && (
+                    <p className="app-error meta" role="alert">
+                        {errors.time}
+                    </p>
+                )}
                 <SelectField
                     label="Timezone"
                     options={zones.map((zone) => ({ value: zone, label: zone.replaceAll('_', ' ') }))}
@@ -140,7 +148,11 @@ export function DigestFields({ value, onChange, times, next, savedTimezone, supp
                     disabled={!value.enabled}
                     onChange={(event) => set({ timezone: event.target.value })}
                 />
-                {errors.timezone && <p className="app-error meta">{errors.timezone}</p>}
+                {errors.timezone && (
+                    <p className="app-error meta" role="alert">
+                        {errors.timezone}
+                    </p>
+                )}
                 {browser && value.timezone !== browser && (
                     <p className="meta ng-muted">
                         This device is in {browser.replaceAll('_', ' ')}.{' '}
@@ -174,7 +186,11 @@ export function DigestFields({ value, onChange, times, next, savedTimezone, supp
                     onChange={(count) => set({ stories: Number(count) })}
                     options={storyCounts.map((count) => ({ value: count, label: count }))}
                 />
-                {errors.stories && <p className="app-error meta">{errors.stories}</p>}
+                {errors.stories && (
+                    <p className="app-error meta" role="alert">
+                        {errors.stories}
+                    </p>
+                )}
             </fieldset>
             <p className="meta ng-muted">
                 {next && savedTimezone

@@ -55,6 +55,11 @@ type Store interface {
 	MarkSkipped(ctx context.Context, id int64, reason string) error
 	// ResetToDiscovered sends an item back to be fetched again.
 	ResetToDiscovered(ctx context.Context, id int64) error
+	// MarkReserved records a text and data mining reservation on the item
+	// and its source: the item keeps its title, link and the feed entry's
+	// excerpt, loses any stored text, and moves to extracted without a
+	// simhash (ADR 0009).
+	MarkReserved(ctx context.Context, id int64, excerpt, policy string, at time.Time) error
 }
 
 // FetchOutcome is what a feed fetch changes on its source.
@@ -79,6 +84,8 @@ type RawStore interface {
 	Put(ctx context.Context, key string, body []byte) error
 	// Get returns an error matching fs.ErrNotExist for a missing key.
 	Get(ctx context.Context, key string) ([]byte, error)
+	// Delete removes a key; a missing key is no error.
+	Delete(ctx context.Context, key string) error
 }
 
 // Transaction runs fn in a database transaction: the queries fn makes with

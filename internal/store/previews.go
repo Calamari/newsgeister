@@ -76,7 +76,7 @@ func (s *Store) PreviewItems(ctx context.Context, sourceIDs []int64, perSource i
 		if err := rows.Scan(&it.ID, &it.SourceID, &it.Title, &text, &it.Scoring, &facts, &hype, &ai, &aiConfidence); err != nil {
 			return nil, err
 		}
-		it.Excerpt = ingest.Excerpt(text, 160)
+		it.Excerpt = ingest.Excerpt(text, domain.ExcerptLength)
 		it.Signals = scanSignals(facts, hype, ai, aiConfidence)
 		items = append(items, it)
 	}

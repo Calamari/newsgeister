@@ -17,6 +17,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/internal/domain"
+	"app/internal/legal"
 	"app/models"
 	"app/services"
 )
@@ -24,6 +25,9 @@ import (
 // ErrHandleTaken is a handle someone has, or that is reserved for its former
 // owner.
 var ErrHandleTaken = errors.New("This handle is taken.")
+
+// TermsMessage is the error of a sign-up without "I accept the terms".
+const TermsMessage = "Please accept the terms to create an account."
 
 // HandleRule checks a handle against the rules (length, characters, reserved
 // words) and that nobody but userID has or holds it. A new account passes 0.
@@ -60,11 +64,10 @@ func CheckHandle(ctx context.Context, handle string, userID int64) error {
 		return err
 	}
 	if !taken {
-		taken, err = db.Table("handle_reservations").
-			WhereEq("handle", handle).
-			WhereNe("user_id", userID).
-			Where("reserved_until", ">", date.Now(ctx)).
-			Exists(ctx)
+		// A deleted account's handle is reserved for no one (user_id null).
+		err = db.From(ctx).QueryRowContext(ctx, `select exists (select from handle_reservations
+			where handle = $1 and user_id is distinct from $2 and reserved_until > $3)`,
+			handle, userID, date.Now(ctx)).Scan(&taken)
 		if err != nil {
 			return err
 		}
@@ -85,6 +88,9 @@ type NewAccount struct {
 	VerifiedAt *time.Time
 	Provider   *social.Provider
 	ProviderID *string
+	// TermsAccepted records that the person ticked "I accept the terms"
+	// (internal/legal.CurrentTerms) at sign-up.
+	TermsAccepted bool
 }
 
 // Create creates the account with the default settings. A handle someone
@@ -99,6 +105,10 @@ func Create(ctx context.Context, a NewAccount) (*models.User, error) {
 		Provider:        a.Provider,
 		ProviderID:      a.ProviderID,
 		Settings:        db.JSON[domain.Settings]{V: domain.DefaultSettings()},
+	}
+	if a.TermsAccepted {
+		version, now := legal.CurrentTerms.Version, date.Now(ctx)
+		user.TermsVersion, user.TermsAcceptedAt = &version, &now
 	}
 	if err := CheckHandle(ctx, user.Handle, 0); err != nil {
 		return nil, handleError(err)

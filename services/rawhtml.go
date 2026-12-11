@@ -1,8 +1,11 @@
 package services
 
 import (
+	"errors"
+
 	"context"
 	"fmt"
+	"go.laravel.com/config"
 	"strings"
 	"time"
 
@@ -23,6 +26,10 @@ func (r *RawHTML) Put(ctx context.Context, key string, body []byte) error {
 
 func (r *RawHTML) Get(ctx context.Context, key string) ([]byte, error) {
 	return storage.Use(r.Disk).Get(ctx, key)
+}
+
+func (r *RawHTML) Delete(ctx context.Context, key string) error {
+	return storage.Use(r.Disk).Delete(ctx, key)
 }
 
 // Prune deletes the day directories older than Retention and returns how
@@ -95,4 +102,21 @@ func dayOf(dir, layout string) (time.Time, bool) {
 	t, err := time.Parse(layout, strings.TrimPrefix(dir, "raw/"))
 
 	return t, err == nil
+}
+
+// Exports keeps people's data exports (ZIP files) on a storage disk under
+// exports/, for domain.RetainExports.
+type Exports struct {
+	Disk string
+}
+
+// exportsDisk reads EXPORTS_DISK, by default the raw HTML's disk (MinIO
+// locally, S3 in production).
+func exportsDisk(env *config.Env, disks map[string]config.Disk) string {
+	return env.Value("EXPORTS_DISK", rawHTMLDisk(env, disks), func(name string) (string, error) {
+		if _, ok := disks[name]; !ok {
+			return "", errors.New("names no storage disk")
+		}
+		return name, nil
+	})
 }

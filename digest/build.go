@@ -178,6 +178,13 @@ func Compose(ctx context.Context, user *models.User, d Digest, now time.Time) (E
 		return Email{}, err
 	}
 	m.SettingsURL += "#digest"
+	for _, page := range []string{"impressum", "privacy", "terms"} {
+		link, err := urls.Route(ctx, "legal."+page)
+		if err != nil {
+			return m, err
+		}
+		m.LegalURLs = append(m.LegalURLs, link)
+	}
 	if m.FriendsURL, err = urls.Route(ctx, "friends"); err != nil {
 		return Email{}, err
 	}

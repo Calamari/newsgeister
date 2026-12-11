@@ -7,6 +7,7 @@ import (
 
 	"go.laravel.com/date"
 
+	"app/internal/domain"
 	"app/internal/store"
 	"app/services"
 )
@@ -113,7 +114,7 @@ func (PruneConversations) Handle(ctx context.Context) error {
 	if n > 0 {
 		slog.InfoContext(ctx, "Old agent conversations deleted.", "conversations", n)
 	}
-	_, err = svc.Store.ForgetFlagReaders(ctx, before)
+	_, err = svc.Store.ForgetFlagReaders(ctx, date.Now(ctx).Add(-domain.RetainEvalFlagReaders))
 
 	return err
 }

@@ -66,7 +66,7 @@ func Label(ctx context.Context, st LabelStore, labeller decide.Decider, id int64
 	if errors.Is(err, ErrNotFound) {
 		return nil
 	}
-	if err != nil {
+	if err != nil || article.Reserved {
 		return err
 	}
 

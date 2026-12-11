@@ -1,5 +1,6 @@
-import { TextField } from '@ds';
 import { useEffect, useState } from 'react';
+
+import { TextInput } from './TextInput';
 
 interface Props {
     /** The handle the field starts with, e.g. the current one in Settings. */
@@ -8,6 +9,8 @@ interface Props {
     error?: string;
     /** Extra words under the field, before the live check. */
     hint?: string;
+    /** The field's label: "Handle" unless a guest page passes its own language's. */
+    label?: string;
     /** Called with every change, for forms that keep their data in state. */
     onValueChange?: (value: string) => void;
 }
@@ -22,7 +25,7 @@ interface Availability {
  * The handle field: a TextField named `handle` that asks the server, while
  * someone types, whether the handle is free, and says so in its hint.
  */
-export function HandleField({ initial = '', error, hint, onValueChange }: Props) {
+export function HandleField({ initial = '', error, hint, label = 'Handle', onValueChange }: Props) {
     const [value, setValue] = useState(initial);
     const [check, setCheck] = useState<Availability | null>(null);
     const handle = value.trim().replace(/^@/, '').toLowerCase();
@@ -50,11 +53,11 @@ export function HandleField({ initial = '', error, hint, onValueChange }: Props)
     }, [handle, initial]);
 
     const live = check && check.handle === handle ? check.message : '';
-    const message = error ?? (live || hint || '3 to 30 letters, digits or _. This is how others see you.');
+    const message = live || hint || '3 to 30 letters, digits or _. This is how others see you.';
 
     return (
-        <TextField
-            label="Handle"
+        <TextInput
+            label={label}
             name="handle"
             value={value}
             onChange={(event) => {
@@ -66,6 +69,7 @@ export function HandleField({ initial = '', error, hint, onValueChange }: Props)
             spellCheck={false}
             required
             aria-invalid={error || (check && check.handle === handle && !check.available) ? true : undefined}
+            error={error}
             hint={message}
         />
     );

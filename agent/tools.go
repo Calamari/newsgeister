@@ -61,9 +61,15 @@ func (t tools) Story(ctx context.Context, untrusted func(string) string) (string
 	}
 	fmt.Fprintf(&b, "Why it was shown: %s\n\n", s.Why)
 
-	title, text, err := services.From(ctx).Store.ItemText(ctx, s.ID)
+	title, text, reserved, err := services.From(ctx).Store.ItemText(ctx, s.ID)
 	if err != nil {
 		return "", err
+	}
+	if reserved {
+		// No text of it reaches a model (ADR 0009): the title and link only.
+		b.WriteString("Text: not available. The publisher reserves text and data mining, so NewsGeister keeps only the title and the link; say so if asked about its content.\n\n")
+		b.WriteString(untrusted("Title: " + title))
+		return b.String(), nil
 	}
 	text, _ = ai.Trim(text, t.maxChars)
 	b.WriteString(untrusted("Title: " + title + "\n\n" + s.What + "\n\n" + text))

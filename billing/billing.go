@@ -1036,18 +1036,23 @@ func endDuplicate(ctx context.Context, client billing.Provider, userID int64, cu
 // account can be deleted all the same.
 func CloseAccount(ctx context.Context, userID int64) error {
 	svc := services.From(ctx)
-	if !svc.Billing.Enabled {
-		live, err := svc.Store.HasLiveSubscription(ctx, userID)
-		if err != nil {
-			return err
-		}
-		if live {
-			return fmt.Errorf("billing: user %d has a live subscription but billing is off; end it in the Mollie dashboard first", userID)
-		}
-	}
 	var customerID string
 	var ok bool
 	if err := db.Transaction(ctx, func(ctx context.Context) error {
+		if !svc.Billing.Enabled {
+			// Mollie can't be reached: a subscription that still looks live
+			// (often a "pending" one from a checkout that was left) is ended
+			// here only, and an admin checks it at Mollie. The deletion must
+			// not wait for that: the person was told their account goes.
+			ended, err := svc.Store.EndSubscriptionsLocally(ctx, userID)
+			if err != nil {
+				return err
+			}
+			if len(ended) > 0 {
+				slog.ErrorContext(ctx, "Billing is off: a deleted account's subscriptions were ended in the database only. "+
+					"Check them in the Mollie dashboard and cancel them there.", "user", userID, "subscriptions", ended)
+			}
+		}
 		var err error
 		customerID, ok, err = svc.Store.CloseBillingCustomer(ctx, userID)
 		return err

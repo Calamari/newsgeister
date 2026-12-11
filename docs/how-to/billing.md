@@ -259,13 +259,13 @@ It also shows the number of paid people; this calendar year's and last year's pa
 
 ## Closing an account
 
-`billing.CloseAccount` (for account deletion in phase 8, which must call it first: the billing tables keep a user from being deleted until it has run):
+`billing.CloseAccount` (account deletion calls it first, `docs/how-to/accounts.md`: the billing tables keep a user from being deleted until it has run):
 
-- **The customer becomes a tombstone at once**, in one transaction: `closed_at` is set and the person is taken off it and off its payments, subscriptions and duplicates (`user_id` null), so the account can be deleted. The payments, the receipts and their tax facts (amount, country, evidence, tax mode) stay for the books; the receipts keep the email they were sent to.
+- **The customer becomes a tombstone at once**, in one transaction: `closed_at` is set and the person is taken off it and off its payments, subscriptions and duplicates (`user_id` null), so the account can be deleted. The payments, the receipts and their tax facts (amount, country, evidence, tax mode) stay for the books; the receipts lose the email they were sent to when the account is deleted (`docs/how-to/legal.md` has the reasoning, for the tax adviser).
 - **Then Mollie is gone through**: every live subscription is ended, open payments are cancelled where Mollie lets them, and every paid payment without a receipt (one that paid for no period the person had) is refunded in full. Payments with a receipt stay: those periods were had.
 - **A payment that comes later is refunded too.** A checkout left open in another tab, paid after closing, reaches the app by its webhook; for a tombstone, the job refunds it in full and never makes a subscription. The hourly check goes through closed customers daily for 30 days, and until a failed refund went through.
 - If Mollie doesn't answer, a job (`billing.closed`) tries again; the account can be deleted all the same.
-- With billing off, it refuses while a stored subscription is live (end it in the Mollie dashboard first).
+- With billing off, Mollie can't be reached: a stored subscription that still looks live is ended in the database only, and an error in the log names it. Cancel it in the Mollie dashboard by hand. The account is deleted all the same.
 
 ## An email change
 

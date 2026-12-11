@@ -66,19 +66,41 @@ func (s *Store) CloseBillingCustomer(ctx context.Context, userID int64) (custome
 	err = s.db(ctx).QueryRowContext(ctx, `
 		update billing_customers set closed_at = $2, user_id = null, sync_version = sync_version + 1
 		where user_id = $1 returning provider_customer_id`, userID, now).Scan(&customerID)
+	ok = err == nil
 	if isNoRows(err) {
-		return "", false, s.closePlan(ctx, userID)
+		err = nil
 	}
 	if err != nil {
 		return "", false, err
 	}
+	// Without a customer row there should be no other billing rows either;
+	// should one be left all the same, it lets go of the person too, or
+	// it would block the deletion for good.
 	for _, table := range []string{"billing_payments", "billing_subscriptions", "billing_duplicates"} {
 		if _, err := s.exec(ctx, `update `+table+` set user_id = null where user_id = $1`, userID); err != nil {
 			return "", false, err
 		}
 	}
 
-	return customerID, true, s.closePlan(ctx, userID)
+	return customerID, ok, s.closePlan(ctx, userID)
+}
+
+// EndSubscriptionsLocally marks the person's subscriptions that still
+// charge (pending or active) as canceled by the app, in the database only,
+// and returns their provider IDs. billing.CloseAccount uses it while
+// billing is off, when the provider can't be reached: an admin checks them
+// at the provider by hand.
+func (s *Store) EndSubscriptionsLocally(ctx context.Context, userID int64) ([]string, error) {
+	now := s.now(ctx).UTC()
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		update billing_subscriptions set status = 'canceled', canceled_at = coalesce(canceled_at, $2),
+			ended_by = coalesce(ended_by, 'app'), updated_at = $2
+		where user_id = $1 and status in ('pending', 'active') returning provider_subscription_id`, userID, now)
+	if err != nil {
+		return nil, err
+	}
+
+	return scanStrings(rows)
 }
 
 func (s *Store) closePlan(ctx context.Context, userID int64) error {
@@ -345,7 +367,7 @@ func (s *Store) addReceipt(ctx context.Context, userID int64, provider, paymentI
 	return receipts[0], true, nil
 }
 
-const receiptColumns = `number, coalesce(user_id, 0), provider_payment_id, email, amount_cents, currency, net_cents, tax_cents,
+const receiptColumns = `number, coalesce(user_id, 0), provider_payment_id, coalesce(email, ''), amount_cents, currency, net_cents, tax_cents,
 	vat_rate_basis_points, tax_mode, vat_country, vat_evidence, interval, period_start, period_end, paid_at, created_at`
 
 func scanReceipts(rows *sql.Rows) ([]Receipt, error) {

@@ -31,6 +31,12 @@ type SourceSummary struct {
 	ItemsDuplicate      int64      `json:"itemsDuplicate"`
 	ItemsSkipped        int64      `json:"itemsSkipped"`
 	ItemsPending        int64      `json:"itemsPending"`
+	// TDMReservedAt is when an item of the source was first found with a
+	// text and data mining reservation, TDMPolicy the licensing policy it
+	// named (ADR 0009); ItemsReserved counts the window's reserved items.
+	TDMReservedAt *time.Time `json:"tdmReservedAt"`
+	TDMPolicy     string     `json:"tdmPolicy"`
+	ItemsReserved int64      `json:"itemsReserved"`
 }
 
 // ItemSummary is one item in a source's list on the admin page.
@@ -44,6 +50,7 @@ type ItemSummary struct {
 	ReadingMinutes int        `json:"readingMinutes"`
 	DuplicateOf    *int64     `json:"duplicateOf"`
 	Error          string     `json:"error"`
+	TDMReserved    bool       `json:"tdmReserved"`
 }
 
 const summaryQuery = `
@@ -55,7 +62,8 @@ const summaryQuery = `
 		count(i.id) filter (where i.state = 'failed'),
 		count(i.id) filter (where i.state = 'duplicate'),
 		count(i.id) filter (where i.state = 'skipped'),
-		count(i.id) filter (where i.state in ('discovered', 'fetched', 'extracted', 'enriched'))
+		count(i.id) filter (where i.state in ('discovered', 'fetched', 'extracted', 'enriched')),
+		s.tdm_reserved_at, coalesce(s.tdm_policy, ''), count(i.id) filter (where i.tdm_reserved)
 	from sources s
 	left join items i on i.source_id = s.id and i.created_at >= $1`
 
@@ -99,7 +107,7 @@ func (s *Store) SourceSummary(ctx context.Context, id int64, windowStart, dayAgo
 // LatestItems lists a source's newest items.
 func (s *Store) LatestItems(ctx context.Context, sourceID int64, limit int) ([]ItemSummary, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		select id, title, url, state, published_at, created_at, reading_minutes, duplicate_of, error
+		select id, title, url, state, published_at, created_at, reading_minutes, duplicate_of, error, tdm_reserved
 		from items
 		where source_id = $1
 		order by created_at desc, id desc
@@ -119,7 +127,7 @@ func (s *Store) LatestItems(ctx context.Context, sourceID int64, limit int) ([]I
 			readingMinutes, dup sql.NullInt64
 		)
 		err := rows.Scan(&item.ID, &title, &item.URL, &item.State, &publishedAt, &item.CreatedAt,
-			&readingMinutes, &dup, &errMsg)
+			&readingMinutes, &dup, &errMsg, &item.TDMReserved)
 		if err != nil {
 			return nil, err
 		}
@@ -139,12 +147,13 @@ func scanSummary(row scanner) (SourceSummary, error) {
 	var (
 		s                                   SourceSummary
 		title, siteURL, language, lastError sql.NullString
-		lastFetchedAt, nextFetchAt          sql.NullTime
+		lastFetchedAt, nextFetchAt, tdmAt   sql.NullTime
 		interval                            sql.NullInt64
 	)
 	err := row.Scan(&s.ID, &title, &s.URL, &siteURL, &s.Kind, &language, &s.Health, &lastFetchedAt,
 		&lastError, &nextFetchAt, &interval, &s.ConsecutiveFailures,
-		&s.ItemsInWindow, &s.ItemsLast24h, &s.ItemsReady, &s.ItemsFailed, &s.ItemsDuplicate, &s.ItemsSkipped, &s.ItemsPending)
+		&s.ItemsInWindow, &s.ItemsLast24h, &s.ItemsReady, &s.ItemsFailed, &s.ItemsDuplicate, &s.ItemsSkipped, &s.ItemsPending,
+		&tdmAt, &s.TDMPolicy, &s.ItemsReserved)
 	if err != nil {
 		return s, err
 	}
@@ -156,6 +165,7 @@ func scanSummary(row scanner) (SourceSummary, error) {
 	s.LastError = nullString(lastError)
 	s.NextFetchAt = nullTime(nextFetchAt)
 	s.FetchIntervalSecs = interval.Int64
+	s.TDMReservedAt = nullTime(tdmAt)
 
 	return s, nil
 }

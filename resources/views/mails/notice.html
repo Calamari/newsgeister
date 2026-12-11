@@ -1,0 +1,10 @@
+{{template "mail::layout" .}}
+
+{{define "content"}}
+<h1>{{.Heading}}</h1>
+{{range .Lines}}<p style="white-space: pre-line">{{.}}</p>
+{{end}}
+{{if .URL}}{{template "mail::button" (dict "Label" .Button "URL" .URL)}}{{end}}
+{{range .After}}<p style="white-space: pre-line">{{.}}</p>
+{{end}}
+{{end}}

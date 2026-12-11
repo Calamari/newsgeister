@@ -1,10 +1,13 @@
 import { Button, Logo, SideNav } from '@ds';
 import type { NavItem } from '@ds';
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { useEffect, useId, useRef, useState } from 'react';
-import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
-import { Notice, toastLink } from './Notice';
+import { useLocale } from '../lib/i18n';
+import type { TermsUpdate } from '../types/app';
+import { Footer } from './Footer';
+import { Notice, NoticeBox, toastLink } from './Notice';
+import { usePhoneNav } from './PhoneNav';
 
 export type Area = 'stream' | 'sources' | 'friends' | 'stats' | 'agent' | 'settings';
 
@@ -25,17 +28,36 @@ interface Props {
     children?: ReactNode;
 }
 
-/** SideNav draws plain links; plain left clicks become Inertia visits so the page doesn't reload. */
-function visitInApp(event: MouseEvent<HTMLDivElement>) {
-    const link = (event.target as HTMLElement).closest('a');
-    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-        return;
+/**
+ * The banner about new terms: non-blocking, with what changed and an Accept
+ * button. It shows the page's `termsUpdate` unless given an `update`.
+ */
+export function TermsBanner({ update }: { update?: TermsUpdate }) {
+    const page = usePage().props.termsUpdate;
+    const locale = useLocale();
+    const termsUpdate = update ?? page;
+    if (!termsUpdate) {
+        return null;
     }
-    if (link.origin !== window.location.origin || link.target) {
-        return;
-    }
-    event.preventDefault();
-    router.visit(link.pathname + link.search + link.hash);
+
+    return (
+        <NoticeBox
+            status="warn"
+            title="New terms"
+            actions={
+                <>
+                    <Button size="sm" onClick={() => router.post('/terms/acceptance')}>
+                        Accept
+                    </Button>
+                    <Link className="app-link app-underline meta" href="/terms">
+                        Read the terms
+                    </Link>
+                </>
+            }
+        >
+            <span lang={locale}>{termsUpdate.changes}</span> Version {termsUpdate.version}.
+        </NoticeBox>
+    );
 }
 
 /**
@@ -43,7 +65,8 @@ function visitInApp(event: MouseEvent<HTMLDivElement>) {
  * with the SideNav, and the person's handle on the right. Where AppShell has
  * the "Public feed" chip it links to the person's public page of
  * recommendations, the only public thing about them; it adds Sign out.
- * On narrow screens the SideNav folds away behind a Menu button.
+ * On phones the SideNav and the header's links fold behind a Menu button
+ * (PhoneNav). Every screen ends with the Footer.
  */
 export function UserShell({ title, area, children }: Props) {
     const { props, flash } = usePage();
@@ -56,31 +79,17 @@ export function UserShell({ title, area, children }: Props) {
     const nav = items.map((item) =>
         item.key === 'friends' && unread > 0 ? { ...item, label: `${item.label} · ${count}` } : item,
     );
-    const [menuOpen, setMenuOpen] = useState(false);
-    const navRef = useRef<HTMLDivElement>(null);
-    const navId = useId();
-    const menuId = useId();
-
-    useEffect(() => {
-        if (menuOpen) {
-            navRef.current?.querySelector('a')?.focus();
-        }
-    }, [menuOpen]);
-
-    function closeMenu(event: KeyboardEvent<HTMLDivElement>) {
-        if (event.key === 'Escape' && menuOpen) {
-            setMenuOpen(false);
-            document.getElementById(menuId)?.focus();
-        }
-    }
-
-    function visit(event: MouseEvent<HTMLDivElement>) {
-        visitInApp(event);
-        if (event.defaultPrevented) {
-            setMenuOpen(false);
-        }
-    }
-
+    const userLinks = (
+        <>
+            <Link className="app-link app-underline" href={`/@${handle}/recommends`}>
+                My recommendations
+            </Link>
+            <Link className="app-link app-signout" href="/logout" method="post" as="button">
+                Sign out
+            </Link>
+        </>
+    );
+    const phone = usePhoneNav();
     return (
         <div className="ng-shell">
             <Head title={title} />
@@ -90,53 +99,46 @@ export function UserShell({ title, area, children }: Props) {
                         <Logo />
                     </Link>
                     <div className="ng-shell__user table">
-                        <span className="app-menu">
-                            <Button
-                                size="sm"
-                                id={menuId}
-                                aria-expanded={menuOpen}
-                                aria-controls={navId}
-                                onClick={() => setMenuOpen((open) => !open)}
-                            >
-                                Menu
-                            </Button>
+                        {phone.button}
+                        <span className="app-desktop-only">
+                            <Link className="app-link app-underline" href={`/@${handle}/recommends`}>
+                                My recommendations
+                            </Link>
                         </span>
-                        <Link className="app-link app-underline" href={`/@${handle}/recommends`}>
-                            My recommendations
-                        </Link>
                         <span>@{handle}</span>
-                        <Link className="app-link app-signout" href="/logout" method="post" as="button">
-                            Sign out
-                        </Link>
+                        <span className="app-desktop-only">
+                            <Link className="app-link app-signout" href="/logout" method="post" as="button">
+                                Sign out
+                            </Link>
+                        </span>
                     </div>
                 </header>
                 <div className="ng-shell__body">
-                    <div
-                        ref={navRef}
-                        id={navId}
-                        className={menuOpen ? 'app-sidenav app-sidenav--open' : 'app-sidenav'}
-                        onClick={visit}
-                        onKeyDown={closeMenu}
-                    >
-                        <SideNav
-                            items={nav}
-                            active={area}
-                            footer={
-                                !canUpgrade ? undefined : (
-                                    <Link className="app-link app-underline" href="/settings#plan">
-                                        Upgrade
-                                    </Link>
-                                )
-                            }
-                        />
-                    </div>
+                    {phone.panel({
+                        extra: userLinks,
+                        children: (
+                            <SideNav
+                                items={nav}
+                                active={area}
+                                footer={
+                                    !canUpgrade ? undefined : (
+                                        <Link className="app-link app-underline" href="/settings#plan">
+                                            Upgrade
+                                        </Link>
+                                    )
+                                }
+                            />
+                        ),
+                    })}
                     <main className="ng-shell__main app-stack">
+                        <TermsBanner />
                         {typeof flash.toast === 'string' && (
                             <Notice link={toastLink(flash.toastLink)}>{flash.toast}</Notice>
                         )}
                         {children}
                     </main>
                 </div>
+                <Footer />
             </div>
         </div>
     );

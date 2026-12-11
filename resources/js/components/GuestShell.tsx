@@ -2,42 +2,61 @@ import { Logo } from '@ds';
 import { Head, Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
+import { useLocale, useTexts } from '../lib/i18n';
+import type { SharedProps } from '../types/app';
+import { Footer } from './Footer';
 import { Notice } from './Notice';
 
 interface Props {
     /** The browser title. */
     title: string;
-    /** A wider column, for the landing page. */
+    /** A wider column, for the landing page and the legal pages. */
     wide?: boolean;
     children?: ReactNode;
 }
 
+const texts = {
+    en: { signIn: 'Sign in', signUp: 'Sign up', stream: 'Your stream', account: 'Account' },
+    de: { signIn: 'Anmelden', signUp: 'Registrieren', stream: 'Dein Stream', account: 'Konto' },
+};
+
 /**
- * The frame of the screens for people who are not signed in: the logo, a sign
- * in or sign up link, and one narrow column. It reuses the AppShell classes
- * without the SideNav and handle, which a guest doesn't have.
+ * The frame of the screens for people who are not signed in (and of the
+ * legal pages for everyone): the logo, sign in and sign up links (or the way
+ * back to the stream), one narrow column and the Footer with the language
+ * switch. It reuses the AppShell classes without the SideNav and handle,
+ * which a guest doesn't have.
  */
 export function GuestShell({ title, wide, children }: Props) {
-    const { url, flash } = usePage();
+    const { url, flash, props } = usePage();
     const path = url.split('?')[0];
+    const t = useTexts(texts);
+    const locale = useLocale();
+    // Error pages can render without the shared props.
+    const signedIn = (props.auth as SharedProps['auth'] | undefined)?.user != null;
 
     return (
         <div className="ng-shell">
             <Head title={title} />
             <div className="ng-shell__inner">
                 <header className="ng-shell__header">
-                    <Link className="ng-shell__home" href="/">
+                    <Link className="ng-shell__home" href={signedIn ? '/stream' : '/'}>
                         <Logo />
                     </Link>
-                    <nav className="app-guestnav nav" aria-label="Account">
-                        {path !== '/login' && (
-                            <Link className="app-link" href="/login">
-                                Sign in
+                    <nav className="app-guestnav nav" aria-label={t.account} lang={locale}>
+                        {signedIn && (
+                            <Link className="app-link" href="/stream">
+                                {t.stream}
                             </Link>
                         )}
-                        {path !== '/register' && (
+                        {!signedIn && path !== '/login' && (
+                            <Link className="app-link" href="/login">
+                                {t.signIn}
+                            </Link>
+                        )}
+                        {!signedIn && path !== '/register' && (
                             <Link className="app-link" href="/register">
-                                Sign up
+                                {t.signUp}
                             </Link>
                         )}
                     </nav>
@@ -46,6 +65,7 @@ export function GuestShell({ title, wide, children }: Props) {
                     {typeof flash.toast === 'string' && <Notice>{flash.toast}</Notice>}
                     {children}
                 </main>
+                <Footer />
             </div>
         </div>
     );

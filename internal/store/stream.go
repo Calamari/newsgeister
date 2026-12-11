@@ -604,14 +604,18 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, la
 			st.Labels = []string{}
 		}
 		st.Signals = scanSignals(facts, hype, ai, aiConfidence)
-		st.Image = webImage(st.Image)
+		// No publisher's picture is shown: loading it would send the
+		// reader's address to the publisher's host, and a picture is more
+		// than the excerpt we may show (ADR 0009). Tiles draw their
+		// placeholder art.
+		st.Image = ""
 		switch {
 		case summary != "":
 			st.What, st.WhatKind = summary, WhatSummary
 		case original != "":
 			st.What, st.WhatKind = original, WhatOriginal
 		default:
-			st.What, st.WhatKind = ingest.Excerpt(excerpt, 240), WhatExcerpt
+			st.What, st.WhatKind = ingest.Excerpt(excerpt, domain.ExcerptLength), WhatExcerpt
 		}
 		stories = append(stories, st)
 	}
@@ -625,17 +629,6 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, la
 func sure(key string) string {
 	return `(e.llm_scored or coalesce(case when jsonb_typeof(e.confidences -> (` + key + `)) = 'number'
 		then (e.confidences ->> (` + key + `))::float8 end, 0) >= $4)`
-}
-
-// webImage keeps only https images: a page served over https would block
-// others, and anything else is no picture.
-func webImage(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return ""
-	}
-
-	return u.String()
 }
 
 // ownItem is the condition under which item i is one of person $1's own:

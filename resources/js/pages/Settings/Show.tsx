@@ -1,4 +1,4 @@
-import { Button, Card, Checkbox, OptionCard, PageHeader, SegmentedControl, SelectField, Slider, TextField } from '@ds';
+import { Button, Card, Checkbox, OptionCard, PageHeader, SegmentedControl, SelectField, Slider } from '@ds';
 import { router, useForm } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -9,12 +9,15 @@ import { HandleField } from '../../components/HandleField';
 import { PlanBox, UNPAID_CHECKOUT } from '../../components/PlanBox';
 import type { CheckoutReturn } from '../../components/PlanBox';
 import { HandleAvatar } from '../../components/HandleAvatar';
+import { AccountDeletion, DataExport } from '../../components/AccountData';
+import type { ExportView } from '../../components/AccountData';
 import { CardHeading } from '../../components/Layout';
 import { TextLink } from '../../components/TextLink';
 import { UserShell } from '../../components/UserShell';
 import type { BillingView } from '../../types/billing';
 import type { Person } from '../../types/social';
 import type { Presentation } from '../../types/stream';
+import { TextInput } from '../../components/TextInput';
 
 interface Settings {
     handle: string;
@@ -66,6 +69,9 @@ interface Props {
     digest: DigestView;
     /** The digest's times, 05:00 to 11:00 every half hour. */
     digestTimes: string[];
+    dataExport: ExportView;
+    /** False for an account made with a provider: deleting it is confirmed by email. */
+    hasPassword: boolean;
 }
 
 const presentationStyles: {
@@ -117,6 +123,8 @@ export default function Show({
     blocked,
     digest,
     digestTimes,
+    dataExport,
+    hasPassword,
 }: Props) {
     const form = useForm<Settings>({
         ...settings,
@@ -352,7 +360,9 @@ export default function Show({
                                     })}
                                 </div>
                                 {form.errors.presentation && (
-                                    <p className="app-error meta">{form.errors.presentation}</p>
+                                    <p className="app-error meta" role="alert">
+                                        {form.errors.presentation}
+                                    </p>
                                 )}
                                 {plan === 'free' ? (
                                     <p className="meta ng-muted">
@@ -373,6 +383,14 @@ export default function Show({
             </form>
             {/* The email fields sit in the settings form's layout but belong to this one (their form attribute). */}
             <EmailForm />
+            <div className="app-columns">
+                <div className="app-stack">
+                    <DataExport view={dataExport} />
+                </div>
+                <div className="app-stack">
+                    <AccountDeletion handle={settings.handle} hasPassword={hasPassword} />
+                </div>
+            </div>
         </UserShell>
     );
 }
@@ -466,7 +484,7 @@ function EmailFields({
                     </>
                 )}
             </p>
-            <TextField
+            <TextInput
                 label="New email"
                 name="email"
                 type="email"
@@ -474,10 +492,10 @@ function EmailFields({
                 form={EMAIL_FORM}
                 value={change.data.email}
                 onChange={(event) => change.setData('email', event.target.value)}
-                hint={change.errors.email}
+                error={change.errors.email}
             />
             {check.password ? (
-                <TextField
+                <TextInput
                     label="Current password"
                     name="current_password"
                     type="password"
@@ -485,7 +503,8 @@ function EmailFields({
                     form={EMAIL_FORM}
                     value={change.data.current_password}
                     onChange={(event) => change.setData('current_password', event.target.value)}
-                    hint={change.errors.current_password ?? 'We ask for it before your email changes.'}
+                    error={change.errors.current_password}
+                    hint={'We ask for it before your email changes.'}
                 />
             ) : (
                 !check.confirmed && (

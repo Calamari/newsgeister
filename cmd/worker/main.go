@@ -1,7 +1,8 @@
 // Command worker runs the queue worker, which processes queued jobs and
 // workflows. It is `laravel queue:work`: arguments are queue:work options,
 // such as --concurrency=4 or --stop-when-empty. Without --queue it works
-// every queue, in queues.Order: account mail, billing (Mollie's webhook
+// every queue, in queues.Order: account mail, privacy (data export and
+// account deletion), billing (Mollie's webhook
 // calls), the morning digest, then jobs.Queues (discovery, reading, agent,
 // ingest, then scoring), one job at a time unless --concurrency says otherwise.
 //

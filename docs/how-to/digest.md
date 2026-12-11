@@ -54,7 +54,7 @@ The email ID goes to the provider as its idempotency key (Resend's `Idempotency-
 
 **Mailer errors** are retried with backoff (1, 5, 15, then every 30 minutes) for up to 3 hours after the digest's time; each failed delivery counts in `attempts` and keeps the last error (addresses replaced by `[address]`, whatever their case or script). After 3 hours a row still `sending` is `failed` with reason `mailer`; one still `queued` (never built: the workers were down) is `skipped` with reason `late`. A job that fails for another reason before the email was stored marks the row `failed` with reason `error`.
 
-Statuses: `queued`, `sending`, `sent`, `skipped` (`nothing_new`, `late`, `off`, `no_address`), `failed` (`mailer`, `error`). The daily prune (`digest.Prune`, 04:37) closes rows still open two days after their time, deletes the story links' hit records older than a day and rows older than 90 days.
+Statuses: `queued`, `sending`, `sent`, `skipped` (`nothing_new`, `late`, `off`, `no_address`), `failed` (`mailer`, `error`). The daily purge (`privacy:prune`, 03:17, which runs `digest.Prune`) closes rows still open two days after their time, deletes the story links' hit records older than a day and rows older than 90 days.
 
 ## Links
 

@@ -22,10 +22,14 @@ import (
 
 type ChooseHandle struct {
 	Handle string `json:"handle" transform:"lowercase"`
+	Terms  bool   `json:"terms"`
 }
 
 func (f *ChooseHandle) Rules() validation.Rules {
-	return validation.For(f, rule.Field(&f.Handle, rule.Required, accounts.HandleRule(0)))
+	return validation.For(f,
+		rule.Field(&f.Handle, rule.Required, accounts.HandleRule(0)),
+		rule.Field(&f.Terms, rule.Accepted.Message(accounts.TermsMessage)),
+	)
 }
 
 func Create(r *web.Request) *web.Response {
@@ -77,11 +81,12 @@ func Store(r *web.Request) *web.Response {
 	now := date.Now(r)
 	user, err := social.SignUp(r, func(ctx context.Context) (*models.User, error) {
 		return accounts.Create(ctx, accounts.NewAccount{
-			Handle:     form.Handle,
-			Email:      pending.Email,
-			VerifiedAt: &now,
-			Provider:   &pending.Provider,
-			ProviderID: &pending.ID,
+			Handle:        form.Handle,
+			Email:         pending.Email,
+			VerifiedAt:    &now,
+			Provider:      &pending.Provider,
+			ProviderID:    &pending.ID,
+			TermsAccepted: true,
 		})
 	})
 	if errors.Is(err, social.ErrInviteUsed) {

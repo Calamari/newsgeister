@@ -116,14 +116,14 @@ func TestTheJobsPanelCountsEachQueue(t *testing.T) {
 	asAdmin(client).Get("/admin/jobs").AssertOK().AssertInertia("Admin/Jobs/Index").
 		AssertProp("queues.0.queue", "mail").
 		AssertProp("queues.0.waiting", 0.0).
-		AssertProp("queues.12.queue", "odd").
-		AssertProp("queues.12.failed", 1.0).
-		AssertProp("queues.8.queue", "enrich").
-		AssertProp("queues.8.waiting", 3.0).
-		AssertProp("queues.8.running", 1.0).
-		AssertProp("queues.8.delayed", 1.0).
-		AssertProp("queues.8.failed", 2.0).
-		AssertProp("queues.8.failed24h", 1.0).
+		AssertProp("queues.13.queue", "odd").
+		AssertProp("queues.13.failed", 1.0).
+		AssertProp("queues.9.queue", "enrich").
+		AssertProp("queues.9.waiting", 3.0).
+		AssertProp("queues.9.running", 1.0).
+		AssertProp("queues.9.delayed", 1.0).
+		AssertProp("queues.9.failed", 2.0).
+		AssertProp("queues.9.failed24h", 1.0).
 		AssertProp("running.0.name", "items.enrich").
 		AssertProp("running.0.queue", "enrich").
 		AssertProp("running.0.attempt", 2.0).
@@ -206,12 +206,14 @@ func TestTheAdminNeverShowsAPayload(t *testing.T) {
 func assetVersion(t *testing.T, html string) string {
 	t.Helper()
 
-	version := regexp.MustCompile(`"version":"([^"]*)"`).FindStringSubmatch(html)
-	if version == nil {
+	// The page object ends with its version; props (the terms banner) may
+	// carry a "version" of their own before it.
+	versions := regexp.MustCompile(`"version":"([^"]*)"`).FindAllStringSubmatch(html, -1)
+	if versions == nil {
 		t.Fatal("the page has no asset version")
 	}
 
-	return version[1]
+	return versions[len(versions)-1][1]
 }
 
 // pingFailed dispatches a real job onto the database queue and moves it
@@ -238,13 +240,13 @@ func TestAnAdminRetriesAFailedJob(t *testing.T) {
 	id := pingFailed(t, client)
 	admin := asAdmin(client).From("/admin/jobs")
 
-	admin.Get("/admin/jobs").AssertProp("failed.jobs.0.jobId", id).AssertProp("queues.6.failed", 1.0)
+	admin.Get("/admin/jobs").AssertProp("failed.jobs.0.jobId", id).AssertProp("queues.7.failed", 1.0)
 	admin.Post("/admin/jobs/failed/"+id+"/retries", nil).
 		AssertRedirect("/admin/jobs").AssertFlash("toast", "Retried: the job is back on the default queue.")
 	client.AssertDatabaseCount("failed_jobs", 0)
 	client.AssertDatabaseCount("jobs", 1)
-	admin.Get("/admin/jobs").AssertProp("queues.6.queue", "default").AssertProp("queues.6.waiting", 1.0).
-		AssertProp("queues.6.failed", 0.0).AssertProp("failed.jobs", []any{})
+	admin.Get("/admin/jobs").AssertProp("queues.7.queue", "default").AssertProp("queues.7.waiting", 1.0).
+		AssertProp("queues.7.failed", 0.0).AssertProp("failed.jobs", []any{})
 
 	// A second press finds it gone and pushes nothing.
 	admin.Post("/admin/jobs/failed/"+id+"/retries", nil).AssertFlash("toast", "That job isn’t in the failed jobs anymore.")
@@ -341,8 +343,8 @@ func TestTheSchedulerRecordsEachTasksLastRun(t *testing.T) {
 		AssertProp("schedule.0.lastRun.succeeded", false).
 		AssertProp("schedule.0.lastRun.durationMs", 1500.0).
 		AssertProp("schedule.0.lastRun.error", "mail to [address] failed").
-		AssertProp("schedule.9.name", "digest:queue-due").
-		AssertProp("schedule.9.lastRun.succeeded", true).
+		AssertProp("schedule.8.name", "digest:queue-due").
+		AssertProp("schedule.8.lastRun.succeeded", true).
 		AssertPropMissing("schedule.1.lastRun.task")
 
 	client.Travel(time.Hour)

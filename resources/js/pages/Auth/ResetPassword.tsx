@@ -1,42 +1,65 @@
-import { Button, Card, PageHeader, TextField } from '@ds';
+import { Button, Card, PageHeader } from '@ds';
 import { Form } from '@inertiajs/react';
 
 import { GuestShell } from '../../components/GuestShell';
+import { useServerMessage, useTexts } from '../../lib/i18n';
+import { TextInput } from '../../components/TextInput';
 
 interface Props {
     token: string;
     email: string;
 }
 
+const texts = {
+    en: {
+        title: 'Choose a new password',
+        email: 'Email',
+        password: 'New password',
+        hint: 'At least 8 characters.',
+        submit: 'Save the password',
+    },
+    de: {
+        title: 'Neues Passwort wählen',
+        email: 'E-Mail',
+        password: 'Neues Passwort',
+        hint: 'Mindestens 8 Zeichen.',
+        submit: 'Passwort speichern',
+    },
+};
+
 export default function ResetPassword({ token, email }: Props) {
+    const t = useTexts(texts);
+    const message = useServerMessage();
+
     return (
-        <GuestShell title="Choose a new password">
-            <PageHeader title="Choose a new password" />
+        <GuestShell title={t.title}>
+            <PageHeader title={t.title} />
             <Card>
                 <Form action="/reset-password" method="post" resetOnError={['password']}>
                     {({ errors, processing }) => (
                         <div className="app-stack">
                             <input type="hidden" name="token" value={token} />
-                            <TextField
-                                label="Email"
+                            <TextInput
+                                label={t.email}
                                 name="email"
                                 type="email"
                                 autoComplete="email"
                                 defaultValue={email}
                                 required
-                                hint={errors.email ?? errors.token}
+                                error={message(errors.email ?? errors.token)}
                             />
-                            <TextField
-                                label="New password"
+                            <TextInput
+                                label={t.password}
                                 name="password"
                                 type="password"
                                 autoComplete="new-password"
                                 required
-                                hint={errors.password ?? 'At least 8 characters.'}
+                                error={message(errors.password)}
+                                hint={t.hint}
                             />
                             <div>
                                 <Button type="submit" variant="primary" disabled={processing}>
-                                    Save the password
+                                    {t.submit}
                                 </Button>
                             </div>
                         </div>

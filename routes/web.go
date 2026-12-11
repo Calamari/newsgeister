@@ -34,6 +34,8 @@ import (
 	"app/handlers/cancellations"
 	"app/handlers/checkouts"
 	"app/handlers/comments"
+	"app/handlers/contacts"
+	"app/handlers/deletions"
 	"app/handlers/devcomponents"
 	"app/handlers/devmail"
 	"app/handlers/digestlinks"
@@ -42,6 +44,7 @@ import (
 	"app/handlers/emailchanges"
 	"app/handlers/emailverifications"
 	"app/handlers/events"
+	"app/handlers/exports"
 	"app/handlers/friendrequests"
 	"app/handlers/friends"
 	"app/handlers/friendsearch"
@@ -50,6 +53,10 @@ import (
 	"app/handlers/invitelinks"
 	"app/handlers/invites"
 	"app/handlers/itemopens"
+	"app/handlers/legalpages"
+	"app/handlers/locales"
+	"app/handlers/notices"
+	"app/handlers/objections"
 	"app/handlers/optouts"
 	"app/handlers/passwordlinks"
 	"app/handlers/passwordresets"
@@ -71,14 +78,28 @@ import (
 	"app/handlers/stats"
 	"app/handlers/stream"
 	"app/handlers/subscriptions"
+	"app/handlers/termsacceptances"
 	"app/handlers/verifiedemails"
 	"app/handlers/votes"
 	"app/handlers/welcome"
+	"app/internal/legal"
+	"app/limits"
 	"app/social"
 )
 
 func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/", welcome.Show).Name("welcome")
+	// The legal pages and the language switch, signed in or out.
+	for _, page := range legal.Pages {
+		route.Get("/"+page, legalpages.Show).Name("legal." + page)
+	}
+	// The contact form, linked from the Impressum: it mails LEGAL_EMAIL.
+	route.Get("/contact", contacts.Show).Name("contact.show").
+		Middleware(middleware.ThrottlePerMinute(60).WithBucket("contact-form"))
+	route.Post("/contact", contacts.Store).Name("contact.store").
+		Middleware(middleware.ThrottlePerMinute(5).WithBucket("contact"))
+	route.Post("/locale", locales.Store).Name("locale.store").
+		Middleware(middleware.ThrottlePerMinute(30).WithBucket("locale"))
 	route.Get("/handles/{handle}", handles.Show).
 		Middleware(middleware.ThrottlePerMinute(60).WithBucket("handles")).Name("handles.show")
 	// Signed in or not: a signed-in person may come back from their provider
@@ -88,10 +109,20 @@ func Web(route *routing.Router, cfg *config.Config) {
 		Middleware(middleware.ThrottlePerMinute(20).WithBucket("social-callback")).Name("social.callback")
 	route.Get("/email/verify", emailverifications.Show).Name("verification.notice")
 	route.Post("/email/verification-notification", emailverifications.Store).
-		Middleware(middleware.ThrottlePerMinute(6).WithBucket("verification-resend")).Name("verification.send")
+		Middleware(middleware.ThrottlePerMinute(6).WithLimits(limits.VerificationLinksPerDay).WithBucket("verification-resend")).Name("verification.send")
 	route.Get("/settings/email/{user}/{hash}", emailchanges.Show).
 		Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(6).WithBucket("email-changes")).
 		Name("email-changes.show")
+
+	// The notice form (Art. 16 DSA) and the objection to a decision (Art.
+	// 20), signed in or out; the objection link is signed per report and
+	// party (docs/how-to/moderation.md).
+	route.Get("/reports/new", notices.Create).Name("reports.create").
+		Middleware(middleware.ThrottlePerMinute(60).WithBucket("report-form"))
+	route.Get("/reports/{report}/objection/{party}", objections.Show).Name("reports.objection.show").
+		Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(30).WithBucket("objections"))
+	route.Post("/reports/{report}/objection/{party}", objections.Store).Name("reports.objection.store").
+		Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(5).WithBucket("objections"))
 
 	// Social pages that work signed in or out. Every social route goes
 	// through social.Checked, which refuses an answer that didn't ask
@@ -132,10 +163,10 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Get("/login", sessions.Create).Name("login")
 		route.Post("/login", sessions.Store).Middleware(middleware.ThrottlePerMinute(20).WithBucket("login"))
 		route.Get("/register", registrations.Create).Name("register")
-		route.Post("/register", registrations.Store).Middleware(middleware.ThrottlePerMinute(5).WithBucket("register"))
+		route.Post("/register", registrations.Store).Middleware(middleware.ThrottlePerMinute(5).WithLimits(limits.RegistrationsPerIPDay).WithBucket("register"))
 		route.Get("/forgot-password", passwordlinks.Create).Name("password.request")
 		route.Post("/forgot-password", passwordlinks.Store).
-			Middleware(middleware.ThrottlePerMinute(5).WithBucket("password-links"))
+			Middleware(middleware.ThrottlePerMinute(5).WithLimits(limits.PasswordLinksPerIPDay).WithBucket("password-links"))
 		route.Get("/reset-password/{token}", passwordresets.Create).Name("password.reset")
 		route.Post("/reset-password", passwordresets.Store).
 			Middleware(middleware.ThrottlePerMinute(10).WithBucket("password-resets"))
@@ -147,6 +178,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 		route.Post("/logout", sessions.Destroy).Name("logout")
+		route.Post("/terms/acceptance", termsacceptances.Store).Name("terms.acceptance.store").
+			Middleware(middleware.ThrottlePerMinute(10).WithBucket("terms"))
 
 		// Settings stay open before the email is verified, so a mistyped
 		// address can be corrected.
@@ -154,8 +187,20 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Put("/settings", settings.Update).Name("settings.update").
 			Middleware(middleware.ThrottlePerMinute(10).WithBucket("settings"))
 		route.Post("/settings/email", emailchanges.Store).Name("email-changes.store").
-			Middleware(middleware.ThrottlePerMinute(5).WithBucket("email-change-requests"))
+			Middleware(middleware.ThrottlePerMinute(5).WithLimits(limits.EmailChangesPerDay).WithBucket("email-change-requests"))
 		route.Get("/settings/email/confirmation", socialconfirmations.Create).Name("social-confirmations.create")
+
+		// "Download my data" and "Delete my account" (docs/how-to/accounts.md).
+		route.Post("/settings/exports", exports.Store).Name("exports.store").
+			Middleware(middleware.ThrottlePerMinute(5).WithBucket("exports"))
+		route.Get("/exports/{export}", exports.Show).Name("exports.show").
+			Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(30).WithBucket("export-downloads"))
+		route.Post("/settings/deletion", deletions.Store).Name("deletions.store").
+			Middleware(middleware.ThrottlePerMinute(5).WithBucket("deletions"))
+		route.Get("/settings/deletion/{user}/confirmation", deletions.Confirm).Name("deletions.confirmation").
+			Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(10).WithBucket("deletions"))
+		route.Post("/settings/deletion/{user}/confirmation", deletions.Destroy).Name("deletions.destroy").
+			Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(5).WithBucket("deletions"))
 		route.Get("/email/verify/{id}/{hash}", verifiedemails.Show).
 			Middleware(middleware.ThrottlePerMinute(6).WithBucket("verification-verify")).Name("verification.verify")
 
@@ -260,6 +305,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Post("/labels/{label}/merges", adminlabelmerges.Store).Name("labels.merges.store")
 			route.Get("/reports", adminreports.Index).Name("reports.index")
 			route.Patch("/reports/{report}", adminreports.Update).Name("reports.update")
+			route.Patch("/reports/{report}/objection", adminreports.UpdateObjection).Name("reports.objection.update")
 			route.Get("/people", adminpeople.Index).Name("people.index")
 
 			// The jobs panel's actions change what workers run: throttled,

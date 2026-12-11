@@ -78,7 +78,7 @@ A worker takes its queues strictly in the order given, so a long scoring backlog
 In production run at least two kinds of worker:
 
 1. `worker agent --sleep=250ms --concurrency=4` (`laravel agent:work`): the agent's replies, checked for every 0.25 s. The person waits on the Agent page for each one, and a worker that sleeps the usual seconds between empty checks adds them to every reply.
-2. `worker --queue=mail,billing,discovery,reading,agent,default,enrich-preview --concurrency=4`: everything else a person waits for, and ingest; it lists `agent` as a backstop.
+2. `worker --queue=mail,privacy,billing,discovery,reading,agent,default,enrich-preview --concurrency=4`: everything else a person waits for, and ingest; it lists `agent` as a backstop.
 3. `worker digest`: the morning digests alone, with 2 job slots, so a big morning doesn't slow the stream for everyone (`docs/how-to/digest.md`, Workers).
 4. `worker --queue=enrich-preview,enrich,summaries,labels,shadow` with the concurrency the scoring model allows (Laya: 1 per instance).
 

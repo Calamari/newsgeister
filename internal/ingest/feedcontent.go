@@ -59,7 +59,7 @@ var blockElements = map[string]bool{
 }
 
 // Excerpt turns text or an HTML snippet into one line of plain text of at
-// most limit runes, cut after a word with "…".
+// most limit runes, the "…" included, cut after a word.
 func Excerpt(content string, limit int) string {
 	extracted, err := ExtractFeedContent(content, 1)
 	if err != nil {
@@ -71,7 +71,7 @@ func Excerpt(content string, limit int) string {
 		return text
 	}
 
-	cut := string(runes[:limit])
+	cut := string(runes[:limit-1])
 	if i := strings.LastIndex(cut, " "); i > limit/2 {
 		cut = cut[:i]
 	}

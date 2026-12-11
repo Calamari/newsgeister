@@ -8,6 +8,7 @@ import { Notice } from '../../components/Notice';
 import { StorySignals, kindLabel, readersText } from '../../components/StorySignals';
 import { UserShell } from '../../components/UserShell';
 import type { Signals, SourceRow, StreamLimits } from '../../types/sources';
+import { TextInput } from '../../components/TextInput';
 
 interface Option {
     sourceId: number;
@@ -150,11 +151,12 @@ function Found({ discovery, preview, limits }: { discovery: Discovery; preview: 
                                         { value: 'strong_only', label: 'Only strong matches' },
                                     ]}
                                 />
-                                <TextField
+                                <TextInput
                                     label="Topics to watch for (optional)"
                                     name="topics"
                                     placeholder="for example harbour, city council"
-                                    hint={errors.topics ?? errors.sourceId ?? 'Separate topics with commas.'}
+                                    error={errors.topics ?? errors.sourceId}
+                                    hint={'Separate topics with commas.'}
                                 />
                             </div>
                             <p className="meta ng-muted">
@@ -273,7 +275,7 @@ export default function Add({ discovery, preview, catalogue, limits }: Props) {
                         <p className="meta ng-muted">Step 1</p>
                         <CardHeading>Feed or page address</CardHeading>
                         <form onSubmit={check} className="app-searchrow">
-                            <TextField
+                            <TextInput
                                 label="Address"
                                 hideLabel
                                 name="url"
@@ -283,10 +285,8 @@ export default function Add({ discovery, preview, catalogue, limits }: Props) {
                                 value={address.data.url}
                                 onChange={(event) => address.setData('url', event.target.value)}
                                 required
-                                hint={
-                                    address.errors.url ??
-                                    'Works with RSS and Atom feeds, and with pages that link to one.'
-                                }
+                                error={address.errors.url}
+                                hint={'Works with RSS and Atom feeds, and with pages that link to one.'}
                             />
                             <Button type="submit" disabled={address.processing || address.data.url.trim() === ''}>
                                 {discovery ? 'Check again' : 'Check'}

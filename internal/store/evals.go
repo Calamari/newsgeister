@@ -383,7 +383,7 @@ func (s *Store) PickEvalSample(ctx context.Context, now, since time.Time, n int)
 	return s.exec(ctx, `
 		insert into eval_samples (item_id, day, created_at)
 		select i.id, $1::date, $3 from items i
-		where i.state in ('enriched', 'ready') and i.created_at >= $2
+		where i.state in ('enriched', 'ready') and i.created_at >= $2 and not i.tdm_reserved
 			and not exists (select from eval_samples es where es.day = $1::date)
 			and not exists (select from eval_samples es where es.item_id = i.id)
 		order by random()

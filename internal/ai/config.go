@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -234,6 +235,26 @@ func (c Config) Scorer(name string) (Route, error) {
 
 	return route, nil
 }
+
+// Paid reports whether calls to provider's model cost money: the model has
+// a price above zero in the table, or, not in the table, the provider has
+// one (an Anthropic model added without a price is still paid for). Laya,
+// the fake provider and anything local have no price and are never paid.
+func (c Config) Paid(provider, model string) bool {
+	if price, ok := c.Prices[provider+"/"+model]; ok {
+		return price.paid()
+	}
+	prefix := provider + "/"
+	for key, price := range c.Prices {
+		if strings.HasPrefix(key, prefix) && price.paid() {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (p Price) paid() bool { return p.Input > 0 || p.Output > 0 || p.CacheRead > 0 || p.CacheWrite > 0 }
 
 // Cost prices a call's usage; it is nil when the model has no price in the
 // table.

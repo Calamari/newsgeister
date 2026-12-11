@@ -1,4 +1,4 @@
-# Admin overview and jobs panel
+# Admin overview, reports, sources and jobs panel
 
 `/admin` and `/admin/jobs` are for signed-in admins (`laravel users:make-admin <handle>`, see `docs/how-to/accounts.md`). Everyone else gets a 404 on the pages and on their actions. Guests are sent to sign in first, as on every other admin page (`/admin/sources`, `/admin/people`, …): the sign-in page says nothing about what is behind it, and after signing in a reader gets the same 404.
 
@@ -16,11 +16,16 @@ At the top is one warning for each thing that needs an admin now. A warning stay
 | N sources are failing | `sources.health = 'failing'` | `/admin/sources` |
 | N reports are open | `reports.status = 'open'` | `/admin/reports` |
 
-How long a queue's oldest job may wait (`queues/queues.go`): `mail` 2 min, `billing` 5 min, `digest` 30 min, `discovery` 2 min, `reading` 10 min, `agent` 1 min, `default` 30 min, `enrich-preview` 5 min, `enrich`, `summaries` and `labels` 6 h, `shadow` 24 h, any other queue 30 min.
+How long a queue's oldest job may wait (`queues/queues.go`): `mail` 2 min, `privacy` (data exports and account deletions) 5 min, `billing` 5 min, `digest` 30 min, `discovery` 2 min, `reading` 10 min, `agent` 1 min, `default` 30 min, `enrich-preview` 5 min, `enrich`, `summaries` and `labels` 6 h, `shadow` 24 h, any other queue 30 min.
 
 Each warning's link says where it goes ("Open the jobs", "Open the people", …).
 
 Below are the tiles, one per admin page with its headline number: sources (and how many fail), active labels, open reports, people (and how many pay), what model calls cost in the last 30 days (as on `/admin/costs`), eval entries, and jobs (failed in 24 h, waiting and running). Each tile links to its page. The cost is a sum over every model call of 30 days, so the overview keeps it for a minute (in the app's cache): the tile can be up to a minute behind `/admin/costs`. There is no daily rollup of costs to read instead (`stats_daily` holds reading, not costs). The admin navigation starts with Overview; the logo leads there too.
+
+## Reports (`/admin/reports`) and sources
+
+- **Reports**: notices about notes, comments and pages, with the deadline state, the history and the objections. How to decide them, and what the people involved are told: `docs/how-to/moderation.md`.
+- **Sources** (`/admin/sources`): a source whose publisher reserved text and data mining (a `tdm-reservation` header or meta tag, or `/.well-known/tdmrep.json`) says it "reserves text and data mining", since when, the publisher's policy link if any, and how many of its stories are reserved. Its stories keep their title, link and a feed excerpt of at most 200 characters; their text isn't stored and no model reads it (ADR 0009, `docs/how-to/ingest.md`).
 
 ## Jobs panel (`/admin/jobs`)
 

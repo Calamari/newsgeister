@@ -43,6 +43,8 @@ type Services struct {
 	Labels   Labels
 	Social   Social
 	Billing  Billing
+	Legal    Legal
+	Exports  Exports
 	// PreviewMailer is the mailer the development previews (digest:preview)
 	// send through: the default one when it is the log or Mailpit on this
 	// machine, otherwise the log, so a preview never reaches a real inbox.
@@ -170,7 +172,7 @@ func New(env *config.Env, app *laravel.App) Services {
 	client := ingest.NewClient(cfg, st)
 	raw := &RawHTML{
 		Disk:      rawHTMLDisk(env, app.Config().Filesystems.Disks),
-		Retention: time.Duration(env.Int("RAW_HTML_RETENTION_DAYS", 30)) * 24 * time.Hour,
+		Retention: time.Duration(env.Int("RAW_HTML_RETENTION_DAYS", int(domain.RetainRawHTML/domain.Day))) * domain.Day,
 	}
 
 	models := newAI(env, app.Config().App.Env, st)
@@ -191,7 +193,7 @@ func New(env *config.Env, app *laravel.App) Services {
 				Free: env.Int("AGENT_DAILY_MESSAGES_FREE", env.Int("AGENT_DAILY_MESSAGES", domain.DefaultAgentCaps.Free)),
 				Paid: env.Int("AGENT_DAILY_MESSAGES_PAID", domain.DefaultAgentCaps.Paid),
 			},
-			Retention: 30 * 24 * time.Hour,
+			Retention: domain.RetainAgentConversations,
 		},
 		Labels: Labels{
 			MaxActive:       env.Int("LABELS_MAX_ACTIVE", 60),
@@ -227,7 +229,7 @@ func New(env *config.Env, app *laravel.App) Services {
 		Social: Social{
 			EmailKey:                emailKey(env, app.Config().App),
 			InvitesOpenRegistration: env.Bool("INVITES_OPEN_REGISTRATION", true),
-			InviteLifetime:          30 * 24 * time.Hour,
+			InviteLifetime:          domain.RetainInvites,
 			RequestsPerDay:          env.Int("FRIEND_REQUESTS_PER_DAY", 30),
 			RecommendationsPerDay:   env.Int("RECOMMENDATIONS_PER_DAY", 50),
 			EmailInvitesPerDay:      env.Int("EMAIL_INVITES_PER_DAY", 10),
@@ -236,6 +238,8 @@ func New(env *config.Env, app *laravel.App) Services {
 			InvitesPerAddress:       3,
 		},
 		Billing:       newBilling(env, app.Config().App),
+		Legal:         newLegal(env),
+		Exports:       Exports{Disk: exportsDisk(env, app.Config().Filesystems.Disks)},
 		PreviewMailer: mailers.PreviewMailer(env, app.Config().Mail.Mailer),
 		Stream: Stream{
 			Window:        time.Duration(env.Int("STREAM_WINDOW_DAYS", 3)) * 24 * time.Hour,

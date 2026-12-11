@@ -1,6 +1,10 @@
 package commands
 
-import laravel "go.laravel.com"
+import (
+	laravel "go.laravel.com"
+
+	"app/privacy"
+)
 
 var All = []laravel.Command{
 	&Inspire{},
@@ -13,4 +17,5 @@ var All = []laravel.Command{
 	&SetPlan{},
 	&PreviewDigest{},
 	&RunDigests{},
+	&privacy.PruneCommand{},
 }

@@ -27,6 +27,9 @@ type Email struct {
 	FriendsURL          string
 	SettingsURL         string
 	UnsubscribeURL      string
+	// LegalURLs are the Impressum, the privacy policy and the terms, for
+	// the footer.
+	LegalURLs []string
 }
 
 // EmailStory is a story of the email.
@@ -71,8 +74,10 @@ type emailTexts struct {
 	// ShortMonths are the months' usual short forms (German ones carry
 	// their own dot where they have one: "Jan.", "Mai").
 	ShortMonths [12]string
-	DateFormat  string
-	ShortDate   string
+	// Legal are the footer's labels of the Impressum, privacy and terms.
+	Legal      [3]string
+	DateFormat string
+	ShortDate  string
 }
 
 var emailLanguages = map[string]emailTexts{
@@ -99,6 +104,7 @@ var emailLanguages = map[string]emailTexts{
 		Weekdays:    [7]string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"},
 		Months:      [12]string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"},
 		ShortMonths: [12]string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"},
+		Legal:       [3]string{"Legal notice", "Privacy", "Terms"},
 		DateFormat:  "%[1]s, %[2]d %[3]s",
 		ShortDate:   "%d %s, %s",
 	},
@@ -125,6 +131,7 @@ var emailLanguages = map[string]emailTexts{
 		Weekdays:    [7]string{"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"},
 		Months:      [12]string{"Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"},
 		ShortMonths: [12]string{"Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."},
+		Legal:       [3]string{"Impressum", "Datenschutz", "Nutzungsbedingungen"},
 		DateFormat:  "%[1]s, %[2]d. %[3]s",
 		ShortDate:   "%d. %s, %s",
 	},
@@ -149,9 +156,12 @@ type emailView struct {
 	Settings  string
 	Unsub     string
 	UnsubURL  string
+	Legal     []legalLink
 	S         styles
 	Dark      template.CSS
 }
+
+type legalLink struct{ Label, URL string }
 
 type storyView struct {
 	Title, Source, Time, What, Why, URL string
@@ -242,6 +252,11 @@ func (m Email) Build() mail.Message {
 		UnsubURL: m.UnsubscribeURL,
 		S:        emailStyles,
 		Dark:     darkCSS,
+	}
+	for i, url := range m.LegalURLs {
+		if i < len(t.Legal) {
+			view.Legal = append(view.Legal, legalLink{Label: t.Legal[i], URL: url})
+		}
 	}
 	var titles []string
 	for _, s := range m.Stories {

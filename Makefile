@@ -6,7 +6,8 @@ RUN := scripts/run.sh
 
 .DEFAULT_GOAL := help
 .PHONY: help setup start laya stop logs psql dev web components mollie-fake worker fetcher scheduler fetch-once scoring \
-	score-backfill eval digest-preview migrate migrate-fresh db-reset seed seed-social test lint check-internal build
+	score-backfill eval digest-preview migrate migrate-fresh db-reset seed seed-social test lint check-internal build \
+	browser-check
 
 help: ## List the make targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -47,7 +48,7 @@ components: ## Build assets, start the web server and print the component librar
 mollie-fake: ## Run a fake Mollie for trying billing without a key (docs/how-to/billing.md)
 	go run ./cmd/molliefake
 
-worker: ## Run the queue worker on every queue (mail, billing, digest, discovery, reading, agent, ingest, scoring) and the agent worker
+worker: ## Run the queue worker on every queue (mail, privacy, billing, digest, discovery, reading, agent, ingest, scoring) and the agent worker
 	go build -o storage/framework/worker ./cmd/worker
 	$(RUN) worker scripts/workers.sh storage/framework/worker
 
@@ -90,6 +91,10 @@ seed-social: ## Demo people @mara, @jonas, @lea (paid) with friends and recommen
 test: ## Run all tests: Go (needs `make start`) and frontend type check
 	go test ./...
 	npm run types:check
+
+browser-check: ## Load the pages in Chromium; fail on any request to another host or CSP violation (app must run; EMAIL= PASSWORD= for signed-in pages)
+	@node -e "require('playwright')" 2>/dev/null || { echo "needs Playwright: npm install -g playwright && npx playwright install chromium"; exit 1; }
+	BASE_URL=$${BASE_URL:-$$(grep '^APP_URL=' .env | cut -d= -f2-)} node tests/browser/no-third-party.cjs
 
 lint: ## gofmt, go vet, internal/ import rule, frontend lint and format
 	@out=$$(gofmt -l $$(go list -f '{{.Dir}}' ./...)); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi

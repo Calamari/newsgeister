@@ -78,6 +78,9 @@ func (p *Processor) advance(ctx context.Context, item domain.Item) error {
 			item.State = domain.StateDiscovered
 		} else if err != nil {
 			return err
+		} else if tdm := TDMFromHTML(page.Body, page.Header.Get("Content-Type")); tdm.Reserved {
+			// Fetched before reservations were looked for.
+			return p.reserve(ctx, item, tdm)
 		}
 	case domain.StateExtracted:
 		return p.dedup(ctx, item)
@@ -89,7 +92,11 @@ func (p *Processor) advance(ctx context.Context, item domain.Item) error {
 
 	if item.State == domain.StateDiscovered {
 		var err error
-		page, err = p.fetch(ctx, item)
+		var tdm TDM
+		page, tdm, err = p.fetch(ctx, item)
+		if tdm.Reserved {
+			return p.reserve(ctx, item, tdm)
+		}
 		if IsPermanent(err) {
 			return p.fromFeed(ctx, item, err)
 		}
@@ -135,27 +142,81 @@ func (p *Processor) fromFeed(ctx context.Context, item domain.Item, cause error)
 	return p.dedup(ctx, item)
 }
 
-func (p *Processor) fetch(ctx context.Context, item domain.Item) (*Response, error) {
+// fetch fetches the item's page and keeps its raw HTML, unless the
+// rightsholder reserves text and data mining: in the origin's
+// tdmrep.json, the page's response headers or its meta tags, each
+// superseding the one before (TDMRep). A reserved page isn't stored; its
+// reservation comes back instead.
+func (p *Processor) fetch(ctx context.Context, item domain.Item) (*Response, TDM, error) {
+	tdm, err := p.Client.TDMFile(ctx, item.URL, p.Config.ArticleMaxWait)
+	if err != nil && !IsPermanent(err) {
+		return nil, TDM{}, err
+	}
+	if tdm.Reserved {
+		return nil, tdm, nil
+	}
+
 	header := http.Header{}
 	header.Set("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5")
 
 	res, err := p.Client.Get(ctx, item.URL, header, p.Config.ArticleMaxWait)
 	if err != nil {
-		return nil, err
+		return nil, TDM{}, err
 	}
+	if originOf(res.URL.String()) != originOf(item.URL) {
+		// Redirected to another site: its file applies.
+		if tdm, err = p.Client.TDMFile(ctx, res.URL.String(), p.Config.ArticleMaxWait); err != nil && !IsPermanent(err) {
+			return nil, TDM{}, err
+		}
+	}
+	tdm = tdm.override(TDMFromHeader(res.Header))
 	if !isHTML(res.Header.Get("Content-Type")) {
-		return nil, Permanent(fmt.Errorf("not an HTML page (%s)", res.Header.Get("Content-Type")))
+		if tdm.Reserved {
+			return nil, tdm, nil
+		}
+		return nil, TDM{}, Permanent(fmt.Errorf("not an HTML page (%s)", res.Header.Get("Content-Type")))
+	}
+	if tdm = tdm.override(TDMFromHTML(res.Body, res.Header.Get("Content-Type"))); tdm.Reserved {
+		return nil, tdm, nil
 	}
 
 	fetchedAt := p.Now(ctx)
 	if err := p.Raw.Put(ctx, RawKey(item.ID, fetchedAt), res.Body); err != nil {
-		return nil, fmt.Errorf("store raw HTML: %w", err)
+		return nil, TDM{}, fmt.Errorf("store raw HTML: %w", err)
 	}
 	if err := p.Store.MarkFetched(ctx, item.ID, fetchedAt, res.URL.String(), res.Header.Get("Content-Type")); err != nil {
-		return nil, err
+		return nil, TDM{}, err
 	}
 
-	return res, nil
+	return res, tdm, nil
+}
+
+// reserve keeps only the item's title, link and a short excerpt of its
+// feed entry, and sends it on without a model reading it (ADR 0009).
+func (p *Processor) reserve(ctx context.Context, item domain.Item, tdm TDM) error {
+	if item.FetchedAt != nil {
+		if err := p.Raw.Delete(ctx, RawKey(item.ID, *item.FetchedAt)); err != nil {
+			return fmt.Errorf("delete raw HTML: %w", err)
+		}
+	}
+	excerpt := Excerpt(item.FeedContent, domain.ExcerptLength)
+	if err := p.Store.MarkReserved(ctx, item.ID, excerpt, tdm.Policy, p.Now(ctx)); err != nil {
+		return err
+	}
+	item.Simhash = nil
+	item.State = domain.StateExtracted
+
+	return p.dedup(ctx, item)
+}
+
+// originOf is the scheme and host of an address.
+func originOf(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+
+	return u.Scheme + "://" + u.Host
 }
 
 // stored reads the raw HTML of an item fetched in an earlier attempt, with
