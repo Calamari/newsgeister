@@ -1070,7 +1070,7 @@ func (f *Fake) checkoutPage(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		f.expire(p)
 		data = pageData{Title: "Pay (fake)", Back: p.RedirectURL,
-			Lines: []string{p.Description, fmt.Sprintf("%s (placeholder amount from the app's configuration). Status: %s.", p.Amount, p.Status)}}
+			Lines: []string{p.Description, fmt.Sprintf("%s, the amount the app asked for. This is a local fake: nothing is charged. Status: %s.", p.Amount, p.Status)}}
 		if p.Status == "open" {
 			data.Actions = []action{{"card", "Pay by card (Visa, Germany)"}, {"card-at", "Pay by card (Visa, Austria)"},
 				{"sepa", "Pay with iDEAL (SEPA mandate, Netherlands)"}, {"failed", "Fail the payment"}, {"canceled", "Cancel"}}
