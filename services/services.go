@@ -259,14 +259,19 @@ func rawConnection(ctx context.Context, fn func(conn *pgx.Conn) error) error {
 // emailKey reads EMAIL_HMAC_KEY: required in production; elsewhere a key
 // derived from APP_KEY stands in. It must not be APP_KEY itself, so that
 // rotating APP_KEY leaves the opt-out list readable.
-func emailKey(env *config.Env, app config.App) []byte {
-	key := env.Value("EMAIL_HMAC_KEY", "", func(value string) (string, error) {
-		if value == app.Key {
-			return "", errors.New("is APP_KEY; it needs a key of its own, since rotating APP_KEY would make the opt-out list unreadable")
-		}
+// CheckEmailKey refuses EMAIL_HMAC_KEY when it is APP_KEY: the opt-out list
+// is kept under it, so it must outlive a rotation of APP_KEY. (Not an
+// env.Value parse error, which would quote the key in the startup error.)
+func CheckEmailKey(env *config.Env, app config.App) error {
+	if key := env.String("EMAIL_HMAC_KEY", ""); key != "" && key == app.Key {
+		return errors.New("config: EMAIL_HMAC_KEY is APP_KEY; it needs a key of its own, since rotating APP_KEY would make the opt-out list unreadable")
+	}
 
-		return value, nil
-	})
+	return nil
+}
+
+func emailKey(env *config.Env, app config.App) []byte {
+	key := env.String("EMAIL_HMAC_KEY", "")
 	if key == "" {
 		if app.Env == config.Production {
 			env.Require("EMAIL_HMAC_KEY")

@@ -54,6 +54,9 @@ func Options() laravel.Options {
 		Jobs:      slices.Concat(jobs.All, agent.Jobs, social.Jobs),
 
 		Services: laravel.BuildServices(services.New),
+		Register: func(app *laravel.Registrar) error {
+			return services.CheckEmailKey(app.Env(), app.Config().App)
+		},
 	}
 }
 

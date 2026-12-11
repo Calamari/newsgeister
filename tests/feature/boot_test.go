@@ -60,6 +60,9 @@ func TestProductionNeedsAnEmailKeyOfItsOwn(t *testing.T) {
 			if !strings.Contains(err.Error(), "EMAIL_HMAC_KEY") {
 				t.Errorf("error = %v, want it to name EMAIL_HMAC_KEY", err)
 			}
+			if key := env["EMAIL_HMAC_KEY"]; key != "" && strings.Contains(err.Error(), key) {
+				t.Errorf("error = %v, want it without the key", err)
+			}
 		})
 	}
 }
