@@ -46,7 +46,7 @@ func insertJob(t *testing.T, ctx context.Context, j job) {
 		started = j.started.UTC()
 	}
 	_, err := db.Exec(ctx, `insert into jobs (queue, payload, attempts, reserved_at, available_at, created_at, started_at)
-		values ($1, $2, $3, $4, $5, $5, $6)`, j.queue, payload, j.attempts, reserved, j.available.UTC(), started)
+		values ($1, $2, $3, $4, $5, least($5::timestamp, now()::timestamp), $6)`, j.queue, payload, j.attempts, reserved, j.available.UTC(), started)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,16 +163,25 @@ func TestTheAdminNeverShowsAPayload(t *testing.T) {
 		AssertPropMissing("running.0.payload")
 
 	// The partial reload the page makes every 5 seconds.
-	version := regexp.MustCompile(`"version":"([^"]*)"`).FindStringSubmatch(page.Body)
-	if version == nil {
-		t.Fatal("the page has no asset version")
-	}
-	admin.WithHeader("X-Inertia-Version", version[1]).WithHeader("X-Inertia", "true").
+	admin.WithHeader("X-Inertia-Version", assetVersion(t, page.Body)).WithHeader("X-Inertia", "true").
 		WithHeader("X-Inertia-Partial-Component", "Admin/Jobs/Index").
 		WithHeader("X-Inertia-Partial-Data", "now,queues,running,failed,schedule").
 		Get("/admin/jobs").
 		AssertOK().AssertDontSee(payloadMarker).AssertDontSee("jane.doe@example.com").
 		AssertProp("failed.jobs.0.error", "mail: the server refused [address] for good")
+}
+
+// assetVersion is the Inertia asset version in a page's HTML, which an
+// Inertia request must send.
+func assetVersion(t *testing.T, html string) string {
+	t.Helper()
+
+	version := regexp.MustCompile(`"version":"([^"]*)"`).FindStringSubmatch(html)
+	if version == nil {
+		t.Fatal("the page has no asset version")
+	}
+
+	return version[1]
 }
 
 // pingFailed dispatches a real job onto the database queue and moves it

@@ -36,15 +36,30 @@ type QueueCounts struct {
 // QueueCounts counts every queue that has jobs or failed jobs. A
 // reservation older than lease has lapsed, as the database driver sees
 // it.
+//
+// It reads no payload: the totals come from jobs_queue_id_index, the
+// running jobs from jobs_reserved_index and the delayed ones from
+// jobs_delayed_index (a job due later was dispatched with a delay or
+// released with a backoff: its available_at is after its created_at, and
+// no worker holds it). Waiting is the rest. The oldest waiting job is the
+// queue's lowest id that waits, which is the one a worker takes next; its
+// age counts from when it became due.
 func (s *Store) QueueCounts(ctx context.Context, now time.Time, lease time.Duration) ([]QueueCounts, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		with j as (
-			select queue,
-				count(*) filter (where (reserved_at is null and available_at <= $1) or reserved_at <= $2) as waiting,
-				count(*) filter (where reserved_at > $2) as running,
-				count(*) filter (where reserved_at is null and available_at > $1) as delayed,
-				min(available_at) filter (where (reserved_at is null and available_at <= $1) or reserved_at <= $2) as oldest
-			from jobs group by queue
+		with totals as (
+			select queue, count(*) as n from jobs group by queue
+		), reserved as (
+			select queue, count(*) filter (where reserved_at > $2) as running
+			from jobs where reserved_at is not null group by queue
+		), delayed as (
+			select queue, count(*) as n from jobs where available_at > created_at and available_at > $1 group by queue
+		), j as (
+			select t.queue, coalesce(r.running, 0) as running, coalesce(d.n, 0) as delayed,
+				t.n - coalesce(r.running, 0) - coalesce(d.n, 0) as waiting,
+				(select o.available_at from jobs o
+					where o.queue = t.queue and ((o.reserved_at is null and o.available_at <= $1) or o.reserved_at <= $2)
+					order by o.id limit 1) as oldest
+			from totals t left join reserved r on r.queue = t.queue left join delayed d on d.queue = t.queue
 		), f as (
 			select queue, count(*) as failed, count(*) filter (where failed_at >= $3) as failed24h
 			from failed_jobs group by queue
@@ -271,7 +286,7 @@ func (s *Store) AdminCounts(ctx context.Context, now, costSince time.Time) (Admi
 			(select count(*) from users),
 			(select count(*) from users u where `+planNow("$1")+` = 'paid'),
 			(select count(*) from eval_entries),
-			(select coalesce(sum(cost), 0)::float8 from ai_calls where at >= $2),
+			(select coalesce(sum(cost), 0)::float8 from ai_calls where at >= $2), -- from ai_calls_at_index alone
 			(select count(*) from ai_calls where at >= $2 and cost is null and error is null),
 			(select count(*) from billing_duplicates where refund_error is not null),
 			(select count(*) from billing_duplicates where kind = 'subscription' and created_at >= $3),
