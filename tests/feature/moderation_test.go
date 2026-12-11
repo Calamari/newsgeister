@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.laravel.com/config"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/mailtest"
@@ -19,7 +20,11 @@ import (
 	"app/tests"
 )
 
-const site = "http://localhost:8000"
+// page is the address of a page on this site (APP_URL, whatever the
+// environment sets it to).
+func page(client *laraveltest.Client, path string) string {
+	return strings.TrimSuffix(config.From(client.Context()).App.URL, "/") + path
+}
 
 // notice is the notice form's body (Art. 16 DSA) as a guest sends it.
 func notice(location, email string) map[string]any {
@@ -45,8 +50,8 @@ func TestAGuestReportsAnyPageWithANotice(t *testing.T) {
 	emails := mailtest.New(client)
 	person(t, client, "mara")
 
-	client.Get("/reports/new?location="+url.QueryEscape(site+"/@mara/recommends")).AssertOK().
-		AssertInertia("Reports/New").AssertProp("location", site+"/@mara/recommends").AssertProp("signedIn", false)
+	client.Get("/reports/new?location="+url.QueryEscape(page(client, "/@mara/recommends"))).AssertOK().
+		AssertInertia("Reports/New").AssertProp("location", page(client, "/@mara/recommends")).AssertProp("signedIn", false)
 	// Somewhere else is not ours to judge.
 	client.Get("/reports/new?location="+url.QueryEscape("https://elsewhere.example/page")).AssertProp("location", "")
 
@@ -55,10 +60,10 @@ func TestAGuestReportsAnyPageWithANotice(t *testing.T) {
 	client.PostJSON("/reports", notice("https://elsewhere.example/page", "")).AssertInvalid("location")
 
 	client.WithHeader("Accept-Language", "de-DE,de;q=0.9").
-		PostJSON("/reports", notice(site+"/@mara/recommends", "Erika@Example.org")).AssertNoContent()
+		PostJSON("/reports", notice(page(client, "/@mara/recommends"), "Erika@Example.org")).AssertNoContent()
 	client.AssertDatabaseHas("reports", db.Values{
 		"target": "page", "reporter_id": nil, "reporter_name": "Erika Muster", "good_faith": true,
-		"location": site + "/@mara/recommends", "explanation": "This page insults a named person.",
+		"location": page(client, "/@mara/recommends"), "explanation": "This page insults a named person.",
 	})
 	client.AssertDatabaseMissing("reports", db.Values{"reporter_email": "erika@example.org"})
 
@@ -67,7 +72,7 @@ func TestAGuestReportsAnyPageWithANotice(t *testing.T) {
 	if len(got) != 1 || got[0].Subject != "Wir haben deine Meldung erhalten" {
 		t.Fatalf("want one German confirmation, got %+v", got)
 	}
-	if !strings.Contains(strings.Join(got[0].Lines, "\n"), site+"/@mara/recommends") {
+	if !strings.Contains(strings.Join(got[0].Lines, "\n"), page(client, "/@mara/recommends")) {
 		t.Errorf("the confirmation doesn't say where: %v", got[0].Lines)
 	}
 
@@ -81,13 +86,13 @@ func TestOneAddressGetsAFewConfirmationsADay(t *testing.T) {
 	emails := mailtest.New(client)
 	person(t, client, "mara")
 	for range limits.ReportReceiptsPerDay + 1 {
-		client.PostJSON("/reports", notice(site+"/@mara/recommends", "victim@example.org")).AssertNoContent()
+		client.PostJSON("/reports", notice(page(client, "/@mara/recommends"), "victim@example.org")).AssertNoContent()
 	}
 	if got := queuedTo(emails, "victim@example.org", ""); len(got) != limits.ReportReceiptsPerDay {
 		t.Errorf("want %d confirmations, got %d", limits.ReportReceiptsPerDay, len(got))
 	}
 	client.Travel(domain.Day + 1)
-	client.PostJSON("/reports", notice(site+"/@mara/recommends", "victim@example.org")).AssertNoContent()
+	client.PostJSON("/reports", notice(page(client, "/@mara/recommends"), "victim@example.org")).AssertNoContent()
 	if got := queuedTo(emails, "victim@example.org", ""); len(got) != limits.ReportReceiptsPerDay+1 {
 		t.Errorf("the next day: want one more confirmation, got %d in all", len(got))
 	}
@@ -112,7 +117,7 @@ func reportNote(t *testing.T) reportedNote {
 	story := readableStory(t, client, w.mara, "Reported")
 	w.recommendation = recommend(t, client.ActingAs(&w.mara), recommendBody{ItemID: story, Note: "Mr X is a crook"}).ID
 
-	body := notice(site+"/@mara/recommends", "erika@example.org")
+	body := notice(page(client, "/@mara/recommends"), "erika@example.org")
 	body["recommendationId"] = w.recommendation
 	client.PostJSON("/reports", body).AssertNoContent()
 	client.ActingAs(&w.jonas).PostJSON("/reports", map[string]any{
