@@ -69,9 +69,25 @@ The site blocks our requests, usually bot protection that dislikes unknown user 
 
 The worker isn't running (`make worker`), or many items share one host: per host all workers together fetch one page at a time with a 2 s gap, and jobs for a busy host put themselves back on the queue with a random delay. After the first fetch of all seed feeds (about 1,000 items) the backlog takes a while to clear; `--concurrency=8` helps across hosts, not within one.
 
-## `/admin/sources` answers 404
+## `/admin` answers 404
 
-`/admin` is only there for signed-in admins; everyone else gets a 404 (guests are sent to sign in first). Make your account an admin with `laravel users:make-admin <handle>`.
+`/admin` and every page and action under it is only there for signed-in admins; everyone else gets a 404 (guests are sent to sign in first). Make your account an admin with `laravel users:make-admin <handle>`.
+
+## `/admin` warns that a queue's oldest job has waited too long
+
+No worker takes that queue, or too few for the backlog. Check that `make worker` (or `make dev`) runs; a worker started with its own `--queue` list must include the queue (`worker digest` takes only `digest`). `/admin/jobs` shows how many wait and whether any run. Workers take queues in order, so a long `discovery` or `reading` backlog delays the queues after it; more `--concurrency` helps. The limits are in `docs/how-to/admin.md`.
+
+## `/admin` warns that jobs failed
+
+Open `/admin/jobs`: the failed jobs list shows each job's name, queue and the first line of its error (addresses replaced by `[address]`; the full error is in `failed_jobs.error` and the worker's log). Fix the cause first (a key, a provider down, Mailpit not running), then **Retry** the job or **Retry all** on its queue; **Forget** a job that should not run again. `queue: … has run past its RetryFor` means the job kept failing for longer than it may retry: Retry gives it a new dispatch time, so it gets the full window again.
+
+## A running job on `/admin/jobs` is marked, or says "past its timeout"
+
+It has run for 75 % of its timeout or longer. The worker stops an attempt at its timeout and retries it (or fails it after its tries), so "past its timeout" for long means the worker died while holding it: once its lease (60 s) lapses it counts as waiting again and another worker takes it.
+
+## The scheduler on `/admin/jobs` says "not recorded yet"
+
+The scheduler hasn't run that task since `schedule_runs` was added, or doesn't run: start `make scheduler` (`laravel schedule:work`). Tasks with `OnOneRunner` that another scheduler ran are recorded by that one.
 
 ## `/dev/components` answers 404
 

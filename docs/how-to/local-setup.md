@@ -18,7 +18,7 @@ make seed      # the seed news feeds
 make dev       # web on http://127.0.0.1:8000, queue worker, Vite; reloads on changes
 ```
 
-To collect articles, run `make fetcher` (or `make fetch-once`) next to it; see `docs/how-to/ingest.md`. `make dev` runs one worker for account mail, billing, discovery and ingest: run `make scoring` next to it for signals, embeddings and summaries (`docs/how-to/scoring.md`, keys `VOYAGE_API_KEY` and `NEWSGEISTER_ANTHROPIC_API_KEY` or `ANTHROPIC_API_KEY`). The admin pages are at http://127.0.0.1:8000/admin/sources. They are for signed-in admins: sign up at http://127.0.0.1:8000/register, open the verification email in Mailpit at http://127.0.0.1:8125, then run `laravel users:make-admin <handle>` (see `docs/how-to/accounts.md`).
+To collect articles, run `make fetcher` (or `make fetch-once`) next to it; see `docs/how-to/ingest.md`. `make dev` runs one worker for account mail, billing, discovery and ingest: run `make scoring` next to it for signals, embeddings and summaries (`docs/how-to/scoring.md`, keys `VOYAGE_API_KEY` and `NEWSGEISTER_ANTHROPIC_API_KEY` or `ANTHROPIC_API_KEY`). The admin pages start at http://127.0.0.1:8000/admin (an overview with warnings, and the jobs panel at /admin/jobs: `docs/how-to/admin.md`). They are for signed-in admins: sign up at http://127.0.0.1:8000/register, open the verification email in Mailpit at http://127.0.0.1:8125, then run `laravel users:make-admin <handle>` (see `docs/how-to/accounts.md`).
 
 `make help` lists every target. `make stop` stops the app processes started through make (`dev`, `web`, `worker`, `fetcher`, `scoring`) and then the containers.
 

@@ -51,7 +51,7 @@ Each provider's button appears only when both of its keys are set: `GOOGLE_CLIEN
 
 ## Admins
 
-`/admin/*` is for signed-in admins (`users.is_admin`); everyone else gets a 404, and guests are sent to sign in first.
+`/admin` and everything under it is for signed-in admins (`users.is_admin`); everyone else gets a 404, also on the admin actions, and guests are sent to sign in first. The overview and the jobs panel: `docs/how-to/admin.md`.
 
 ```shell
 laravel users:make-admin <handle>            # or: go run . users:make-admin <handle>
