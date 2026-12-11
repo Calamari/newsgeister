@@ -30,7 +30,7 @@ UI concepts: [`designs/`](designs/) (stream, sources, add a source, friends, sta
 
 Entitlements are checked in one place (`internal/domain.Plan.Entitlements`, read through `User.Entitlements(ctx)`), so plan contents can change without touching features.
 
-Paid is a Mollie subscription, monthly or yearly, at €4.00 a month or €40.00 a year (`BILLING_PRICE_MONTHLY`, `BILLING_PRICE_YEARLY`, the same everywhere). Under the default tax mode, `small_business` (§ 19 UStG), no VAT is charged and the receipts say so; `vat` mode adds VAT per payment. The upgrade is a first payment at Mollie's hosted checkout; once it is paid, the app makes the subscription on the mandate it gave. Cancel, Keep, switching between monthly and yearly and changing the payment method are our own pages in Settings, and so are the receipts (our own, numbered without gaps, with the country and tax mode per payment). The plan is derived from the payments as Mollie reports them: Paid until the end of the last paid period, plus a 7-day grace after a failed payment or a chargeback while the subscription runs. Mollie's webhook carries only an id; the app fetches the payment with its own key (ADR 0008, `docs/how-to/billing.md`). Back on Free, earlier recipients-only recommendations keep their audience, the stream returns to Mosaic (the chosen style is kept), and the friends' feed becomes its preview. Without a Mollie key billing is off and `users:plan` sets plans; that is how the app launches, until the business exists and the checklist in `docs/how-to/billing.md` is done.
+Paid is a Mollie subscription, monthly or yearly, at €4.00 a month or €40.00 a year (`BILLING_PRICE_MONTHLY`, `BILLING_PRICE_YEARLY`, the same everywhere). Under the default tax mode, `small_business` (§ 19 UStG), no VAT is charged and the receipts say so; `vat` mode adds VAT per payment. The upgrade is a first payment at Mollie's hosted checkout; once it is paid, the app makes the subscription on the mandate it gave. Cancel, Keep, switching between monthly and yearly and changing the payment method are our own pages in Settings, and so are the receipts (our own, numbered without gaps, with the country and tax mode per payment). The plan is derived from the payments as Mollie reports them: Paid until the end of the last paid period, plus a 7-day grace after a failed payment or a chargeback while the subscription runs. It is worked out from those stored dates whenever it is read, so it ends on time even when Mollie can't be asked or billing is off; `users.plan` is a cache. Mollie's webhook carries only an id; the app fetches the payment with its own key (ADR 0008, `docs/how-to/billing.md`). Back on Free, earlier recipients-only recommendations keep their audience, the stream returns to Mosaic (the chosen style is kept), and the friends' feed becomes its preview. Without a Mollie key billing is off and `users:plan` sets plans; that is how the app launches, until the business exists and the checklist in `docs/how-to/billing.md` is done.
 
 ## 3. The principle that keeps it affordable
 
@@ -347,20 +347,26 @@ reports(id, reporter_id, recommendation_id, comment_id, target[note|comment], sn
         reason, status[open|hidden|dismissed], handled_by, handled_at, created_at)
       -- recommendation_id and comment_id are set null when those go; snapshot keeps the text
 
-billing_customers(user_id pk, provider, provider_customer_id, dashboard_url, paid_until, past_due_since,
-                  grace_ends, plan_paid_through, payment_method, sync_version, synced_at, …)
-      -- one Mollie customer per person, made at the first upgrade; the standing as last derived
+billing_customers(id, user_id unique → null when closed, provider, provider_customer_id, dashboard_url, paid_until,
+                  past_due_since, grace_ends, plan_paid_through, payment_method, sync_version, synced_at,
+                  intent_version, checkout_payment_id, closed_at, mandate_invalid, email_sync_needed, …)
+      -- one Mollie customer per person, made at the first upgrade; the standing as last derived; a
+      -- closed account's customer stays as a tombstone (closed_at), so late payments are refunded
 billing_subscriptions(id, user_id, provider, provider_subscription_id, provider_customer_id, status, interval,
-                      amount_cents, currency, mandate_id, start_date, next_payment_date, canceled_at, …)
+                      amount_cents, currency, mandate_id, start_date, next_payment_date, canceled_at,
+                      ended_by[person|app|null: Mollie], …)
 billing_payments(id, user_id, provider, provider_payment_id, provider_subscription_id, sequence_type, purpose,
                  status, amount_cents, refunded_cents, charged_back_cents, method, mandate_id, paid_at,
                  period_start, period_end, tax_mode, vat_country, vat_evidence, vat_rate_basis_points, net_cents, tax_cents, …)
-      -- Mollie's state as last read back; users.plan follows it. These tables keep a user from
+      -- Mollie's state as last read back; users.plan_paid_through follows it. These tables keep a user from
       -- being deleted until billing.CloseAccount ran (on delete restrict)
 billing_receipt_numbers(id = 1, last)                                          -- the gap-free receipt counter
-billing_receipts(id, number unique, user_id → set null, email, amounts, vat, period, paid_at)  -- kept for the books
-billing_duplicates(id, user_id, provider, kind[payment|subscription], provider_object_id, kept_object_id, refund …)
-billing_events(provider, id, kind, deliveries, processed, received_at, processed_at)  -- webhook calls, 30 days
+billing_receipts(id, number unique, user_id → set null, email, amounts, vat, period, paid_at, mail_queued_at)
+      -- kept for the books; the EU totals are summed from them; mail_queued_at is the mail outbox
+billing_duplicates(id, user_id, provider, kind[payment|subscription|method|closed], provider_object_id,
+                   kept_object_id, refund …)                         -- refunds and endings the app made
+billing_events(provider, id, kind, deliveries, processed, received_at, processed_at, queued_at, unknown_until)
+      -- webhook calls, 30 days; queued_at: a job is waiting; unknown_until: Mollie didn't know the id
 events(user_id, item_id, kind[impression|open|vote|save|unsave|recommend], at, meta)  -- partitioned by month
 stats_daily(user_id, day, source_id, arrived, shown, opened, liked, disliked, signal sums …)  -- rollups for Stats
 stats_rollups(id, rolled_until, events_until)                                  -- how far the rollup got
@@ -382,7 +388,7 @@ ai_calls(id, task, provider, model, input_tokens, output_tokens, cost, latency_m
 
 - **Hosting**: any Linux server or Laravel Cloud. Fetchers are stateless and can run anywhere that reaches Postgres.
 - **Redis**: only when a measured need appears.
-- **Billing**: Mollie through our own thin client (`internal/billing`); `POST /billing/webhook` (id only, no signature, throttled) queues a job on the `billing` queue that fetches the payment, then the customer's subscriptions, payments and mandates from Mollie, and sets `users.plan`; no Mollie call runs inside a transaction. An hourly check syncs people whose paid period or grace ended, processes calls whose job was lost and re-reads every customer once a day. Receipts go out on the `mail` queue. `make mollie-fake` serves a fake Mollie for local runs (ADR 0008).
+- **Billing**: Mollie through our own thin client (`internal/billing`); `POST /billing/webhook` (id only, no signature, throttled) queues a job on the `billing` queue that fetches the payment, then the customer's subscriptions, payments and mandates from Mollie, and stores the paid-through date; no Mollie call runs inside a transaction. An hourly check syncs people whose paid period or grace ended, processes calls whose job was lost and re-reads every customer once a day. Receipts go out on the `mail` queue. `make mollie-fake` serves a fake Mollie for local runs (ADR 0008).
 - **Email**: Laravel Go notifications; morning digest as a workflow per user, timed to their timezone. Laravel Go v0.3 has no SMTP mailer (only Resend, SES, log, failover), so local dev uses the `log` mailer; production picks Resend or SES.
 - **Scheduler**: Laravel Go's task scheduler (`schedule:work`) for periodic jobs (rollups, cleanup of expired invites). Crawling stays on `sources.next_fetch_at` (ADR 0002).
 - **PDF**: Typst or headless Chromium in a worker.

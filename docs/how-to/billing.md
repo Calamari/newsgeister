@@ -1,6 +1,6 @@
 # Plans and billing
 
-NewsGeister has two plans, Free and Paid (`docs/architecture.md` §2). One place decides what each plan includes: `internal/domain.Plan.Entitlements`. The app asks `User.Entitlements(ctx)` and never reads `users.plan` anywhere else.
+NewsGeister has two plans, Free and Paid (`docs/architecture.md` §2). One place decides what each plan includes: `internal/domain.Plan.Entitlements`. The app asks `User.Entitlements(ctx)`, which works the plan out when it is read (`domain.PlanAt`, below); `users.plan` is only a cache of it.
 
 Paid is a **Mollie** subscription, monthly or yearly. The plan only changes when a payment fetched from Mollie says so. Nothing the browser sends can change it. The design and its reasons are in ADR 0008.
 
@@ -20,36 +20,48 @@ Everything here was built and tested against a local fake of Mollie (`internal/b
    - sets a redirect to `Settings?payment=return#plan` and the webhook `…/billing/webhook`;
    - sends the browser to Mollie's hosted checkout.
 
-   The upgrade is refused while a subscription is live or a first payment is being processed. An open first payment for the same plan is reused; any other open one is cancelled first.
+   The upgrade is refused while a subscription is live or a first payment is being processed. An open first payment for the same plan is reused; any other open one is cancelled once the new one exists, where Mollie lets it.
 
-2. **Back from the checkout**, paid or not (the redirect doesn't say), Settings queues a sync. While it waits, it says "Finishing your upgrade…" and reloads the plan box every two seconds.
+   It makes as few calls as it can: for a known customer, the subscriptions and the checkout payment the app started last (`checkout_payment_id`) are read at once, then the payment is made. A new person needs the customer, then the payment.
+
+   **Every action a person waits for** (Upgrade, Cancel, Keep, Switch, Change payment method) has one deadline, `MOLLIE_ACTION_TIMEOUT` (20 s, below the web server's 30 s). A call waits at most `MOLLIE_INTERACTIVE_TIMEOUT` (10 s); a failed call is tried a second time only if the deadline leaves room. When Mollie doesn't answer in time, the person gets "Mollie didn't answer … Try again in a moment" (never an error page) and a sync is queued, so Settings soon shows whatever did happen.
+
+   **Customers left at Mollie are fine.** A customer made for an Upgrade that then timed out, or a checkout nobody paid, stays at Mollie unused; that costs nothing and charges nobody. The app forgets its own row for a customer that never got to a checkout after a day; the next Upgrade makes a new one.
+
+2. **Back from the checkout**, paid or not (the redirect doesn't say), Settings queues one sync for that checkout (once per checkout payment, however often the page is loaded) and drops `?payment=return` from the address. While it waits, it says "Finishing your upgrade…" and reloads the plan box from the stored state every two seconds; the reloads never ask Mollie.
    - If the checkout was cancelled, failed or expired, Settings says "Nothing was charged" and offers Upgrade again.
    - After two minutes without news it stops asking and says "This takes longer than usual. Refresh in a moment, or contact us."
 3. **Mollie posts `id=tr_…` to `/billing/webhook`** on every status change of a payment, a refund or a chargeback.
    - The route checks the id's shape, queues `billing.SyncPayment` on the `billing` queue and answers 200, also for ids it doesn't know (Mollie expects that).
    - The route is outside CSRF and the session, and is throttled to 600 calls a minute.
-   - A repeated call while its job is still waiting adds no second job.
+   - A repeated call while its job is still waiting adds no second job: `billing_events.queued_at` says so, one row by its primary key. A job noted but lost is queued again after 15 minutes (by the next call or the hourly check).
+   - An id Mollie doesn't know isn't asked about again for 10 minutes, so forged ids cost one Mollie call each, not one per call.
 4. **The job fetches the payment from Mollie with our key.** It then finds the person through `billing_customers` (the payment's customer), and only through it. The payment's `metadata.user_id` is cross-checked; a mismatch is logged.
    - **There is no signature on Mollie's webhooks. The fetch is the security:** a forged id finds nothing, and someone else's payment id only syncs that other customer's own person, from Mollie's own data.
 5. **The sync** reads the customer's subscriptions, payments and mandates from Mollie, outside any transaction and lock. It writes them under an optimistic version (`sync_version`); if someone else wrote in between, it reads again. Then it makes at most one change at Mollie per round and reads again:
    - **A paid upgrade first payment without a subscription:** create the subscription on its mandate, for the same amount, starting one interval after the payment, with a webhook URL. The idempotency key is `subscription:<payment id>`, so repeated or concurrent calls make exactly one.
    - **A paid first payment while a subscription is live** (two checkouts paid at once): refund it in full, log an error and record it for `/admin/people`. A second live subscription is cancelled at once.
-   - **A paid payment-method check (0.01 EUR):** refund it in full.
-   - **A new valid mandate from the newest first payment:** it replaces the subscription's mandate.
+   - **A new valid mandate from the newest first payment** (a payment-method change): it replaces the subscription's mandate (a PATCH of the subscription). A method-change payment with an amount (none is made today) would be refunded and recorded.
    - **Past due beyond the grace:** cancel the subscription at Mollie.
+   - **A suspended subscription** (Mollie's state after failures it gave up on) is cancelled; it never counts as live.
+
+   Each subscription the app made is checked against the person's **intent version** right after it is made: Cancel moves the version before it reads anything, so a subscription made at the same moment as a cancellation is ended again at once. A subscription Mollie ended itself (repeated failed debits, a revoked mandate) is noted as such, and Settings says "Your bank declined the payments, so the subscription ended." A live subscription whose mandate went bad shows "Your bank revoked the permission…" with Change payment method.
 6. **The plan follows the payments** (`internal/billing.StandingOf`):
    - The paid payments chain into periods. The first starts when it was paid; a renewal or make-up payment continues the period before it.
    - `paid_until` is the end of the last paid period.
-   - The plan is Paid while `paid_until` is in the future. With a live subscription, it also stays Paid while the renewal is on its way, or for the grace after a failed payment or a chargeback.
-   - The result is stored in `billing_customers` (`paid_until`, `past_due_since`, `grace_ends`, `plan_paid_through`) and `users.plan`.
+   - The sync stores the result in `billing_customers` (`paid_until`, `past_due_since`, `grace_ends`) and the date the payments pay through, `plan_paid_through`, in `billing_customers` and `users`: `paid_until`, plus the grace while a subscription is live (it covers a renewal on its way, or the grace after a failed payment or a chargeback).
+   - **The plan is worked out when it is read** (`domain.PlanAt`, and the same rule in SQL): Paid while a hand-set paid plan (`plan_override`) hasn't reached its end, or while `plan_paid_through` is in the future; else Free. It needs nothing but those dates, so **a paid period ends on time even when Mollie can't be asked, a person's sync keeps failing, or billing is switched off**.
+   - `users.plan` is a cache of it for lists and counts, brought up to date by every sync and by the hourly check, whether or not billing is on.
 7. **Every hour** (`billing.CheckSubscriptions`, `make scheduler`) the app:
-   - syncs the people whose paid-through date or grace has passed;
+   - brings every cached plan up to date with its dates and expires hand-set plans whose `--until` day has passed (also with billing off);
+   - syncs the people whose paid-through date or grace has passed, and those with a refund Mollie refused;
    - processes webhook calls whose job was lost;
    - re-reads 1/24 of all customers, so each is read once a day;
-   - expires hand-set plans whose `--until` day has passed;
-   - deletes processed webhook rows after 30 days.
+   - goes through closed accounts' customers (below);
+   - sends email changes that haven't reached Mollie and receipt mails that weren't queued;
+   - deletes processed webhook rows after 30 days, and customers that never got to a checkout after a day.
 
-   A person whose sync keeps failing backs off, and the others go on.
+   A person, call or customer that fails is logged, counted and backed off (an hour, doubling up to a day), and the others go on. The check itself only fails when a list can't be read, and it isn't retried (`Tries` 1: the next hour runs anyway), so `failed_jobs` doesn't grow during a partial outage.
 
 ### What each action does
 
@@ -58,9 +70,9 @@ Everything here was built and tested against a local fake of Mollie (`internal/b
 | Upgrade                          | Settings, Friends                                       | First payment, then a subscription on its mandate, starting one interval later                                                    | Paid once the first payment is paid                       |
 | Cancel                           | Settings → "Cancel subscription" (our page, one button) | The subscription is deleted at once; nothing more is charged                                                                      | Paid until `paid_until`, then Free                        |
 | Keep my subscription             | Settings, after cancelling, until `paid_until`          | A new subscription on the same mandate, starting at `paid_until`, at the old amount; nothing is charged now                       | Stays Paid                                                |
-| Switch to yearly / monthly       | Settings                                                | The subscription is cancelled; a new one on the same mandate starts at `paid_until`, at the current configured price              | Stays Paid; the new interval is charged from `paid_until` |
-| Change payment method            | Settings                                                | A first payment of 0.01 EUR at the checkout, refunded in full as soon as it is paid; its mandate then replaces the subscription's | Unchanged                                                 |
-| Update payment method (past due) | The notice in Settings                                  | A first payment for the open period at the subscription's amount: it pays the period and gives the new mandate                    | Paid again, no gap                                        |
+| Switch to yearly / monthly       | Settings                                                | The subscription is changed in place (PATCH): the new interval, the current configured price, the next payment at `paid_until`   | Stays Paid; the new interval is charged from `paid_until` |
+| Change payment method            | Settings                                                | A first payment of 0.00 EUR by card or PayPal (the methods Mollie allows a zero amount for); its mandate replaces the subscription's | Unchanged; nothing is charged                             |
+| Change payment method (past due) | The "Payment failed" or "Payment needed" notice         | A first payment for the open period at the subscription's amount, any method: it pays the period and gives the new mandate        | Paid again, no gap                                        |
 
 **Settings shows:**
 
@@ -69,7 +81,7 @@ Everything here was built and tested against a local fake of Mollie (`internal/b
 - "Paid until …" and the next payment date;
 - the payment method ("Visa ••4242", "SEPA DE…1234");
 - the actions above;
-- the past-due or paused notice;
+- the past-due notice, the notice for a mandate gone bad, or for a subscription the bank ended;
 - the receipts.
 
 ### Failed payments, chargebacks and refunds
@@ -82,9 +94,9 @@ Everything here was built and tested against a local fake of Mollie (`internal/b
 - **A chargeback** follows the same path as a failure: past due from the chargeback, grace, then Free.
   - A chargeback of the very first payment, with no subscription running yet beyond it, means Free at once.
 - **Refunds:**
-  - Refunds the app issues for duplicates and for the 0.01 EUR check don't touch the paid period.
+  - Refunds the app issues for duplicates don't touch the paid period. A refund Mollie refuses is recorded, shown on `/admin/people` ("… refunds didn’t go through") and tried again by the hourly check with a growing pause.
   - A refund of the only payment of a period, made in the Mollie dashboard, removes that period: Free at once, unless a live subscription's grace runs.
-  - Receipts of refunded or charged-back payments stay as they were. Credit notes are a follow-up.
+  - Receipts of refunded or charged-back payments stay as they were, and Settings marks them ("charged back: this period wasn't paid", "refunded"). `/admin/people` marks a person whose payment was charged back, with the period. Credit notes are a follow-up.
 
 ## Prices and tax
 
@@ -118,8 +130,9 @@ In both modes, the app stores each payment's country and where it came from (`bi
 
 **Why this matters under the small business rule, in plain words:** the rule only covers sales within Germany as long as the sales to consumers in _other_ EU countries stay below **€10,000 in a calendar year** (all EU countries together). Above that, those sales are taxed in the buyer's country, and the small business setup stops working for them. So the app keeps a running total:
 
-- `/admin/people` shows "Paid in <year>" and "To other EU countries in <year>", against the €10,000.
-- The totals count paid payments of the current calendar year, minus refunds and chargebacks, without the 0.01 EUR payment-method checks.
+- `/admin/people` shows, for this calendar year and the last: "Paid in <year>", "To other EU countries in <year>" against the €10,000, and "Country unknown" with "so at most …" to other EU countries.
+- The totals come from the **receipts** (which stay when an account is closed), minus what was refunded or charged back since, in calendar years in **Europe/Berlin**. Payments that made no receipt (nothing was charged) don't count.
+- A payment without any evidence of a country falls back to DE on its receipt, so it is not in the EU figure; it is counted in "Country unknown" and in the "at most" figure, which is the one to watch.
 - What to do when the total gets close is a question for the tax adviser (below). This page is not legal advice.
 
 ### Questions for the tax adviser
@@ -137,9 +150,9 @@ Before billing goes on:
 
 Mollie's Sales Invoices API isn't tied to payments or subscriptions, so the app writes its own receipts.
 
-- Each paid payment that counts (not the 0.01 EUR check) gets the next number from a single counter row, so the numbers have no gaps, even when payments are processed at once. The number is `BILLING_RECEIPT_PREFIX` + 6 digits, e.g. `NG-000042`.
+- Each paid payment that counts (a payment-method change charges nothing and gets none) gets the next number from a single counter row, so the numbers have no gaps, even when payments are processed at once. The number is `BILLING_RECEIPT_PREFIX` + 6 digits, e.g. `NG-000042`.
 - The receipt is stored in `billing_receipts`. It stays when the account is closed; the user id is then set to null.
-- It is emailed in German and English on the `mail` queue, with:
+- It is emailed in German and English on the `mail` queue. The receipt row is written with `mail_queued_at` empty and marked once the mail is queued; the hourly check queues any that weren't (a process stopped in between), so a receipt mail can't be lost. The mail has:
   - the amount and, under the small business rule, the § 19 UStG note; in `vat` mode, the net, the VAT rate and the VAT instead;
   - the country;
   - the period;
@@ -151,7 +164,7 @@ Mollie's Sales Invoices API isn't tied to payments or subscriptions, so the app 
 
 | Variable                                                 | What                                                                                                                                                                   |
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MOLLIE_API_KEY`                                         | The website profile's API key: `test_…` or `live_…`. Outside production only `test_` keys are accepted.                                                                |
+| `MOLLIE_API_KEY`                                         | The website profile's API key. Production takes only `live_…` keys; everywhere else only `test_…` keys.                                                                |
 | `BILLING_PRICE_MONTHLY`, `BILLING_PRICE_YEARLY`          | The prices in EUR, at least 1.00. Default `4.00` and `40.00`.                                                                                                          |
 | `BILLING_TAX_MODE`                                       | `small_business` (default: no VAT, the § 19 UStG note) or `vat`.                                                                                                       |
 | `BILLING_WEBHOOK_BASE_URL`                               | Where Mollie sends its webhook calls (`<base>/billing/webhook`). Empty: `APP_URL`. Mollie can't reach localhost (below).                                               |
@@ -162,14 +175,15 @@ Mollie's Sales Invoices API isn't tied to payments or subscriptions, so the app 
 | `BILLING_RECEIPT_PREFIX`                                 | The receipt numbers' prefix (`NG-`).                                                                                                                                   |
 | `BILLING_VAT_RATES_FILE`                                 | Another VAT table for `vat` mode (JSON like `internal/billing/vat_rates.json`).                                                                                        |
 | `MOLLIE_TIMEOUT`                                         | Timeout of each Mollie call in the background (`20s`, three tries).                                                                                                    |
-| `MOLLIE_INTERACTIVE_TIMEOUT`                             | Timeout of each Mollie call while a person waits (`10s`, two tries).                                                                                                   |
+| `MOLLIE_INTERACTIVE_TIMEOUT`                             | Timeout of each Mollie call while a person waits (`10s`; a second try only if `MOLLIE_ACTION_TIMEOUT` leaves room).                                                    |
+| `MOLLIE_ACTION_TIMEOUT`                                  | The deadline of a whole action a person waits for, all its Mollie calls together (`20s`, below the web server's 30 s).                                                 |
 | `MOLLIE_API_BASE`                                        | Another API address, **only for the local fake** with a `test_` key. Refused in production, and with a live key everywhere.                                            |
 | `AGENT_DAILY_MESSAGES_FREE`, `AGENT_DAILY_MESSAGES_PAID` | The agent's daily caps per plan (20, 100).                                                                                                                             |
 
 Billing is on when `MOLLIE_API_KEY` is set; the prices have defaults.
 
 - In production, a key without the seller's name, address and tax number (or VAT ID) is billing set up halfway: the app refuses to start and names the missing variables.
-- Production also refuses any `MOLLIE_API_BASE`. Everywhere, an unknown `BILLING_TAX_MODE` or a price that isn't one is refused.
+- Production also refuses a `test_` key and any `MOLLIE_API_BASE` (the CI checks the test key). Everywhere, an unknown `BILLING_TAX_MODE` or a price that isn't one is refused.
 
 Without a key, billing is off, and none of the other variables matter. This is how the app runs until the business exists, and how the CI "Binaries start" step runs.
 
@@ -183,9 +197,11 @@ make mollie-fake    # prints the lines for .env; APP_ENV=local
 
 Put the printed lines into `.env` and restart the web server and the worker.
 
-- **Upgrade** goes to the fake's checkout page, which says nothing is charged. Its buttons pay with a German card, an Austrian card or a Dutch iDEAL/SEPA account, fail the payment, or cancel it.
+- **Upgrade** goes to the fake's checkout page, which says nothing is charged. Its buttons pay with a German card, an Austrian card, PayPal, a Dutch iDEAL/SEPA account or a SEPA payment that stays pending, fail the payment, or cancel it. A payment-method change offers card and PayPal only, as Mollie does for a zero amount.
+- `make mollie-fake` lets the app cancel open payments; `go run ./cmd/molliefake -cancelable=false` doesn't, like a card checkout at Mollie, so a checkout can still be paid after the app gave up on it.
 - The fake calls the app's webhook with only the payment's id, as Mollie does.
-- `/admin/people` links each customer to the fake's dashboard page. There you can renew the subscription (paid), fail the renewal, or charge back a payment.
+- `/admin/people` links each customer to the fake's dashboard page. There you can renew the subscription (paid), fail the renewal, charge back a payment, cancel the subscription on Mollie's side, or revoke the mandate.
+- Like Mollie, the fake keeps idempotency keys for an hour and answers 409 to a request whose key is still in flight; refunds go queued, pending, refunded; lists come in pages with `_links.next`; zero first payments are taken for card and PayPal only, and each method has its minimum.
 - The prices are the configured ones (4.00 EUR a month, 40.00 EUR a year by default). Nothing is charged.
 - The fake keeps everything in memory. After a restart, the app's rows point at customers the fake doesn't know: run `make migrate-fresh` or delete the `billing_*` rows.
 
@@ -205,7 +221,8 @@ One checklist for the product owner, in this order. Until it is done, billing st
    - **Card:** upgrade monthly. The plan is Paid; Settings shows "Paid until" a month ahead, "Visa ••…" and the receipt; the receipt mail arrives; the Mollie dashboard shows the customer, the mandate and one subscription starting in a month.
    - **SEPA:** upgrade a second account with a bank method that gives a SEPA mandate. The same checks, with "SEPA …".
    - **Failed:** pick "failed" at the checkout: Settings says "Nothing was charged".
-   - On one account: **Change payment method** (0.01 EUR charged and refunded at once; the subscription gets the new mandate), **Switch** to yearly (the monthly subscription cancelled, a yearly one starting at the old paid-until date), **Cancel** and **Keep** (the subscription deleted, then a new one starting on that date).
+   - On one account: **Change payment method** (a 0.00 EUR card or PayPal payment; the subscription gets the new mandate; check that Mollie's test mode takes the zero amount), **Switch** to yearly (the same subscription, now yearly, its next payment at the old paid-until date), **Cancel** and **Keep** (the subscription deleted, then a new one starting on that date).
+   - **Mollie's own endings:** revoke a test mandate in the dashboard; within a day (or at the next payment) Settings says the bank ended the subscription.
    - **Refund** both test payments in the dashboard: both accounts drop to Free at once, and `/admin/people` shows it.
 4. **Live key.** Put the **live** key (`live_…`) into production's `MOLLIE_API_KEY`. No `MOLLIE_API_BASE`; `APP_URL` is the public HTTPS address; the worker and the scheduler run. Then upgrade one real account with a real card at the monthly price, check the same points, and refund it in the dashboard.
 5. **Tax mode.** With the tax adviser (questions above): keep `BILLING_TAX_MODE=small_business` if the small business rule applies, else set `vat` and check the rate table. Have the receipt wording checked (`billing/receipts.go`); it is a placeholder until then.
@@ -217,7 +234,7 @@ Prices only need setting if they differ from €4.00 and €40.00.
 
 ```shell
 go run . users:plan lea paid                  # until taken back
-go run . users:plan lea paid --until 2027-03-31
+go run . users:plan lea paid --until 2027-03-31   # through that day in Berlin
 go run . users:plan lea free                  # takes a hand-set plan back
 ```
 
@@ -230,28 +247,29 @@ go run . users:plan lea free                  # takes a hand-set plan back
 
 `/admin/people` lists every account with:
 
-- its plan (and whether it was set by hand, until when);
+- its plan (and whether it was set by hand, until when), worked out from the dates as it is read;
 - the subscription's status and interval;
 - "Paid until";
 - a failed payment;
-- refunded duplicates;
+- refunded duplicates, and a refund that failed;
+- a charged-back payment, with the period it should have paid for;
 - a link to the customer in the Mollie dashboard.
 
-It also shows the number of paid people, and this calendar year's payments in total and to other EU countries (see "The country of each payment, and the EU total"). You can filter by handle prefix or paid only. The list pages by id, with no page cap.
+It also shows the number of paid people; this calendar year's and last year's payments in total, to other EU countries, and of unknown country (see "The country of each payment, and the EU total"); and the refunds Mollie refused, which the hourly check keeps trying. You can filter by handle prefix or paid only. The list pages by id, with no page cap.
 
 ## Closing an account
 
-`billing.CloseAccount`:
+`billing.CloseAccount` (for account deletion in phase 8, which must call it first: the billing tables keep a user from being deleted until it has run):
 
-- reads the live state from Mollie;
-- cancels every live subscription and every open first payment there;
-- then deletes the billing rows.
-
-`billing_customers`, `billing_subscriptions` and `billing_payments` keep a user from being deleted until it has run (`on delete restrict`). Account deletion (a later phase) must call it first. Receipts stay (their user id becomes null), and Mollie keeps its own records.
+- **The customer becomes a tombstone at once**, in one transaction: `closed_at` is set and the person is taken off it and off its payments, subscriptions and duplicates (`user_id` null), so the account can be deleted. The payments, the receipts and their tax facts (amount, country, evidence, tax mode) stay for the books; the receipts keep the email they were sent to.
+- **Then Mollie is gone through**: every live subscription is ended, open payments are cancelled where Mollie lets them, and every paid payment without a receipt (one that paid for no period the person had) is refunded in full. Payments with a receipt stay: those periods were had.
+- **A payment that comes later is refunded too.** A checkout left open in another tab, paid after closing, reaches the app by its webhook; for a tombstone, the job refunds it in full and never makes a subscription. The hourly check goes through closed customers daily for 30 days, and until a failed refund went through.
+- If Mollie doesn't answer, a job (`billing.closed`) tries again; the account can be deleted all the same.
+- With billing off, it refuses while a stored subscription is live (end it in the Mollie dashboard first).
 
 ## An email change
 
-When a person confirms a new email address, a job on the `billing` queue updates the email of their Mollie customer.
+When a person confirms a new email address, the customer is marked (`email_sync_needed`) and a job on the `billing` queue updates the email of their Mollie customer, with retries. If the job can't be queued or keeps failing, the mark stays and the hourly check sends it.
 
 ## Tests and benchmarks
 
@@ -275,6 +293,6 @@ They measure:
 
 - the webhook's answer;
 - Settings for a payer and for a free person;
-- `/admin/people` with 10,000 people, everyone and paid only.
+- `/admin/people` with 10,000 people and 36,000 receipts, everyone and paid only.
 
-The webhook and Settings have a p95 target below 50 ms, `/admin/people` below 100 ms. `TestPresentationStreamBenchmark` measures `GET /stream` in each presentation style on the stream benchmark's database (`docs/how-to/stream.md`).
+They run in-process (the test client, no HTTP server, no session read). The webhook and Settings have a p95 target below 50 ms, `/admin/people` below 100 ms. The HTTP numbers in the phase result were taken against the running `web` and `worker` binaries. `TestPresentationStreamBenchmark` measures `GET /stream` in each presentation style on the stream benchmark's database (`docs/how-to/stream.md`).
