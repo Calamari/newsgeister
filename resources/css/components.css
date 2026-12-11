@@ -489,7 +489,7 @@
 
 /*
  * The paid presentation styles. Even grid: tall tiles of one size, three to
- * a row, two on medium screens and one at the design system's 720px.
+ * a row, and one below the design system's 720px breakpoint.
  */
 .app-grid {
     display: grid;
@@ -506,7 +506,7 @@
 }
 .app-list__row {
     display: grid;
-    grid-template-columns: calc(var(--space-40) * 2) minmax(0, 1fr) var(--sidebar) auto;
+    grid-template-columns: calc(var(--space-40) * 2) minmax(0, 2fr) minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--space-8) var(--space-16);
     padding: var(--space-12) var(--space-10) var(--space-12) var(--space-12);
@@ -538,11 +538,6 @@
     padding: 0;
 }
 
-@media (max-width: 1080px) {
-    .app-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-}
 @media (max-width: 720px) {
     .app-grid {
         grid-template-columns: minmax(0, 1fr);

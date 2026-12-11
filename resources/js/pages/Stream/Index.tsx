@@ -128,6 +128,7 @@ export default function Index({
             ) : presentation === 'list' ? (
                 <StreamList
                     stories={blocks.flatMap((block) => block.stories)}
+                    leads={blocks.flatMap((block) => (block.stories.length > 0 ? [block.stories[0].id] : []))}
                     showWhyEverywhere={showWhyEverywhere}
                     tileRef={observe}
                     onRecommend={setRecommending}
