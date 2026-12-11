@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -330,4 +331,39 @@ func TestConversationsAreDeletedAfterThirtyDays(t *testing.T) {
 	}
 	client.AssertDatabaseCount("agent_conversations", 1)
 	client.AssertDatabaseCount("agent_messages", 2)
+}
+
+func TestAProposalAppliedTwiceAtOnceMakesOneRule(t *testing.T) {
+	client := tests.NewCommitting(t)
+	if _, err := db.Exec(client.Context(), "truncate users restart identity cascade"); err != nil {
+		t.Fatal(err)
+	}
+	user := client.Create(factories.User)
+	loop := streamSource(t, client, "LifeLoop")
+	follow(t, client, user.ID, loop, "filter")
+	story := addStory(t, client, fixtureStory{Source: loop, Title: "Hyped", Facts: 70, Hype: 85, AI: 5})
+	reader := client.ActingAs(&user)
+	answer := quickAnswer(t, client, reader, user.ID, story, "hype")
+	hide := proposalTitled(t, answer, "Hide hype above 80 from LifeLoop")
+
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Go(func() {
+			reader.From("/agent").PostJSON("/agent/applications", map[string]any{"message": answer.ID, "proposal": hide}).AssertRedirectBack()
+		})
+	}
+	wg.Wait()
+	var n int
+	_ = db.From(client.Context()).QueryRowContext(client.Context(), `select count(*) from rules where user_id = $1`, user.ID).Scan(&n)
+	if n != 1 {
+		t.Errorf("%d rules from one proposal", n)
+	}
+
+	// The same rule from a new answer is refused too.
+	again := quickAnswer(t, client, reader, user.ID, story, "hype")
+	if p := again.Proposals[proposalTitled(t, again, "Hide hype above 80 from LifeLoop")]; p.Applied {
+		t.Fatal("the new proposal is applied already")
+	}
+	reader.From("/agent").PostJSON("/agent/applications", map[string]any{"message": again.ID, "proposal": hide}).
+		AssertInvalid("proposal")
 }

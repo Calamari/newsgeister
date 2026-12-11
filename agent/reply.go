@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.laravel.com/date"
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
 
@@ -38,6 +39,21 @@ func (e LimitError) Error() string {
 // NoAgent is the notice for a written message without a language model.
 const NoAgent = "Written messages need the language model agent, which isn't set up here. The quick answers work without it."
 
+// Notices for a reply that didn't come.
+const (
+	noticeFailed  = "The agent couldn't answer just now. Try again in a moment, or use the quick answers."
+	noticeRefused = "The agent can't help with that. The quick answers still work."
+	noticeTooLong = "The agent's answer got too long and was cut off. Try asking for less at once, or use the quick answers."
+)
+
+// replyTimeout bounds the Reply job; a turn gets less (turnTimeout), so
+// that it can still write its notice. A conversation pending for longer
+// than replyTimeout lost its job and counts as failed.
+const (
+	replyTimeout = 5 * time.Minute
+	turnTimeout  = 4 * time.Minute
+)
+
 // Message is what the person sends: free text, or the key of a quick
 // answer about the conversation's story.
 type Message struct {
@@ -49,74 +65,122 @@ type Message struct {
 // itemID when conversationID is 0) and answers it: quick answers right
 // away, written messages through the language model agent in a queued job.
 func Send(ctx context.Context, user *models.User, conversationID int64, itemID *int64, m Message) (int64, error) {
+	var id int64
+	dispatch := false
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		var err error
+		id, dispatch, err = send(ctx, user, conversationID, itemID, m)
+		return err
+	})
+	if err != nil || !dispatch {
+		return id, err
+	}
+	if _, err := queue.Dispatch(ctx, Reply{ConversationID: id}); err != nil {
+		// Without its job the reply never comes: say so instead of waiting.
+		fail(context.WithoutCancel(ctx), id, noticeFailed)
+		return id, err
+	}
+
+	return id, nil
+}
+
+// send stores the person's message and reports whether the language model
+// agent should answer it.
+func send(ctx context.Context, user *models.User, conversationID int64, itemID *int64, m Message) (int64, bool, error) {
 	svc := services.From(ctx)
+	// The person's messages take turns, so that the daily cap holds and
+	// one reply runs at a time.
+	if err := svc.Store.Lock(ctx, "agent", user.ID); err != nil {
+		return 0, false, err
+	}
 	conversation, story, err := open(ctx, user, conversationID, itemID)
 	if err != nil {
-		return 0, err
-	}
-	if conversation.State == store.ConversationPending {
-		return conversation.ID, ErrBusy
+		return 0, false, err
 	}
 	id := conversation.ID
+	if conversation.State == store.ConversationPending {
+		if date.Now(ctx).Sub(conversation.UpdatedAt) < replyTimeout {
+			return id, false, ErrBusy
+		}
+		// The reply's job is gone (a worker stopped mid-turn).
+		if _, err := svc.Store.AddMessage(ctx, id, store.RoleNotice, noticeFailed, nil); err != nil {
+			return id, false, err
+		}
+		if err := svc.Store.SetConversationState(ctx, id, store.ConversationFailed); err != nil {
+			return id, false, err
+		}
+	}
 
 	if m.Quick != "" {
 		label := QuickAnswerLabel(m.Quick)
 		if label == "" || story == nil {
-			return id, ErrNotFound
+			return id, false, ErrNotFound
 		}
 		body, proposals, err := Quick(ctx, user, *story, m.Quick)
 		if err != nil {
-			return id, err
+			return id, false, err
 		}
-		if _, err := svc.Store.AddMessage(ctx, id, store.RolePerson, label, nil); err != nil {
-			return id, err
+		if _, err := svc.Store.AddMessage(ctx, id, store.RoleChoice, label, nil); err != nil {
+			return id, false, err
 		}
 		_, err = svc.Store.AddMessage(ctx, id, store.RoleQuick, body, proposals)
 
-		return id, err
+		return id, false, err
 	}
 
 	text := strings.TrimSpace(m.Text)
 	messages, err := svc.Store.Messages(ctx, id)
 	if err != nil {
-		return id, err
+		return id, false, err
 	}
 	if n := len(messages); n > 0 && messages[n-1].Role == store.RoleQuick && messages[n-1].Body == FlagThanks && story != nil {
 		if _, err := svc.Store.AddEvalFlagNote(ctx, user.ID, story.ID, text); err != nil {
-			return id, err
+			return id, false, err
 		}
 		if _, err := svc.Store.AddMessage(ctx, id, store.RolePerson, text, nil); err != nil {
-			return id, err
+			return id, false, err
 		}
 		_, err := svc.Store.AddMessage(ctx, id, store.RoleQuick, "Your note goes along with the flag. Thanks.", nil)
 
-		return id, err
+		return id, false, err
 	}
 
-	agent := svc.AI.Agent()
-	if agent != nil {
-		day := date.Now(ctx).UTC().Truncate(24 * time.Hour)
-		sent, err := svc.Store.PersonMessagesSince(ctx, user.ID, day)
-		if err != nil {
-			return id, err
+	if svc.AI.Agent() == nil {
+		if _, err := svc.Store.AddMessage(ctx, id, store.RolePerson, text, nil); err != nil {
+			return id, false, err
 		}
-		if sent >= svc.Agent.DailyMessages {
-			return id, LimitError{Limit: svc.Agent.DailyMessages}
-		}
-	}
-	if _, err := svc.Store.AddMessage(ctx, id, store.RolePerson, text, nil); err != nil {
-		return id, err
-	}
-	if agent == nil {
 		_, err := svc.Store.AddMessage(ctx, id, store.RoleNotice, NoAgent, nil)
-		return id, err
+		return id, false, err
 	}
-	if err := svc.Store.SetConversationState(ctx, id, store.ConversationPending); err != nil {
-		return id, err
+	day := date.Now(ctx).UTC().Truncate(24 * time.Hour)
+	sent, err := svc.Store.ModelMessagesSince(ctx, user.ID, day)
+	if err != nil {
+		return id, false, err
 	}
-	_, err = queue.Dispatch(ctx, Reply{ConversationID: id})
+	if sent >= svc.Agent.DailyMessages {
+		return id, false, LimitError{Limit: svc.Agent.DailyMessages}
+	}
+	if _, err := svc.Store.AddModelMessage(ctx, id, text); err != nil {
+		return id, false, err
+	}
+	err = svc.Store.SetConversationState(ctx, id, store.ConversationPending)
 
-	return id, err
+	return id, err == nil, err
+}
+
+// fail ends a pending reply with a notice. It is used where the request or
+// job may be out of time, so the caller passes a context that isn't.
+func fail(ctx context.Context, conversationID int64, notice string) {
+	svc := services.From(ctx)
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		if _, err := svc.Store.AddMessage(ctx, conversationID, store.RoleNotice, notice, nil); err != nil {
+			return err
+		}
+		return svc.Store.SetConversationState(ctx, conversationID, store.ConversationFailed)
+	})
+	if err != nil {
+		slog.ErrorContext(ctx, "Ending the agent's reply failed.", "conversation", conversationID, "error", err)
+	}
 }
 
 // open returns the person's conversation and its story, starting a new
@@ -161,7 +225,8 @@ func open(ctx context.Context, user *models.User, conversationID int64, itemID *
 
 // Reply has the language model agent answer the conversation's last
 // message. A reply that can't come becomes a notice; the job doesn't retry,
-// since the person is waiting and can send again.
+// since the person is waiting and can send again. Should the job itself
+// fail (the database, the worker's timeout), Failed writes the notice.
 type Reply struct {
 	ConversationID int64 `json:"conversation_id"`
 }
@@ -169,7 +234,7 @@ type Reply struct {
 func (Reply) JobName() string { return "agent.reply" }
 
 func (Reply) JobOptions() queue.Options {
-	return queue.Options{Queue: jobs.QueueAgent, MaxErrors: 1, Timeout: 5 * time.Minute}
+	return queue.Options{Queue: jobs.QueueAgent, MaxErrors: 1, Timeout: replyTimeout}
 }
 
 func (j Reply) Handle(ctx context.Context) error {
@@ -183,23 +248,45 @@ func (j Reply) Handle(ctx context.Context) error {
 		return err
 	}
 
-	reply, err := answer(ctx, &user, conversation)
+	turn, cancel := context.WithTimeout(ctx, turnTimeout)
+	reply, err := answer(turn, &user, conversation)
+	cancel()
+	// The turn may have used up its time: what follows must still happen.
+	ctx = context.WithoutCancel(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "The agent gave no reply.", "conversation", conversation.ID, "error", err)
-		notice := "The agent couldn't answer just now. Try again in a moment, or use the quick answers."
-		if errors.Is(err, ai.ErrRefused) {
-			notice = "The agent can't help with that. The quick answers still work."
+		notice := noticeFailed
+		switch {
+		case errors.Is(err, ai.ErrRefused):
+			notice = noticeRefused
+		case errors.Is(err, ai.ErrMaxTokens):
+			notice = noticeTooLong
 		}
-		if _, err := svc.Store.AddMessage(ctx, conversation.ID, store.RoleNotice, notice, nil); err != nil {
-			return err
-		}
-		return svc.Store.SetConversationState(ctx, conversation.ID, store.ConversationFailed)
-	}
-	if _, err := svc.Store.AddMessage(ctx, conversation.ID, store.RoleAgent, reply.Text, reply.Proposals); err != nil {
-		return err
+		fail(ctx, conversation.ID, notice)
+		return nil
 	}
 
-	return svc.Store.SetConversationState(ctx, conversation.ID, store.ConversationIdle)
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		if _, err := svc.Store.AddMessage(ctx, conversation.ID, store.RoleAgent, reply.Text, reply.Proposals); err != nil {
+			return err
+		}
+		return svc.Store.SetConversationState(ctx, conversation.ID, store.ConversationIdle)
+	})
+}
+
+// Failed ends the reply with a notice when the job failed for good, so the
+// conversation doesn't stay pending.
+func (j Reply) Failed(ctx context.Context, err error) error {
+	slog.ErrorContext(ctx, "The agent's reply job failed.", "conversation", j.ConversationID, "error", err)
+	svc := services.From(ctx)
+	ctx = context.WithoutCancel(ctx)
+	conversation, found, lookupErr := svc.Store.ConversationByID(ctx, j.ConversationID)
+	if lookupErr != nil || !found || conversation.State != store.ConversationPending {
+		return lookupErr
+	}
+	fail(ctx, j.ConversationID, noticeFailed)
+
+	return nil
 }
 
 func answer(ctx context.Context, user *models.User, conversation store.Conversation) (llm.Reply, error) {
@@ -226,10 +313,10 @@ func answer(ctx context.Context, user *models.User, conversation store.Conversat
 	history := make([]llm.Turn, 0, len(messages))
 	for _, m := range messages {
 		switch m.Role {
-		case store.RolePerson:
+		case store.RolePerson, store.RoleChoice:
 			history = append(history, llm.Turn{Person: true, Text: m.Body})
 		case store.RoleAgent, store.RoleQuick:
-			history = append(history, llm.Turn{Text: m.Body})
+			history = append(history, llm.Turn{Text: m.Body, Proposals: m.Proposals})
 		}
 	}
 	route := svc.AI.Config.Tasks[ai.TaskAgent]

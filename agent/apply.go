@@ -28,11 +28,16 @@ var ErrNeedsConfirmation = errors.New("needs confirmation")
 
 // Apply applies proposal index of the person's message. The proposal is
 // checked again: the person's sources, labels and rules may have changed
-// since it was made. Applying twice does nothing the second time.
+// since it was made. Applying twice does nothing the second time, also when
+// both arrive at once: the person's rule changes take turns (the cap on
+// rules), and the message stays locked until the proposal is saved.
 func Apply(ctx context.Context, user *models.User, messageID int64, index int, confirmed bool) error {
 	svc := services.From(ctx)
 
 	return db.Transaction(ctx, func(ctx context.Context) error {
+		if err := svc.Store.Lock(ctx, "rules", user.ID); err != nil {
+			return err
+		}
 		message, _, found, err := svc.Store.Message(ctx, user.ID, messageID)
 		if err != nil {
 			return err
@@ -53,6 +58,12 @@ func Apply(ctx context.Context, user *models.User, messageID int64, index int, c
 			r, err := rules.Parse(p.Rule)
 			if err != nil {
 				return err
+			}
+			if len(p.NewLabels) > 0 {
+				// New labels count against limits for everyone.
+				if err := svc.Store.Lock(ctx, "labels", 0); err != nil {
+					return err
+				}
 			}
 			b, err := load(ctx, user)
 			if err != nil {

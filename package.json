@@ -4,7 +4,7 @@
     "scripts": {
         "dev": "concurrently --kill-others --names server,queue,vite --prefix-colors blue,green,magenta \"npm run dev:server\" \"npm run dev:queue\" \"npm run dev:vite\"",
         "dev:server": "go run github.com/air-verse/air@v1.67.4",
-        "dev:queue": "go run github.com/air-verse/air@v1.67.4 -tmp_dir storage/framework/air-queue -build.cmd \"go build -o storage/framework/air-queue/worker ./cmd/worker\" -build.entrypoint storage/framework/air-queue/worker",
+        "dev:queue": "go run github.com/air-verse/air@v1.67.4 -tmp_dir storage/framework/air-queue -build.cmd \"go build -o storage/framework/air-queue/worker ./cmd/worker\" -build.entrypoint scripts/workers.sh -build.args_bin storage/framework/air-queue/worker",
         "dev:vite": "vp dev",
         "build": "vp build",
         "build:ssr": "vp build && vp build --ssr",

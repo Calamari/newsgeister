@@ -42,7 +42,7 @@ type Services struct {
 // Agent holds the limits of the Agent page.
 type Agent struct {
 	// DailyMessages caps the messages a person sends the language model
-	// agent per day.
+	// agent per day; quick answers don't count.
 	DailyMessages int
 	// Retention is how long conversations are kept after their last
 	// message.
@@ -151,7 +151,7 @@ func New(env *config.Env, app *laravel.App) Services {
 		Enricher: enricher,
 		Eval:     Eval{DailySample: env.Int("EVAL_DAILY_SAMPLE", 10)},
 		Agent: Agent{
-			DailyMessages: env.Int("AGENT_DAILY_MESSAGES", 40),
+			DailyMessages: env.Int("AGENT_DAILY_MESSAGES", 20),
 			Retention:     30 * 24 * time.Hour,
 		},
 		Labels: Labels{

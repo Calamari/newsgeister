@@ -1,6 +1,8 @@
 package bootstrap
 
 import (
+	"slices"
+
 	laravel "go.laravel.com"
 	"go.laravel.com/auth"
 	"go.laravel.com/config"
@@ -8,7 +10,6 @@ import (
 	"go.laravel.com/db/postgres"
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
-	"slices"
 
 	"app/agent"
 	"app/commands"

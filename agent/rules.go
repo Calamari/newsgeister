@@ -200,12 +200,17 @@ func plural(n int, one, many string) string {
 // backfill), then the rule. The stream ranks with it from the next request.
 func createRule(ctx context.Context, user *models.User, r rules.Rule, labels []llm.NewLabel) (int64, error) {
 	svc := services.From(ctx)
-	n, err := svc.Store.CountRules(ctx, user.ID)
+	stored, err := svc.Store.Rules(ctx, user.ID)
 	if err != nil {
 		return 0, err
 	}
-	if n >= rules.MaxRules {
+	if len(stored) >= rules.MaxRules {
 		return 0, rules.Problems{fmt.Sprintf("You have %d rules, the most there can be; delete one first.", rules.MaxRules)}
+	}
+	for _, s := range stored {
+		if rules.Same(s.Rule, r) {
+			return 0, rules.Problems{fmt.Sprintf("Your rule “%s” already does this.", s.Rule.Name)}
+		}
 	}
 	for _, l := range labels {
 		id, created, err := svc.Store.CreateLabel(ctx, user.ID, l.Key, l.Description)

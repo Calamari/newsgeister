@@ -28,7 +28,7 @@ type tools struct {
 
 var _ llm.Tools = tools{}
 
-func (t tools) Story(ctx context.Context) (string, error) {
+func (t tools) Story(ctx context.Context, untrusted func(string) string) (string, error) {
 	if t.story == nil {
 		return "The conversation is about the person's stream in general, not about one story.", nil
 	}
@@ -64,7 +64,7 @@ func (t tools) Story(ctx context.Context) (string, error) {
 		return "", err
 	}
 	text, _ = ai.Trim(text, t.maxChars)
-	b.WriteString(llm.Untrusted("Title: " + title + "\n\n" + s.What + "\n\n" + text))
+	b.WriteString(untrusted("Title: " + title + "\n\n" + s.What + "\n\n" + text))
 
 	return b.String(), nil
 }

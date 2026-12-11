@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -40,9 +41,18 @@ func (e *StatusError) Retryable() bool {
 }
 
 // Usage is what a call consumed. Tokens are nil when the provider didn't say.
+// InputTokens are the uncached input; the prompt is InputTokens plus the
+// cache reads and writes.
 type Usage struct {
 	InputTokens  *int
 	OutputTokens *int
+	// CacheReadTokens and CacheWriteTokens are prompt tokens read from and
+	// written to the provider's prompt cache.
+	CacheReadTokens  *int
+	CacheWriteTokens *int
+	// Model is the model that answered, when it isn't the one asked for (a
+	// server-side refusal fallback).
+	Model string
 }
 
 // Tokens builds a Usage from known token counts.
@@ -52,11 +62,13 @@ func Tokens(input, output int) Usage {
 
 // Call is one logged attempt of a model call.
 type Call struct {
-	Task         string
-	Provider     string
-	Model        string
-	InputTokens  *int
-	OutputTokens *int
+	Task             string
+	Provider         string
+	Model            string
+	InputTokens      *int
+	OutputTokens     *int
+	CacheReadTokens  *int
+	CacheWriteTokens *int
 	// Cost is in US dollars; nil when the model has no price.
 	Cost    *float64
 	Latency time.Duration
@@ -156,17 +168,19 @@ func (g *Gateway) attempt(ctx context.Context, task, provider, model string, set
 	started := time.Now()
 	usage, err := fn(attemptCtx)
 	call := Call{
-		Task:         task,
-		Provider:     provider,
-		Model:        model,
-		InputTokens:  usage.InputTokens,
-		OutputTokens: usage.OutputTokens,
-		Latency:      time.Since(started),
-		ItemID:       itemOf(ctx),
-		At:           g.Now(ctx),
+		Task:             task,
+		Provider:         provider,
+		Model:            cmp.Or(usage.Model, model),
+		InputTokens:      usage.InputTokens,
+		OutputTokens:     usage.OutputTokens,
+		CacheReadTokens:  usage.CacheReadTokens,
+		CacheWriteTokens: usage.CacheWriteTokens,
+		Latency:          time.Since(started),
+		ItemID:           itemOf(ctx),
+		At:               g.Now(ctx),
 	}
 	if usage.InputTokens != nil {
-		call.Cost = g.Config.Cost(provider, model, *usage.InputTokens, deref(usage.OutputTokens))
+		call.Cost = g.Config.Cost(provider, call.Model, usage)
 	}
 	if err != nil {
 		call.Error = err.Error()

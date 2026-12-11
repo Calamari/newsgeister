@@ -21,12 +21,41 @@ func Explain(r Rule, sources map[int64]string) string {
 	b.WriteString(", from ")
 	b.WriteString(scopePhrase(r.Scope, sources))
 	b.WriteString(".")
+	if signals := negatedSignals(r.When); len(signals) > 0 {
+		fmt.Fprintf(&b, " Stories without a %s value don't match.", strings.Join(signals, " or "))
+	}
 	if r.UsesAI() {
 		b.WriteString(" ")
 		b.WriteString(AINote)
 	}
 
 	return b.String()
+}
+
+// negatedSignals are the signals a rule compares under "not". A missing
+// value never matches, also there, which "not" alone would hide.
+func negatedSignals(c Condition) []string {
+	var names []string
+	seen := map[string]bool{}
+	var visit func(c Condition, negated bool)
+	visit = func(c Condition, negated bool) {
+		if c.Signal != "" && negated && !seen[c.Signal] {
+			seen[c.Signal] = true
+			names = append(names, signalName(c.Signal))
+		}
+		for _, k := range c.All {
+			visit(k, negated)
+		}
+		for _, k := range c.Any {
+			visit(k, negated)
+		}
+		if c.Not != nil {
+			visit(*c.Not, !negated)
+		}
+	}
+	visit(c, false)
+
+	return names
 }
 
 func actionWord(action string) string {
@@ -116,7 +145,7 @@ func joinPhrases(cs []Condition, sep string, sources map[int64]string) string {
 func negated(c Condition, sources map[int64]string) string {
 	switch {
 	case c.Signal != "":
-		return "without " + comparison(c)
+		return "with " + complement(c)
 	case c.Label != "", c.Type != "", c.Source != 0, c.Language != "", c.Topic != "":
 		return "not " + phrase(c, sources)
 	}
@@ -141,6 +170,23 @@ func comparison(c Condition) string {
 	}
 
 	return name
+}
+
+// complement says which values "not" a comparison leaves: "not facts of
+// 30 or less" is "facts above 30".
+func complement(c Condition) string {
+	name := signalName(c.Signal)
+	lo, hi := bounds(c)
+	switch {
+	case lo <= SignalMin && hi >= SignalMax:
+		return "no " + name + " value"
+	case lo <= SignalMin:
+		return fmt.Sprintf("%s above %d", name, hi)
+	case hi >= SignalMax:
+		return fmt.Sprintf("%s below %d", name, lo)
+	}
+
+	return fmt.Sprintf("%s below %d or above %d", name, lo, hi)
 }
 
 func scopePhrase(s Scope, sources map[int64]string) string {

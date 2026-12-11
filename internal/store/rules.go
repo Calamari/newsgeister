@@ -81,14 +81,6 @@ func (s *Store) Rule(ctx context.Context, userID, id int64) (StoredRule, bool, e
 	return r, err == nil, err
 }
 
-// CountRules counts the person's rules.
-func (s *Store) CountRules(ctx context.Context, userID int64) (int, error) {
-	var n int
-	err := s.db(ctx).QueryRowContext(ctx, `select count(*) from rules where user_id = $1`, userID).Scan(&n)
-
-	return n, err
-}
-
 // CreateRule stores a validated rule for the person.
 func (s *Store) CreateRule(ctx context.Context, userID int64, r rules.Rule) (int64, error) {
 	var id int64

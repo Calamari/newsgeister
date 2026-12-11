@@ -23,7 +23,7 @@ import (
 type AI struct {
 	Config  ai.Config
 	Gateway *ai.Gateway
-	// Anthropic is nil without ANTHROPIC_API_KEY.
+	// Anthropic is nil without an Anthropic key (AnthropicKey).
 	Anthropic *ai.Anthropic
 	Voyage    *ai.Voyage
 	Laya      Laya
@@ -87,13 +87,13 @@ func newAI(env *config.Env, appEnv config.Environment, st *store.Store) *AI {
 		Fake: appEnv == config.Testing && env.Bool("AI_FAKE", false),
 	}
 
-	// The SDK is built from ANTHROPIC_API_KEY and ANTHROPIC_API_BASE only:
+	// The SDK is built from our key and ANTHROPIC_API_BASE only:
 	// ANTHROPIC_BASE_URL is left to whoever set it.
-	key := env.String("ANTHROPIC_API_KEY", "")
+	key := AnthropicKey(env)
 	if key != "" {
 		a.Anthropic = ai.NewAnthropic(key, env.String("ANTHROPIC_API_BASE", ai.DefaultAnthropicBase), &http.Client{})
 	} else if !a.Fake {
-		a.Gateway.Disabled["anthropic"] = "ANTHROPIC_API_KEY is not set"
+		a.Gateway.Disabled["anthropic"] = NoAnthropicKey
 	}
 	if a.Voyage.APIKey == "" && !a.Fake {
 		a.Gateway.Disabled["voyage"] = "VOYAGE_API_KEY is not set"
@@ -106,6 +106,21 @@ func newAI(env *config.Env, appEnv config.Environment, st *store.Store) *AI {
 	slog.Debug("Signals scorers.", "active", a.Config.Tasks[ai.TaskSignals].Scorer, "shadow", a.Config.Tasks[ai.TaskSignalsShadow].Scorer)
 
 	return a
+}
+
+// NoAnthropicKey is why Anthropic is disabled without a key.
+const NoAnthropicKey = "neither NEWSGEISTER_ANTHROPIC_API_KEY nor ANTHROPIC_API_KEY is set"
+
+// AnthropicKey is the Anthropic API key: NEWSGEISTER_ANTHROPIC_API_KEY,
+// else ANTHROPIC_API_KEY. Some hosts (such as sandboxes that run coding
+// agents) hide ANTHROPIC_API_KEY from the processes they start, so the
+// app's own name comes first.
+func AnthropicKey(env *config.Env) string {
+	if key := env.String("NEWSGEISTER_ANTHROPIC_API_KEY", ""); key != "" {
+		return key
+	}
+
+	return env.String("ANTHROPIC_API_KEY", "")
 }
 
 func parseShare(value string) (float64, error) {
@@ -129,7 +144,7 @@ func (a *AI) Decider(name, task string) (decide.Decider, error) {
 		route = ai.Route{Provider: "laya", Model: engine, Params: a.Config.Scorers["laya-multilingual"].Params}
 	}
 	if route.Provider == "anthropic" && a.Anthropic == nil {
-		return nil, fmt.Errorf("scorer %s: %w (ANTHROPIC_API_KEY is not set)", name, ai.ErrDisabled)
+		return nil, fmt.Errorf("scorer %s: %w (%s)", name, ai.ErrDisabled, NoAnthropicKey)
 	}
 	if a.Fake && task == ai.TaskLabels {
 		return decide.Keywords{Scorer: name, Gateway: a.Gateway, Task: task}, nil
@@ -162,6 +177,7 @@ func (a *AI) Decider(name, task string) (decide.Decider, error) {
 			MaxTokens:     route.Int("max_tokens", 8000),
 			Effort:        route.String("effort", ""),
 			MaxChars:      route.Int("max_chars", 24000),
+			Fallbacks:     route.String("fallbacks", ""),
 			MinConfidence: route.Float("min_confidence", 0.5),
 		}, nil
 	default:
@@ -203,6 +219,7 @@ func (a *AI) Agent() *agent.Agent {
 		Effort:        route.String("effort", ""),
 		MaxCalls:      route.Int("max_calls", 6),
 		MaxTurnTokens: route.Int("max_turn_tokens", 60000),
+		Fallbacks:     route.String("fallbacks", ""),
 	}
 }
 

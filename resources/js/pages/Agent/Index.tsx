@@ -155,7 +155,7 @@ function Message({
     message: AgentMessage;
     apply: (message: AgentMessage, index: number, proposal: Proposal) => void;
 }) {
-    if (message.role === 'person') {
+    if (message.role === 'person' || message.role === 'choice') {
         return <ChatBubble from="user">{message.body}</ChatBubble>;
     }
     if (message.role === 'notice') {
@@ -172,7 +172,7 @@ function Message({
                 <div className="app-proposals">
                     {message.proposals.map((proposal, i) => (
                         <ProposalOption
-                            key={proposal.title}
+                            key={`${message.id}-${i}`}
                             title={proposal.title}
                             description={proposal.description}
                             effect={

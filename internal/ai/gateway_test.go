@@ -161,8 +161,16 @@ func TestAConfigFileOverridesTheDefaults(t *testing.T) {
 	if _, ok := cfg.Tasks["embedding"]; !ok {
 		t.Error("the embedding task was dropped, want the default kept")
 	}
-	if cost := cfg.Cost("anthropic", "claude-sonnet-5-5", 1_000_000, 0); cost == nil || *cost != 3 {
+	if cost := cfg.Cost("anthropic", "claude-sonnet-5-5", ai.Tokens(1_000_000, 0)); cost == nil || *cost != 3 {
 		t.Errorf("cost = %v, want the overridden price", cost)
+	}
+	read, write := 1_000_000, 1_000_000
+	cached := ai.Usage{InputTokens: new(int), OutputTokens: new(int), CacheReadTokens: &read, CacheWriteTokens: &write}
+	if cost := cfg.Cost("anthropic", "claude-sonnet-5-5", cached); cost == nil || *cost < 4.049 || *cost > 4.051 {
+		t.Errorf("cost of cache reads and writes = %v, want 0.3 + 3.75 (0.1 and 1.25 times the input price)", cost)
+	}
+	if cost := mustDefaults(t).Cost("anthropic", "claude-sonnet-5-5", cached); cost == nil || *cost < 2.599 || *cost > 2.601 {
+		t.Errorf("cost of cache reads and writes = %v, want 0.10 + 2.50 from the price table", cost)
 	}
 	if _, err := cfg.Scorer("no-such-scorer"); err == nil {
 		t.Error("an unknown scorer has a route")
@@ -240,4 +248,14 @@ func TestTasteNeedsAnEmbeddingModelWithNestedDimensions(t *testing.T) {
 	if got := cfg.TasteModel(); got != "" {
 		t.Errorf("taste model = %q for a model without nested dimensions, want none", got)
 	}
+}
+
+func mustDefaults(t *testing.T) ai.Config {
+	t.Helper()
+	cfg, err := ai.LoadConfig("")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return cfg
 }

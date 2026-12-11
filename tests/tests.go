@@ -27,14 +27,15 @@ var env = map[string]string{
 	"INGEST_ALLOW_PRIVATE_NETWORKS": "true",
 	// Scorers as without an Anthropic key: Laya active, no shadow. Tests
 	// that need the LLM scorer or the shadow set a key and a share.
-	"ANTHROPIC_API_KEY":     "",
-	"SIGNALS_SCORER":        "auto",
-	"SIGNALS_SHADOW_SCORER": "auto",
-	"SIGNALS_SHADOW_SHARE":  "0",
-	"INGEST_HOST_DELAY":     "0s",
-	"MAIL_MAILER":           "log",
-	"OTEL_SDK_DISABLED":     "true",
-	"QUEUE_CONNECTION":      "sync",
+	"ANTHROPIC_API_KEY":             "",
+	"NEWSGEISTER_ANTHROPIC_API_KEY": "",
+	"SIGNALS_SCORER":                "auto",
+	"SIGNALS_SHADOW_SCORER":         "auto",
+	"SIGNALS_SHADOW_SHARE":          "0",
+	"INGEST_HOST_DELAY":             "0s",
+	"MAIL_MAILER":                   "log",
+	"OTEL_SDK_DISABLED":             "true",
+	"QUEUE_CONNECTION":              "sync",
 	// Raw HTML goes to a faked local disk, so tests need no S3.
 	"RAW_HTML_DISK":  "local",
 	"SEARCH_ENGINE":  "database",

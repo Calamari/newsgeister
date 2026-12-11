@@ -503,3 +503,18 @@ func labelStem(key string) string {
 
 	return strings.Join(words, "_")
 }
+
+// Same reports whether two rules do the same: the same condition, scope
+// and action, whatever their names and whether they are on.
+func Same(a, b Rule) bool {
+	key := func(r Rule) string {
+		data, _ := json.Marshal(struct {
+			When   Condition `json:"when"`
+			Scope  Scope     `json:"scope"`
+			Action Action    `json:"action"`
+		}{r.When, r.Scope, r.Action})
+		return string(data)
+	}
+
+	return key(a) == key(b)
+}

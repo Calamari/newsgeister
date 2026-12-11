@@ -16,10 +16,12 @@ const (
 	ConversationFailed  = "failed"
 )
 
-// Message roles: the person's messages, the language model agent's
-// replies, quick answers (deterministic, made in code) and notices.
+// Message roles: the person's written messages, the quick answers they
+// picked (choice), the language model agent's replies, quick answers
+// (deterministic, made in code) and notices.
 const (
 	RolePerson = "person"
+	RoleChoice = "choice"
 	RoleAgent  = "agent"
 	RoleQuick  = "quick"
 	RoleNotice = "notice"
@@ -89,19 +91,6 @@ func (s *Store) ConversationByID(ctx context.Context, id int64) (Conversation, b
 	return c, err == nil, err
 }
 
-// LatestConversation returns the person's latest conversation about the
-// item (nil: about no story).
-func (s *Store) LatestConversation(ctx context.Context, userID int64, itemID *int64) (Conversation, bool, error) {
-	c, err := scanConversation(s.db(ctx).QueryRowContext(ctx, `
-		select `+conversationColumns+` from agent_conversations
-		where user_id = $1 and item_id is not distinct from $2 order by updated_at desc, id desc limit 1`, userID, itemID))
-	if isNoRows(err) {
-		return c, false, nil
-	}
-
-	return c, err == nil, err
-}
-
 // SetConversationState sets the conversation's state.
 func (s *Store) SetConversationState(ctx context.Context, id int64, state string) error {
 	_, err := s.exec(ctx, `update agent_conversations set state = $2, updated_at = $3 where id = $1`, id, state, s.now(ctx))
@@ -111,6 +100,16 @@ func (s *Store) SetConversationState(ctx context.Context, id int64, state string
 
 // AddMessage adds a message to the conversation.
 func (s *Store) AddMessage(ctx context.Context, conversationID int64, role, body string, proposals []agent.Proposal) (int64, error) {
+	return s.addMessage(ctx, conversationID, role, body, proposals, false)
+}
+
+// AddModelMessage adds a message of the person that goes to the language
+// model agent; these count toward the daily cap (ModelMessagesSince).
+func (s *Store) AddModelMessage(ctx context.Context, conversationID int64, body string) (int64, error) {
+	return s.addMessage(ctx, conversationID, RolePerson, body, nil, true)
+}
+
+func (s *Store) addMessage(ctx context.Context, conversationID int64, role, body string, proposals []agent.Proposal, toModel bool) (int64, error) {
 	if proposals == nil {
 		proposals = []agent.Proposal{}
 	}
@@ -121,8 +120,9 @@ func (s *Store) AddMessage(ctx context.Context, conversationID int64, role, body
 	now := s.now(ctx)
 	var id int64
 	err = s.db(ctx).QueryRowContext(ctx, `
-		insert into agent_messages (conversation_id, role, body, proposals, created_at) values ($1, $2, $3, $4, $5) returning id`,
-		conversationID, role, body, data, now).Scan(&id)
+		insert into agent_messages (conversation_id, role, body, proposals, to_model, created_at)
+		values ($1, $2, $3, $4, $5, $6) returning id`,
+		conversationID, role, body, data, toModel, now).Scan(&id)
 	if err != nil {
 		return 0, err
 	}
@@ -157,7 +157,8 @@ func (s *Store) Messages(ctx context.Context, conversationID int64) ([]AgentMess
 }
 
 // Message returns a message of one of the person's conversations, with the
-// conversation; another person's is not found.
+// conversation; another person's is not found. In a transaction, the
+// message stays locked until it ends, so that a proposal is applied once.
 func (s *Store) Message(ctx context.Context, userID, id int64) (AgentMessage, Conversation, bool, error) {
 	var m AgentMessage
 	var c Conversation
@@ -166,7 +167,8 @@ func (s *Store) Message(ctx context.Context, userID, id int64) (AgentMessage, Co
 	err := s.db(ctx).QueryRowContext(ctx, `
 		select m.id, m.role, m.body, m.proposals, m.created_at, c.id, c.user_id, c.item_id, c.state, c.updated_at
 		from agent_messages m join agent_conversations c on c.id = m.conversation_id
-		where m.id = $2 and c.user_id = $1`, userID, id).
+		where m.id = $2 and c.user_id = $1
+		for update of m`, userID, id).
 		Scan(&m.ID, &m.Role, &m.Body, &proposals, &m.CreatedAt, &c.ID, &c.UserID, &item, &c.State, &c.UpdatedAt)
 	if isNoRows(err) {
 		return m, c, false, nil
@@ -190,20 +192,35 @@ func (s *Store) SaveProposals(ctx context.Context, messageID int64, proposals []
 	return err
 }
 
-// PersonMessagesSince counts the messages the person wrote to the agent
-// since since.
-func (s *Store) PersonMessagesSince(ctx context.Context, userID int64, since time.Time) (int, error) {
+// ModelMessagesSince counts the person's messages that went to the
+// language model agent since since; quick answers and notes don't count.
+func (s *Store) ModelMessagesSince(ctx context.Context, userID int64, since time.Time) (int, error) {
 	var n int
 	err := s.db(ctx).QueryRowContext(ctx, `
 		select count(*) from agent_messages m join agent_conversations c on c.id = m.conversation_id
-		where c.user_id = $1 and m.role = 'person' and m.created_at >= $2`, userID, since.UTC()).Scan(&n)
+		where c.user_id = $1 and m.to_model and m.created_at >= $2`, userID, since.UTC()).Scan(&n)
 
 	return n, err
+}
+
+// Lock takes a lock on name for the person until the transaction ends, so
+// that their concurrent requests (two Applies, two messages) take turns.
+// userID 0 locks name for everyone.
+func (s *Store) Lock(ctx context.Context, name string, userID int64) error {
+	_, err := s.exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::bigint, 0))`, name, userID)
+
+	return err
 }
 
 // PruneConversations deletes the conversations untouched since before.
 func (s *Store) PruneConversations(ctx context.Context, before time.Time) (int64, error) {
 	return s.exec(ctx, `delete from agent_conversations where updated_at < $1`, before.UTC())
+}
+
+// ForgetFlagReaders drops who flagged an item from the flags made before
+// before. The reader is kept only so that their note can follow the flag.
+func (s *Store) ForgetFlagReaders(ctx context.Context, before time.Time) (int64, error) {
+	return s.exec(ctx, `update eval_flags set user_id = null where user_id is not null and created_at < $1`, before.UTC())
 }
 
 // CreateEvalFlag records that a person finds an item's scores wrong. The
@@ -225,39 +242,6 @@ func (s *Store) AddEvalFlagNote(ctx context.Context, userID, itemID int64, note 
 		userID, itemID, note)
 
 	return n > 0, err
-}
-
-// EvalFlag is a reader's flag as the admin sees it.
-type EvalFlag struct {
-	ID        int64     `json:"id"`
-	ItemID    int64     `json:"itemId"`
-	Title     string    `json:"title"`
-	Source    string    `json:"source"`
-	Note      string    `json:"note"`
-	CreatedAt time.Time `json:"createdAt"`
-}
-
-// OpenEvalFlags are the flags no admin has handled, newest first.
-func (s *Store) OpenEvalFlags(ctx context.Context, limit int) ([]EvalFlag, error) {
-	rows, err := s.db(ctx).QueryContext(ctx, `
-		select f.id, f.item_id, coalesce(i.title, ''), coalesce(nullif(so.title, ''), so.url), coalesce(f.note, ''), f.created_at
-		from eval_flags f join items i on i.id = f.item_id join sources so on so.id = i.source_id
-		where f.handled_at is null order by f.id desc limit $1`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	flags := []EvalFlag{}
-	for rows.Next() {
-		var f EvalFlag
-		if err := rows.Scan(&f.ID, &f.ItemID, &f.Title, &f.Source, &f.Note, &f.CreatedAt); err != nil {
-			return nil, err
-		}
-		flags = append(flags, f)
-	}
-
-	return flags, rows.Err()
 }
 
 // HandleEvalFlags marks the open flags of the item handled.

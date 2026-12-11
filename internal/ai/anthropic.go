@@ -46,10 +46,17 @@ func NewAnthropic(apiKey, baseURL string, httpClient *http.Client) *Anthropic {
 // Message is one request: a system prompt and a user turn. With a Schema,
 // the answer is JSON that follows it (structured output).
 type Message struct {
-	Model     string
-	System    string
+	Model  string
+	System string
+	// Prefix is the stable start of the user turn (such as the questions
+	// every article is asked); it is cached, so that only Prompt, which
+	// follows it, is paid in full on the next call.
+	Prefix    string
 	Prompt    string
 	MaxTokens int
+	// Fallbacks turns on server-side refusal fallbacks: "default" lets the
+	// API answer a declined request with the model it recommends.
+	Fallbacks string
 	// Effort is low, medium, high, xhigh or max; empty keeps the model's
 	// default.
 	Effort string
@@ -72,10 +79,15 @@ var ErrMaxTokens = errors.New("the answer was cut off at max_tokens")
 
 // Send makes one Messages API call.
 func (a *Anthropic) Send(ctx context.Context, m Message) (Reply, error) {
+	prompt := []anthropic.ContentBlockParamUnion{anthropic.NewTextBlock(m.Prompt)}
+	if m.Prefix != "" {
+		prefix := anthropic.TextBlockParam{Text: m.Prefix, CacheControl: anthropic.NewCacheControlEphemeralParam()}
+		prompt = append([]anthropic.ContentBlockParamUnion{{OfText: &prefix}}, prompt...)
+	}
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(m.Model),
 		MaxTokens: int64(m.MaxTokens),
-		Messages:  []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(m.Prompt))},
+		Messages:  []anthropic.MessageParam{anthropic.NewUserMessage(prompt...)},
 	}
 	if m.System != "" {
 		params.System = []anthropic.TextBlockParam{{Text: m.System}}
@@ -87,12 +99,12 @@ func (a *Anthropic) Send(ctx context.Context, m Message) (Reply, error) {
 		params.OutputConfig.Format = anthropic.JSONOutputFormatParam{Schema: m.Schema}
 	}
 
-	res, err := a.client.Messages.New(ctx, params)
+	res, err := a.Messages(ctx, params, m.Fallbacks)
 	if err != nil {
-		return Reply{}, statusError(err)
+		return Reply{}, err
 	}
 
-	reply := Reply{Usage: Tokens(int(res.Usage.InputTokens), int(res.Usage.OutputTokens))}
+	reply := Reply{Usage: UsageOf(res, m.Model)}
 	switch res.StopReason {
 	case anthropic.StopReasonRefusal:
 		return reply, ErrRefused
@@ -139,14 +151,37 @@ func retryAfter(value string) time.Duration {
 	return 0
 }
 
+// FallbackBeta is the beta that turns on server-side refusal fallbacks.
+const FallbackBeta = "server-side-fallback-2026-07-01"
+
 // Messages makes one Messages API call with the request as given, for
-// callers that run their own tool loop (the agent). Errors are mapped as
-// for Send; stop reasons are the caller's to check.
-func (a *Anthropic) Messages(ctx context.Context, params anthropic.MessageNewParams) (*anthropic.Message, error) {
-	res, err := a.client.Messages.New(ctx, params)
+// callers that run their own tool loop (the agent). With fallbacks set
+// ("default"), a request the model declines is answered by the fallback
+// model the API recommends, in the same call. Errors are mapped as for
+// Send; stop reasons are the caller's to check.
+func (a *Anthropic) Messages(ctx context.Context, params anthropic.MessageNewParams, fallbacks string) (*anthropic.Message, error) {
+	var opts []option.RequestOption
+	if fallbacks != "" {
+		opts = append(opts, option.WithHeaderAdd("anthropic-beta", FallbackBeta), option.WithJSONSet("fallbacks", fallbacks))
+	}
+	res, err := a.client.Messages.New(ctx, params, opts...)
 	if err != nil {
 		return nil, statusError(err)
 	}
 
 	return res, nil
+}
+
+// UsageOf is a response's token use, with its prompt cache reads and
+// writes. Model is set when another model than asked answered (a refusal
+// fallback), so the call is priced as that model's.
+func UsageOf(res *anthropic.Message, asked string) Usage {
+	u := Tokens(int(res.Usage.InputTokens), int(res.Usage.OutputTokens))
+	read, write := int(res.Usage.CacheReadInputTokens), int(res.Usage.CacheCreationInputTokens)
+	u.CacheReadTokens, u.CacheWriteTokens = &read, &write
+	if res.Model != "" && string(res.Model) != asked {
+		u.Model = string(res.Model)
+	}
+
+	return u
 }

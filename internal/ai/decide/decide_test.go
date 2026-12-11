@@ -143,7 +143,16 @@ func TestAnLLMAnswerIsCheckedAndClamped(t *testing.T) {
 
 func TestTheLLMDeciderSendsTheSchemaAndReadsTheAnswer(t *testing.T) {
 	var body struct {
-		Model        string `json:"model"`
+		Model     string `json:"model"`
+		Fallbacks string `json:"fallbacks"`
+		Messages  []struct {
+			Content []struct {
+				Text         string `json:"text"`
+				CacheControl *struct {
+					Type string `json:"type"`
+				} `json:"cache_control"`
+			} `json:"content"`
+		} `json:"messages"`
 		OutputConfig struct {
 			Format struct {
 				Schema struct {
@@ -163,14 +172,20 @@ func TestTheLLMDeciderSendsTheSchemaAndReadsTheAnswer(t *testing.T) {
 	defer server.Close()
 
 	llm := &decide.LLM{Scorer: "llm-sonnet", Task: "signals", Gateway: gateway(t), Client: ai.NewAnthropic("k", server.URL, nil),
-		Model: "claude-sonnet-5-5", MaxTokens: 1000, MinConfidence: 0.5}
+		Model: "claude-sonnet-5-5", MaxTokens: 1000, MinConfidence: 0.5, Fallbacks: "default"}
 	d, err := llm.Decide(context.Background(), "Title\n\nText", questions)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if body.Model != "claude-sonnet-5-5" || len(body.OutputConfig.Format.Schema.Required) != len(questions) {
+	if body.Model != "claude-sonnet-5-5" || len(body.OutputConfig.Format.Schema.Required) != len(questions) || body.Fallbacks != "default" {
 		t.Errorf("request = %+v", body)
+	}
+	// The questions, the same for every article, are cached; the article
+	// follows the cache breakpoint.
+	if c := body.Messages[0].Content; len(c) != 2 || c[0].CacheControl == nil || !strings.HasPrefix(c[0].Text, "Questions:") ||
+		c[1].CacheControl != nil || !strings.Contains(c[1].Text, "<article>\nTitle") {
+		t.Errorf("prompt = %+v", c)
 	}
 	if d.Answers["facts_density"].Level != 3 || d.Answers["type"].Choice != "report" || d.Model != "claude-sonnet-5-5" {
 		t.Errorf("decision = %+v", d)

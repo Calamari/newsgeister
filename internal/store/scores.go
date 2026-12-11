@@ -17,10 +17,11 @@ import (
 // LogCall writes a model call to ai_calls.
 func (s *Store) LogCall(ctx context.Context, call ai.Call) error {
 	_, err := s.exec(ctx, `
-		insert into ai_calls (task, provider, model, input_tokens, output_tokens, cost, latency_ms, item_id, error, at)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		call.Task, call.Provider, call.Model, call.InputTokens, call.OutputTokens, call.Cost,
-		call.Latency.Milliseconds(), call.ItemID, text(call.Error), call.At)
+		insert into ai_calls (task, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+			cost, latency_ms, item_id, error, at)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		call.Task, call.Provider, call.Model, call.InputTokens, call.OutputTokens, call.CacheReadTokens, call.CacheWriteTokens,
+		call.Cost, call.Latency.Milliseconds(), call.ItemID, text(call.Error), call.At)
 
 	return err
 }

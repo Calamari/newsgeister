@@ -85,17 +85,22 @@ func maxTime(a, b time.Time) time.Time {
 }
 
 // PruneConversations deletes agent conversations untouched for longer than
-// the retention (30 days).
+// the retention (30 days), and drops who made eval flags older than that.
 type PruneConversations struct{}
 
 func (PruneConversations) JobName() string { return "agent.prune" }
 
 func (PruneConversations) Handle(ctx context.Context) error {
 	svc := services.From(ctx)
-	n, err := svc.Store.PruneConversations(ctx, date.Now(ctx).Add(-svc.Agent.Retention))
+	before := date.Now(ctx).Add(-svc.Agent.Retention)
+	n, err := svc.Store.PruneConversations(ctx, before)
+	if err != nil {
+		return err
+	}
 	if n > 0 {
 		slog.InfoContext(ctx, "Old agent conversations deleted.", "conversations", n)
 	}
+	_, err = svc.Store.ForgetFlagReaders(ctx, before)
 
 	return err
 }

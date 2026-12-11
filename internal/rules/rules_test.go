@@ -260,7 +260,7 @@ func TestExplanationsAreGeneratedFromTheRule(t *testing.T) {
 		{`{"when":{"any":[{"type":"listicle"},{"signal":"hype","gte":70}]},"scope":{"sources":[1,2,9]},"action":{"type":"boost","factor":1.2}}`,
 			"Slightly turn up stories either of the type “Listicle” or with hype of 70 or more, from LifeLoop, Stadtbote and a source you no longer follow."},
 		{`{"when":{"all":[{"language":"de"},{"not":{"label":"local"}},{"not":{"signal":"facts","lte":30}}]},"scope":{"sources":"any"},"action":{"type":"hide"}}`,
-			"Hide stories in German and not labelled “Local” and without facts of 30 or less, from any source."},
+			"Hide stories in German and not labelled “Local” and with facts above 30, from any source. Stories without a facts value don't match."},
 		{`{"when":{"signal":"hype","gt":40,"lt":71},"scope":{"sources":"any"},"action":{"type":"boost","factor":2}}`,
 			"Strongly turn up stories with hype from 41 to 70, from any source."},
 	}

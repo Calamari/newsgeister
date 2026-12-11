@@ -16,7 +16,7 @@ export interface Proposal {
 /** person: the person's message; agent: the language model agent; quick: a quick answer worked out without a model; notice: a note from the app. */
 export interface AgentMessage {
     id: number;
-    role: 'person' | 'agent' | 'quick' | 'notice';
+    role: 'person' | 'choice' | 'agent' | 'quick' | 'notice';
     body: string;
     proposals: Proposal[];
     createdAt: string;

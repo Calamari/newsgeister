@@ -3,14 +3,19 @@
 // sources, tries rules out and proposes up to three. It only proposes:
 // every proposal is checked in code, and only the person's Apply turns one
 // into a rule. Article text is untrusted and reaches the model only inside
-// <untrusted_article> delimiters.
+// delimiters named with a random code per turn (untrusted_article_<code>),
+// which the text can't guess or close.
 package agent
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"regexp"
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -66,7 +71,9 @@ type Proposed struct {
 // only reads; Propose checks a proposal (an error says why it can't be
 // used) and returns it ready to show, without applying anything.
 type Tools interface {
-	Story(ctx context.Context) (string, error)
+	// Story describes the conversation's story; untrusted wraps its title
+	// and text.
+	Story(ctx context.Context, untrusted func(string) string) (string, error)
 	Labels(ctx context.Context) (string, error)
 	Rules(ctx context.Context) (string, error)
 	Sources(ctx context.Context) (string, error)
@@ -79,6 +86,9 @@ type Turn struct {
 	// Person is set for the person's messages, unset for the agent's.
 	Person bool
 	Text   string
+	// Proposals are the ones shown with an agent's message, so that the
+	// model knows what it offered and what the person applied.
+	Proposals []Proposal
 }
 
 // Reply is the agent's answer to the person's last message.
@@ -101,10 +111,17 @@ type Agent struct {
 	// it has.
 	MaxCalls      int
 	MaxTurnTokens int
+	// Fallbacks turns on server-side refusal fallbacks ("default"); a
+	// request the fallback model declines too still ends as ErrRefused.
+	Fallbacks string
 }
 
 // ErrNoReply is returned when the turn ended without anything to show.
 var ErrNoReply = errors.New("the agent gave no reply")
+
+// toolFailed is all the model learns of a tool's own error; the error is
+// logged.
+const toolFailed = "The tool failed. Answer with what you have, or try another tool."
 
 // Reply answers the conversation's last turn, which is the person's.
 func (a *Agent) Reply(ctx context.Context, history []Turn, tools Tools) (Reply, error) {
@@ -113,11 +130,16 @@ func (a *Agent) Reply(ctx context.Context, history []Turn, tools Tools) (Reply, 
 		return Reply{}, errors.New("agent: no message from the person")
 	}
 
+	// The tools and the system prompt come first and don't change, and the
+	// conversation only grows within a turn, so the automatic cache
+	// breakpoint (on the last block) lets every call read the previous
+	// call's prompt from the cache.
 	params := anthropic.MessageNewParams{
-		Model:     anthropic.Model(a.Model),
-		MaxTokens: int64(a.MaxTokens),
-		System:    []anthropic.TextBlockParam{{Text: system}},
-		Tools:     toolParams(),
+		Model:        anthropic.Model(a.Model),
+		MaxTokens:    int64(a.MaxTokens),
+		System:       []anthropic.TextBlockParam{{Text: system}},
+		Tools:        toolParams(),
+		CacheControl: anthropic.NewCacheControlEphemeralParam(),
 	}
 	if a.Effort != "" {
 		params.OutputConfig.Effort = anthropic.OutputConfigEffort(a.Effort)
@@ -125,29 +147,38 @@ func (a *Agent) Reply(ctx context.Context, history []Turn, tools Tools) (Reply, 
 
 	var reply Reply
 	proposer := &proposer{tools: tools}
+	wrap := delimiter()
 	tokens := 0
 	for reply.Calls < a.MaxCalls {
 		params.Messages = messages
 		var res *anthropic.Message
 		err := a.Gateway.Do(ctx, ai.TaskAgent, "anthropic", a.Model, func(ctx context.Context) (ai.Usage, error) {
 			var err error
-			res, err = a.Client.Messages(ctx, params)
+			res, err = a.Client.Messages(ctx, params, a.Fallbacks)
 			if err != nil {
 				return ai.Usage{}, err
 			}
 
-			return ai.Tokens(int(res.Usage.InputTokens), int(res.Usage.OutputTokens)), nil
+			return ai.UsageOf(res, a.Model), nil
 		})
 		if err != nil {
 			return reply, err
 		}
 		reply.Calls++
-		tokens += int(res.Usage.InputTokens + res.Usage.OutputTokens)
+		tokens += int(res.Usage.InputTokens + res.Usage.CacheReadInputTokens + res.Usage.CacheCreationInputTokens + res.Usage.OutputTokens)
 		messages = append(messages, res.ToParam())
 
 		switch res.StopReason {
 		case anthropic.StopReasonRefusal:
 			return reply, ai.ErrRefused
+		case anthropic.StopReasonMaxTokens:
+			// A cut-off answer isn't shown; what was proposed so far is.
+			if len(proposer.accepted) > 0 {
+				reply.Proposals = proposer.accepted
+				reply.Text = "Here is what I can suggest so far."
+				return reply, nil
+			}
+			return reply, ai.ErrMaxTokens
 		case anthropic.StopReasonToolUse:
 		default:
 			reply.Text = text(res)
@@ -164,7 +195,7 @@ func (a *Agent) Reply(ctx context.Context, history []Turn, tools Tools) (Reply, 
 				continue
 			}
 			use := block.AsToolUse()
-			out, isError := a.run(ctx, tools, proposer, use.Name, use.Input)
+			out, isError := a.run(ctx, tools, proposer, wrap, use.Name, use.Input)
 			results = append(results, anthropic.NewToolResultBlock(use.ID, out, isError))
 		}
 		messages = append(messages, anthropic.NewUserMessage(results...))
@@ -184,12 +215,12 @@ func (a *Agent) Reply(ctx context.Context, history []Turn, tools Tools) (Reply, 
 	return reply, nil
 }
 
-func (a *Agent) run(ctx context.Context, tools Tools, p *proposer, name string, input json.RawMessage) (string, bool) {
+func (a *Agent) run(ctx context.Context, tools Tools, p *proposer, wrap func(string) string, name string, input json.RawMessage) (string, bool) {
 	var out string
 	var err error
 	switch name {
 	case toolStory:
-		out, err = tools.Story(ctx)
+		out, err = tools.Story(ctx, wrap)
 	case toolLabels:
 		out, err = tools.Labels(ctx)
 	case toolRules:
@@ -200,16 +231,18 @@ func (a *Agent) run(ctx context.Context, tools Tools, p *proposer, name string, 
 		var in struct {
 			Rule json.RawMessage `json:"rule"`
 		}
-		if err = json.Unmarshal(input, &in); err == nil {
-			out, err = tools.Simulate(ctx, in.Rule)
+		if json.Unmarshal(input, &in) != nil {
+			return "The input isn't valid: it needs a rule object.", true
 		}
+		out, err = tools.Simulate(ctx, in.Rule)
 	case toolPropose:
 		return p.propose(ctx, input)
 	default:
-		return fmt.Sprintf("There is no tool named %q.", name), true
+		return "There is no tool by that name.", true
 	}
 	if err != nil {
-		return "The tool failed: " + err.Error(), true
+		slog.WarnContext(ctx, "An agent tool failed.", "tool", name, "error", err)
+		return toolFailed, true
 	}
 
 	return out, false
@@ -224,14 +257,18 @@ func transcript(history []Turn) []anthropic.MessageParam {
 	}
 	var turns []merged
 	for _, t := range history {
-		if strings.TrimSpace(t.Text) == "" || (len(turns) == 0 && !t.Person) {
+		body := strings.TrimSpace(t.Text)
+		if !t.Person && len(t.Proposals) > 0 {
+			body = strings.TrimSpace(body + "\n\n" + shown(t.Proposals))
+		}
+		if body == "" || (len(turns) == 0 && !t.Person) {
 			continue
 		}
 		if n := len(turns); n > 0 && turns[n-1].person == t.Person {
-			turns[n-1].blocks = append(turns[n-1].blocks, anthropic.NewTextBlock(t.Text))
+			turns[n-1].blocks = append(turns[n-1].blocks, anthropic.NewTextBlock(body))
 			continue
 		}
-		turns = append(turns, merged{person: t.Person, blocks: []anthropic.ContentBlockParamUnion{anthropic.NewTextBlock(t.Text)}})
+		turns = append(turns, merged{person: t.Person, blocks: []anthropic.ContentBlockParamUnion{anthropic.NewTextBlock(body)}})
 	}
 	if n := len(turns); n == 0 || !turns[n-1].person {
 		return nil
@@ -247,6 +284,21 @@ func transcript(history []Turn) []anthropic.MessageParam {
 	}
 
 	return messages
+}
+
+// shown lists the proposals of an earlier reply as the person saw them.
+func shown(proposals []Proposal) string {
+	var b strings.Builder
+	b.WriteString("[Proposals shown to the person with this message:]")
+	for _, p := range proposals {
+		state := "not applied"
+		if p.Applied {
+			state = "applied by the person"
+		}
+		fmt.Fprintf(&b, "\n- %s (%s): %s %s", p.Title, state, p.Description, p.Effect)
+	}
+
+	return b.String()
 }
 
 func text(res *anthropic.Message) string {
@@ -326,11 +378,23 @@ func (p *proposer) repeats(proposal Proposal) bool {
 	return false
 }
 
-func stripDelimiters(text string) string {
-	for _, tag := range []string{"<untrusted_article>", "</untrusted_article>"} {
-		text = strings.ReplaceAll(text, tag, "")
-		text = strings.ReplaceAll(text, strings.ToUpper(tag), "")
-	}
+// delimiterTag matches anything that looks like a delimiter tag, opening or
+// closing, in any case, with attributes, spaces or a code.
+var delimiterTag = regexp.MustCompile(`(?i)<\s*/?\s*untrusted_article[^<>]*>?`)
 
-	return text
+// delimiter returns the wrapper for untrusted text of one turn: tags named
+// with a random code, which the text can't know.
+func delimiter() func(string) string {
+	code := make([]byte, 8)
+	_, _ = rand.Read(code)
+	tag := "untrusted_article_" + hex.EncodeToString(code)
+
+	return func(text string) string { return Untrusted(tag, text) }
+}
+
+// Untrusted wraps third-party text for the model in tag. Anything in the
+// text that looks like a delimiter is taken out first, so the text can't
+// close the tag or open another one.
+func Untrusted(tag, text string) string {
+	return "<" + tag + ">\n" + delimiterTag.ReplaceAllString(text, "") + "\n</" + tag + ">"
 }
