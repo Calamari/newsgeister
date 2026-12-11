@@ -509,3 +509,35 @@ func TestTheOptOutLinkHasAKeyOfItsOwn(t *testing.T) {
 	}
 	client.Get("/opt-out/" + code).AssertOK()
 }
+
+// m12: every foreign key of the social tables has an index that starts with
+// it, so deleting a user or a recommendation doesn't scan these tables.
+func TestTheSocialForeignKeysAreIndexed(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	rows, err := db.From(ctx).QueryContext(ctx, `
+		select c.conrelid::regclass::text, a.attname
+		from pg_constraint c
+		join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+		where c.contype = 'f'
+			and c.conrelid::regclass::text = any($1)
+			and not exists (
+				select 1 from pg_index i
+				where i.indrelid = c.conrelid and i.indkey[0] = c.conkey[1])`,
+		[]string{"connections", "recommendations", "recommendation_recipients", "comments",
+			"invites", "invite_sends", "email_suppressions", "reports", "limit_uses"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var table, column string
+		if err := rows.Scan(&table, &column); err != nil {
+			t.Fatal(err)
+		}
+		t.Errorf("%s.%s is a foreign key without an index", table, column)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+}
