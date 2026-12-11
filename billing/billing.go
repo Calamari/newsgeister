@@ -657,6 +657,11 @@ func resume(ctx context.Context, user *models.User, to billing.Interval) (err er
 			IdempotencyKey: key(ctx, "switch:%d:%s:%s:%s", user.ID, sub.ID, to, from.Format(time.DateOnly)),
 		})
 		if err != nil {
+			// Mollie refuses to change a cancelled subscription: a Cancel
+			// in between wins, and the switch says so.
+			if now, ok, ierr := svc.Store.BillingIntent(a.stored(), user.ID); ierr == nil && ok && now != start.Intent {
+				return ErrCancelled
+			}
 			return err
 		}
 		if err := a.note(updated, ""); err != nil {

@@ -44,6 +44,8 @@ func Update(r *web.Request) *web.Response {
 		inertia.Flash(r, "toast", "Your subscription is "+form.Interval+" already.")
 	case errors.Is(err, billing.ErrOff), errors.Is(err, billing.ErrNoSubscription):
 		inertia.Flash(r, "toast", "There is no subscription to change.")
+	case errors.Is(err, billing.ErrCancelled):
+		inertia.Flash(r, "toast", "You cancelled at the same moment, so your subscription stays cancelled and nothing more is charged.")
 	case errors.Is(err, billing.ErrNotPaidThrough):
 		inertia.Flash(r, "toast", "A payment is open. Pay it with Update payment method first, then switch.")
 	case errors.Is(err, billing.ErrPaymentPending):

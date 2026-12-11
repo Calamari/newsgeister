@@ -162,6 +162,9 @@ func cancelDuringSwitch(t *testing.T, cancelFirst bool) {
 			cancelErr = billing.Cancel(ctx, &mara)
 		}
 		hook.Store(nil)
+		if cancelFirst && !errors.Is(switchErr, billing.ErrCancelled) {
+			t.Errorf("the switch that lost to the cancellation said %v, want ErrCancelled", switchErr)
+		}
 		if live := f.LiveSubscriptions(customerID); len(live) != 0 || cancelErr != nil {
 			t.Errorf("cancel first %v: the cancellation said %v, the switch %v; live at Mollie: %v", cancelFirst, cancelErr, switchErr, live)
 		}
