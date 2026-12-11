@@ -239,23 +239,89 @@ func signIn(t *testing.T, client *laraveltest.Client, email string) {
 	client.Post("/login", url.Values{"email": {email}, "password": {deletionPassword}})
 }
 
-// §3: every foreign key to users that deleting an account cascades or
-// sets null through has an index, so deleting never scans a table.
-func TestEveryForeignKeyToUsersHasAnIndex(t *testing.T) {
+// §3: every foreign key that deleting an account reaches (to users, and
+// to each table a cascade from users deletes from) has an index that its
+// cascade can use, so deleting never scans a table.
+func TestEveryCascadeOfADeletionUsesAnIndex(t *testing.T) {
 	client := tests.New(t)
 	ctx := client.Context()
+	keys := cascadeKeys(t, ctx)
+	if len(keys) < 30 {
+		t.Fatalf("only %d foreign keys found", len(keys))
+	}
+	for _, fk := range keys {
+		plan := genericPlan(t, ctx, fmt.Sprintf("select 1 from %s where %s = $1", fk[0], fk[1]))
+		if strings.Contains(plan, "Seq Scan") {
+			t.Errorf("%s.%s: deleting scans the table: %s", fk[0], fk[1], plan)
+		}
+	}
+}
+
+// cascadeKeys lists the foreign keys that deleting a user reaches: those
+// to users, and those to every table a cascade from users deletes from.
+func cascadeKeys(t *testing.T, ctx context.Context) [][2]string {
+	t.Helper()
 	rows, err := db.From(ctx).QueryContext(ctx, `
-		select c.conrelid::regclass::text, a.attname from pg_constraint c
+		with recursive reach(rel) as (
+			select 'users'::regclass
+			union
+			select c.conrelid from pg_constraint c join reach r on c.confrelid = r.rel
+			where c.contype = 'f' and c.confdeltype = 'c' and c.conparentid = 0
+		)
+		select distinct c.conrelid::regclass::text, a.attname from pg_constraint c
 		join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
-		where c.contype = 'f' and c.confrelid = 'users'::regclass and cardinality(c.conkey) = 1
-		and not exists (select from pg_index i where i.indrelid = c.conrelid and i.indkey[0] = c.conkey[1])`)
+		where c.contype = 'f' and c.conparentid = 0 and c.confdeltype in ('c', 'n', 'd')
+			and c.confrelid in (select rel from reach)
+		order by 1, 2`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
+	var out [][2]string
 	for rows.Next() {
 		var table, column string
-		_ = rows.Scan(&table, &column)
-		t.Errorf("%s.%s references users without an index", table, column)
+		if err := rows.Scan(&table, &column); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, [2]string{table, column})
 	}
+
+	return out
+}
+
+// genericPlan is the plan of query with its $1 unknown, as a cascade
+// trigger's saved plan can be, with table scans discouraged: a small table
+// is scanned even with an index, so a scan here means no index can serve.
+func genericPlan(t *testing.T, ctx context.Context, query string) string {
+	t.Helper()
+	var lines []string
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		for _, statement := range []string{"set local plan_cache_mode = force_generic_plan", "set local enable_seqscan = off",
+			"prepare cascade_probe(bigint) as " + query} {
+			if _, err := db.Exec(ctx, statement); err != nil {
+				return err
+			}
+		}
+		rows, err := db.From(ctx).QueryContext(ctx, "explain execute cascade_probe(0)")
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var line string
+			_ = rows.Scan(&line)
+			lines = append(lines, strings.TrimSpace(line))
+		}
+		rows.Close()
+		for _, statement := range []string{"deallocate cascade_probe", "reset enable_seqscan", "reset plan_cache_mode"} {
+			if _, err := db.Exec(ctx, statement); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return strings.Join(lines, " | ")
 }

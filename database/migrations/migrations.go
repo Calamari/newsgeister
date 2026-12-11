@@ -45,4 +45,5 @@ var All = []db.Migration{
 	{Name: "2026_12_24_000000_add_admin_jobs", Run: addAdminJobs},
 	{Name: "2026_12_25_000000_rework_admin_jobs_indexes", Run: reworkAdminJobsIndexes},
 	{Name: "2026_12_26_000000_add_legal_and_accounts", Run: addLegalAndAccounts},
+	{Name: "2026_12_27_000000_index_recommendation_recipients", Run: indexRecommendationRecipients},
 }
