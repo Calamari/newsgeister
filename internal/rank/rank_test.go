@@ -161,6 +161,24 @@ func TestWhy(t *testing.T) {
 	}
 }
 
+// The morning digest speaks the person's summary language; other codes get
+// the stream's English.
+func TestWhyInGerman(t *testing.T) {
+	w := rank.DefaultWeights
+	s := rank.Story{Candidate: ptr(candidate(1)), Features: rank.Features{Topics: []string{"rent", "bikes"}, HighHype: true, HypeLowered: true}}
+	if got := rank.WhyIn(s, w, "de"); got != `Deine Themen "rent" und "bikes". Viel Hype, daher weiter unten.` {
+		t.Errorf("WhyIn de = %q", got)
+	}
+	if got := rank.WhyIn(s, w, "fr"); got != rank.Why(s, w) {
+		t.Errorf("WhyIn fr = %q", got)
+	}
+	s = rank.Story{Candidate: ptr(candidate(1)), Features: rank.Features{Freshness: 1},
+		Rules: []rank.RuleEffect{{Name: "Trams", Action: rules.Downrank}}}
+	if got := rank.WhyIn(s, w, "de"); got != "Neu von Stadtbote. Deine Regel „Trams“ hat das niedriger eingestuft." {
+		t.Errorf("WhyIn de rule = %q", got)
+	}
+}
+
 func TestHypeLoweredOnlyWhenItCostAPlace(t *testing.T) {
 	hyped := func(c *rank.Candidate) { c.Signals.Hype = ptr(95) }
 	stories := rank.Rank([]rank.Candidate{
