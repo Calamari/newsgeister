@@ -220,7 +220,7 @@ func SendAt(ctx context.Context, userID int64, day core.Day, now time.Time) erro
 		return err
 	}
 	covers := d.CoversUntil
-	if len(d.Stories) == 0 {
+	if d.Empty() {
 		return finish(store.DigestOutcome{Status: store.DigestSkipped, Reason: store.DigestNothingNew, CoversUntil: &covers})
 	}
 	message, err := Compose(ctx, &user, d, now.In(loc))

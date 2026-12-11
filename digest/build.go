@@ -37,6 +37,12 @@ type Digest struct {
 	Language            string
 }
 
+// Empty reports whether the digest has nothing to say: no new story and no
+// new recommendation. Then no email goes out.
+func (d Digest) Empty() bool {
+	return len(d.Stories) == 0 && d.RecommendationCount == 0
+}
+
 // Story is a story of the digest.
 type Story struct {
 	store.StreamStory
@@ -184,7 +190,7 @@ func Preview(ctx context.Context, user *models.User, language string, now time.T
 		user = &copied
 	}
 	d, err := Build(ctx, user, n, now)
-	if err != nil || len(d.Stories) == 0 {
+	if err != nil || d.Empty() {
 		return Email{}, false, err
 	}
 	m, err := Compose(ctx, user, d, now.In(loc))

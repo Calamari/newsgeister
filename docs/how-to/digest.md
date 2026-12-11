@@ -22,7 +22,7 @@ An email in the morning with the top new stories from a person's sources, in the
 
 A digest counts as an impression for each story ("shown" in Stats) with `meta.from=digest`, but not as read: the stream still shows those stories as new.
 
-**Nothing new: no email.** The digest is recorded as `skipped` with reason `nothing_new`.
+**Nothing new: no email.** With no new story and no new recommendation, the digest is recorded as `skipped` with reason `nothing_new`. New recommendations alone still send it (subject "Your morning: 2 new recommendations from friends").
 
 ## Scheduling
 

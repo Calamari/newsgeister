@@ -406,6 +406,41 @@ func TestNothingNewSendsNoEmailAndSaysSo(t *testing.T) {
 	}
 }
 
+func TestARecommendationAloneStillSendsTheDigest(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	ana := newDigestReader(t, client, "ana")
+	bob := person(t, client, "bob")
+	befriend(t, client, ana.User, bob)
+	readyStories(t, client, ana, manyStories(2)...)
+	turnOn(t, client, ana.ID, digest.Choice{})
+	client.TravelTo(berlinMorning.Add(time.Second))
+	runScheduler(t, client)
+	emails.AssertSentTimes[digest.Email](1)
+
+	// No story became ready since, but bob recommended one.
+	client.TravelTo(berlinMorning.Add(12 * time.Hour))
+	recommend(t, client.ActingAs(&bob), recommendBody{ItemID: readableStory(t, client, bob, "Bob's pick"), Friends: []string{"ana"}})
+	client.TravelTo(berlinMorning.Add(24*time.Hour + time.Second))
+	runScheduler(t, client)
+	sent := digestEmails(emails)
+	if len(sent) != 2 {
+		t.Fatalf("sent %d digests", len(sent))
+	}
+	m := sent[1]
+	if len(m.Mailable.Stories) != 0 || m.Subject != "Your morning: 1 new recommendation from a friend" {
+		t.Errorf("stories %q, subject %q", emailStoryTitles(m.Mailable), m.Subject)
+	}
+	for _, want := range []string{"No new stories from your sources since your last digest.", "@bob: Bob"} {
+		if !strings.Contains(m.Text, want) || !strings.Contains(m.HTML, want) {
+			t.Errorf("the email lacks %q", want)
+		}
+	}
+	if sends := digestSends(t, client, ana.ID); len(sends) != 2 || sends[1].Status != "sent" {
+		t.Errorf("sends %+v", sends)
+	}
+}
+
 func TestTheDigestGoesOutOnceWhateverRunsTwice(t *testing.T) {
 	client := tests.New(t)
 	emails := mailtest.New(client)

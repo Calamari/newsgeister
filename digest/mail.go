@@ -49,33 +49,40 @@ type EmailRecommendation struct {
 
 type emailTexts struct {
 	SubjectMore, SubjectOne string
-	Heading                 string
-	Intro                   string
-	WhyLabel                string
-	Facts, Hype, AI         string
-	NotScored, Unsure       string
-	Yesterday               string
-	RecsHeading             string
-	RecsOne, RecsMany       string
-	RecsMore                string
-	RecsLink                string
-	Reason                  string
-	ChangeTime              string
-	Unsubscribe             string
-	Weekdays                [7]string
-	Months                  [12]string
-	DateFormat              string
-	ShortDate               string
+	// SubjectRecsOne and SubjectRecsMany are the subject when no story is
+	// new but friends recommended something.
+	SubjectRecsOne, SubjectRecsMany string
+	Heading                         string
+	Intro                           string
+	NoStories                       string
+	WhyLabel                        string
+	Facts, Hype, AI                 string
+	NotScored, Unsure               string
+	Yesterday                       string
+	RecsHeading                     string
+	RecsOne, RecsMany               string
+	RecsMore                        string
+	RecsLink                        string
+	Reason                          string
+	ChangeTime                      string
+	Unsubscribe                     string
+	Weekdays                        [7]string
+	Months                          [12]string
+	DateFormat                      string
+	ShortDate                       string
 }
 
 var emailLanguages = map[string]emailTexts{
 	"en": {
-		SubjectMore: "Your morning: %s and %d more",
-		SubjectOne:  "Your morning: %s",
-		Heading:     "Your morning",
-		Intro:       "The top new stories from your sources, in the order your stream ranks them.",
-		WhyLabel:    "Why?",
-		Facts:       "Facts", Hype: "Hype", AI: "AI",
+		SubjectMore:     "Your morning: %s and %d more",
+		SubjectOne:      "Your morning: %s",
+		SubjectRecsOne:  "Your morning: 1 new recommendation from a friend",
+		SubjectRecsMany: "Your morning: %d new recommendations from friends",
+		Heading:         "Your morning",
+		Intro:           "The top new stories from your sources, in the order your stream ranks them.",
+		NoStories:       "No new stories from your sources since your last digest.",
+		WhyLabel:        "Why?",
+		Facts:           "Facts", Hype: "Hype", AI: "AI",
 		NotScored: "not scored", Unsure: "unsure",
 		Yesterday:   "yesterday",
 		RecsHeading: "Recommended to you",
@@ -92,12 +99,15 @@ var emailLanguages = map[string]emailTexts{
 		ShortDate:   "%d %s, %s",
 	},
 	"de": {
-		SubjectMore: "Dein Morgen: %s und %d weitere",
-		SubjectOne:  "Dein Morgen: %s",
-		Heading:     "Dein Morgen",
-		Intro:       "Die neuen Top-Artikel deiner Quellen, in der Reihenfolge deines Streams.",
-		WhyLabel:    "Warum?",
-		Facts:       "Fakten", Hype: "Hype", AI: "KI",
+		SubjectMore:     "Dein Morgen: %s und %d weitere",
+		SubjectOne:      "Dein Morgen: %s",
+		SubjectRecsOne:  "Dein Morgen: 1 neue Empfehlung von Freunden",
+		SubjectRecsMany: "Dein Morgen: %d neue Empfehlungen von Freunden",
+		Heading:         "Dein Morgen",
+		Intro:           "Die neuen Top-Artikel deiner Quellen, in der Reihenfolge deines Streams.",
+		NoStories:       "Seit deinem letzten Digest gibt es keine neuen Artikel aus deinen Quellen.",
+		WhyLabel:        "Warum?",
+		Facts:           "Fakten", Hype: "Hype", AI: "KI",
 		NotScored: "nicht bewertet", Unsure: "unsicher",
 		Yesterday:   "gestern",
 		RecsHeading: "Für dich empfohlen",
@@ -174,10 +184,18 @@ func (m Email) texts() (string, emailTexts) {
 }
 
 // Subject is the email's subject: the top story's title and how many more
-// follow. Plain words, no emoji.
+// follow, or how many recommendations came when no story is new. Plain
+// words, no emoji.
 func (m Email) Subject() string {
 	_, t := m.texts()
 	if len(m.Stories) == 0 {
+		switch {
+		case m.RecommendationCount == 1:
+			return t.SubjectRecsOne
+		case m.RecommendationCount > 1:
+			return fmt.Sprintf(t.SubjectRecsMany, m.RecommendationCount)
+		}
+
 		return t.Heading
 	}
 	title := shorten(m.Stories[0].Title, SubjectTitleLength)
@@ -229,6 +247,12 @@ func (m Email) Build() mail.Message {
 			r.More = fmt.Sprintf(t.RecsMore, more)
 		}
 		view.Recs = r
+	}
+	if len(m.Stories) == 0 {
+		view.Intro = t.NoStories
+		if view.Recs != nil {
+			view.Preheader = view.Recs.Count
+		}
 	}
 
 	return mail.Message{
