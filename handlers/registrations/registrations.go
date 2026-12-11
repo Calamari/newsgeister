@@ -13,7 +13,7 @@ import (
 
 	"app/accounts"
 	"app/models"
-	"app/services"
+	"app/social"
 )
 
 type SignUp struct {
@@ -31,8 +31,13 @@ func (f *SignUp) Rules() validation.Rules {
 }
 
 func Create(r *web.Request) *web.Response {
+	open, err := social.MayRegister(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("Auth/Register", inertia.Props{
-		"open":            services.From(r).Accounts.RegistrationOpen,
+		"open":            open,
 		"socialProviders": accounts.SocialProviders(r),
 	})
 }
@@ -42,7 +47,11 @@ func Create(r *web.Request) *web.Response {
 // address gets a note instead of a link, and nobody is signed in until they
 // open the link and sign in.
 func Store(r *web.Request) *web.Response {
-	if !services.From(r).Accounts.RegistrationOpen {
+	// Closed sign-up stays open to people with an invite
+	// (INVITES_OPEN_REGISTRATION).
+	if open, err := social.MayRegister(r); err != nil {
+		return web.Fail(err)
+	} else if !open {
 		return web.Redirect("/register")
 	}
 
@@ -63,7 +72,15 @@ func Store(r *web.Request) *web.Response {
 		user, err = accounts.Create(r, accounts.NewAccount{Handle: form.Handle, Email: form.Email, Password: &hashed})
 		if err == nil {
 			signUp.UserID = user.ID
-			err = accounts.SendVerificationLink(r, user)
+			// Signing up through an invite link makes the two friends at
+			// once.
+			err = social.AcceptPendingInvite(r, user)
+			if errors.Is(err, social.ErrInviteUsed) {
+				err = nil
+			}
+			if err == nil {
+				err = accounts.SendVerificationLink(r, user)
+			}
 		}
 		taken = errors.Is(err, accounts.ErrEmailTaken)
 	}

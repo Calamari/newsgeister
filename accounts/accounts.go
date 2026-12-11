@@ -18,6 +18,7 @@ import (
 
 	"app/internal/domain"
 	"app/models"
+	"app/services"
 )
 
 // ErrHandleTaken is a handle someone has, or that is reserved for its former
@@ -112,6 +113,11 @@ func Create(ctx context.Context, a NewAccount) (*models.User, error) {
 		return nil, ErrEmailTaken
 	}
 	if err != nil {
+		return nil, err
+	}
+	// Invites are matched by the address's keyed hash (architecture §8.4).
+	key := services.From(ctx).Social.EmailKey
+	if _, err := db.Exec(ctx, "update users set email_hmac = $1 where id = $2", domain.EmailHMAC(key, user.Email), user.ID); err != nil {
 		return nil, err
 	}
 

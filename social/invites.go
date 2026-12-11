@@ -423,3 +423,18 @@ func HashEmails(ctx context.Context) error {
 		}
 	}
 }
+
+// AfterSignIn sends a person who opened an invite link signed out back to
+// it once they signed in, to accept it there; nil when there is none.
+func AfterSignIn(r *web.Request) *web.Response {
+	token, ok := r.Session().Value[string](InviteKey)
+	if !ok || token == "" {
+		return nil
+	}
+	if _, open, err := PendingInvite(r); err != nil || !open {
+		r.Session().Forget(InviteKey)
+		return nil
+	}
+
+	return web.RedirectRoute("invites.show", "token", token)
+}

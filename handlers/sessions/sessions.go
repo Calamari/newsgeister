@@ -13,6 +13,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/accounts"
+	"app/social"
 )
 
 // failedLogins is how many wrong passwords one email may get from one
@@ -56,6 +57,9 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	_ = rate.Clear(r, key)
+	if res := social.AfterSignIn(r); res != nil {
+		return res
+	}
 
 	return auth.RedirectIntendedRoute("home")
 }

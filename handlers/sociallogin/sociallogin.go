@@ -19,7 +19,7 @@ import (
 
 	"app/accounts"
 	"app/models"
-	"app/services"
+	appsocial "app/social"
 )
 
 // PendingKey is the session key that holds a provider profile while its
@@ -58,6 +58,9 @@ func Callback(r *web.Request) *web.Response {
 		if err := auth.Login(r, user, true); err != nil {
 			return web.Fail(err)
 		}
+		if res := appsocial.AfterSignIn(r); res != nil {
+			return res
+		}
 
 		return auth.RedirectIntendedRoute("home")
 	}
@@ -68,7 +71,9 @@ func Callback(r *web.Request) *web.Response {
 
 		return web.RedirectRoute("login")
 	}
-	if !services.From(r).Accounts.RegistrationOpen {
+	if open, err := appsocial.MayRegister(r); err != nil {
+		return web.Fail(err)
+	} else if !open {
 		inertia.Flash(r, "toast", "Sign-ups are closed right now.")
 
 		return web.RedirectRoute("login")

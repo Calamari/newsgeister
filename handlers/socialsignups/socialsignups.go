@@ -3,6 +3,8 @@
 package socialsignups
 
 import (
+	"errors"
+
 	"go.laravel.com/auth"
 	"go.laravel.com/date"
 	"go.laravel.com/inertia"
@@ -13,7 +15,7 @@ import (
 	"app/accounts"
 	"app/handlers/sociallogin"
 	"app/internal/domain"
-	"app/services"
+	"app/social"
 )
 
 type ChooseHandle struct {
@@ -47,7 +49,9 @@ func Store(r *web.Request) *web.Response {
 		return web.RedirectRoute("register")
 	}
 
-	if !services.From(r).Accounts.RegistrationOpen {
+	if open, err := social.MayRegister(r); err != nil {
+		return web.Fail(err)
+	} else if !open {
 		r.Session().Forget(sociallogin.PendingKey)
 		inertia.Flash(r, "toast", "Sign-ups are closed right now.")
 
@@ -72,6 +76,14 @@ func Store(r *web.Request) *web.Response {
 	}
 
 	r.Session().Forget(sociallogin.PendingKey)
+	// The address is verified: the invite link used, and invites sent to
+	// the address, become friendships and requests.
+	if err := social.AcceptPendingInvite(r, user); err != nil && !errors.Is(err, social.ErrInviteUsed) {
+		return web.Fail(err)
+	}
+	if err := social.ClaimInvites(r, user); err != nil {
+		return web.Fail(err)
+	}
 	if err := auth.Login(r, user, true); err != nil {
 		return web.Fail(err)
 	}

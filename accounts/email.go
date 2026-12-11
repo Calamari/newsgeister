@@ -18,7 +18,9 @@ import (
 	"go.laravel.com/urls"
 	"go.laravel.com/web"
 
+	"app/internal/domain"
 	"app/models"
+	"app/services"
 )
 
 // EmailChangeLifetime is how long the link to a new address works.
@@ -131,6 +133,7 @@ func ConfirmEmailChange(ctx context.Context, user *models.User, hash string) (bo
 
 	err := model.Update(ctx, user, db.Values{
 		"email": *user.PendingEmail, "pending_email": nil, "email_verified_at": date.Now(ctx),
+		"email_hmac": domain.EmailHMAC(services.From(ctx).Social.EmailKey, *user.PendingEmail),
 	})
 	if db.IsUniqueViolation(err) {
 		return false, ErrEmailTaken
