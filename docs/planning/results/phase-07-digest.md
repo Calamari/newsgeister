@@ -367,3 +367,11 @@ The real binaries (`web`, `worker`) ran on the development database (migrated: t
 - **10,000 digests at one minute** take 15–40 minutes on this box with the stream kept fast. Spreading the times or a bigger database is a product and hosting decision.
 - **The whole-cluster read** costs about 20–40 ms per digest on a usual morning.
 
+
+### Accepted by the coordinator after the fix round
+
+- **Re-delivery is one email only with a provider that honours the email ID as an idempotency key** (Resend does, SES has no such key). Phase 8 picks the provider with this in mind and confirms it with a real key; with SMTP-only providers a rare re-delivery can still arrive twice.
+- **Scanner thresholds** (3 links within 2 s, half weight in source affinity) are reasoned guesses. Revisit them once real traffic shows what scanners do.
+- **10,000 digests due in one minute take 15–40 minutes on this 4-core box** with two digest slots, which keeps other readers' stream under 250 ms. Well inside the 3-hour window; phase 8 sizes the database and workers for the expected number of readers.
+- **The unsubscribe page's surrounding guest navigation stays English.** Phase 8 checks German for the guest pages as a whole.
+- **Stream p95 tail at the default `GOGC`.** Same as on main; phase 8.
