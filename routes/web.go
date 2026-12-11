@@ -15,9 +15,14 @@ import (
 	"app/handlers/adminevalentries"
 	"app/handlers/adminevalitems"
 	"app/handlers/adminevalruns"
+	"app/handlers/adminfailedjobs"
+	"app/handlers/adminjobretries"
+	"app/handlers/adminjobs"
 	"app/handlers/adminlabelmerges"
 	"app/handlers/adminlabels"
+	"app/handlers/adminoverview"
 	"app/handlers/adminpeople"
+	"app/handlers/adminqueueretries"
 	"app/handlers/adminreports"
 	"app/handlers/adminsourcefetches"
 	"app/handlers/adminsources"
@@ -236,6 +241,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		})
 
 		route.Prefix("/admin").Name("admin.").Middleware(admin.Admins{}).Group(func(route *routing.Router) {
+			route.Get("", adminoverview.Index).Name("overview")
 			route.Get("/sources", adminsources.Index).Name("sources.index")
 			route.Get("/sources/{source}", adminsources.Show).Name("sources.show")
 			route.Post("/sources/{source}/fetches", adminsourcefetches.Store).Name("sources.fetches.store")
@@ -255,6 +261,14 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Get("/reports", adminreports.Index).Name("reports.index")
 			route.Patch("/reports/{report}", adminreports.Update).Name("reports.update")
 			route.Get("/people", adminpeople.Index).Name("people.index")
+
+			// The jobs panel's actions change what workers run: throttled,
+			// and logged with the admin's handle.
+			jobActions := middleware.ThrottlePerMinute(30).WithBucket("admin-jobs")
+			route.Get("/jobs", adminjobs.Index).Name("jobs.index")
+			route.Post("/jobs/failed/{job}/retries", adminjobretries.Store).Name("jobs.failed.retries.store").Middleware(jobActions)
+			route.Delete("/jobs/failed/{job}", adminfailedjobs.Destroy).Name("jobs.failed.destroy").Middleware(jobActions)
+			route.Post("/jobs/queues/{queue}/retries", adminqueueretries.Store).Name("jobs.queues.retries.store").Middleware(jobActions)
 		})
 	})
 
