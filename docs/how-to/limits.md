@@ -13,9 +13,11 @@ Some rules hold for every limit:
 
 Every model call goes through `ai.Gateway.Do`: the scorer, the labeller, summaries, translations, embeddings and the agent, for any provider. `grep -rn "Gateway.Do\|Client.Send\|Client.Embed\|Messages(ctx" --include=*.go internal` shows there is no other path: the provider clients are called only inside it.
 
-- **The cap.** The gateway refuses calls once the calls of the current UTC day cost `AI_DAILY_BUDGET_USD`. The default is **$25**; `0` turns the cap off.
+- **The cap.** The gateway refuses calls **to paid models** once the paid calls of the current UTC day cost `AI_DAILY_BUDGET_USD`. The default is **$25**; `0` turns the cap off.
+  - **Only money is capped.** A model is paid when it has a price above zero in the AI config's price table, or, missing from the table, when its provider has one there (a new Anthropic model without a price is still paid for): `ai.Config.Paid`. Laya, the fake provider and local scoring have no price; they cost nothing, don't count, and are **never refused**, so scoring, embeddings and labels from Laya go on when the Anthropic budget is spent.
   - The gateway reads the day's spend from `ai_calls` once a minute and adds its own calls in between. Several processes can therefore overrun the cap by what they spend in that minute.
-  - Calls to models without a price, such as Laya, cost nothing and don't count.
+  - One call at a time reads the spend, with a 2-second timeout, without holding the gateway's lock; the others go on with what is known.
+  - **A failed read** falls back to what is known: a day already known to be over the cap keeps refusing; a day whose spend was never read lets calls through, with a warning in the log. A failed read is tried again after 10 seconds.
 - **What happens over the cap.** A refused call fails with `ai.ErrOverBudget`, which is also `ai.ErrDisabled`, so everything treats it as a provider that is off:
   - enrichment leaves the item for the sweeper;
   - summaries and labels wait;
@@ -23,7 +25,7 @@ Every model call goes through `ai.Gateway.Do`: the scorer, the labeller, summari
 
   The log has one warning per process and day.
 - **Where to see it.** `/admin/costs` shows the day's spend.
-- **Test:** `internal/ai/budget_test.go` (`TestTheDailyBudgetStopsEveryModelCall`).
+- **Tests:** `internal/ai/budget_test.go` (`TestTheDailyBudgetStopsEveryModelCall`, `TestTheDailyBudgetLeavesFreeModelsAlone`, `TestAFailedSpendReadKeepsAKnownOverspend`, `TestASlowSpendReadDoesNotStallOtherCalls`).
 
 ## Mail
 
