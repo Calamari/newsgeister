@@ -48,6 +48,11 @@ jobs:
                   # Without APP_ENV the binaries start as production, which
                   # requires a key of its own for the email HMACs.
                   EMAIL_HMAC_KEY: ci-only-not-a-secret
+                  # CI-only placeholders: production refuses to start without
+                  # the operator's data (docs/how-to/legal.md).
+                  LEGAL_NAME: CI placeholder, not an operator
+                  LEGAL_ADDRESS: CI placeholder
+                  LEGAL_EMAIL: ci@example.invalid
               run: |
                   bin/web migrate --force -n
                   bin/fetcher --once
@@ -57,6 +62,9 @@ jobs:
             - name: Production refuses a Mollie test key
               env:
                   EMAIL_HMAC_KEY: ci-only-not-a-secret
+                  LEGAL_NAME: CI placeholder, not an operator
+                  LEGAL_ADDRESS: CI placeholder
+                  LEGAL_EMAIL: ci@example.invalid
                   MOLLIE_API_KEY: test_ci_not_a_key
                   BILLING_BUSINESS_NAME: CI
                   BILLING_BUSINESS_ADDRESS: CI
@@ -69,6 +77,9 @@ jobs:
             - name: Production refuses SMTP to Mailpit
               env:
                   EMAIL_HMAC_KEY: ci-only-not-a-secret
+                  LEGAL_NAME: CI placeholder, not an operator
+                  LEGAL_ADDRESS: CI placeholder
+                  LEGAL_EMAIL: ci@example.invalid
                   MAIL_MAILER: smtp
                   MAIL_HOST: 127.0.0.1
                   MAIL_PORT: '1125'
@@ -78,6 +89,14 @@ jobs:
                       echo "production started with SMTP to Mailpit"; exit 1
                   fi
                   echo "$out" | grep -q 'MAIL_ENCRYPTION is none'
+            - name: Production refuses to start without the operator's data
+              env:
+                  EMAIL_HMAC_KEY: ci-only-not-a-secret
+              run: |
+                  if out=$(bin/web queue:ping 2>&1); then
+                      echo "production started without LEGAL_*"; exit 1
+                  fi
+                  echo "$out" | grep -q 'LEGAL_NAME, LEGAL_ADDRESS, LEGAL_EMAIL must be set in production'
             - name: go test
               run: go test ./...
 

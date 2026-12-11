@@ -259,7 +259,7 @@ It also shows the number of paid people; this calendar year's and last year's pa
 
 ## Closing an account
 
-`billing.CloseAccount` (for account deletion in phase 8, which must call it first: the billing tables keep a user from being deleted until it has run):
+`billing.CloseAccount` (account deletion calls it first, `docs/how-to/accounts.md`: the billing tables keep a user from being deleted until it has run):
 
 - **The customer becomes a tombstone at once**, in one transaction: `closed_at` is set and the person is taken off it and off its payments, subscriptions and duplicates (`user_id` null), so the account can be deleted. The payments, the receipts and their tax facts (amount, country, evidence, tax mode) stay for the books; the receipts keep the email they were sent to.
 - **Then Mollie is gone through**: every live subscription is ended, open payments are cancelled where Mollie lets them, and every paid payment without a receipt (one that paid for no period the person had) is refunded in full. Payments with a receipt stay: those periods were had.

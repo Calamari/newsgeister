@@ -284,8 +284,10 @@ the sender sees "sent" either way, and nothing on their side differs (no account
 
 ```
 users(id, handle citext unique, email, email_hmac, password, provider, provider_id, is_admin, plan,
-      plan_override, plan_override_until, settings jsonb, …)
-handle_reservations(handle citext, user_id, reserved_until)                    -- old handles, 90 days
+      plan_override, plan_override_until, settings jsonb, terms_version, terms_accepted_at,
+      deletion_requested_at, …)
+handle_reservations(handle citext, user_id, reserved_until)                    -- old handles, 90 days; user_id
+                                                                                -- null: a deleted account's
 user_tastes(user_id, vector vector(1024), votes, updated_at)                    -- the taste vector
 connections(from_user_id, to_user_id, kind, status[pending|accepted|declined|blocked],
             hidden_from_sender, created_at, updated_at, accepted_at)
@@ -343,9 +345,16 @@ saves(user_id, item_id, created_at)
 recommendations(id, from_user_id, item_id, note, note_hidden_at, public bool, created_at)
 recommendation_recipients(recommendation_id, user_id | invite_id, created_at, read_at)
 comments(id, recommendation_id, user_id, body, hidden_at, created_at)
-reports(id, reporter_id, recommendation_id, comment_id, target[note|comment], snapshot, author_id,
-        reason, status[open|hidden|dismissed], handled_by, handled_at, created_at)
-      -- recommendation_id and comment_id are set null when those go; snapshot keeps the text
+reports(id, reporter_id, recommendation_id, comment_id, target[note|comment|page], location, snapshot, author_id,
+        reason, explanation, reporter_name, reporter_email (encrypted), good_faith, status[open|hidden|dismissed],
+        basis[law|terms], ground, statement, automated, handled_by, handled_at, author_notified_at,
+        reporter_notified_at, objection, objected_at,
+        objection_outcome[upheld|reversed], objection_decided_by, objection_decided_at, created_at)
+      -- recommendation_id and comment_id are set null when those go; snapshot keeps the text; the reporter's
+      -- name and address are dropped once they were told the decision; deleted 365 days after the last decision
+report_events(id, report_id, kind, actor_id, note, created_at)                -- each report's history
+data_exports(id, user_id, status, path, size, error, created_at, ready_at, expires_at)  -- "Download my data", 7 days
+account_tombstones(id, deleted_at, receipts_retained_until)                  -- all that is left of a deleted account
 
 billing_customers(id, user_id unique → null when closed, provider, provider_customer_id, dashboard_url, paid_until,
                   past_due_since, grace_ends, plan_paid_through, payment_method, sync_version, synced_at,
@@ -406,10 +415,14 @@ ai_calls(id, task, provider, model, input_tokens, output_tokens, cost, latency_m
 - **Redis**: only when a measured need appears.
 - **Billing**: Mollie through our own thin client (`internal/billing`); `POST /billing/webhook` (id only, no signature, throttled) queues a job on the `billing` queue that fetches the payment, then the customer's subscriptions, payments and mandates from Mollie, and stores the paid-through date; no Mollie call runs inside a transaction. An hourly check syncs people whose paid period or grace ended, processes calls whose job was lost and re-reads every customer once a day. Receipts go out on the `mail` queue. `make mollie-fake` serves a fake Mollie for local runs (ADR 0008).
 - **Email**: Laravel Go mail. The morning digest is a scheduler task plus one job per person, not a workflow: every minute `digest:queue-due` claims the people whose `next_digest_at` has come (batches of 500, `FOR UPDATE SKIP LOCKED`), inserts a `queued` row in `digest_sends` (unique per person and local day), moves `next_digest_at` to the next local morning (DST-correct, `internal/digest`) and pushes a `digest.send` job on the `digest` queue after the commit. The job is an outbox: it builds and renders the digest outside a transaction, then one transaction re-checks the row and the settings under their locks, stores the rendered email with an ID derived from the row, marks it `sending` and records the impressions; after the commit, with nothing held, it delivers the stored email and marks it `sent`. Retries and the scheduler's sweep deliver the same email under the same ID (the provider's idempotency key), so a failure after the provider took it sends nothing twice. More than 3 hours late: skipped if never built, failed if never delivered. A separate `worker digest` (2 job slots) keeps a big morning from slowing the stream. Story links (`/d/{token}`) and the one-click unsubscribe are signed with keys derived from `EMAIL_HMAC_KEY`. How-to: `docs/how-to/digest.md`. Mailers: Laravel Go's `log`, `resend`, `ses` and `failover`, plus our own `smtp` (net/smtp; Mailpit locally) and `eusend` (its HTTP API), one file each in `mailers/`, registered at boot (`docs/how-to/mail.md`).
-- **Scheduler**: Laravel Go's task scheduler (`schedule:work`) for periodic jobs (rollups, cleanup of expired invites, the morning digests every minute). Crawling stays on `sources.next_fetch_at` (ADR 0002).
+- **Scheduler**: Laravel Go's task scheduler (`schedule:work`) for periodic jobs (rollups, the daily `privacy:prune` of expired data, the morning digests every minute). Crawling stays on `sources.next_fetch_at` (ADR 0002).
 - **PDF**: Typst or headless Chromium in a worker.
 - **Observability**: structured logs, error tracking, source health dashboard, `ai_calls` cost dashboard per task and model. `/admin` warns about what needs an admin (a stuck queue, failed jobs and digests, failing sources, open reports, refused refunds) and links each admin page; `/admin/jobs` shows the queues, running and failed jobs (Retry, Forget, never the payload) and the scheduler's last runs (`schedule_runs`, from `schedule.TaskFinished`). How-to: `docs/how-to/admin.md`.
-- **GDPR**: data export and account deletion (Settings), consent and privacy notice, Impressum, deletion of expired invites.
+- **GDPR and the legal pages** (phase 8a): Impressum, privacy policy and terms as versioned Markdown in German and English, with the operator's data only from `LEGAL_*` (production refuses to start without it) and every retention period quoted from `internal/domain/retention.go` (`docs/how-to/legal.md`). Consent at every sign-up (`users.terms_version`), a non-blocking banner for new terms. "Download my data" streams a ZIP of JSON files on the `privacy` queue, linked by a signed email for 7 days, once a day. "Delete my account" runs right away on the `privacy` queue: `billing.CloseAccount`, sign-out everywhere, one transaction that deletes or anonymises every row (reports filed stay without the reporter, reports about the person keep their snapshot, receipts stay for the books on an `account_tombstones` row), then a confirmation to the old address; every cascade it reaches has an index. `privacy:prune` deletes what is past its retention daily (`docs/how-to/accounts.md`).
+- **Notice and action** (DSA Art. 16, 17 and 20): anyone can report a page with the notice form; reporters get a receipt and the decision, authors a statement of reasons, and each decision takes one objection that an admin decides again (`docs/how-to/moderation.md`).
+- **Limits**: every route, job and command that sends mail or calls a model is limited per person, IP and, for mail, per recipient address (a keyed hash); every model call also stops at a daily spend cap (`AI_DAILY_BUDGET_USD`) (`docs/how-to/limits.md`).
+- **What we fetch and show** (ADR 0009): text and data mining reservations are honoured (no full text, no model calls); every view shows at most the title, our summary, a 200-character excerpt and the link.
+- **Browser security**: a nonce-based CSP, HSTS and the other headers, self-hosted fonts, no request to another host (`docs/how-to/security.md`).
 
 ## 11. Scale
 
