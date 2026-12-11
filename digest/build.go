@@ -2,8 +2,11 @@ package digest
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"time"
 
+	"go.laravel.com/db"
 	"go.laravel.com/urls"
 
 	core "app/internal/digest"
@@ -50,10 +53,11 @@ type Story struct {
 }
 
 // Build makes the person's digest at now: the stories that became ready
-// since their last digest (in the last day for the first), ranked as their
-// stream ranks them (rules, the Settings filters, one story per cluster,
-// the source mix), without the stories they opened or saved or got in an
-// earlier digest, top n first. Friends play no part in the list; their
+// since their last digest (in the last day for the first), ranked and
+// ordered as their stream does (rules, the Settings filters, one story per
+// cluster picked as the stream picks it, stories the stream showed after
+// the unseen ones, the source mix), without the stories they opened or
+// saved or got in an earlier digest, top n first. Friends play no part in the list; their
 // recommendations come in a section of their own.
 func Build(ctx context.Context, user *models.User, n int, now time.Time) (Digest, error) {
 	svc := services.From(ctx)
@@ -69,18 +73,29 @@ func Build(ctx context.Context, user *models.User, n int, now time.Time) (Digest
 		readyAfter = *covered
 	}
 	since := now.Add(-svc.Stream.Window)
+	if !readyAfter.After(since) {
+		// Back after days away: everything in the stream's window is new
+		// (what an earlier digest had is left out below), so the stream's
+		// own query does without the clusters' check.
+		readyAfter = time.Time{}
+	}
 
 	enabled, err := st.EnabledRules(ctx, user.ID)
 	if err != nil {
 		return Digest{}, err
 	}
 	set := rules.Compile(enabled)
+
+	// What was opened, saved or in an earlier digest, and what the stream
+	// showed, are read while the candidates query runs.
+	var left, read map[int64]bool
+	var leftErr, readErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { left, leftErr = st.LeftOutOfDigest(db.Concurrent(ctx), user.ID, since) })
+	wg.Go(func() { read, readErr = st.ReadClusters(db.Concurrent(ctx), user.ID, since, now) })
 	candidates, err := stream.NewCandidates(ctx, user, since, now, readyAfter, set)
-	if err != nil {
-		return Digest{}, err
-	}
-	left, err := st.LeftOutOfDigest(ctx, user.ID, since)
-	if err != nil {
+	wg.Wait()
+	if err := errors.Join(err, leftErr, readErr); err != nil {
 		return Digest{}, err
 	}
 	kept := candidates[:0]
@@ -90,8 +105,9 @@ func Build(ctx context.Context, user *models.User, n int, now time.Time) (Digest
 		}
 	}
 
+	// The stream's order: unread before what an earlier visit showed.
 	w := rank.DefaultWeights
-	top := stream.Order(rank.Rank(kept, rank.LimitsOf(settings), w, set, now), n)
+	top, _ := stream.Order(rank.Rank(kept, rank.LimitsOf(settings), w, set, now), read, n)
 	d := Digest{CoversUntil: now, ReadyAfter: readyAfter, Language: settings.SummaryLanguage}
 	if len(top) > 0 {
 		ids := make([]int64, len(top))

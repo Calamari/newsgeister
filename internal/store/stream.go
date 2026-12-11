@@ -51,9 +51,11 @@ type CandidateQuery struct {
 	// Unfiltered keeps the stories the Settings filters would drop, for a
 	// rule that always shows stories and for simulations.
 	Unfiltered bool
-	// ReadyAfter, when set, keeps only the items that became ready after
-	// it (the morning digest's "new since the last one"); items made ready
-	// before ready_at existed count from their creation.
+	// ReadyAfter, when set, keeps only the clusters with an item that
+	// became ready after it (the morning digest's "new since the last
+	// one"), with all their items in the window, so the ranking picks each
+	// cluster's story as the stream does. Items made ready before ready_at
+	// existed count from their creation.
 	ReadyAfter time.Time
 }
 
@@ -265,7 +267,10 @@ func (s *Store) StreamCandidates(ctx context.Context, userID int64, q CandidateQ
 			) e on e.item_id = i.id
 			where i.source_id = any($9::bigint[]) and i.state = 'ready'
 				and coalesce(i.published_at, i.created_at) >= $2 and coalesce(i.published_at, i.created_at) <= $7
-				and ($17::timestamp is null or coalesce(i.ready_at, i.created_at) > $17)
+				and ($17::timestamp is null or coalesce(i.cluster_id, i.id) in (
+					select coalesce(n.cluster_id, n.id) from items n
+					where n.source_id = any($9::bigint[]) and n.state = 'ready' and coalesce(n.ready_at, n.created_at) > $17
+						and coalesce(n.published_at, n.created_at) >= $2 and coalesce(n.published_at, n.created_at) <= $7))
 			offset 0
 		) c
 		where $13 or source_id = any($15::bigint[]) or (coalesce(facts >= $3, true) and (coalesce(ai <= $4, true) or ai_trust < $5)
