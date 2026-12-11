@@ -223,3 +223,11 @@ The reviewer's reproductions were copied into these tests under their own names 
 - **Strangers and recommended items**: whoever may open an item through a public recommendation may vote on, save and ask about it; that only touches their own stream.
 - **Own-data lists**: scoped to the viewer in SQL, without a per-row policy check, is acceptable; the result file says so.
 - **Stream benchmark**: no meaningful phase 5 regression; the tail is the GC tail on main too (phase 8).
+
+### Accepted by the coordinator after the fix round
+
+- **`ItemVisible` at 1.7 / 2.1 ms** (was 0.2 / 0.4 ms) now that the decision is made by the policy in Go. Accepted: it runs once per item action, not per tile.
+- **Reports stay on the framework's rate limiter** (50 a day, per IP signed out), not the 24-hour ledger. Accepted; reports have no account to count against when signed out.
+- **Foreign keys from earlier phases without an index** (`votes.item_id`, `saves.item_id`, `items.duplicate_of` and others). Moved to phase 8, together with account deletion (GDPR), which is what makes them matter.
+- **Stream p95 tail at the default `GOGC`.** Same as on main; phase 8.
+- **No real email provider tested.** Phase 8 sets up the provider and sends real invites to test inboxes (Gmail, Outlook, Apple Mail) to check delivery, look and the one-click opt-out.
