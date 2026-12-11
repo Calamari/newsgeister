@@ -1,6 +1,7 @@
 package feature_test
 
 import (
+	"fmt"
 	"os"
 	"slices"
 	"testing"
@@ -205,6 +206,161 @@ func TestSocialBenchmark(t *testing.T) {
 		if results[name] > limit {
 			t.Errorf("%s p95 %s is above %s", name, results[name], limit)
 		}
+	}
+}
+
+// TestSocialBenchmarkEdgeCases measures the review's edge cases on the
+// social benchmark's database (TestSocialBenchmark seeds it; run both with
+// -run SocialBenchmark): @bench blocking the people who comment most on its
+// friends' recommendations, an inbox of 30,000 with 5,000 unread (the
+// shared unread count must stay below 1 ms), 20,000 public
+// recommendations on one page, and huge page numbers.
+func TestSocialBenchmarkEdgeCases(t *testing.T) {
+	url := os.Getenv("SOCIAL_BENCH_DATABASE_URL")
+	if url == "" {
+		t.Skip("set SOCIAL_BENCH_DATABASE_URL to run the social benchmark")
+	}
+	client := tests.NewOn(t, url)
+	ctx := client.Context()
+	q := func(sql string, args ...any) int64 {
+		t.Helper()
+		var n int64
+		if err := db.From(ctx).QueryRowContext(ctx, sql, args...).Scan(&n); err != nil {
+			t.Fatalf("%v\n%s", err, sql)
+		}
+		return n
+	}
+	if q(`select count(*) from users where handle = 'bench'`) == 0 {
+		t.Skip("run TestSocialBenchmark first: it seeds the database")
+	}
+	benchID := q(`select id from users where handle = 'bench'`)
+	first := q(`select min(id) from users`)
+	inboxerID, megaID, quietID := first+5000, first+6000, first+7000
+
+	if q(`select count(*) from users where handle = 'mega'`) == 0 {
+		start := time.Now()
+		for _, s := range []string{
+			// @bench blocks the 150 people who comment most on its
+			// friends' recommendations (not friends), and 50 more of them
+			// block @bench.
+			fmt.Sprintf(`create temp table top_commenters as
+				select c.user_id, count(*) n from comments c join recommendations r on r.id = c.recommendation_id
+				where r.from_user_id in (select to_user_id from connections where from_user_id = %[1]d and status = 'accepted')
+				and c.user_id not in (select to_user_id from connections where from_user_id = %[1]d)
+				and c.user_id not in (select from_user_id from connections where to_user_id = %[1]d)
+				and c.user_id <> %[1]d
+				group by c.user_id order by n desc limit 200`, benchID),
+			fmt.Sprintf(`insert into connections (from_user_id, to_user_id, kind, status, created_at, updated_at)
+				select %d, user_id, 'friend', 'blocked', now(), now() from (select user_id from top_commenters order by n desc limit 150) x`, benchID),
+			fmt.Sprintf(`insert into connections (from_user_id, to_user_id, kind, status, created_at, updated_at)
+				select user_id, %d, 'friend', 'blocked', now(), now() from (select user_id from top_commenters order by n desc offset 150) x`, benchID),
+			// @inboxer: 30,000 recommendations in the inbox, 5,000 unread.
+			fmt.Sprintf(`update users set handle = 'inboxer' where id = %d`, inboxerID),
+			fmt.Sprintf(`insert into recommendation_recipients (recommendation_id, user_id, created_at, read_at)
+				select r.id, %[1]d, r.created_at, case when row_number() over (order by r.created_at desc) > 5000 then now() end
+				from (select * from recommendations where from_user_id <> %[1]d order by random() limit 30000) r
+				on conflict do nothing`, inboxerID),
+			// @mega: 20,000 public recommendations.
+			fmt.Sprintf(`update users set handle = 'mega' where id = %d`, megaID),
+			fmt.Sprintf(`insert into recommendations (from_user_id, item_id, note, public, created_at)
+				select %d, (select min(id) from items) + (random() * 19999)::int, 'Mega note ' || g, true,
+					now() - random() * interval '180 days' from generate_series(1, 20000) g`, megaID),
+			`vacuum analyze`,
+		} {
+			if _, err := db.Exec(ctx, s); err != nil {
+				t.Fatalf("%v\n%s", err, s)
+			}
+		}
+		t.Logf("edge cases set up in %s", time.Since(start).Round(time.Second))
+	}
+	t.Logf("@bench blocks %d, is blocked by %d; @inboxer's inbox %d (unread %d); @mega's public %d",
+		q(`select count(*) from connections where from_user_id = $1 and status = 'blocked'`, benchID),
+		q(`select count(*) from connections where to_user_id = $1 and status = 'blocked'`, benchID),
+		q(`select count(*) from recommendation_recipients where user_id = $1`, inboxerID),
+		q(`select count(*) from recommendation_recipients where user_id = $1 and read_at is null`, inboxerID),
+		q(`select count(*) from recommendations where from_user_id = $1 and public`, megaID))
+
+	measure := func(name string, runs int, before, fn func()) time.Duration {
+		t.Helper()
+		for range 3 {
+			before()
+			fn()
+		}
+		times := make([]time.Duration, runs)
+		for i := range runs {
+			before()
+			start := time.Now()
+			fn()
+			times[i] = time.Since(start)
+		}
+		slices.Sort(times)
+		p95 := times[runs*95/100]
+		t.Logf("%-56s p50 %-9s p95 %-9s max %s", name, times[runs/2].Round(100*time.Microsecond),
+			p95.Round(100*time.Microsecond), times[runs-1].Round(100*time.Microsecond))
+
+		return p95
+	}
+	nothing := func() {}
+	flush := func() {
+		if err := cache.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	find := func(id int64) *models.User {
+		u, err := model.Find[models.User](ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &u
+	}
+	st := services.From(ctx).Store
+	asBench, asInboxer, asQuiet := client.ActingAs(find(benchID)), client.ActingAs(find(inboxerID)), client.ActingAs(find(quietID))
+
+	page := asBench.Get("/friends").AssertOK()
+	measure("blocked commenters: feed partial reload, page 1", 100, flush, func() { page.ReloadOnly("feed", "feedPage", "feedMore").AssertOK() })
+	deep := asBench.Get("/friends?feed=10").AssertOK()
+	measure("blocked commenters: feed partial reload, page 10", 100, flush, func() { deep.ReloadOnly("feed", "feedPage", "feedMore").AssertOK() })
+	measure("blocked commenters: GET /friends, whole page", 50, flush, func() { asBench.Get("/friends").AssertOK() })
+	measure("GET /friends?feed=922337203685477581 (clamped to 50)", 30, flush, func() {
+		asBench.Get("/friends?feed=922337203685477581").AssertOK()
+	})
+
+	inbox := asInboxer.Get("/friends").AssertOK()
+	measure("inbox of 30,000: partial reload (10 unread again)", 100, func() {
+		flush()
+		exec(t, ctx, `update recommendation_recipients set read_at = null where (user_id, recommendation_id) in (
+			select user_id, recommendation_id from recommendation_recipients where user_id = $1
+			order by created_at desc, recommendation_id desc limit 10)`, inboxerID)
+	}, func() { inbox.ReloadOnly("inbox", "inboxMore", "friendsUnread").AssertOK() })
+	measure("inbox of 30,000: GET /friends, whole page", 50, flush, func() { asInboxer.Get("/friends").AssertOK() })
+	unread := measure("store: UnreadCount, 5,000 unread (capped)", 200, nothing, func() {
+		if _, err := st.UnreadCount(ctx, inboxerID); err != nil {
+			t.Fatal(err)
+		}
+	})
+	measure("inbox of 30,000: GET /settings (shared unread count)", 100, flush, func() { asInboxer.Get("/settings").AssertOK() })
+	measure("quiet person: GET /settings", 100, flush, func() { asQuiet.Get("/settings").AssertOK() })
+	measure("@bench: GET /settings (blocked list of 150)", 100, flush, func() { asBench.Get("/settings").AssertOK() })
+
+	measure("GET /@mega/recommends signed out (20,000 public)", 100, flush, func() { client.Get("/@mega/recommends").AssertOK() })
+	measure("GET /@mega/recommends?page=900 signed out", 100, flush, func() { client.Get("/@mega/recommends?page=900").AssertOK() })
+	measure("GET /@mega/recommends?page=922337203685477581", 30, flush, func() {
+		client.Get("/@mega/recommends?page=922337203685477581").AssertOK()
+	})
+	measure("GET /@mega/recommends as a stranger", 100, flush, func() { asBench.Get("/@mega/recommends").AssertOK() })
+
+	var item int64
+	if err := db.From(ctx).QueryRowContext(ctx, `select item_id from recommendations group by item_id order by count(*) desc limit 1`).Scan(&item); err != nil {
+		t.Fatal(err)
+	}
+	measure("store: ItemVisible, most recommended story, stranger", 100, nothing, func() {
+		if _, err := st.ItemVisible(ctx, quietID, item); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	if unread > time.Millisecond {
+		t.Errorf("UnreadCount with 5,000 unread: p95 %s, want below 1 ms", unread)
 	}
 }
 
