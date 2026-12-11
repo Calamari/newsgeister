@@ -260,7 +260,13 @@ func rawConnection(ctx context.Context, fn func(conn *pgx.Conn) error) error {
 // derived from APP_KEY stands in. It must not be APP_KEY itself, so that
 // rotating APP_KEY leaves the opt-out list readable.
 func emailKey(env *config.Env, app config.App) []byte {
-	key := env.String("EMAIL_HMAC_KEY", "")
+	key := env.Value("EMAIL_HMAC_KEY", "", func(value string) (string, error) {
+		if value == app.Key {
+			return "", errors.New("is APP_KEY; it needs a key of its own, since rotating APP_KEY would make the opt-out list unreadable")
+		}
+
+		return value, nil
+	})
 	if key == "" {
 		if app.Env == config.Production {
 			env.Require("EMAIL_HMAC_KEY")
@@ -270,10 +276,6 @@ func emailKey(env *config.Env, app config.App) []byte {
 
 		return mac.Sum(nil)
 	}
-	if key == app.Key {
-		panic("EMAIL_HMAC_KEY must not be APP_KEY: rotating APP_KEY would make the opt-out list unreadable")
-	}
-
 	return []byte(key)
 }
 
