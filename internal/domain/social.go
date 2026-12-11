@@ -3,6 +3,8 @@ package domain
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"errors"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -66,4 +68,21 @@ func CleanUserText(text string, max int) (string, bool) {
 	cleaned := strings.TrimSpace(b.String())
 
 	return cleaned, utf8.RuneCountInString(cleaned) <= max
+}
+
+// PageNumber reads a page parameter of a paginated list: 1 when it is
+// missing, not a number or below 1, and last when it is above last (huge
+// numbers included), so no offset can overflow or reach deep into a table.
+func PageNumber(raw string, last int) int {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	switch {
+	case err != nil && errors.Is(err, strconv.ErrRange) && !strings.HasPrefix(strings.TrimSpace(raw), "-"):
+		return last
+	case err != nil || n < 1:
+		return 1
+	case n > last:
+		return last
+	}
+
+	return n
 }

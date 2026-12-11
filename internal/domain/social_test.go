@@ -46,3 +46,14 @@ func TestPlans(t *testing.T) {
 		t.Error("free is not paid")
 	}
 }
+
+func TestPageNumber(t *testing.T) {
+	for raw, want := range map[string]int{
+		"": 1, "0": 1, "-3": 1, "abc": 1, "1.5": 1, " 2 ": 2, "7": 7, "50": 50, "51": 50,
+		"922337203685477581": 50, "99999999999999999999999": 50, "-99999999999999999999999": 1,
+	} {
+		if got := domain.PageNumber(raw, 50); got != want {
+			t.Errorf("PageNumber(%q, 50) = %d, want %d", raw, got, want)
+		}
+	}
+}

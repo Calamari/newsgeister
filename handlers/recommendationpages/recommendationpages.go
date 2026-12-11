@@ -36,20 +36,19 @@ func URL(handle string) string {
 	return "/@" + handle + "/recommends"
 }
 
-// PerPage is how many recommendations a page shows.
-const PerPage = 20
-
-type Query struct {
-	Page int `json:"page"`
-}
+// PerPage is how many recommendations a page shows, and LastPage the
+// page numbers are clamped to.
+const (
+	PerPage  = 20
+	LastPage = 1000
+)
 
 func Show(r *web.Request) *web.Response {
 	handle, ok := Handle(r.URL.Path)
 	if !ok {
 		return web.Abort(http.StatusNotFound)
 	}
-	q, _ := r.Query[Query]()
-	page := max(q.Page, 1)
+	page := domain.PageNumber(r.URL.Query().Get("page"), LastPage)
 	st := services.From(r).Store
 	user := models.CurrentUser(r)
 	var viewer int64
@@ -75,7 +74,7 @@ func Show(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	more := len(rows) > PerPage
+	more := len(rows) > PerPage && page < LastPage
 	rows = rows[:min(len(rows), PerPage)]
 	cards, err := social.Cards(r, user, rows, social.ListPage)
 	if err != nil {

@@ -20,18 +20,17 @@ import (
 	"app/social"
 )
 
-// Page sizes.
+// Page sizes, and the last page of each list: the friends' feed stops
+// at FeedPages ("That's all for now"); the others are clamped far past
+// what anyone has.
 const (
 	inboxSize   = 10
 	feedSize    = 10
 	friendsSize = 12
-)
 
-type Filter struct {
-	Inbox   int `json:"inbox"`
-	Feed    int `json:"feed"`
-	Friends int `json:"friends"`
-}
+	FeedPages = 50
+	lastPage  = 1000
+)
 
 // InviteLink is an open copied link; its address is shown once, when made.
 type InviteLink struct {
@@ -47,10 +46,7 @@ type SavedStory struct {
 }
 
 func Index(r *web.Request) *web.Response {
-	filter, err := r.Query[Filter]()
-	if err != nil {
-		return web.Fail(err)
-	}
+	query := r.URL.Query()
 	user := models.CurrentUser(r)
 	st := services.From(r).Store
 	self := policy.Relation{Viewer: user.ID, Owner: user.ID}
@@ -58,7 +54,9 @@ func Index(r *web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)
 	}
 	paid := user.CurrentPlan().IsPaid()
-	inboxPage, feedPage, friendsPage := max(1, filter.Inbox), max(1, filter.Feed), max(1, filter.Friends)
+	inboxPage := domain.PageNumber(query.Get("inbox"), lastPage)
+	feedPage := domain.PageNumber(query.Get("feed"), FeedPages)
+	friendsPage := domain.PageNumber(query.Get("friends"), lastPage)
 
 	// The inbox is read once for both of its props; opening the page opens
 	// what it shows, so the unread count drops.
@@ -67,7 +65,7 @@ func Index(r *web.Request) *web.Response {
 		if err != nil {
 			return listPart{}, err
 		}
-		part := listPart{more: len(rows) > inboxSize}
+		part := listPart{more: len(rows) > inboxSize && inboxPage < lastPage}
 		rows = rows[:min(len(rows), inboxSize)]
 		if part.cards, err = social.Cards(r, user, rows, social.ListInbox); err != nil {
 			return part, err
@@ -91,7 +89,7 @@ func Index(r *web.Request) *web.Response {
 		if err != nil {
 			return listPart{}, err
 		}
-		part := listPart{more: len(rows) > feedSize}
+		part := listPart{more: len(rows) > feedSize && feedPage < FeedPages}
 		part.cards, err = social.Cards(r, user, rows[:min(len(rows), feedSize)], social.ListFeed)
 
 		return part, err
@@ -101,7 +99,8 @@ func Index(r *web.Request) *web.Response {
 		"paid": paid,
 		"friends": func(ctx context.Context) (map[string]any, error) {
 			list, total, err := st.Friends(ctx, user.ID, friendsSize, (friendsPage-1)*friendsSize)
-			return map[string]any{"list": list, "total": total, "page": friendsPage, "more": friendsPage*friendsSize < total}, err
+			more := friendsPage*friendsSize < total && friendsPage < lastPage
+			return map[string]any{"list": list, "total": total, "page": friendsPage, "more": more}, err
 		},
 		"inbox": inertia.Merge(func(context.Context) ([]social.Card, error) {
 			part, err := loadInbox()
@@ -123,7 +122,8 @@ func Index(r *web.Request) *web.Response {
 			part, err := loadFeed()
 			return part.cards, err
 		}).MatchOn("id"),
-		"feedPage": feedPage,
+		"feedPage":  feedPage,
+		"feedPages": FeedPages,
 		"feedMore": func(context.Context) (bool, error) {
 			part, err := loadFeed()
 			return part.more, err

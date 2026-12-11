@@ -23,6 +23,8 @@ interface Props {
     inboxMore: boolean;
     feed: Rec[];
     feedPage: number;
+    /** The feed stops after this many pages. */
+    feedPages: number;
     feedMore: boolean;
     requests: { incoming: Person[]; sent: Person[] };
     inviteLinks: InviteLink[];
@@ -35,7 +37,7 @@ function day(iso: string): string {
 }
 
 export default function Index(props: Props) {
-    const { paid, friends, inbox, inboxPage, inboxMore, feed, feedPage, feedMore, requests } = props;
+    const { paid, friends, inbox, inboxPage, inboxMore, feed, feedPage, feedPages, feedMore, requests } = props;
     const handle = usePage().props.auth.user?.handle ?? '';
     const [reporting, setReporting] = useState<{ recommendationId: number; commentId?: number } | null>(null);
     const [recommending, setRecommending] = useState<number | null>(null);
@@ -156,6 +158,11 @@ export default function Index(props: Props) {
                                 Show more
                             </Button>
                         </div>
+                    )}
+                    {paid && !feedMore && feedPage >= feedPages && (
+                        <p className="meta ng-muted">
+                            That's all for now. Older recommendations are on each friend's page.
+                        </p>
                     )}
                 </div>
                 <div className="app-stack">

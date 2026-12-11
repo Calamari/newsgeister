@@ -8,14 +8,11 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
 
+	"app/internal/domain"
 	"app/models"
 	"app/services"
 	"app/stream"
 )
-
-type Filter struct {
-	Page int `json:"page"`
-}
 
 // Block is one Mosaic block of the stream.
 type Block struct {
@@ -24,11 +21,7 @@ type Block struct {
 }
 
 func Index(r *web.Request) *web.Response {
-	filter, err := r.Query[Filter]()
-	if err != nil {
-		return web.Fail(err)
-	}
-	page := max(1, filter.Page)
+	page := domain.PageNumber(r.URL.Query().Get("page"), stream.LastPage)
 	user := models.CurrentUser(r)
 
 	served, err := stream.Serve(r, user, page)
