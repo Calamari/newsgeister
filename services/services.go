@@ -270,6 +270,20 @@ func CheckEmailKey(env *config.Env, app config.App) error {
 	return nil
 }
 
+// CheckQueue refuses the sync queue in production: invite deliveries would
+// run inside the sender's request, and how long it takes would tell the
+// sender whether an address has an account.
+func CheckQueue(cfg *config.Config) error {
+	if cfg.App.Env != config.Production {
+		return nil
+	}
+	if c, ok := cfg.Queue.Connections[cfg.Queue.Default]; cfg.Queue.Default == "sync" || (ok && c.Driver == "sync") {
+		return errors.New("config: QUEUE_CONNECTION is sync; production needs a real queue, since invite emails must not be sent inside the sender's request")
+	}
+
+	return nil
+}
+
 func emailKey(env *config.Env, app config.App) []byte {
 	key := env.String("EMAIL_HMAC_KEY", "")
 	if key == "" {

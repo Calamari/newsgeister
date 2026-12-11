@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"errors"
 	"slices"
 
 	laravel "go.laravel.com"
@@ -42,6 +43,9 @@ func Options() laravel.Options {
 			})
 		},
 		Views: resources.Views,
+		// Invite addresses are other people's: an invalid recommend form
+		// must not keep them in the session as old input.
+		Errors: web.Errors{DontFlash: []string{"emails"}},
 
 		Drivers:    []db.Driver{postgres.Driver},
 		Migrations: migrations.All,
@@ -55,7 +59,7 @@ func Options() laravel.Options {
 
 		Services: laravel.BuildServices(services.New),
 		Register: func(app *laravel.Registrar) error {
-			return services.CheckEmailKey(app.Env(), app.Config().App)
+			return errors.Join(services.CheckEmailKey(app.Env(), app.Config().App), services.CheckQueue(app.Config()))
 		},
 	}
 }
