@@ -10,10 +10,10 @@ import (
 	"app/internal/domain"
 )
 
-// BillingCustomer returns the person's Stripe customer id.
+// BillingCustomer returns the person's customer id at the payment provider.
 func (s *Store) BillingCustomer(ctx context.Context, userID int64) (string, bool, error) {
 	var id string
-	err := s.db(ctx).QueryRowContext(ctx, `select stripe_customer_id from billing_customers where user_id = $1`, userID).Scan(&id)
+	err := s.db(ctx).QueryRowContext(ctx, `select provider_customer_id from billing_customers where user_id = $1`, userID).Scan(&id)
 	if isNoRows(err) {
 		return "", false, nil
 	}
@@ -21,15 +21,16 @@ func (s *Store) BillingCustomer(ctx context.Context, userID int64) (string, bool
 	return id, err == nil, err
 }
 
-// AddBillingCustomer links a Stripe customer to the person unless they have
-// one, and returns the one they have: a person keeps their first customer
-// for good. (Two requests at once make the same customer anyway: its
-// idempotency key is the person's.)
-func (s *Store) AddBillingCustomer(ctx context.Context, userID int64, customerID string) (string, error) {
+// AddBillingCustomer links a provider's customer to the person unless they
+// have one, and returns the one they have: a person keeps their first
+// customer for good. (Two requests at once make the same customer anyway:
+// its idempotency key is the person's.)
+func (s *Store) AddBillingCustomer(ctx context.Context, userID int64, provider string, c billing.Customer) (string, error) {
 	if _, err := s.exec(ctx, `
-		insert into billing_customers (user_id, stripe_customer_id, created_at) values ($1, $2, $3)
+		insert into billing_customers (user_id, provider, provider_customer_id, dashboard_url, created_at)
+		values ($1, $2, $3, $4, $5)
 		on conflict do nothing`,
-		userID, customerID, s.now(ctx)); err != nil {
+		userID, provider, c.ID, text(c.DashboardURL), s.now(ctx)); err != nil {
 		return "", err
 	}
 	id, _, err := s.BillingCustomer(ctx, userID)
@@ -37,7 +38,19 @@ func (s *Store) AddBillingCustomer(ctx context.Context, userID int64, customerID
 	return id, err
 }
 
-// BillingSyncStart is what a sync needs before it reads Stripe: the
+// BillingCustomerUser returns the person a provider's customer belongs to.
+func (s *Store) BillingCustomerUser(ctx context.Context, provider, customerID string) (int64, bool, error) {
+	var id int64
+	err := s.db(ctx).QueryRowContext(ctx, `
+		select user_id from billing_customers where provider = $1 and provider_customer_id = $2`, provider, customerID).Scan(&id)
+	if isNoRows(err) {
+		return 0, false, nil
+	}
+
+	return id, err == nil, err
+}
+
+// BillingSyncStart is what a sync needs before it reads the provider: the
 // customer and the version of what is stored.
 type BillingSyncStart struct {
 	CustomerID string
@@ -45,9 +58,9 @@ type BillingSyncStart struct {
 }
 
 // StartBillingSync returns the person's customer and the version of their
-// stored subscriptions; ok is false for a person without a customer.
+// stored billing; ok is false for a person without a customer.
 func (s *Store) StartBillingSync(ctx context.Context, userID int64) (start BillingSyncStart, ok bool, err error) {
-	err = s.db(ctx).QueryRowContext(ctx, `select stripe_customer_id, sync_version from billing_customers where user_id = $1`, userID).
+	err = s.db(ctx).QueryRowContext(ctx, `select provider_customer_id, sync_version from billing_customers where user_id = $1`, userID).
 		Scan(&start.CustomerID, &start.Version)
 	if isNoRows(err) {
 		return start, false, nil
@@ -56,25 +69,235 @@ func (s *Store) StartBillingSync(ctx context.Context, userID int64) (start Billi
 	return start, err == nil, err
 }
 
-// FinishBillingSync stores the subscriptions a sync read from Stripe, if no
-// other sync wrote since start (ok false: read Stripe again), and sets the
-// plan. It must run in a transaction: the version's row stays locked until
-// it ends, so two syncs write one after the other, each only over what it
-// had seen.
-func (s *Store) FinishBillingSync(ctx context.Context, userID int64, start BillingSyncStart, subs []billing.Subscription) (ok bool, changed bool, plan domain.Plan, err error) {
-	now := s.now(ctx)
-	n, err := s.exec(ctx, `
-		update billing_customers set sync_version = sync_version + 1, synced_at = $3, sync_failures = 0, sync_retry_at = null
-		where user_id = $1 and sync_version = $2`, userID, start.Version, now)
-	if err != nil || n == 0 {
-		return false, false, "", err
+// ChargebacksSeen returns when the app first saw each of the person's
+// charged-back payments (the provider doesn't say).
+func (s *Store) ChargebacksSeen(ctx context.Context, userID int64) (map[string]time.Time, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select provider_payment_id, charged_back_at from billing_payments where user_id = $1 and charged_back_at is not null`, userID)
+	if err != nil {
+		return nil, err
 	}
-	if err := s.SaveSubscriptions(ctx, userID, subs); err != nil {
-		return false, false, "", err
+	defer rows.Close()
+	seen := map[string]time.Time{}
+	for rows.Next() {
+		var id string
+		var at time.Time
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, err
+		}
+		seen[id] = at.UTC()
+	}
+
+	return seen, rows.Err()
+}
+
+// BillingSync is what a sync read from the provider and worked out.
+type BillingSync struct {
+	Provider      string
+	Standing      billing.Standing
+	Subscriptions []billing.Subscription
+	// Payments carry ChargedBackAt as ChargebacksSeen gave it, or the
+	// sync's time for a new chargeback.
+	Payments      []billing.Payment
+	PaymentMethod string
+	VAT           billing.VATRates
+}
+
+// Receipt is a receipt of a paid payment.
+type Receipt struct {
+	Number          int64         `json:"number"`
+	UserID          int64         `json:"-"`
+	PaymentID       string        `json:"-"`
+	Email           string        `json:"-"`
+	Amount          billing.Money `json:"amount"`
+	Net             billing.Money `json:"net"`
+	Tax             billing.Money `json:"tax"`
+	RateBasisPoints int64         `json:"rateBasisPoints"`
+	Country         string        `json:"country"`
+	Evidence        string        `json:"-"`
+	Interval        string        `json:"interval"`
+	PeriodStart     time.Time     `json:"periodStart"`
+	PeriodEnd       time.Time     `json:"periodEnd"`
+	PaidAt          time.Time     `json:"paidAt"`
+	CreatedAt       time.Time     `json:"createdAt"`
+}
+
+// FinishBillingSync stores what a sync read from the provider, if no other
+// sync wrote since start (ok false: read the provider again), writes a
+// receipt for each newly paid period and sets the plan. It must run in a
+// transaction: the version's row stays locked until it ends, so two syncs
+// write one after the other, each only over what it had seen; the receipt
+// numbers are taken in the same transaction, so they have no gaps.
+func (s *Store) FinishBillingSync(ctx context.Context, userID int64, start BillingSyncStart, sync BillingSync) (ok bool, changed bool, plan domain.Plan, receipts []Receipt, err error) {
+	now := s.now(ctx)
+	st := sync.Standing
+	n, err := s.exec(ctx, `
+		update billing_customers set sync_version = sync_version + 1, synced_at = $3, sync_failures = 0, sync_retry_at = null,
+			paid_until = $4, past_due_since = $5, grace_ends = $6, plan_paid_through = $7, payment_method = $8
+		where user_id = $1 and sync_version = $2`, userID, start.Version, now,
+		utc(st.PaidUntil), utc(st.PastDueSince), utc(st.GraceEnds), utc(st.PaidThrough), text(sync.PaymentMethod))
+	if err != nil || n == 0 {
+		return false, false, "", nil, err
+	}
+	subs := make(map[string]billing.Subscription, len(sync.Subscriptions))
+	for _, sub := range sync.Subscriptions {
+		subs[sub.ID] = sub
+		if _, err := s.exec(ctx, `
+			insert into billing_subscriptions (user_id, provider, provider_subscription_id, provider_customer_id, status,
+				interval, amount_cents, currency, mandate_id, start_date, next_payment_date, canceled_at, first_payment_id,
+				provider_created_at, created_at, updated_at)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)
+			on conflict (provider, provider_subscription_id) do update set status = excluded.status,
+				interval = excluded.interval, amount_cents = excluded.amount_cents, currency = excluded.currency,
+				mandate_id = excluded.mandate_id, start_date = excluded.start_date,
+				next_payment_date = excluded.next_payment_date, canceled_at = excluded.canceled_at,
+				updated_at = excluded.updated_at
+			where billing_subscriptions.user_id = excluded.user_id`,
+			userID, sync.Provider, sub.ID, sub.CustomerID, string(sub.Status), string(sub.Interval), sub.Amount.Cents,
+			sub.Amount.Currency, text(sub.MandateID), date(sub.StartDate), date(sub.NextPaymentDate), utc(sub.CanceledAt),
+			text(sub.Metadata.FirstPayment), sub.CreatedAt.UTC(), now); err != nil {
+			return false, false, "", nil, err
+		}
+	}
+	for _, p := range sync.Payments {
+		period, counted := st.Periods[p.ID]
+		var start, end any
+		if counted {
+			start, end = period.Start.UTC(), period.End.UTC()
+		}
+		var country, evidence, rate, net, tax any
+		if p.Status == billing.PaymentPaid {
+			vat := sync.VAT.For(p)
+			country, evidence, rate, net, tax = vat.Country, vat.Evidence, vat.RateBasisPoints, vat.Net.Cents, vat.Tax.Cents
+		}
+		var chargedBackAt any
+		if p.ChargedBack.Cents > 0 && p.ChargedBackAt != nil {
+			chargedBackAt = p.ChargedBackAt.UTC()
+		}
+		if _, err := s.exec(ctx, `
+			insert into billing_payments (user_id, provider, provider_payment_id, provider_customer_id, provider_subscription_id,
+				sequence_type, purpose, interval, status, amount_cents, currency, refunded_cents, charged_back_cents, method,
+				mandate_id, provider_created_at, paid_at, failed_at, charged_back_at, period_start, period_end, vat_country,
+				vat_evidence, vat_rate_basis_points, net_cents, tax_cents, created_at, updated_at)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
+				$24, $25, $26, $27, $27)
+			on conflict (provider, provider_payment_id) do update set provider_subscription_id = excluded.provider_subscription_id,
+				status = excluded.status, refunded_cents = excluded.refunded_cents,
+				charged_back_cents = excluded.charged_back_cents, method = excluded.method, mandate_id = excluded.mandate_id,
+				paid_at = excluded.paid_at, failed_at = excluded.failed_at,
+				charged_back_at = case when excluded.charged_back_cents > 0
+					then coalesce(billing_payments.charged_back_at, excluded.charged_back_at) end,
+				period_start = excluded.period_start, period_end = excluded.period_end,
+				vat_country = coalesce(billing_payments.vat_country, excluded.vat_country),
+				vat_evidence = coalesce(billing_payments.vat_evidence, excluded.vat_evidence),
+				vat_rate_basis_points = coalesce(billing_payments.vat_rate_basis_points, excluded.vat_rate_basis_points),
+				net_cents = coalesce(billing_payments.net_cents, excluded.net_cents),
+				tax_cents = coalesce(billing_payments.tax_cents, excluded.tax_cents),
+				updated_at = excluded.updated_at
+			where billing_payments.user_id = excluded.user_id`,
+			userID, sync.Provider, p.ID, p.CustomerID, text(p.SubscriptionID), p.SequenceType, text(string(p.Metadata.Purpose)),
+			text(string(billing.PaymentInterval(p, subs))), string(p.Status), p.Amount.Cents,
+			p.Amount.Currency, p.Refunded.Cents, p.ChargedBack.Cents, text(p.Method), text(p.MandateID), p.CreatedAt.UTC(),
+			utc(p.PaidAt), utc(p.FailedAt), chargedBackAt, start, end, country, evidence, rate, net, tax, now); err != nil {
+			return false, false, "", nil, err
+		}
+		if counted && p.PaidAt != nil {
+			receipt, made, err := s.addReceipt(ctx, userID, sync.Provider, p.ID, now)
+			if err != nil {
+				return false, false, "", nil, err
+			}
+			if made {
+				receipts = append(receipts, receipt)
+			}
+		}
 	}
 	changed, plan, err = s.RefreshPlan(ctx, userID)
 
-	return err == nil, changed, plan, err
+	return err == nil, changed, plan, receipts, err
+}
+
+// addReceipt writes the receipt of a stored payment unless it has one,
+// with the next number. The number row stays locked until the transaction
+// ends, so receipts written at once are numbered one after the other and a
+// rolled-back one leaves no gap.
+func (s *Store) addReceipt(ctx context.Context, userID int64, provider, paymentID string, now time.Time) (Receipt, bool, error) {
+	var exists bool
+	if err := s.db(ctx).QueryRowContext(ctx, `
+		select exists (select from billing_receipts where provider = $1 and provider_payment_id = $2)`, provider, paymentID).
+		Scan(&exists); err != nil || exists {
+		return Receipt{}, false, err
+	}
+	var number int64
+	if err := s.db(ctx).QueryRowContext(ctx, `update billing_receipt_numbers set last = last + 1 where id = 1 returning last`).
+		Scan(&number); err != nil {
+		return Receipt{}, false, err
+	}
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		insert into billing_receipts (number, user_id, provider, provider_payment_id, email, amount_cents, currency, net_cents,
+			tax_cents, vat_rate_basis_points, vat_country, vat_evidence, interval, period_start, period_end, paid_at, created_at)
+		select $1, p.user_id, p.provider, p.provider_payment_id, u.email, p.amount_cents, p.currency, p.net_cents, p.tax_cents,
+			p.vat_rate_basis_points, p.vat_country, p.vat_evidence, coalesce(p.interval, 'month'), p.period_start, p.period_end,
+			p.paid_at, $4
+		from billing_payments p join users u on u.id = p.user_id
+		where p.provider = $2 and p.provider_payment_id = $3 and p.user_id = $5
+		returning `+receiptColumns, number, provider, paymentID, now, userID)
+	if err != nil {
+		return Receipt{}, false, err
+	}
+	receipts, err := scanReceipts(rows)
+	if err != nil || len(receipts) == 0 {
+		return Receipt{}, false, err
+	}
+
+	return receipts[0], true, nil
+}
+
+const receiptColumns = `number, coalesce(user_id, 0), provider_payment_id, email, amount_cents, currency, net_cents, tax_cents,
+	vat_rate_basis_points, vat_country, vat_evidence, interval, period_start, period_end, paid_at, created_at`
+
+func scanReceipts(rows *sql.Rows) ([]Receipt, error) {
+	defer rows.Close()
+	receipts := []Receipt{}
+	for rows.Next() {
+		var r Receipt
+		var currency string
+		if err := rows.Scan(&r.Number, &r.UserID, &r.PaymentID, &r.Email, &r.Amount.Cents, &currency, &r.Net.Cents, &r.Tax.Cents,
+			&r.RateBasisPoints, &r.Country, &r.Evidence, &r.Interval, &r.PeriodStart, &r.PeriodEnd, &r.PaidAt, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		r.Amount.Currency, r.Net.Currency, r.Tax.Currency = currency, currency, currency
+		r.PeriodStart, r.PeriodEnd, r.PaidAt, r.CreatedAt = r.PeriodStart.UTC(), r.PeriodEnd.UTC(), r.PaidAt.UTC(), r.CreatedAt.UTC()
+		receipts = append(receipts, r)
+	}
+
+	return receipts, rows.Err()
+}
+
+// BillingReceipts returns the person's receipts, newest first.
+func (s *Store) BillingReceipts(ctx context.Context, userID int64, limit int) ([]Receipt, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `select `+receiptColumns+` from billing_receipts
+		where user_id = $1 order by number desc limit $2`, userID, limit)
+	if err != nil {
+		return nil, err
+	}
+
+	return scanReceipts(rows)
+}
+
+func utc(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+
+	return t.UTC()
+}
+
+func date(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+
+	return t.UTC().Format(time.DateOnly)
 }
 
 // SyncBackoff is how long a customer (or an event) whose sync failed
@@ -103,129 +326,68 @@ func (s *Store) NoteBillingSyncFailure(ctx context.Context, userID int64) (failu
 	return failures, err
 }
 
-// NoteCheckoutReturn records that the person came back from a paid
-// Checkout; until their subscription is stored, the Upgrade buttons stay
-// hidden for a while.
+// NoteCheckoutReturn records that the person came back from the
+// provider's checkout; until their payment is processed, the Upgrade
+// buttons stay hidden for a while.
 func (s *Store) NoteCheckoutReturn(ctx context.Context, userID int64) error {
 	_, err := s.exec(ctx, `update billing_customers set checkout_returned_at = $2 where user_id = $1`, userID, s.now(ctx))
 
 	return err
 }
 
-// CheckoutPendingFor is how long after coming back from Checkout the
-// Upgrade buttons wait for the subscription.
+// CheckoutPendingFor is how long after coming back from the checkout the
+// Upgrade buttons wait for the payment.
 const CheckoutPendingFor = 2 * time.Minute
 
 // BillingState is what the Upgrade buttons need to know.
 type BillingState struct {
-	// Live: a subscription that hasn't ended (paid, or waiting for a
-	// payment).
+	// Live: a subscription that still charges.
 	Live bool
-	// Pending: a Checkout was paid and its subscription isn't stored yet.
+	// Pending: a first payment is being processed (paid at the checkout a
+	// moment ago, or a SEPA payment on its way).
 	Pending bool
 }
 
 // BillingStateOf returns whether the person has a live subscription or a
-// Checkout being processed: a Checkout event that wasn't processed yet, or
-// a return from Checkout in the last two minutes.
+// first payment being processed.
 func (s *Store) BillingStateOf(ctx context.Context, userID int64) (BillingState, error) {
 	var st BillingState
-	now := s.now(ctx)
 	err := s.db(ctx).QueryRowContext(ctx, `
 		select
-			exists (select from billing_subscriptions
-				where user_id = $1 and status not in ('canceled', 'incomplete_expired')),
-			coalesce((select c.checkout_returned_at > $2 or exists (select from stripe_events e
-				where e.stripe_customer_id = c.stripe_customer_id and e.processed_at is null
-					and e.type = 'checkout.session.completed' and e.received_at > $3)
-			from billing_customers c where c.user_id = $1), false)`,
-		userID, now.Add(-CheckoutPendingFor), now.Add(-24*time.Hour)).Scan(&st.Live, &st.Pending)
+			exists (select from billing_subscriptions where user_id = $1 and status in ('pending', 'active', 'suspended')),
+			coalesce((select c.checkout_returned_at > $2 from billing_customers c where c.user_id = $1), false)
+			or exists (select from billing_payments where user_id = $1 and sequence_type = 'first'
+				and purpose in ('upgrade', 'makeup') and status in ('pending', 'authorized'))`,
+		userID, s.now(ctx).Add(-CheckoutPendingFor)).Scan(&st.Live, &st.Pending)
 
 	return st, err
 }
 
-// BillingCustomerUser returns the person a Stripe customer belongs to.
-func (s *Store) BillingCustomerUser(ctx context.Context, customerID string) (int64, bool, error) {
-	var id int64
-	err := s.db(ctx).QueryRowContext(ctx, `select user_id from billing_customers where stripe_customer_id = $1`, customerID).Scan(&id)
-	if isNoRows(err) {
-		return 0, false, nil
-	}
-
-	return id, err == nil, err
-}
-
-// BillingSubscription is a stored Stripe subscription.
+// BillingSubscription is a stored subscription.
 type BillingSubscription struct {
-	ID                   string                    `json:"id"`
-	Status               domain.SubscriptionStatus `json:"status"`
-	PriceID              string                    `json:"priceId"`
-	Interval             string                    `json:"interval"`
-	CurrentPeriodEnd     *time.Time                `json:"currentPeriodEnd"`
-	CancelAtPeriodEnd    bool                      `json:"cancelAtPeriodEnd"`
-	CancelAt             *time.Time                `json:"cancelAt"`
-	UpdatedAt            time.Time                 `json:"updatedAt"`
-	StripeSubscriptionID string                    `json:"-"`
+	ID              string                     `json:"id"`
+	Status          billing.SubscriptionStatus `json:"status"`
+	Interval        billing.Interval           `json:"interval"`
+	Amount          billing.Money              `json:"amount"`
+	MandateID       string                     `json:"-"`
+	StartDate       *time.Time                 `json:"startDate"`
+	NextPaymentDate *time.Time                 `json:"nextPaymentDate"`
+	CanceledAt      *time.Time                 `json:"canceledAt"`
 }
 
-// Cancelling reports whether the subscription is set to end.
-func (b BillingSubscription) Cancelling() bool {
-	return b.CancelAtPeriodEnd || b.CancelAt != nil
-}
-
-// EndsAt is when a cancelling subscription ends: the date Stripe set, or
-// the period end.
-func (b BillingSubscription) EndsAt() *time.Time {
-	if b.CancelAt != nil {
-		return b.CancelAt
-	}
-	if b.CancelAtPeriodEnd {
-		return b.CurrentPeriodEnd
-	}
-
-	return nil
-}
-
-// SaveSubscriptions stores the person's subscriptions as Stripe reported
-// them, replacing what was stored for each.
-func (s *Store) SaveSubscriptions(ctx context.Context, userID int64, subs []billing.Subscription) error {
-	now := s.now(ctx)
-	for _, sub := range subs {
-		if _, err := s.exec(ctx, `
-			insert into billing_subscriptions (user_id, stripe_subscription_id, stripe_customer_id, status, price_id,
-				interval, current_period_end, cancel_at_period_end, cancel_at, created_at, updated_at)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
-			on conflict (stripe_subscription_id) do update set status = excluded.status,
-				price_id = excluded.price_id, interval = excluded.interval,
-				current_period_end = excluded.current_period_end,
-				cancel_at_period_end = excluded.cancel_at_period_end, cancel_at = excluded.cancel_at,
-				updated_at = excluded.updated_at
-			where billing_subscriptions.user_id = excluded.user_id`,
-			userID, sub.ID, sub.CustomerID, string(sub.Status), text(sub.PriceID), text(sub.Interval),
-			utc(sub.CurrentPeriodEnd), sub.CancelAtPeriodEnd, utc(sub.CancelAt), now); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func utc(t *time.Time) any {
-	if t == nil {
-		return nil
-	}
-
-	return t.UTC()
+// Live reports whether the subscription still charges.
+func (b BillingSubscription) Live() bool {
+	return b.Status.Live()
 }
 
 // BillingSubscriptions returns the person's subscriptions, the one that
-// matters first: those not ended before those ended, newest first.
+// matters first: live before ended, newest first.
 func (s *Store) BillingSubscriptions(ctx context.Context, userID int64) ([]BillingSubscription, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		select stripe_subscription_id, status, coalesce(price_id, ''), coalesce(interval, ''), current_period_end,
-			cancel_at_period_end, cancel_at, updated_at
+		select provider_subscription_id, status, interval, amount_cents, currency, coalesce(mandate_id, ''), start_date,
+			next_payment_date, canceled_at
 		from billing_subscriptions where user_id = $1
-		order by status in ('canceled', 'incomplete_expired'), created_at desc, id desc`, userID)
+		order by status not in ('pending', 'active', 'suspended'), provider_created_at desc, id desc`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -233,34 +395,58 @@ func (s *Store) BillingSubscriptions(ctx context.Context, userID int64) ([]Billi
 	subs := []BillingSubscription{}
 	for rows.Next() {
 		var b BillingSubscription
-		var status string
-		var end, cancelAt sql.NullTime
-		if err := rows.Scan(&b.StripeSubscriptionID, &status, &b.PriceID, &b.Interval, &end, &b.CancelAtPeriodEnd,
-			&cancelAt, &b.UpdatedAt); err != nil {
+		var status, interval string
+		var start, next, canceled sql.NullTime
+		if err := rows.Scan(&b.ID, &status, &interval, &b.Amount.Cents, &b.Amount.Currency, &b.MandateID, &start, &next, &canceled); err != nil {
 			return nil, err
 		}
-		b.ID = b.StripeSubscriptionID
-		b.Status = domain.SubscriptionStatus(status)
-		b.CurrentPeriodEnd, b.CancelAt = nullTime(end), nullTime(cancelAt)
-		b.UpdatedAt = b.UpdatedAt.UTC()
+		b.Status, b.Interval = billing.SubscriptionStatus(status), billing.Interval(interval)
+		b.StartDate, b.NextPaymentDate, b.CanceledAt = nullTime(start), nullTime(next), nullTime(canceled)
 		subs = append(subs, b)
 	}
 
 	return subs, rows.Err()
 }
 
+// BillingAccount is where a person stands, as the last sync stored it.
+type BillingAccount struct {
+	CustomerID    string
+	DashboardURL  string
+	PaidUntil     *time.Time
+	PastDueSince  *time.Time
+	GraceEnds     *time.Time
+	PaymentMethod string
+}
+
+// BillingAccountOf returns the person's stored standing; ok is false
+// without a customer.
+func (s *Store) BillingAccountOf(ctx context.Context, userID int64) (a BillingAccount, ok bool, err error) {
+	var dashboard, method sql.NullString
+	var paidUntil, pastDue, graceEnds sql.NullTime
+	err = s.db(ctx).QueryRowContext(ctx, `
+		select provider_customer_id, dashboard_url, paid_until, past_due_since, grace_ends, payment_method
+		from billing_customers where user_id = $1`, userID).
+		Scan(&a.CustomerID, &dashboard, &paidUntil, &pastDue, &graceEnds, &method)
+	if isNoRows(err) {
+		return a, false, nil
+	}
+	a.DashboardURL, a.PaymentMethod = dashboard.String, method.String
+	a.PaidUntil, a.PastDueSince, a.GraceEnds = nullTime(paidUntil), nullTime(pastDue), nullTime(graceEnds)
+
+	return a, err == nil, err
+}
+
 // RefreshPlan sets the person's plan from what decides it: a paid plan set
-// by hand (plan_override, until its date), else their stored subscriptions
-// (paid while one is in a paid status), else free. changed is false when
-// the plan already was plan.
+// by hand (plan_override, until its date), else what they paid for (paid
+// while plan_paid_through, which the last sync worked out, is ahead), else
+// free. changed is false when the plan already was plan.
 func (s *Store) RefreshPlan(ctx context.Context, userID int64) (changed bool, plan domain.Plan, err error) {
 	now := s.now(ctx)
 	var p string
 	err = s.db(ctx).QueryRowContext(ctx, `
 		select case
 			when plan_override = 'paid' and (plan_override_until is null or plan_override_until > $2) then 'paid'
-			when exists (select from billing_subscriptions
-				where user_id = $1 and status in ('active', 'trialing', 'past_due')) then 'paid'
+			when exists (select from billing_customers where user_id = $1 and plan_paid_through > $2) then 'paid'
 			else 'free' end
 		from users where id = $1`, userID, now).Scan(&p)
 	if err != nil {
@@ -328,42 +514,32 @@ func scanIDs(rows *sql.Rows) ([]int64, error) {
 	return ids, rows.Err()
 }
 
-// WasPaid reports whether the person ever had a subscription that got as
-// far as being paid for (one that started, whatever became of it).
+// WasPaid reports whether the person ever paid for a period (whatever
+// became of it).
 func (s *Store) WasPaid(ctx context.Context, userID int64) (bool, error) {
 	var paid bool
 	err := s.db(ctx).QueryRowContext(ctx, `
-		select exists (select from billing_subscriptions
-			where user_id = $1 and status not in ('incomplete', 'incomplete_expired'))`, userID).Scan(&paid)
+		select exists (select from billing_payments where user_id = $1 and period_start is not null)
+			or exists (select from billing_receipts where user_id = $1)`, userID).Scan(&paid)
 
 	return paid, err
 }
 
-// HasLiveSubscription reports whether the person has a Stripe subscription
-// that hasn't ended for good.
-func (s *Store) HasLiveSubscription(ctx context.Context, userID int64) (bool, error) {
-	var live bool
-	err := s.db(ctx).QueryRowContext(ctx, `
-		select exists (select from billing_subscriptions
-			where user_id = $1 and status not in ('canceled', 'incomplete_expired'))`, userID).Scan(&live)
-
-	return live, err
-}
-
-// OverdueSubscriptions returns the people with a subscription in a paid
-// status whose period (or set end) passed more than grace ago: Stripe
-// should have renewed or ended it, so its events may have been lost. The
-// longest overdue come first; people whose sync keeps failing are left
-// alone until their back-off passes.
-func (s *Store) OverdueSubscriptions(ctx context.Context, now time.Time, grace time.Duration, limit int) ([]int64, error) {
+// DueBillingCustomers returns the people the hourly check syncs first: on
+// the paid plan (not by hand) after what they paid for ran out (the
+// renewal's webhook may have been lost), or past the grace with a
+// subscription that still charges (it must be cancelled). The longest due
+// come first; people whose sync keeps failing are left alone until their
+// back-off passes.
+func (s *Store) DueBillingCustomers(ctx context.Context, now time.Time, limit int) ([]int64, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		select bs.user_id from billing_subscriptions bs
-		join billing_customers c on c.user_id = bs.user_id
-		where bs.status in ('active', 'trialing', 'past_due') and coalesce(bs.cancel_at, bs.current_period_end) < $1
-			and (c.sync_retry_at is null or c.sync_retry_at <= $2)
-		group by bs.user_id
-		order by min(coalesce(bs.cancel_at, bs.current_period_end)), bs.user_id
-		limit $3`, now.Add(-grace).UTC(), now.UTC(), limit)
+		select c.user_id from billing_customers c join users u on u.id = c.user_id
+		where (c.sync_retry_at is null or c.sync_retry_at <= $1)
+			and ((u.plan = 'paid' and u.plan_override is null and (c.plan_paid_through is null or c.plan_paid_through <= $1))
+				or (c.grace_ends <= $1 and exists (select from billing_subscriptions s
+					where s.user_id = c.user_id and s.status in ('pending', 'active', 'suspended'))))
+		order by least(c.plan_paid_through, c.grace_ends) nulls first, c.user_id
+		limit $2`, now.UTC(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -371,9 +547,9 @@ func (s *Store) OverdueSubscriptions(ctx context.Context, now time.Time, grace t
 	return scanIDs(rows)
 }
 
-// UnsyncedCustomers returns the people with a Stripe customer not synced
-// since before, least recently synced first, leaving out those backing off:
-// the daily sweep that catches a subscription the app never heard of.
+// UnsyncedCustomers returns the people with a customer not synced since
+// before, least recently synced first, leaving out those backing off: the
+// daily sweep that catches a payment the app never heard of.
 func (s *Store) UnsyncedCustomers(ctx context.Context, before, now time.Time, limit int) ([]int64, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		select user_id from billing_customers
@@ -387,7 +563,7 @@ func (s *Store) UnsyncedCustomers(ctx context.Context, before, now time.Time, li
 	return scanIDs(rows)
 }
 
-// CountBillingCustomers counts the people with a Stripe customer.
+// CountBillingCustomers counts the people with a customer.
 func (s *Store) CountBillingCustomers(ctx context.Context) (int64, error) {
 	var n int64
 	err := s.db(ctx).QueryRowContext(ctx, `select count(*) from billing_customers`).Scan(&n)
@@ -395,155 +571,134 @@ func (s *Store) CountBillingCustomers(ctx context.Context) (int64, error) {
 	return n, err
 }
 
-// BillingDuplicate is a second live subscription of one person, which the
-// app ended at once and refunded.
+// Kinds of duplicates.
+const (
+	DuplicatePayment      = "payment"
+	DuplicateSubscription = "subscription"
+)
+
+// BillingDuplicate is a payment the person made twice, or a second live
+// subscription, which the app refunded or ended.
 type BillingDuplicate struct {
-	UserID           int64
-	SubscriptionID   string
-	CustomerID       string
-	KeptSubscription string
-	Refund           billing.Refund
+	UserID     int64
+	Provider   string
+	CustomerID string
+	// Kind is DuplicatePayment or DuplicateSubscription.
+	Kind     string
+	ObjectID string
+	KeptID   string
+	// Refund is what was refunded (nothing for a subscription that hadn't
+	// charged on its own).
+	Refund billing.Refund
 	// RefundError is why the refund failed; empty when it went through.
 	RefundError string
 }
 
-// RecordBillingDuplicate notes a duplicate subscription for the admin, or
-// updates the note (a refund that failed and later went through).
+// RecordBillingDuplicate notes a duplicate for the admin, or updates the
+// note (a refund that failed and later went through).
 func (s *Store) RecordBillingDuplicate(ctx context.Context, d BillingDuplicate) error {
 	now := s.now(ctx)
 	var amount any
-	if d.Refund.Invoice != "" {
-		amount = d.Refund.Amount
+	if d.Refund.ID != "" {
+		amount = d.Refund.Amount.Cents
 	}
 	_, err := s.exec(ctx, `
-		insert into billing_duplicates (stripe_subscription_id, user_id, stripe_customer_id, kept_subscription_id,
-			refund_invoice_id, refund_amount, refund_currency, refund_error, created_at, updated_at)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
-		on conflict (stripe_subscription_id) do update set refund_invoice_id = excluded.refund_invoice_id,
-			refund_amount = excluded.refund_amount, refund_currency = excluded.refund_currency,
+		insert into billing_duplicates (user_id, provider, provider_customer_id, kind, provider_object_id, kept_object_id,
+			refund_payment_id, refund_cents, refund_currency, refund_error, created_at, updated_at)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
+		on conflict (provider, provider_object_id) do update set refund_payment_id = excluded.refund_payment_id,
+			refund_cents = excluded.refund_cents, refund_currency = excluded.refund_currency,
 			refund_error = excluded.refund_error, updated_at = excluded.updated_at`,
-		d.SubscriptionID, d.UserID, d.CustomerID, d.KeptSubscription, text(d.Refund.Invoice), amount,
-		text(d.Refund.Currency), text(d.RefundError), now)
+		d.UserID, d.Provider, d.CustomerID, d.Kind, d.ObjectID, d.KeptID, text(d.Refund.PaymentID), amount,
+		text(d.Refund.Amount.Currency), text(d.RefundError), now)
 
 	return err
-}
-
-// BillingDuplicateRefunded reports whether a duplicate subscription was
-// recorded and refunded (or had nothing to refund) already.
-func (s *Store) BillingDuplicateRefunded(ctx context.Context, subscriptionID string) (bool, error) {
-	var done bool
-	err := s.db(ctx).QueryRowContext(ctx, `
-		select exists (select from billing_duplicates where stripe_subscription_id = $1 and refund_error is null)`,
-		subscriptionID).Scan(&done)
-
-	return done, err
 }
 
 // DeleteBilling removes the person's billing rows (after their
-// subscriptions were ended at Stripe, for account deletion).
+// subscriptions were ended at the provider, for account deletion). The
+// receipts stay, for the books; they lose the link to the person when the
+// account is deleted.
 func (s *Store) DeleteBilling(ctx context.Context, userID int64) error {
-	if _, err := s.exec(ctx, `delete from billing_duplicates where user_id = $1`, userID); err != nil {
-		return err
+	for _, table := range []string{"billing_duplicates", "billing_payments", "billing_subscriptions", "billing_customers"} {
+		if _, err := s.exec(ctx, `delete from `+table+` where user_id = $1`, userID); err != nil {
+			return err
+		}
 	}
-	if _, err := s.exec(ctx, `delete from billing_subscriptions where user_id = $1`, userID); err != nil {
-		return err
-	}
-	_, err := s.exec(ctx, `delete from billing_customers where user_id = $1`, userID)
+
+	return nil
+}
+
+// RecordBillingEvent notes a webhook call for an object: a new row, or one
+// more delivery of a known object (Mollie calls again on each change).
+func (s *Store) RecordBillingEvent(ctx context.Context, provider, id, kind string) error {
+	_, err := s.exec(ctx, `
+		insert into billing_events (id, provider, kind, received_at) values ($1, $2, $3, $4)
+		on conflict (id) do update set deliveries = billing_events.deliveries + 1, received_at = excluded.received_at,
+			attempts = 0, retry_at = null`,
+		id, provider, kind, s.now(ctx))
 
 	return err
 }
 
-// Webhook event states, from RecordStripeEvent.
-const (
-	// EventNew: first delivery; process it.
-	EventNew = "new"
-	// EventPending: delivered before but not processed yet; its job may be
-	// waiting, or lost.
-	EventPending = "pending"
-	// EventDone: processed already; nothing to do.
-	EventDone = "done"
-)
-
-// RecordStripeEvent notes a verified webhook event by Stripe's id and says
-// whether it is new, seen but not processed, or done.
-func (s *Store) RecordStripeEvent(ctx context.Context, id, kind, customerID string) (string, error) {
-	n, err := s.exec(ctx, `
-		insert into stripe_events (id, type, stripe_customer_id, received_at) values ($1, $2, $3, $4)
-		on conflict (id) do nothing`,
-		id, kind, text(customerID), s.now(ctx))
-	if err != nil || n == 1 {
-		return EventNew, err
-	}
-	var processed sql.NullTime
-	if err := s.db(ctx).QueryRowContext(ctx, `select processed_at from stripe_events where id = $1`, id).Scan(&processed); err != nil {
-		return "", err
-	}
-	if processed.Valid {
-		return EventDone, nil
+// BillingEventDeliveries returns how often an object's webhook was called
+// (0 when not noted yet).
+func (s *Store) BillingEventDeliveries(ctx context.Context, id string) (int, error) {
+	var n int
+	err := s.db(ctx).QueryRowContext(ctx, `select deliveries from billing_events where id = $1`, id).Scan(&n)
+	if isNoRows(err) {
+		return 0, nil
 	}
 
-	return EventPending, nil
+	return n, err
 }
 
-// StripeEventState says whether an event is new to the app, noted but not
-// processed, or done, without noting it.
-func (s *Store) StripeEventState(ctx context.Context, id string) (string, error) {
-	var processed sql.NullTime
-	err := s.db(ctx).QueryRowContext(ctx, `select processed_at from stripe_events where id = $1`, id).Scan(&processed)
-	switch {
-	case isNoRows(err):
-		return EventNew, nil
-	case err != nil:
-		return "", err
-	case processed.Valid:
-		return EventDone, nil
-	}
-
-	return EventPending, nil
-}
-
-// MarkStripeEventProcessed records that an event's work is done. The job
-// may finish before the request that queued it committed the event's row:
-// the upsert then waits for that row and marks it.
-func (s *Store) MarkStripeEventProcessed(ctx context.Context, id, kind, customerID string) error {
+// MarkBillingEventProcessed records that the calls up to deliveries were
+// processed. The job may finish before the request that queued it noted
+// the call: the upsert then makes the row, and the request's note counts
+// one more delivery, which the hourly check processes again (harmless: a
+// sync only reads the provider's current state).
+func (s *Store) MarkBillingEventProcessed(ctx context.Context, provider, id, kind string, deliveries int) error {
 	now := s.now(ctx)
 	_, err := s.exec(ctx, `
-		insert into stripe_events (id, type, stripe_customer_id, received_at, processed_at) values ($1, $2, $3, $4, $4)
-		on conflict (id) do update set processed_at = coalesce(stripe_events.processed_at, excluded.processed_at)`,
-		id, kind, text(customerID), now)
+		insert into billing_events (id, provider, kind, received_at, deliveries, processed, processed_at)
+		values ($1, $2, $3, $4, greatest($5, 1), greatest($5, 1), $4)
+		on conflict (id) do update set processed = greatest(billing_events.processed, excluded.processed),
+			processed_at = excluded.processed_at`,
+		id, provider, kind, now, deliveries)
 
 	return err
 }
 
-// NoteStripeEventFailure counts a failed attempt at an event in the hourly
-// sweep and backs the sweep off it.
-func (s *Store) NoteStripeEventFailure(ctx context.Context, id string) error {
+// NoteBillingEventFailure counts a failed attempt at an event in the
+// hourly sweep and backs the sweep off it.
+func (s *Store) NoteBillingEventFailure(ctx context.Context, id string) error {
 	now := s.now(ctx)
 	var attempts int
-	err := s.db(ctx).QueryRowContext(ctx, `update stripe_events set attempts = attempts + 1 where id = $1 returning attempts`, id).
+	err := s.db(ctx).QueryRowContext(ctx, `update billing_events set attempts = attempts + 1 where id = $1 returning attempts`, id).
 		Scan(&attempts)
 	if isNoRows(err) || err != nil {
 		return err
 	}
-	_, err = s.exec(ctx, `update stripe_events set retry_at = $2 where id = $1`, id, now.Add(min(SyncBackoff(attempts), 24*time.Hour)))
+	_, err = s.exec(ctx, `update billing_events set retry_at = $2 where id = $1`, id, now.Add(min(SyncBackoff(attempts), 24*time.Hour)))
 
 	return err
 }
 
-// UnprocessedEvent is a webhook event whose job didn't finish.
+// UnprocessedEvent is a webhook call whose job didn't finish.
 type UnprocessedEvent struct {
-	ID         string
-	Type       string
-	CustomerID string
+	ID       string
+	Provider string
+	Kind     string
 }
 
-// UnprocessedStripeEvents returns the events received between from and
-// until that were never processed (a lost or failed job), oldest first,
+// UnprocessedBillingEvents returns the calls received between from and
+// until that weren't processed (a lost or failed job), oldest first,
 // leaving out those backing off after failing in the sweep.
-func (s *Store) UnprocessedStripeEvents(ctx context.Context, from, until time.Time, limit int) ([]UnprocessedEvent, error) {
+func (s *Store) UnprocessedBillingEvents(ctx context.Context, from, until time.Time, limit int) ([]UnprocessedEvent, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		select id, type, coalesce(stripe_customer_id, '') from stripe_events
-		where processed_at is null and received_at >= $1 and received_at < $2
+		select id, provider, kind from billing_events
+		where processed < deliveries and received_at >= $1 and received_at < $2
 			and (retry_at is null or retry_at <= $4)
 		order by received_at, id limit $3`, from.UTC(), until.UTC(), limit, s.now(ctx))
 	if err != nil {
@@ -553,7 +708,7 @@ func (s *Store) UnprocessedStripeEvents(ctx context.Context, from, until time.Ti
 	events := []UnprocessedEvent{}
 	for rows.Next() {
 		var e UnprocessedEvent
-		if err := rows.Scan(&e.ID, &e.Type, &e.CustomerID); err != nil {
+		if err := rows.Scan(&e.ID, &e.Provider, &e.Kind); err != nil {
 			return nil, err
 		}
 		events = append(events, e)
@@ -562,10 +717,10 @@ func (s *Store) UnprocessedStripeEvents(ctx context.Context, from, until time.Ti
 	return events, rows.Err()
 }
 
-// PruneStripeEvents forgets the processed events received before before.
-// Stripe redelivers an event for up to three days, so a month is plenty.
-func (s *Store) PruneStripeEvents(ctx context.Context, before time.Time) (int64, error) {
-	return s.exec(ctx, `delete from stripe_events where received_at < $1 and processed_at is not null`, before.UTC())
+// PruneBillingEvents forgets the processed calls received before before.
+// Mollie calls again for a day at most, so a month is plenty.
+func (s *Store) PruneBillingEvents(ctx context.Context, before time.Time) (int64, error) {
+	return s.exec(ctx, `delete from billing_events where received_at < $1 and processed >= deliveries`, before.UTC())
 }
 
 // BillingPerson is a person in the admin's billing list.
@@ -576,12 +731,13 @@ type BillingPerson struct {
 	PlanOverride       bool       `json:"planOverride"`
 	PlanOverrideUntil  *time.Time `json:"planOverrideUntil"`
 	CustomerID         string     `json:"customerId"`
+	DashboardURL       string     `json:"dashboardUrl"`
 	SubscriptionStatus string     `json:"subscriptionStatus"`
 	Interval           string     `json:"interval"`
-	PeriodEnd          *time.Time `json:"periodEnd"`
-	Cancelling         bool       `json:"cancelling"`
-	// Duplicates counts the duplicate subscriptions the app refunded;
-	// RefundFailed is set when a refund didn't go through (an admin acts).
+	PaidUntil          *time.Time `json:"paidUntil"`
+	PastDueSince       *time.Time `json:"pastDueSince"`
+	// Duplicates counts the duplicates the app refunded; RefundFailed is
+	// set when a refund didn't go through (an admin acts).
 	Duplicates   int       `json:"duplicates"`
 	RefundFailed bool      `json:"refundFailed"`
 	CreatedAt    time.Time `json:"createdAt"`
@@ -590,19 +746,19 @@ type BillingPerson struct {
 // BillingPeople lists people for the admin, newest first, from before the
 // person with id after (0: from the newest), optionally only those whose
 // handle starts with prefix, and only the paid ones; each with their
-// newest subscription.
+// subscription that matters.
 func (s *Store) BillingPeople(ctx context.Context, prefix string, paidOnly bool, after int64, limit int) ([]BillingPerson, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		select u.id, u.handle::text, u.plan, u.plan_override is not null, u.plan_override_until,
-			coalesce(c.stripe_customer_id, ''), coalesce(bs.status, ''),
-			coalesce(bs.interval, ''), bs.current_period_end, coalesce(bs.cancel_at_period_end or bs.cancel_at is not null, false),
+			coalesce(c.provider_customer_id, ''), coalesce(c.dashboard_url, ''), coalesce(bs.status, ''),
+			coalesce(bs.interval, ''), c.paid_until, c.past_due_since,
 			coalesce(d.n, 0), coalesce(d.failed, false), u.created_at
 		from users u
 		left join billing_customers c on c.user_id = u.id
 		left join lateral (
-			select status, interval, current_period_end, cancel_at_period_end, cancel_at from billing_subscriptions
+			select status, interval from billing_subscriptions
 			where user_id = u.id
-			order by status in ('canceled', 'incomplete_expired'), created_at desc, id desc limit 1
+			order by status not in ('pending', 'active', 'suspended'), provider_created_at desc, id desc limit 1
 		) bs on true
 		left join lateral (
 			select count(*) as n, bool_or(refund_error is not null) as failed from billing_duplicates where user_id = u.id
@@ -617,12 +773,12 @@ func (s *Store) BillingPeople(ctx context.Context, prefix string, paidOnly bool,
 	people := []BillingPerson{}
 	for rows.Next() {
 		var p BillingPerson
-		var end, until sql.NullTime
-		if err := rows.Scan(&p.ID, &p.Handle, &p.Plan, &p.PlanOverride, &until, &p.CustomerID, &p.SubscriptionStatus,
-			&p.Interval, &end, &p.Cancelling, &p.Duplicates, &p.RefundFailed, &p.CreatedAt); err != nil {
+		var paidUntil, pastDue, until sql.NullTime
+		if err := rows.Scan(&p.ID, &p.Handle, &p.Plan, &p.PlanOverride, &until, &p.CustomerID, &p.DashboardURL,
+			&p.SubscriptionStatus, &p.Interval, &paidUntil, &pastDue, &p.Duplicates, &p.RefundFailed, &p.CreatedAt); err != nil {
 			return nil, err
 		}
-		p.PeriodEnd, p.PlanOverrideUntil = nullTime(end), nullTime(until)
+		p.PaidUntil, p.PastDueSince, p.PlanOverrideUntil = nullTime(paidUntil), nullTime(pastDue), nullTime(until)
 		p.CreatedAt = p.CreatedAt.UTC()
 		people = append(people, p)
 	}
@@ -636,4 +792,12 @@ func (s *Store) CountPlans(ctx context.Context) (paid, all int64, err error) {
 		select (select count(*) from users where plan = 'paid'), (select count(*) from users)`).Scan(&paid, &all)
 
 	return paid, all, err
+}
+
+// HasLiveSubscription reports whether the person has a stored subscription
+// that still charges.
+func (s *Store) HasLiveSubscription(ctx context.Context, userID int64) (bool, error) {
+	st, err := s.BillingStateOf(ctx, userID)
+
+	return st.Live, err
 }

@@ -116,36 +116,3 @@ func (e Entitlements) Presentation(chosen Presentation) Presentation {
 
 	return PresentationMosaic
 }
-
-// SubscriptionStatus is a Stripe subscription's status.
-type SubscriptionStatus string
-
-const (
-	SubscriptionActive            SubscriptionStatus = "active"
-	SubscriptionTrialing          SubscriptionStatus = "trialing"
-	SubscriptionPastDue           SubscriptionStatus = "past_due"
-	SubscriptionIncomplete        SubscriptionStatus = "incomplete"
-	SubscriptionIncompleteExpired SubscriptionStatus = "incomplete_expired"
-	SubscriptionUnpaid            SubscriptionStatus = "unpaid"
-	SubscriptionCanceled          SubscriptionStatus = "canceled"
-	SubscriptionPaused            SubscriptionStatus = "paused"
-)
-
-// Plan is the plan a subscription in this status gives: paid while it is
-// active or trialing, and while Stripe retries a failed payment (past_due);
-// free otherwise. A subscription set to cancel at the period end stays
-// active until then, so it stays paid; Stripe ends it at the period end.
-func (s SubscriptionStatus) Plan() Plan {
-	switch s {
-	case SubscriptionActive, SubscriptionTrialing, SubscriptionPastDue:
-		return PlanPaid
-	}
-
-	return PlanFree
-}
-
-// Ended reports whether the subscription is over for good: Stripe never
-// changes it again, and paying again needs a new one.
-func (s SubscriptionStatus) Ended() bool {
-	return s == SubscriptionCanceled || s == SubscriptionIncompleteExpired
-}

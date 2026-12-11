@@ -76,31 +76,3 @@ func TestPresentationFallsBackToMosaicAndKeepsTheChoice(t *testing.T) {
 		t.Errorf("no choice reads as mosaic, got %s", s.Presentation)
 	}
 }
-
-// TestSubscriptionStatusToPlan is the status → plan table of
-// docs/how-to/billing.md.
-func TestSubscriptionStatusToPlan(t *testing.T) {
-	for status, want := range map[domain.SubscriptionStatus]domain.Plan{
-		domain.SubscriptionActive:            domain.PlanPaid,
-		domain.SubscriptionTrialing:          domain.PlanPaid,
-		domain.SubscriptionPastDue:           domain.PlanPaid,
-		domain.SubscriptionIncomplete:        domain.PlanFree,
-		domain.SubscriptionIncompleteExpired: domain.PlanFree,
-		domain.SubscriptionUnpaid:            domain.PlanFree,
-		domain.SubscriptionCanceled:          domain.PlanFree,
-		domain.SubscriptionPaused:            domain.PlanFree,
-		"something_new":                      domain.PlanFree,
-	} {
-		if got := status.Plan(); got != want {
-			t.Errorf("%s: got %s, want %s", status, got, want)
-		}
-	}
-	for _, s := range []domain.SubscriptionStatus{domain.SubscriptionCanceled, domain.SubscriptionIncompleteExpired} {
-		if !s.Ended() {
-			t.Errorf("%s has ended", s)
-		}
-	}
-	if domain.SubscriptionUnpaid.Ended() || domain.SubscriptionPastDue.Ended() {
-		t.Error("unpaid and past_due can still be paid")
-	}
-}
