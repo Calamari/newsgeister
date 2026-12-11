@@ -29,9 +29,12 @@ export function formatAmount(price: Price): string {
     }).format(value);
 }
 
-/** "€4.90 a month, VAT included": prices are gross, the same in every country. */
-export function priceLine(price: Price, interval: Interval): string {
-    return `${formatAmount(price)} ${interval === 'yearly' ? 'a year' : 'a month'}, VAT included`;
+/**
+ * "€4 a month": prices are final, the same in every country. With VAT
+ * charged (not under the small business rule) it adds ", VAT included".
+ */
+export function priceLine(price: Price, interval: Interval, smallBusiness = true): string {
+    return `${formatAmount(price)} ${interval === 'yearly' ? 'a year' : 'a month'}${smallBusiness ? '' : ', VAT included'}`;
 }
 
 interface UpgradeProps {
@@ -42,6 +45,8 @@ interface UpgradeProps {
     choose?: boolean;
     /** The one primary action of the screen. */
     primary?: boolean;
+    /** The small business rule applies: the price doesn't mention VAT. */
+    smallBusiness?: boolean;
 }
 
 /**
@@ -49,7 +54,7 @@ interface UpgradeProps {
  * person to Mollie's checkout for the first payment. Without Mollie set up it
  * says "Coming soon" and does nothing; it never shows a made-up price.
  */
-export function UpgradeChoice({ enabled, prices, choose = true, primary = true }: UpgradeProps) {
+export function UpgradeChoice({ enabled, prices, choose = true, primary = true, smallBusiness = true }: UpgradeProps) {
     const [interval, setChosenInterval] = useState<Interval>('monthly');
     const [busy, setBusy] = useState(false);
     const price = interval === 'yearly' ? prices.yearly : prices.monthly;
@@ -80,7 +85,7 @@ export function UpgradeChoice({ enabled, prices, choose = true, primary = true }
                     onChange={(value) => setChosenInterval(value as Interval)}
                 />
             )}
-            {price && <p className="body-strong">{priceLine(price, interval)}</p>}
+            {price && <p className="body-strong">{priceLine(price, interval, smallBusiness)}</p>}
             <div className="app-buttons">
                 <Button type="button" variant={primary ? 'primary' : 'secondary'} disabled={busy} onClick={start}>
                     Upgrade

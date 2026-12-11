@@ -324,10 +324,10 @@ const sampleRules = [
     },
 ];
 
-/** Made-up amounts for the samples; the real prices come from the configuration. */
+/** The configured prices (BILLING_PRICE_MONTHLY, BILLING_PRICE_YEARLY), as samples. */
 const samplePrices: BillingView['prices'] = {
-    monthly: { amount: '1.11', currency: 'EUR', cents: 111 },
-    yearly: { amount: '11.11', currency: 'EUR', cents: 1111 },
+    monthly: { amount: '4.00', currency: 'EUR', cents: 400 },
+    yearly: { amount: '40.00', currency: 'EUR', cents: 4000 },
 };
 const sampleCaps = { free: 20, paid: 100 };
 
@@ -335,9 +335,10 @@ const sampleReceipts: BillingView['receipts'] = [
     {
         number: 'NG-000002',
         paidAt: '2026-12-11T09:00:00Z',
-        amount: 'EUR 1.11',
-        tax: 'EUR 0.18',
-        rate: '19%',
+        amount: 'EUR 4.00',
+        tax: '',
+        rate: '',
+        smallBusiness: true,
         country: 'DE',
         periodStart: '2026-12-11T09:00:00Z',
         periodEnd: '2027-01-11T09:00:00Z',
@@ -345,9 +346,10 @@ const sampleReceipts: BillingView['receipts'] = [
     {
         number: 'NG-000001',
         paidAt: '2026-11-11T09:00:00Z',
-        amount: 'EUR 1.11',
-        tax: 'EUR 0.19',
-        rate: '20%',
+        amount: 'EUR 4.00',
+        tax: 'EUR 0.67',
+        rate: '20 %',
+        smallBusiness: false,
         country: 'AT',
         periodStart: '2026-11-11T09:00:00Z',
         periodEnd: '2026-12-11T09:00:00Z',
@@ -361,6 +363,7 @@ function sampleBilling(
     return {
         enabled: true,
         prices: samplePrices,
+        smallBusiness: true,
         pending: false,
         lastCheckout: '',
         canUpgrade: sub === null,
@@ -1077,11 +1080,11 @@ export default function Components() {
                     <Sample name="StreamList (paid)" column>
                         <StreamList stories={streamStories.slice(0, 5)} />
                     </Sample>
-                    <Sample name="UpgradeChoice (sample amounts, not the price)" column>
+                    <Sample name="UpgradeChoice" column>
                         <UpgradeChoice enabled prices={samplePrices} />
                         <UpgradeChoice enabled={false} prices={{ monthly: null, yearly: null }} />
                     </Sample>
-                    <Sample name="PlanBox (sample amounts, not the price)" column>
+                    <Sample name="PlanBox" column>
                         <PlanBox plan="free" billing={sampleBilling(null)} agentCaps={sampleCaps} />
                         <PlanBox
                             plan="free"

@@ -3,6 +3,7 @@ import { Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import { formatAmount, formatDay, priceLine, UpgradeChoice } from './Billing';
+import { Lines } from './Layout';
 import { NoticeBox } from './Notice';
 import type { BillingView, Interval, Receipt, Subscription } from '../types/billing';
 
@@ -62,7 +63,7 @@ function PaidPlan({ billing, agentCaps }: { billing: BillingView; agentCaps: Pla
             <PaidFeatures agentCaps={agentCaps} />
             {sub ? (
                 <>
-                    <SubscriptionLines sub={sub} />
+                    <SubscriptionLines sub={sub} smallBusiness={billing.smallBusiness} />
                     <PaidActions sub={sub} billing={billing} />
                 </>
             ) : (
@@ -121,7 +122,11 @@ function FreePlan({
             <p className="body ng-soft">Paid adds:</p>
             <PaidFeatures agentCaps={agentCaps} />
             {billing.canUpgrade && !checkout?.waiting && (
-                <UpgradeChoice enabled={billing.enabled} prices={billing.prices} />
+                <UpgradeChoice
+                    enabled={billing.enabled}
+                    prices={billing.prices}
+                    smallBusiness={billing.smallBusiness}
+                />
             )}
         </>
     );
@@ -175,7 +180,7 @@ function SubscriptionNotice({ sub }: { sub: Subscription }) {
 }
 
 /** Price, interval, the period paid for, the next payment and the payment method. */
-function SubscriptionLines({ sub }: { sub: Subscription }) {
+function SubscriptionLines({ sub, smallBusiness }: { sub: Subscription; smallBusiness: boolean }) {
     if (sub.cancelled) {
         return (
             <p className="body ng-soft">
@@ -189,7 +194,7 @@ function SubscriptionLines({ sub }: { sub: Subscription }) {
         <div className="app-stack app-stack--tight">
             <p className="body ng-soft">
                 Billed {sub.interval}
-                {sub.amount ? ` (${priceLine(sub.amount, sub.interval)})` : ''}.{' '}
+                {sub.amount ? ` (${priceLine(sub.amount, sub.interval, smallBusiness)})` : ''}.{' '}
                 {sub.paidUntil && (
                     <>
                         Paid until <span className="body-strong">{formatDay(sub.paidUntil)}</span>.{' '}
@@ -267,27 +272,50 @@ function ChangePaymentMethod({ label, primary = false }: { label: string; primar
 }
 
 const receiptColumns = [
-    { key: 'number', label: 'Receipt' },
-    { key: 'paidAt', label: 'Paid on' },
+    { key: 'receipt', label: 'Receipt' },
     { key: 'period', label: 'Period' },
     { key: 'amount', label: 'Amount', align: 'right' as const },
-    { key: 'vat', label: 'VAT', align: 'right' as const },
 ];
+
+/** "11 Jan 2027": short, for the receipts table. */
+function shortDay(iso: string): string {
+    return new Date(iso).toLocaleDateString('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'UTC',
+    });
+}
 
 /** The receipts we sent by email, newest first. */
 function Receipts({ receipts }: { receipts: Receipt[] }) {
     const rows = receipts.map((r) => ({
-        number: r.number,
-        paidAt: formatDay(r.paidAt),
-        period: `${formatDay(r.periodStart)} – ${formatDay(r.periodEnd)}`,
-        amount: r.amount,
-        vat: `${r.tax} (${r.rate}, ${r.country})`,
+        receipt: (
+            <Lines>
+                <span className="body-strong">{r.number}</span>
+                <span className="meta ng-muted">paid {shortDay(r.paidAt)}</span>
+            </Lines>
+        ),
+        period: (
+            <Lines>
+                <span>{shortDay(r.periodStart)} –</span>
+                <span>{shortDay(r.periodEnd)}</span>
+            </Lines>
+        ),
+        amount: (
+            <Lines>
+                <span>{r.amount}</span>
+                <span className="meta ng-muted">
+                    {r.smallBusiness ? 'no VAT (§ 19 UStG)' : `VAT ${r.tax} (${r.rate}, ${r.country})`}
+                </span>
+            </Lines>
+        ),
     }));
 
     return (
         <div className="app-stack app-stack--tight">
             <p className="body-strong">Receipts</p>
-            <DataTable columns={receiptColumns} rows={rows} minWidth={560} />
+            <DataTable columns={receiptColumns} rows={rows} minWidth={0} />
             <p className="meta ng-muted">Each receipt was also sent to you by email.</p>
         </div>
     );

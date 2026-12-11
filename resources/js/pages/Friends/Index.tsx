@@ -156,6 +156,7 @@ export default function Index(props: Props) {
                                     <UpgradeChoice
                                         enabled={props.billing.enabled}
                                         prices={props.billing.prices}
+                                        smallBusiness={props.billing.smallBusiness}
                                         choose={false}
                                         primary={false}
                                     />

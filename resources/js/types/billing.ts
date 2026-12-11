@@ -45,8 +45,10 @@ export interface Receipt {
     /** "EUR 4.90" */
     amount: string;
     tax: string;
-    /** "19%" */
+    /** "19 %"; empty under the small business rule. */
     rate: string;
+    /** No VAT charged (§ 19 UStG): tax and rate are empty. */
+    smallBusiness: boolean;
     country: string;
     periodStart: string;
     periodEnd: string;
@@ -57,6 +59,8 @@ export interface BillingView {
     /** Mollie is set up; without it Upgrade says "Coming soon". */
     enabled: boolean;
     prices: Prices;
+    /** The small business rule applies (§ 19 UStG): prices don't mention VAT. */
+    smallBusiness: boolean;
     subscription: Subscription | null;
     /** A first payment is being processed. */
     pending: boolean;

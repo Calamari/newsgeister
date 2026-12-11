@@ -40,7 +40,12 @@ interface Props {
     /** Mollie is set up. */
     billing: boolean;
     counts: { paid: number; all: number };
+    /** Paid this calendar year in cents, in all and to other EU countries (after refunds and chargebacks). */
+    year: { year: number; all: number; abroad: number; smallBusiness: boolean };
 }
+
+const euros = (cents: number) =>
+    new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'EUR' }).format(cents / 100);
 
 const columns = [
     { key: 'person', label: 'Person' },
@@ -56,7 +61,7 @@ const columns = [
  * the Mollie dashboard. Plans change through Mollie (or with `users:plan` on
  * the server), not here.
  */
-export default function Index({ people, after, next, handle, paid, billing, counts }: Props) {
+export default function Index({ people, after, next, handle, paid, billing, counts, year }: Props) {
     const query = (change: Record<string, string | number | boolean>) => {
         const params: Record<string, string | number> = {};
         const merged = { handle, paid, after: 0, ...change };
@@ -75,7 +80,7 @@ export default function Index({ people, after, next, handle, paid, billing, coun
         ),
         plan: (
             <Lines>
-                {p.plan === 'paid' ? <Chip tone="accent">Paid</Chip> : <Chip>Free</Chip>}
+                <span>{p.plan === 'paid' ? <Chip tone="accent">Paid</Chip> : <Chip>Free</Chip>}</span>
                 {p.planOverride && (
                     <span className="meta ng-muted">
                         set on the server{p.planOverrideUntil ? ` until ${formatDay(p.planOverrideUntil)}` : ''}
@@ -117,6 +122,16 @@ export default function Index({ people, after, next, handle, paid, billing, coun
             <Row>
                 <StatTile label="Paid" value={counts.paid.toLocaleString('en')} note="people on the paid plan" />
                 <StatTile label="People" value={counts.all.toLocaleString('en')} note="all accounts" />
+                <StatTile label={`Paid in ${year.year}`} value={euros(year.all)} note="after refunds and chargebacks" />
+                <StatTile
+                    label={`To other EU countries in ${year.year}`}
+                    value={euros(year.abroad)}
+                    note={
+                        year.smallBusiness
+                            ? 'of the €10,000 EU threshold (small business rule)'
+                            : 'VAT of their country charged'
+                    }
+                />
             </Row>
             <Card>
                 <div className="app-stack">
