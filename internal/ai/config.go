@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,8 @@ const (
 	TaskSummary       = "summary"
 	TaskTranslation   = "translation"
 	TaskEmbedding     = "embedding"
+	TaskLabels        = "labels"
+	TaskAgent         = "agent"
 )
 
 //go:embed defaults.json
@@ -88,10 +91,14 @@ type ProviderSettings struct {
 	RateLimitBackoff Duration `json:"rate_limit_backoff,omitempty"`
 }
 
-// Price is US dollars per million input and output tokens.
+// Price is US dollars per million input and output tokens. Prompt cache
+// reads and writes have their own prices; without them they cost 0.1 and
+// 1.25 times the input price (Anthropic's usual factors, 5-minute cache).
 type Price struct {
-	Input  float64 `json:"input"`
-	Output float64 `json:"output"`
+	Input      float64 `json:"input"`
+	Output     float64 `json:"output"`
+	CacheRead  float64 `json:"cache_read,omitempty"`
+	CacheWrite float64 `json:"cache_write,omitempty"`
 }
 
 // Duration reads "90s" style durations from JSON.
@@ -158,6 +165,9 @@ const (
 const (
 	LLMScorer  = "llm-sonnet"
 	LayaScorer = "laya-multilingual"
+	// LLMLabeller labels articles: a yes/no question per label is an easier
+	// task than the rubric, and every article gets one call.
+	LLMLabeller = "llm-haiku"
 )
 
 // ResolveScorers replaces "auto": with an Anthropic key the LLM scorer is
@@ -185,6 +195,17 @@ func (c *Config) ResolveScorers(llm bool) {
 		shadow.Scorer = NoScorer
 	}
 	c.Tasks[TaskSignals], c.Tasks[TaskSignalsShadow] = signals, shadow
+
+	// Labels only an LLM may give are worth asking for, so without a key
+	// there is no labeller.
+	labels := c.Tasks[TaskLabels]
+	if labels.Scorer == AutoScorer || labels.Scorer == "" {
+		labels.Scorer = NoScorer
+		if llm {
+			labels.Scorer = LLMLabeller
+		}
+	}
+	c.Tasks[TaskLabels] = labels
 }
 
 // TasteModel is the embedding model when its first 256 dimensions, on their
@@ -214,13 +235,19 @@ func (c Config) Scorer(name string) (Route, error) {
 	return route, nil
 }
 
-// Cost prices a call; it is nil when the model has no price in the table.
-func (c Config) Cost(provider, model string, inputTokens, outputTokens int) *float64 {
+// Cost prices a call's usage; it is nil when the model has no price in the
+// table.
+func (c Config) Cost(provider, model string, u Usage) *float64 {
 	price, ok := c.Prices[provider+"/"+model]
 	if !ok {
 		return nil
 	}
-	cost := (float64(inputTokens)*price.Input + float64(outputTokens)*price.Output) / 1e6
+	read := cmp.Or(price.CacheRead, price.Input*0.1)
+	write := cmp.Or(price.CacheWrite, price.Input*1.25)
+	cost := (float64(deref(u.InputTokens))*price.Input +
+		float64(deref(u.OutputTokens))*price.Output +
+		float64(deref(u.CacheReadTokens))*read +
+		float64(deref(u.CacheWriteTokens))*write) / 1e6
 
 	return &cost
 }

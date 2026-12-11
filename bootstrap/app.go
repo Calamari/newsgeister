@@ -1,6 +1,8 @@
 package bootstrap
 
 import (
+	"slices"
+
 	laravel "go.laravel.com"
 	"go.laravel.com/auth"
 	"go.laravel.com/config"
@@ -9,6 +11,7 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
 
+	"app/agent"
 	"app/commands"
 	"app/database/migrations"
 	"app/database/schema"
@@ -47,7 +50,7 @@ func Options() laravel.Options {
 		Commands:  commands.All,
 		Schedule:  commands.Schedule,
 		Listeners: listeners.All,
-		Jobs:      jobs.All,
+		Jobs:      slices.Concat(jobs.All, agent.Jobs),
 
 		Services: laravel.BuildServices(services.New),
 	}

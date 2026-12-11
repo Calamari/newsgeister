@@ -31,7 +31,7 @@ const QueueReading = "reading"
 // person waits for first, then ingest, then scoring, which can take hours
 // behind a slow model. Account mail has its own queue ahead of them all
 // (accounts.MailQueue).
-var Queues = []string{QueueDiscovery, QueueReading, "default", QueueEnrichPreview, "enrich", "summaries", "shadow"}
+var Queues = []string{QueueDiscovery, QueueReading, QueueAgent, "default", QueueEnrichPreview, "enrich", "summaries", QueueLabels, "shadow"}
 
 // previewItems is how many of a new feed's latest entries are fetched and
 // scored for the preview.

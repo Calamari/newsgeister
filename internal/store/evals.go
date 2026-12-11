@@ -314,6 +314,22 @@ func (s *Store) SampleCandidates(ctx context.Context, limit int) ([]Candidate, e
 		limit $1`, limit)
 }
 
+// FlaggedCandidates are items readers found wrongly scored ("The score
+// seems wrong" on the Agent page), latest first, with their notes but
+// never who flagged them.
+func (s *Store) FlaggedCandidates(ctx context.Context, limit int) ([]Candidate, error) {
+	return s.candidates(ctx, `
+		select `+candidateColumns+`, 'flagged by ' || f.n || case when f.n = 1 then ' reader' else ' readers' end
+			|| coalesce(': ' || f.notes, '')
+		from (
+			select item_id, count(distinct coalesce(user_id::text, 'flag ' || id)) as n,
+				string_agg(note, ' · ' order by id) as notes, max(id) as last
+			from eval_flags where handled_at is null group by item_id
+		) f join items i on i.id = f.item_id join sources s on s.id = i.source_id
+		order by f.last desc
+		limit $1`, limit)
+}
+
 // LowConfidenceCandidates are items the scorer routed to review, least sure
 // first.
 func (s *Store) LowConfidenceCandidates(ctx context.Context, scorer string, limit int) ([]Candidate, error) {
@@ -541,15 +557,19 @@ func (s *Store) EvalRunResults(ctx context.Context, runID int64) ([]RunResult, e
 
 // CostRow is the model calls of one day, task and model.
 type CostRow struct {
-	Day          string   `json:"day"`
-	Task         string   `json:"task"`
-	Provider     string   `json:"provider"`
-	Model        string   `json:"model"`
-	Calls        int64    `json:"calls"`
-	Errors       int64    `json:"errors"`
-	InputTokens  int64    `json:"inputTokens"`
-	OutputTokens int64    `json:"outputTokens"`
-	Cost         *float64 `json:"cost"`
+	Day          string `json:"day"`
+	Task         string `json:"task"`
+	Provider     string `json:"provider"`
+	Model        string `json:"model"`
+	Calls        int64  `json:"calls"`
+	Errors       int64  `json:"errors"`
+	InputTokens  int64  `json:"inputTokens"`
+	OutputTokens int64  `json:"outputTokens"`
+	// CacheReadTokens and CacheWriteTokens are prompt tokens read from and
+	// written to the prompt cache; InputTokens are the rest.
+	CacheReadTokens  int64    `json:"cacheReadTokens"`
+	CacheWriteTokens int64    `json:"cacheWriteTokens"`
+	Cost             *float64 `json:"cost"`
 	// Unpriced counts successful calls without a cost (no price known).
 	Unpriced     int64 `json:"unpriced"`
 	P95LatencyMS int64 `json:"p95LatencyMs"`
@@ -559,7 +579,8 @@ type CostRow struct {
 func (s *Store) Costs(ctx context.Context, since time.Time) ([]CostRow, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		select to_char(at, 'YYYY-MM-DD'), task, provider, model, count(*), count(error),
-			coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0), sum(cost)::float8,
+			coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0),
+			coalesce(sum(cache_read_tokens), 0), coalesce(sum(cache_write_tokens), 0), sum(cost)::float8,
 			count(*) filter (where cost is null and error is null),
 			coalesce(percentile_disc(0.95) within group (order by latency_ms), 0)
 		from ai_calls where at >= $1
@@ -575,7 +596,7 @@ func (s *Store) Costs(ctx context.Context, since time.Time) ([]CostRow, error) {
 		var r CostRow
 		var cost sql.NullFloat64
 		if err := rows.Scan(&r.Day, &r.Task, &r.Provider, &r.Model, &r.Calls, &r.Errors, &r.InputTokens, &r.OutputTokens,
-			&cost, &r.Unpriced, &r.P95LatencyMS); err != nil {
+			&r.CacheReadTokens, &r.CacheWriteTokens, &cost, &r.Unpriced, &r.P95LatencyMS); err != nil {
 			return nil, err
 		}
 		if cost.Valid {

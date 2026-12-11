@@ -24,6 +24,8 @@ type LLM struct {
 	MaxTokens int
 	Effort    string
 	MaxChars  int
+	// Fallbacks turns on server-side refusal fallbacks ("default").
+	Fallbacks string
 	// MinConfidence routes answers the model is less sure of to review.
 	MinConfidence float64
 }
@@ -72,7 +74,9 @@ func (l *LLM) ask(ctx context.Context, state string, questions []Question) (Deci
 		reply, err := l.Client.Send(ctx, ai.Message{
 			Model:     l.Model,
 			System:    llmSystem,
-			Prompt:    llmPrompt(state, questions),
+			Prefix:    llmQuestions(questions),
+			Prompt:    llmArticle(state),
+			Fallbacks: l.Fallbacks,
 			MaxTokens: l.MaxTokens,
 			Effort:    l.Effort,
 			Schema:    Schema(questions),
@@ -92,7 +96,9 @@ func (l *LLM) ask(ctx context.Context, state string, questions []Question) (Deci
 	return decision, err
 }
 
-func llmPrompt(state string, questions []Question) string {
+// llmQuestions is the start of the prompt, the same for every article and
+// so cached; the article follows it (llmArticle).
+func llmQuestions(questions []Question) string {
 	var b strings.Builder
 	b.WriteString("Questions:\n")
 	for _, q := range questions {
@@ -104,11 +110,12 @@ func llmPrompt(state string, questions []Question) string {
 			fmt.Fprintf(&b, "  %s = %s\n", o.Key, o.Description)
 		}
 	}
-	b.WriteString("\n<article>\n")
-	b.WriteString(state)
-	b.WriteString("\n</article>")
 
 	return b.String()
+}
+
+func llmArticle(state string) string {
+	return "<article>\n" + state + "\n</article>"
 }
 
 // Schema is the JSON schema of an answer to questions: one object per

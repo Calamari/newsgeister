@@ -18,7 +18,8 @@ make score-backfill # queue scoring for items from before phase 2 (SINCE=7d, SCO
 Set in `.env`:
 
 - `VOYAGE_API_KEY`: embeddings, required. Without it the app logs `AI provider disabled` at start and items wait in `enriched` until a key is set. In the Claude Code cloud environment the network proxy injects the key: use `VOYAGE_API_KEY=proxy-injected`.
-- `ANTHROPIC_API_KEY`: summaries and the LLM scorers (`llm-sonnet`, `llm-haiku`). It also decides the active scorer (next section). Without it, items become `ready` without a summary. `ANTHROPIC_BASE_URL` is ignored on purpose; the address is `ANTHROPIC_API_BASE`.
+- `NEWSGEISTER_ANTHROPIC_API_KEY` or `ANTHROPIC_API_KEY` (the first that is set wins): summaries, the LLM scorers (`llm-sonnet`, `llm-haiku`), the labeller and the agent. It also decides the active scorer (next section). Without it, items become `ready` without a summary. Some environments hide `ANTHROPIC_API_KEY` from the processes they start; `NEWSGEISTER_ANTHROPIC_API_KEY` gets through there. `ANTHROPIC_BASE_URL` is ignored on purpose; the address is `ANTHROPIC_API_BASE`.
+- The LLM scorer's answers to the rubric's fifteen labels are also its labels: the labeller asks each story only the other active labels, in its own job on the `labels` queue (`docs/how-to/agent.md`, Labels).
 - `LAYA_URL` (default `http://127.0.0.1:8706`): the Laya container.
 
 ## Which scorer scores

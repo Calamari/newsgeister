@@ -12,6 +12,8 @@ interface CostRow {
     calls: number;
     errors: number;
     inputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
     outputTokens: number;
     cost: number | null;
     unpriced: number;
@@ -71,7 +73,14 @@ export default function Index({ rows, days, disabled }: Props) {
         ),
         calls: number(r.calls),
         errors: number(r.errors),
-        tokens: `${number(r.inputTokens)} / ${number(r.outputTokens)}`,
+        tokens: (
+            <Lines>
+                <span>{`${number(r.inputTokens)} / ${number(r.outputTokens)}`}</span>
+                {r.cacheReadTokens + r.cacheWriteTokens > 0 && (
+                    <span className="meta ng-muted">{`cache ${number(r.cacheReadTokens)} read, ${number(r.cacheWriteTokens)} written`}</span>
+                )}
+            </Lines>
+        ),
         cost: cost(r),
         latency: `${number(r.p95LatencyMs)} ms`,
     }));

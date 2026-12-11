@@ -123,6 +123,18 @@ export default function Show({ email, pendingEmail, emailCheck, settings, langua
                             </div>
                         </Card>
                         <Card>
+                            <CardHeading>Your rules</CardHeading>
+                            <div className="app-stack app-stack--tight">
+                                <p className="body ng-soft">
+                                    Rules you make with the agent run before these limits. A rule that always shows
+                                    stories wins over them.
+                                </p>
+                                <div>
+                                    <Button href="/rules">See your rules</Button>
+                                </div>
+                            </div>
+                        </Card>
+                        <Card>
                             <CardHeading>Summaries</CardHeading>
                             <div className="app-fields">
                                 <SelectField

@@ -17,8 +17,9 @@ import (
 )
 
 // EnrichItem takes an item that passed dedup to ready: language, signals,
-// embedding, cluster. It then queues the summary and the shadow score. It
-// is idempotent: a retry redoes only the steps whose results aren't stored.
+// embedding, cluster. It then queues the summary, the shadow score and
+// the labels. It is idempotent: a retry redoes only the steps whose
+// results aren't stored.
 type EnrichItem struct {
 	ItemID int64 `json:"item_id"`
 }
@@ -53,10 +54,19 @@ func (j EnrichItem) Handle(ctx context.Context) error {
 			}
 		}
 		if next.Shadow {
-			_, err = queue.Dispatch(ctx, ShadowScoreItem{ItemID: j.ItemID})
+			if _, err := queue.Dispatch(ctx, ShadowScoreItem{ItemID: j.ItemID}); err != nil {
+				return err
+			}
+		}
+		if next.Labels {
+			// Labelling never fails the item: the next label change or
+			// backfill asks again.
+			if _, err := queue.Dispatch(ctx, LabelItem{ItemID: j.ItemID}); err != nil {
+				slog.WarnContext(ctx, "The item's labelling wasn't queued.", "item", j.ItemID, "error", err)
+			}
 		}
 
-		return err
+		return nil
 	})
 }
 

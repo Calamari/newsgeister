@@ -7,7 +7,7 @@ import { TextLink } from '../../../components/TextLink';
 import type { Candidate } from '../../../types/eval';
 
 interface Props {
-    list: 'random' | 'low_conf' | 'disagreement' | 'search';
+    list: 'random' | 'low_conf' | 'disagreement' | 'user_flag' | 'search';
     q: string;
     candidates: Candidate[];
     activeScorer: string;
@@ -21,6 +21,7 @@ const lists = [
     { value: 'random', label: 'Daily sample' },
     { value: 'low_conf', label: 'Low confidence' },
     { value: 'disagreement', label: 'Disagreement' },
+    { value: 'user_flag', label: 'Flagged by readers' },
     { value: 'search', label: 'Search' },
 ];
 
@@ -41,6 +42,8 @@ function explanation(props: Props): string {
             return props.shadowScorer
                 ? `Articles two scorers scored (${props.shadowScorer} shadows ${props.activeScorer}), the largest difference first.`
                 : 'Articles two scorers scored, the largest difference first. No shadow scorer runs now; stored scores still show.';
+        case 'user_flag':
+            return 'Articles readers said were scored wrong ("The score seems wrong" on the Agent page), with their notes. Saving an entry clears the flags.';
         default:
             return 'Scored articles whose title or source contains the words.';
     }

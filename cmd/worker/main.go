@@ -2,7 +2,8 @@
 // workflows. It is `laravel queue:work`: arguments are queue:work options,
 // such as --concurrency=4 or --stop-when-empty. Without --queue it works
 // every queue, in order: account mail, then jobs.Queues (discovery, reading,
-// ingest, then scoring).
+// agent, ingest, then scoring). `worker agent` is `laravel agent:work`
+// instead: the agent queue alone, checked every 250 ms.
 package main
 
 import (
@@ -18,6 +19,11 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "agent" {
+		os.Args[1] = "agent:work"
+		laravel.Run(bootstrap.Options())
+		return
+	}
 	os.Args = slices.Insert(os.Args, 1, "queue:work")
 	if !slices.ContainsFunc(os.Args, func(arg string) bool { return strings.HasPrefix(arg, "--queue") }) {
 		os.Args = append(os.Args, "--queue="+strings.Join(append([]string{accounts.MailQueue}, jobs.Queues...), ","))

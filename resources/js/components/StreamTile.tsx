@@ -50,6 +50,10 @@ interface TileProps {
     showWhyEverywhere?: boolean;
     style?: CSSProperties;
     tileRef?: (element: HTMLElement | null) => void;
+    /** Offer "Tell the agent"; off where the tile is the agent's story. */
+    agent?: boolean;
+    /** The words before the "why" line. */
+    whyLabel?: string;
 }
 
 /**
@@ -57,7 +61,15 @@ interface TileProps {
  * missing ("Not scored yet", "AI ?") and whose actions save and vote on the
  * server. The title goes through /items/{id}/open, which records the open.
  */
-export function StreamTile({ story, variant = 'tall', showWhyEverywhere = false, style, tileRef }: TileProps) {
+export function StreamTile({
+    story,
+    variant = 'tall',
+    showWhyEverywhere = false,
+    style,
+    tileRef,
+    agent = true,
+    whyLabel = 'Why?',
+}: TileProps) {
     const v = TILE[variant];
     const [saved, setSaved] = useState(story.saved);
     const [vote, setVote] = useState(story.vote);
@@ -127,7 +139,7 @@ export function StreamTile({ story, variant = 'tall', showWhyEverywhere = false,
                     </div>
                     {showWhy && (
                         <p className="ng-tile__why meta">
-                            <span className="ng-why">Why? </span>
+                            <span className="ng-why">{whyLabel} </span>
                             {story.why}
                         </p>
                     )}
@@ -151,6 +163,13 @@ export function StreamTile({ story, variant = 'tall', showWhyEverywhere = false,
                         pressed={vote === -1}
                         onClick={() => castVote(-1)}
                     />
+                    {agent && (
+                        <IconButton
+                            icon="agent"
+                            label="Tell the agent what is wrong with it"
+                            href={`/agent?item=${story.id}`}
+                        />
+                    )}
                 </div>
             </div>
         </article>

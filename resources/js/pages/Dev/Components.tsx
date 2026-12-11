@@ -43,7 +43,9 @@ import { GuestShell } from '../../components/GuestShell';
 import { HandleField } from '../../components/HandleField';
 import { CardHeading, Lines, Row, Stack } from '../../components/Layout';
 import { Notice } from '../../components/Notice';
+import { PeriodBars } from '../../components/PeriodBars';
 import { RubricFields } from '../../components/RubricFields';
+import { RuleList } from '../../components/RuleList';
 import { SignalsTable } from '../../components/SignalsTable';
 import { SocialButtons } from '../../components/SocialButtons';
 import { StorySignals } from '../../components/StorySignals';
@@ -281,6 +283,33 @@ function Group({ id, title, children }: { id: string; title: string; children: R
 }
 
 /** One component with its variants side by side, or one under the other with `column`. */
+const sampleRules = [
+    {
+        id: 1,
+        name: 'Turn down funding announcements',
+        explanation: 'Strongly turn down stories labelled “Funding announcement”, from any source.',
+        enabled: true,
+        createdAt: '2026-12-02T09:00:00Z',
+        status: 'checking the last 7 days: 120 of 900 stories',
+    },
+    {
+        id: 2,
+        name: 'Hide hype above 70 from LifeLoop',
+        explanation: 'Hide stories with hype above 70, from LifeLoop.',
+        enabled: false,
+        createdAt: '2026-11-28T09:00:00Z',
+        status: '',
+    },
+    {
+        id: 3,
+        name: 'Hide coin hype',
+        explanation: 'Hide stories labelled “Coin hype”, from any source.',
+        enabled: true,
+        createdAt: '2026-11-30T09:00:00Z',
+        status: 'label “Coin hype” turned off: matches nothing until it is back on',
+    },
+];
+
 function Sample({ name, column, children }: { name: string; column?: boolean; children: ReactNode }) {
     return (
         <Card>
@@ -787,6 +816,43 @@ export default function Components() {
                     <Sample name="StreamTile" column>
                         <StreamTile story={streamStories[4]} variant="tall" />
                         <StreamTile story={streamStories[2]} variant="side" showWhyEverywhere />
+                    </Sample>
+                    <Sample name="StreamTile on the Agent page (no agent button)" column>
+                        <StreamTile
+                            story={streamStories[4]}
+                            variant="tall"
+                            agent={false}
+                            whyLabel="Why was it shown?"
+                            showWhyEverywhere
+                        />
+                    </Sample>
+                    <Sample name="RuleList" column>
+                        <RuleList
+                            rules={sampleRules}
+                            counts={{
+                                1: {
+                                    hidden: 0,
+                                    shown: 0,
+                                    lowered: 11,
+                                    raised: 0,
+                                    since: '2026-12-02',
+                                    text: 'would turn down 11 stories since',
+                                },
+                            }}
+                        />
+                        <RuleList rules={[]} />
+                    </Sample>
+                    <Sample name="PeriodBars" column>
+                        <PeriodBars
+                            unit="week"
+                            bars={[
+                                { start: '2026-11-11', arrived: 410, read: 38 },
+                                { start: '2026-11-18', arrived: 388, read: 41 },
+                                { start: '2026-11-25', arrived: 452, read: 29 },
+                                { start: '2026-12-02', arrived: 431, read: 47 },
+                                { start: '2026-12-09', arrived: 120, read: 9 },
+                            ]}
+                        />
                     </Sample>
                     <Sample name="StreamMosaic" column>
                         <StreamMosaic stories={streamStories} layout={0} />

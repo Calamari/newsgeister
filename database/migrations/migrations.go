@@ -27,4 +27,7 @@ var All = []db.Migration{
 	{Name: "2026_12_15_000003_add_ranking_columns", Run: addRankingColumns},
 	{Name: "2026_12_16_000000_add_pending_email", Run: addPendingEmail},
 	{Name: "2026_12_16_000001_add_llm_scored", Run: addLLMScored},
+	{Name: "2026_12_17_000000_create_agent_tables", Run: createAgentTables},
+	{Name: "2026_12_18_000000_add_agent_review_fixes", Run: addAgentReviewFixes},
+	{Name: "2026_12_18_000001_add_stream_match_columns", Run: addStreamMatchColumns},
 }

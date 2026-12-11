@@ -14,4 +14,8 @@ var All = []any{
 	ShadowScoreItem{},
 	PickEvalSample{},
 	DiscoverSource{},
+	BackfillLabel{},
+	LabelItem{},
+	RollUpStats{},
+	PruneConversations{},
 }

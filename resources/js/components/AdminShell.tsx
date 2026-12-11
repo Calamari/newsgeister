@@ -14,6 +14,7 @@ const areas = [
     { href: '/admin/sources', label: 'Sources' },
     { href: '/admin/eval', label: 'Eval' },
     { href: '/admin/eval/runs', label: 'Runs' },
+    { href: '/admin/labels', label: 'Labels' },
     { href: '/admin/costs', label: 'Costs' },
 ];
 

@@ -19,6 +19,7 @@ import (
 	"app/internal/domain"
 	"app/jobs"
 	"app/models"
+	"app/services"
 	"app/tests"
 )
 
@@ -138,10 +139,18 @@ func addStory(t *testing.T, client *laraveltest.Client, s fixtureStory) int64 {
 				type, labels, embedding, embedding_model, scorer, model, rubric_version)
 			values ($1, $2, $2, $3, $4, $5::jsonb, 'news', $6, $7::vector, case when $7::text is not null then 'voyage-4' end, $8, 'test', 'v1')`,
 			id, s.Facts, s.Hype, s.AI, string(confidencesJSON), labels, embedding, s.Scorer)
+		// Stories an LLM scored got their labels from the LLM labeller too.
+		if strings.HasPrefix(s.Scorer, "llm-") {
+			exec(t, ctx, `update item_enrichments set trusted_labels = $2,
+				labels_checked = array(select key from labels where active order by key) where item_id = $1`, id, labels)
+		}
 	}
 	for language, what := range s.Summaries {
 		exec(t, ctx, `insert into item_summaries (item_id, language, what, model, created_at) values ($1, $2, $3, 'test', now())`,
 			id, language, what)
+	}
+	if err := services.From(ctx).Store.RefreshMatchWords(ctx, id); err != nil {
+		t.Fatal(err)
 	}
 
 	return id
@@ -610,7 +619,7 @@ func TestOnlyALanguageModelsAIValueHidesAStory(t *testing.T) {
 	}
 }
 
-func TestOnlySureLabelsShowOnTiles(t *testing.T) {
+func TestOnlyTheLanguageModelLabellersLabelsShowOnTiles(t *testing.T) {
 	client := tests.New(t)
 	user := client.Create(factories.User)
 	bote := streamSource(t, client, "Stadtbote")
@@ -621,15 +630,15 @@ func TestOnlySureLabelsShowOnTiles(t *testing.T) {
 	addStory(t, client, fixtureStory{Source: bote, Title: "Laya, no confidence", Facts: 80, Hype: 10, AI: 5, Labels: []string{"local"}, Scorer: "laya-multilingual", Age: 4 * time.Hour})
 	reader := client.ActingAs(&user)
 
-	shown := map[string]bool{}
+	labels, types := map[string]bool{}, map[string]bool{}
 	for _, s := range streamOf(t, reader, "/stream") {
-		shown[s.Title] = len(s.Labels) > 0 && s.Type != ""
-		if (len(s.Labels) > 0) != (s.Type != "") {
-			t.Errorf("%q: labels %v, type %q", s.Title, s.Labels, s.Type)
-		}
+		labels[s.Title], types[s.Title] = len(s.Labels) > 0, s.Type != ""
 	}
-	if want := map[string]bool{"LLM": true, "Laya, sure": true, "Laya, unsure": false, "Laya, no confidence": false}; !maps.Equal(shown, want) {
-		t.Errorf("labels shown %v, want %v", shown, want)
+	if want := map[string]bool{"LLM": true, "Laya, sure": false, "Laya, unsure": false, "Laya, no confidence": false}; !maps.Equal(labels, want) {
+		t.Errorf("labels shown %v, want %v", labels, want)
+	}
+	if want := map[string]bool{"LLM": true, "Laya, sure": true, "Laya, unsure": false, "Laya, no confidence": false}; !maps.Equal(types, want) {
+		t.Errorf("types shown %v, want %v", types, want)
 	}
 }
 

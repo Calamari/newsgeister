@@ -13,6 +13,7 @@ import (
 	"go.laravel.com/date"
 
 	"app/internal/ai"
+	"app/internal/ai/agent"
 	"app/internal/ai/decide"
 	"app/internal/ai/enrich"
 	"app/internal/store"
@@ -22,7 +23,7 @@ import (
 type AI struct {
 	Config  ai.Config
 	Gateway *ai.Gateway
-	// Anthropic is nil without ANTHROPIC_API_KEY.
+	// Anthropic is nil without an Anthropic key (AnthropicKey).
 	Anthropic *ai.Anthropic
 	Voyage    *ai.Voyage
 	Laya      Laya
@@ -58,6 +59,7 @@ func newAI(env *config.Env, appEnv config.Environment, st *store.Store) *AI {
 	}
 	setScorer(ai.TaskSignals, "SIGNALS_SCORER")
 	setScorer(ai.TaskSignalsShadow, "SIGNALS_SHADOW_SCORER")
+	setScorer(ai.TaskLabels, "LABELS_SCORER")
 	shadow := cfg.Tasks[ai.TaskSignalsShadow]
 	shadow.Share = env.Value("SIGNALS_SHADOW_SHARE", shadow.Share, parseShare)
 	cfg.Tasks[ai.TaskSignalsShadow] = shadow
@@ -68,6 +70,7 @@ func newAI(env *config.Env, appEnv config.Environment, st *store.Store) *AI {
 	}
 	setModel(ai.TaskSummary, "SUMMARY_MODEL")
 	setModel(ai.TaskEmbedding, "EMBEDDING_MODEL")
+	setModel(ai.TaskAgent, "AGENT_MODEL")
 
 	a := &AI{
 		Config:  cfg,
@@ -84,13 +87,13 @@ func newAI(env *config.Env, appEnv config.Environment, st *store.Store) *AI {
 		Fake: appEnv == config.Testing && env.Bool("AI_FAKE", false),
 	}
 
-	// The SDK is built from ANTHROPIC_API_KEY and ANTHROPIC_API_BASE only:
+	// The SDK is built from our key and ANTHROPIC_API_BASE only:
 	// ANTHROPIC_BASE_URL is left to whoever set it.
-	key := env.String("ANTHROPIC_API_KEY", "")
+	key := AnthropicKey(env)
 	if key != "" {
 		a.Anthropic = ai.NewAnthropic(key, env.String("ANTHROPIC_API_BASE", ai.DefaultAnthropicBase), &http.Client{})
 	} else if !a.Fake {
-		a.Gateway.Disabled["anthropic"] = "ANTHROPIC_API_KEY is not set"
+		a.Gateway.Disabled["anthropic"] = NoAnthropicKey
 	}
 	if a.Voyage.APIKey == "" && !a.Fake {
 		a.Gateway.Disabled["voyage"] = "VOYAGE_API_KEY is not set"
@@ -103,6 +106,21 @@ func newAI(env *config.Env, appEnv config.Environment, st *store.Store) *AI {
 	slog.Debug("Signals scorers.", "active", a.Config.Tasks[ai.TaskSignals].Scorer, "shadow", a.Config.Tasks[ai.TaskSignalsShadow].Scorer)
 
 	return a
+}
+
+// NoAnthropicKey is why Anthropic is disabled without a key.
+const NoAnthropicKey = "neither NEWSGEISTER_ANTHROPIC_API_KEY nor ANTHROPIC_API_KEY is set"
+
+// AnthropicKey is the Anthropic API key: NEWSGEISTER_ANTHROPIC_API_KEY,
+// else ANTHROPIC_API_KEY. Some hosts (such as sandboxes that run coding
+// agents) hide ANTHROPIC_API_KEY from the processes they start, so the
+// app's own name comes first.
+func AnthropicKey(env *config.Env) string {
+	if key := env.String("NEWSGEISTER_ANTHROPIC_API_KEY", ""); key != "" {
+		return key
+	}
+
+	return env.String("ANTHROPIC_API_KEY", "")
 }
 
 func parseShare(value string) (float64, error) {
@@ -126,7 +144,10 @@ func (a *AI) Decider(name, task string) (decide.Decider, error) {
 		route = ai.Route{Provider: "laya", Model: engine, Params: a.Config.Scorers["laya-multilingual"].Params}
 	}
 	if route.Provider == "anthropic" && a.Anthropic == nil {
-		return nil, fmt.Errorf("scorer %s: %w (ANTHROPIC_API_KEY is not set)", name, ai.ErrDisabled)
+		return nil, fmt.Errorf("scorer %s: %w (%s)", name, ai.ErrDisabled, NoAnthropicKey)
+	}
+	if a.Fake && task == ai.TaskLabels {
+		return decide.Keywords{Scorer: name, Gateway: a.Gateway, Task: task}, nil
 	}
 	if a.Fake {
 		return decide.Fake{Scorer: name, Gateway: a.Gateway, Task: task}, nil
@@ -156,10 +177,49 @@ func (a *AI) Decider(name, task string) (decide.Decider, error) {
 			MaxTokens:     route.Int("max_tokens", 8000),
 			Effort:        route.String("effort", ""),
 			MaxChars:      route.Int("max_chars", 24000),
+			Fallbacks:     route.String("fallbacks", ""),
 			MinConfidence: route.Float("min_confidence", 0.5),
 		}, nil
 	default:
 		return nil, fmt.Errorf("scorer %s: unknown provider %q", name, route.Provider)
+	}
+}
+
+// Labeller returns the labels task's labeller, or nil when there is none
+// (no LLM key, or LABELS_SCORER=none). Only an LLM labeller's labels are
+// shown and matched; another one (such as Laya, for measurements) only
+// stores its answers.
+func (a *AI) Labeller() decide.Decider {
+	name := a.Config.Tasks[ai.TaskLabels].Scorer
+	if name == "" || name == ai.NoScorer {
+		return nil
+	}
+	labeller, err := a.Decider(name, ai.TaskLabels)
+	if err != nil {
+		slog.Warn("No labeller: stories get no labels that tiles show or rules match.", "labeller", name, "error", err)
+		return nil
+	}
+
+	return labeller
+}
+
+// Agent returns the language model agent, or nil without an Anthropic key:
+// then the Agent page offers quick answers only.
+func (a *AI) Agent() *agent.Agent {
+	route := a.Config.Tasks[ai.TaskAgent]
+	if a.Anthropic == nil || route.Provider != "anthropic" {
+		return nil
+	}
+
+	return &agent.Agent{
+		Gateway:       a.Gateway,
+		Client:        a.Anthropic,
+		Model:         route.Model,
+		MaxTokens:     route.Int("max_tokens", 4000),
+		Effort:        route.String("effort", ""),
+		MaxCalls:      route.Int("max_calls", 6),
+		MaxTurnTokens: route.Int("max_turn_tokens", 60000),
+		Fallbacks:     route.String("fallbacks", ""),
 	}
 }
 
@@ -221,6 +281,7 @@ func (a *AI) Pipeline(st *store.Store, threshold float64, window time.Duration) 
 		Embedder:         a.Embedder(),
 		Summarizer:       a.Summarizer(),
 		Translator:       a.Translator(),
+		Labeller:         a.Labeller(),
 		ClusterThreshold: threshold,
 		ClusterWindow:    window,
 	}

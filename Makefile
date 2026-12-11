@@ -44,8 +44,9 @@ components: ## Build assets, start the web server and print the component librar
 	@echo "Component library: $$(grep '^APP_URL=' .env | cut -d= -f2-)/dev/components"
 	$(RUN) web go run ./cmd/web
 
-worker: ## Run the queue worker on every queue: mail, discovery, reading, ingest, then scoring
-	$(RUN) worker go run ./cmd/worker
+worker: ## Run the queue worker on every queue (mail, discovery, reading, agent, ingest, scoring) and the agent worker
+	go build -o storage/framework/worker ./cmd/worker
+	$(RUN) worker scripts/workers.sh storage/framework/worker
 
 fetcher: ## Run the feed fetcher: polls due sources until stopped
 	$(RUN) fetcher go run ./cmd/fetcher

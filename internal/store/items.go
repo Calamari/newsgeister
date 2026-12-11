@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"app/internal/domain"
@@ -25,8 +26,8 @@ func (s *Store) InsertItems(ctx context.Context, sourceID int64, entries []inges
 			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'discovered', $11, $11)
 			on conflict do nothing
 			returning id`,
-			sourceID, e.URL, e.CanonicalURL, text(e.GUID), text(e.Title), text(e.Author), e.PublishedAt,
-			text(e.ImageURL), text(e.Language), text(e.Content), now,
+			sourceID, e.URL, e.CanonicalURL, text(e.GUID), text(domain.CleanLine(e.Title)), text(domain.CleanLine(e.Author)), e.PublishedAt,
+			text(e.ImageURL), text(e.Language), text(domain.CleanText(e.Content)), now,
 		).Scan(&id)
 		if isNoRows(err) {
 			continue
@@ -119,7 +120,7 @@ func (s *Store) SaveExtraction(ctx context.Context, item domain.Item, content do
 		on conflict (item_id) do update set
 			text = excluded.text, html = excluded.html,
 			extracted_at = excluded.extracted_at, extractor_version = excluded.extractor_version`,
-		content.ItemID, content.Text, content.HTML, content.ExtractedAt, content.ExtractorVersion)
+		content.ItemID, domain.CleanText(content.Text), domain.CleanText(content.HTML), content.ExtractedAt, content.ExtractorVersion)
 	if err != nil {
 		return err
 	}
@@ -135,7 +136,7 @@ func (s *Store) SaveExtraction(ctx context.Context, item domain.Item, content do
 			content_origin = $10, error = null, updated_at = $11
 		where id = $1`,
 		item.ID, text(item.CanonicalURL), simhash, item.ReadingMinutes,
-		text(item.Title), text(item.Author), text(item.ImageURL), text(item.Language), item.PublishedAt,
+		text(domain.CleanLine(item.Title)), text(domain.CleanLine(item.Author)), text(item.ImageURL), text(item.Language), item.PublishedAt,
 		text(item.ContentOrigin), s.now(ctx))
 
 	return err
@@ -235,11 +236,47 @@ func (s *Store) MarkUnique(ctx context.Context, id int64) error {
 	return err
 }
 
+// MarkReady makes the item ready, with its match words.
 func (s *Store) MarkReady(ctx context.Context, id int64) error {
 	_, err := s.exec(ctx, `
 		update items set state = 'ready', cluster_id = coalesce(cluster_id, id), error = null, updated_at = $2
 		where id = $1 and state in ('extracted', 'enriched')`,
 		id, s.now(ctx))
+	if err != nil {
+		return err
+	}
+
+	return s.RefreshMatchWords(ctx, id)
+}
+
+// RefreshMatchWords works out the items' match words (domain.MatchWords)
+// from their titles and summaries, which topics and rules match.
+func (s *Store) RefreshMatchWords(ctx context.Context, ids ...int64) error {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select i.id, coalesce(i.title, ''),
+			coalesce((select string_agg(su.what, chr(31) order by su.language) from item_summaries su where su.item_id = i.id), '')
+		from items i where i.id = any($1::bigint[])`, ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var words []string
+	var found []int64
+	for rows.Next() {
+		var id int64
+		var title, whats string
+		if err := rows.Scan(&id, &title, &whats); err != nil {
+			return err
+		}
+		found = append(found, id)
+		words = append(words, domain.MatchWords(title, strings.Split(whats, "\x1f")...))
+	}
+	if err := rows.Err(); err != nil || len(found) == 0 {
+		return err
+	}
+	_, err = s.exec(ctx, `
+		update items i set match_words = u.words
+		from unnest($1::bigint[], $2::text[]) as u(id, words) where i.id = u.id`, found, words)
 
 	return err
 }

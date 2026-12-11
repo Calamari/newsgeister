@@ -7,13 +7,14 @@ package rank
 import (
 	"cmp"
 	"math"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"app/internal/domain"
+	"app/internal/rules"
 )
 
 // Subscription modes, as stored on subscriptions.mode.
@@ -31,10 +32,14 @@ type Candidate struct {
 	// Mode and Topics are the person's subscription to the item's source.
 	Mode   string
 	Topics []string
-	// Text is the title and the "what" line, which topics are matched
-	// against along with the labels.
-	Text    string
+	// Words are the words of the title and the summaries, normalized
+	// (domain.MatchWords), which topics are matched against along with the
+	// labels; empty when no topic or rule reads them.
+	Words string
+	// Labels are the labels of the language model labeller, which topics
+	// match too. Rule has what only rules read, when they do.
 	Labels  []string
+	Rule    *RuleContent
 	Signals domain.Signals
 	// Similarity is the cosine of the item's embedding and the person's taste
 	// vector; nil without either.
@@ -45,6 +50,17 @@ type Candidate struct {
 	Affinity    float64
 	Opens       int
 	PublishedAt time.Time
+}
+
+// RuleContent is what rules read of a candidate beyond its signals and
+// labels: Labelled says the labeller has looked at it, Unchecked are the
+// rules' labels it hasn't been asked yet, Type is the type when a language
+// model scored the story.
+type RuleContent struct {
+	Labelled  bool
+	Unchecked []string
+	Type      string
+	Language  string
 }
 
 // Weights are the hand-tuned weights of ranking v0.
@@ -99,11 +115,21 @@ type Features struct {
 	HypeLowered bool
 }
 
-// Story is a ranked candidate.
+// Story is a ranked candidate. Rules are the person's rules that changed
+// its place.
 type Story struct {
 	*Candidate
 	Features Features
 	Score    float64
+	Rules    []RuleEffect
+}
+
+// RuleEffect is one of the person's rules acting on a story; Index is the
+// rule's place among the enabled rules ranked with.
+type RuleEffect struct {
+	Index  int
+	Name   string
+	Action string
 }
 
 // Hidden reports whether the person's hard filters drop the candidate. A
@@ -123,6 +149,7 @@ func Measure(c *Candidate, l Limits, w Weights, now time.Time) Features {
 	return measure(c, l, w, now, words{})
 }
 
+// measure computes the features.
 func measure(c *Candidate, l Limits, w Weights, now time.Time, norm words) Features {
 	f := Features{
 		Topics:    matchedTopics(c, norm),
@@ -165,26 +192,63 @@ func Freshness(published, now time.Time, halfLife time.Duration) float64 {
 }
 
 // Rank filters, scores and orders the candidates, best first, keeping the
-// best-scored story of each cluster. Why explains a story's place; it is left
-// to the caller, who shows only the first few hundred.
-func Rank(candidates []Candidate, l Limits, w Weights, now time.Time) []Story {
-	best := make(map[int64]int, len(candidates))
-	stories := make([]Story, 0, len(candidates))
-	norm := words{}
-	for i := range candidates {
-		c := &candidates[i]
-		if Hidden(c, l) {
+// best-scored story of each cluster. The person's rules come first: a rule
+// that always shows a story beats the Settings filters and hiding rules, a
+// hiding rule drops the story, and the factors of the others multiply its
+// weight (e^score). Why explains a story's place; it is left to the caller,
+// who shows only the first few hundred.
+func Rank(candidates []Candidate, l Limits, w Weights, set *rules.Set, now time.Time) []Story {
+	// Rules and features of each candidate depend on it alone, so large
+	// streams work them out in parallel; one story per cluster is then
+	// picked in order.
+	scored := make([]Story, len(candidates))
+	keep := make([]bool, len(candidates))
+	inParallel(len(candidates), func(start, end int) {
+		norm := words{}
+		for i := start; i < end; i++ {
+			scored[i], keep[i] = score(&candidates[i], l, w, set, now, norm)
+		}
+	})
+
+	stories := sorted(bestOfClusters(scored, keep))
+	for i := range stories {
+		s := &stories[i]
+		s.Features.HypeLowered = s.Features.HighHype && i > 0 && s.Score+w.Hype > stories[i-1].Score
+	}
+
+	return stories
+}
+
+// parallelFrom is the number of candidates from which Rank scores them in
+// parallel.
+const parallelFrom = 4096
+
+// inParallel calls work on chunks of the indexes 0 to n, in parallel from
+// parallelFrom on.
+func inParallel(n int, work func(start, end int)) {
+	chunks := 1
+	if n >= parallelFrom {
+		chunks = runtime.GOMAXPROCS(0)
+	}
+	size := (n + chunks - 1) / max(chunks, 1)
+	var wg sync.WaitGroup
+	for start := 0; start < n; start += size {
+		wg.Go(func() { work(start, min(start+size, n)) })
+	}
+	wg.Wait()
+}
+
+// bestOfClusters keeps the best-scored kept story of each cluster, in the
+// order the clusters first come.
+func bestOfClusters(scored []Story, keep []bool) []Story {
+	best := make(map[int64]int, len(scored))
+	stories := make([]Story, 0, len(scored))
+	for i := range scored {
+		if !keep[i] {
 			continue
 		}
-		f := measure(c, l, w, now, norm)
-		if c.Mode == ModeStrongOnly && !f.Strong(w) {
-			continue
-		}
-		story := Story{Candidate: c, Features: f, Score: f.Score(w)}
-		cluster := c.ClusterID
-		if cluster == 0 {
-			cluster = -c.ItemID
-		}
+		story := scored[i]
+		cluster := clusterOf(story.Candidate)
 		if i, ok := best[cluster]; ok {
 			if order(&story, &stories[i]) < 0 {
 				stories[i] = story
@@ -196,13 +260,59 @@ func Rank(candidates []Candidate, l Limits, w Weights, now time.Time) []Story {
 		stories = append(stories, story)
 	}
 
-	stories = sorted(stories)
-	for i := range stories {
-		s := &stories[i]
-		s.Features.HypeLowered = s.Features.HighHype && i > 0 && s.Score+w.Hype > stories[i-1].Score
+	return stories
+}
+
+// score applies the rules and the filters to a candidate and scores it;
+// keep is false when it is left out.
+func score(c *Candidate, l Limits, w Weights, set *rules.Set, now time.Time, norm words) (Story, bool) {
+	out := rules.Outcome{Factor: 1}
+	if set.Len() > 0 {
+		item := ruleItem(c)
+		out = set.Apply(&item)
+	}
+	if !out.AlwaysShow && (out.Hide || Hidden(c, l)) {
+		return Story{}, false
+	}
+	f := measure(c, l, w, now, norm)
+	if !out.AlwaysShow && c.Mode == ModeStrongOnly && !f.Strong(w) {
+		return Story{}, false
+	}
+	story := Story{Candidate: c, Features: f, Score: f.Score(w)}
+	if out.Factor != 1 {
+		story.Score += math.Log(out.Factor)
+	}
+	if len(out.Matched) > 0 {
+		story.Rules = effects(set, out.Matched)
 	}
 
-	return stories
+	return story, true
+}
+
+// RuleItem is what rules see of a candidate.
+func RuleItem(c *Candidate) *rules.Item {
+	item := ruleItem(c)
+
+	return &item
+}
+
+func ruleItem(c *Candidate) rules.Item {
+	item := rules.Item{SourceID: c.SourceID, Signals: c.Signals, Labels: c.Labels, Words: c.Words}
+	if r := c.Rule; r != nil {
+		item.Labelled, item.Unchecked, item.Type, item.Language = r.Labelled, r.Unchecked, r.Type, r.Language
+	}
+
+	return item
+}
+
+func effects(set *rules.Set, matched []int) []RuleEffect {
+	out := make([]RuleEffect, len(matched))
+	for i, m := range matched {
+		r := set.Rule(m)
+		out[i] = RuleEffect{Index: m, Name: r.Name, Action: r.Action.Type}
+	}
+
+	return out
 }
 
 // Mix orders the stories of each part, in turn, into blocks of size that
@@ -313,14 +423,13 @@ func matchedTopics(c *Candidate, norm words) []string {
 	if len(c.Topics) == 0 {
 		return nil
 	}
-	text := normalize(c.Text)
 	var matched []string
 	for _, topic := range c.Topics {
 		t := norm.of(topic)
 		if t == " " {
 			continue
 		}
-		if slices.ContainsFunc(c.Labels, func(label string) bool { return norm.of(label) == t }) || strings.Contains(text, t) {
+		if slices.ContainsFunc(c.Labels, func(label string) bool { return norm.of(label) == t }) || strings.Contains(c.Words, t) {
 			matched = append(matched, topic)
 		}
 	}
@@ -335,52 +444,11 @@ type words map[string]string
 func (w words) of(s string) string {
 	n, ok := w[s]
 	if !ok {
-		n = normalize(s)
+		n = domain.Normalize(s)
 		w[s] = n
 	}
 
 	return n
-}
-
-// normalize lowercases s and turns every run of other characters than
-// letters and digits (such as the underscores of labels) into one space,
-// with a space at either end, so that " word " finds whole words.
-func normalize(s string) string {
-	var b strings.Builder
-	b.Grow(len(s) + 2)
-	b.WriteByte(' ')
-	space := true
-	for i := 0; i < len(s); {
-		var word bool
-		if c := s[i]; c < utf8.RuneSelf {
-			word = 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || 'A' <= c && c <= 'Z'
-			if word {
-				if 'A' <= c && c <= 'Z' {
-					c += 'a' - 'A'
-				}
-				b.WriteByte(c)
-			}
-			i++
-		} else {
-			r, size := utf8.DecodeRuneInString(s[i:])
-			word = unicode.IsLetter(r) || unicode.IsDigit(r)
-			if word {
-				b.WriteRune(unicode.ToLower(r))
-			}
-			i += size
-		}
-		if word {
-			space = false
-		} else if !space {
-			b.WriteByte(' ')
-			space = true
-		}
-	}
-	if !space {
-		b.WriteByte(' ')
-	}
-
-	return b.String()
 }
 
 // Affinity is a person's leaning towards a source from the sum of their

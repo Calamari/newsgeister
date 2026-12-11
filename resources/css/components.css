@@ -296,3 +296,75 @@
     display: flex;
     justify-content: center;
 }
+
+.app-rules {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.app-rule {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    padding: var(--space-14) 0;
+    border-top: 1px solid var(--line-soft);
+}
+.app-rule:first-child {
+    border-top: 0;
+    padding-top: 0;
+}
+.app-rule__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-12);
+}
+.app-rule__actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-8);
+}
+.app-rule__row > .app-lines {
+    flex: 1 1 0;
+    min-width: 0;
+}
+.app-rule__explanation {
+    margin: 0;
+    padding-left: var(--space-32);
+}
+
+.app-agenthead {
+    display: flex;
+    align-items: center;
+    gap: var(--space-12);
+    padding-bottom: var(--space-16);
+    border-bottom: 1px solid var(--line-soft);
+}
+.app-agenthead p {
+    margin: 0;
+}
+.app-conversation {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-12);
+    padding: var(--space-20) 0;
+}
+.app-turn {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-8);
+}
+.app-turn p {
+    margin: 0;
+}
+.app-proposals {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-12);
+}
+.app-lessons {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}

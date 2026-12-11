@@ -17,16 +17,19 @@ import (
 // LogCall writes a model call to ai_calls.
 func (s *Store) LogCall(ctx context.Context, call ai.Call) error {
 	_, err := s.exec(ctx, `
-		insert into ai_calls (task, provider, model, input_tokens, output_tokens, cost, latency_ms, item_id, error, at)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		call.Task, call.Provider, call.Model, call.InputTokens, call.OutputTokens, call.Cost,
-		call.Latency.Milliseconds(), call.ItemID, text(call.Error), call.At)
+		insert into ai_calls (task, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+			cost, latency_ms, item_id, error, at)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		call.Task, call.Provider, call.Model, call.InputTokens, call.OutputTokens, call.CacheReadTokens, call.CacheWriteTokens,
+		call.Cost, call.Latency.Milliseconds(), call.ItemID, text(call.Error), call.At)
 
 	return err
 }
 
+// Labels are the labels the signals rubric asks about: the ones it was
+// built with, so that new labels leave rubric_version as it is.
 func (s *Store) Labels(ctx context.Context) ([]rubric.Label, error) {
-	rows, err := s.db(ctx).QueryContext(ctx, `select key, description from labels order by id`)
+	rows, err := s.db(ctx).QueryContext(ctx, `select key, description from labels where rubric order by id`)
 	if err != nil {
 		return nil, err
 	}
@@ -288,9 +291,12 @@ func (s *Store) SaveSummary(ctx context.Context, id int64, language, summary, mo
 		values ($1, $2, $3, $4, $5)
 		on conflict (item_id, language) do update set what = excluded.what, model = excluded.model,
 			created_at = excluded.created_at`,
-		id, language, summary, model, s.now(ctx))
+		id, language, domain.CleanText(summary), model, s.now(ctx))
+	if err != nil {
+		return err
+	}
 
-	return err
+	return s.RefreshMatchWords(ctx, id)
 }
 
 func (s *Store) OtherSummary(ctx context.Context, id int64, language string) (string, error) {

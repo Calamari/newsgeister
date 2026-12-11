@@ -206,7 +206,7 @@ The Agent never filters directly. It proposes rules in a small DSL; the user app
   "action": { "type": "downrank", "factor": 0.3 } }
 ```
 
-Actions: `hide`, `downrank`, `boost`, `always_show`. Conditions: signal comparisons, labels, type, source, topic. Simulation ("would have hidden 9 of 212 in the last 7 days") runs a rule over stored items. A rule naming a label that doesn't exist yet creates a global label and triggers a backfill.
+Actions: `hide`, `downrank`, `boost`, `always_show`. Conditions: signal comparisons, labels, type, source, language, topic. Simulation ("would have hidden 9 of 212 in the last 7 days") ranks the stored items of the last 7 days with the stream's own code, with and without the rule. A rule naming a label that doesn't exist yet creates a global label and triggers a backfill. As built (phase 4): `docs/how-to/agent.md`.
 
 ## 8. Social: identity, friends, recommendations, privacy (ADR 0006)
 
@@ -298,8 +298,16 @@ item_scores(id, item_id, scorer, model, rubric_version, facts_density, facts_sou
       -- error is set, and the values null, when the scorer gave no usable answer (a refusal)
 item_summaries(item_id, language, what, model, created_at)
 
-labels(id, key, description, created_by_rule_id, created_at)
-rules(id, user_id, name, dsl jsonb, enabled, created_at)
+labels(id, key, description, rubric, active, created_by, merged_into, backfill_total, backfill_done,
+       backfill_started_at, created_at, updated_at)
+      -- global; rubric: one of the signals rubric's own questions; created_by only for limits and admin
+label_requests(label_id, user_id, created_at)                                  -- whose rules use a label (counted, never shown)
+item_labels(item_id, labeller, model, labels text[], checked text[], probabilities jsonb, error, created_at, updated_at)
+      -- every labeller's answer; the LLM labeller's is copied to item_enrichments.trusted_labels / labels_checked
+rules(id, user_id, name, dsl jsonb, enabled, created_at, updated_at)
+agent_conversations(id, user_id, item_id, state[idle|pending|failed], created_at, updated_at)  -- deleted after 30 days
+agent_messages(id, conversation_id, role[person|agent|quick|notice], body, proposals jsonb, created_at)
+eval_flags(id, item_id, user_id, note, created_at, handled_at)                 -- "The score seems wrong"
 votes(user_id, item_id, value[-1|1], reason, created_at, updated_at)
 saves(user_id, item_id, created_at)
 
@@ -308,7 +316,8 @@ recommendation_recipients(recommendation_id, user_id | invite_token)
 comments(id, recommendation_id, user_id, body, created_at)
 
 events(user_id, item_id, kind[impression|open|vote|save|unsave|recommend], at, meta)  -- partitioned by month
-stats_daily(user_id, day, …)                                                   -- rollups for Stats
+stats_daily(user_id, day, source_id, arrived, shown, opened, liked, disliked, signal sums …)  -- rollups for Stats
+stats_rollups(id, rolled_until, events_until)                                  -- how far the rollup got
 
 eval_entries(id, item_id, title, source_title, url, language, content_snapshot, expected jsonb,
              rubric_version, split[dev|test], origin[random|low_conf|disagreement|user_flag|manual],
