@@ -59,10 +59,12 @@ func checkedRequests(t *testing.T, client *laraveltest.Client) map[string]func()
 	}
 
 	return map[string]func() *webtest.Response{
-		"friends":                 func() *webtest.Response { return asMara.Get("/friends") },
-		"friends.search":          func() *webtest.Response { return asMara.GetJSON("/friends/search?q=jo") },
-		"friend-requests.store":   func() *webtest.Response { return asLea.PostJSON("/friend-requests", map[string]any{"handle": "jonas"}) },
-		"friend-requests.update":  func() *webtest.Response { return asJonas.PutJSON("/friend-requests/lea", map[string]any{"accept": false}) },
+		"friends":               func() *webtest.Response { return asMara.Get("/friends") },
+		"friends.search":        func() *webtest.Response { return asMara.GetJSON("/friends/search?q=jo") },
+		"friend-requests.store": func() *webtest.Response { return asLea.PostJSON("/friend-requests", map[string]any{"handle": "jonas"}) },
+		"friend-requests.update": func() *webtest.Response {
+			return asJonas.PutJSON("/friend-requests/lea", map[string]any{"accept": false})
+		},
 		"friend-requests.destroy": func() *webtest.Response { return asLea.DeleteJSON("/friend-requests/jonas") },
 		"recommendations.create": func() *webtest.Response {
 			return asMara.GetJSON(fmt.Sprintf("/items/%d/recommendation", story))
@@ -71,8 +73,10 @@ func checkedRequests(t *testing.T, client *laraveltest.Client) map[string]func()
 		"comments.store": func() *webtest.Response {
 			return asMara.PostJSON(fmt.Sprintf("/recommendations/%d/comments", rec.ID), map[string]any{"body": "Two"})
 		},
-		"comments.destroy":         func() *webtest.Response { return asJonas.DeleteJSON(fmt.Sprintf("/comments/%d", comment.ID)) },
-		"reports.store":            func() *webtest.Response { return client.PostJSON("/reports", map[string]any{"recommendationId": rec.ID, "reason": "spam"}) },
+		"comments.destroy": func() *webtest.Response { return asJonas.DeleteJSON(fmt.Sprintf("/comments/%d", comment.ID)) },
+		"reports.store": func() *webtest.Response {
+			return client.PostJSON("/reports", map[string]any{"recommendationId": rec.ID, "reason": "spam"})
+		},
 		"recommendation-pages":     func() *webtest.Response { return client.Get("/@mara/recommends") },
 		"invites.show":             func() *webtest.Response { return client.Get(link.Path) },
 		"invites.acceptance.store": func() *webtest.Response { return asLea.Post(link.Path+"/acceptance", nil) },

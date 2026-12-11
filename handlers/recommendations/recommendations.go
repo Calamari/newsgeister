@@ -55,6 +55,12 @@ func Create(r *web.Request) *web.Response {
 	})
 }
 
+type answer struct {
+	ID      int64  `json:"id"`
+	Public  bool   `json:"public"`
+	Message string `json:"message"`
+}
+
 type Recommend struct {
 	ItemID  int64    `json:"itemId"`
 	Friends []string `json:"friends"`
@@ -106,5 +112,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Back()
 	}
 
-	return web.JSON(map[string]any{"id": done.ID, "public": done.Public, "message": message})
+	// A struct, not a map: the answer must be the same bytes whatever
+	// became of the addresses.
+	return web.JSON(answer{ID: done.ID, Public: done.Public, Message: message})
 }
