@@ -54,6 +54,8 @@ interface TileProps {
     agent?: boolean;
     /** The words before the "why" line. */
     whyLabel?: string;
+    /** Offers Recommend, which opens the recommend dialog. */
+    onRecommend?: (itemId: number) => void;
 }
 
 /**
@@ -69,6 +71,7 @@ export function StreamTile({
     tileRef,
     agent = true,
     whyLabel = 'Why?',
+    onRecommend,
 }: TileProps) {
     const v = TILE[variant];
     const [saved, setSaved] = useState(story.saved);
@@ -163,6 +166,9 @@ export function StreamTile({
                         pressed={vote === -1}
                         onClick={() => castVote(-1)}
                     />
+                    {onRecommend && (
+                        <IconButton icon="send" label="Recommend to friends" onClick={() => onRecommend(story.id)} />
+                    )}
                     {agent && (
                         <IconButton
                             icon="agent"
@@ -182,6 +188,7 @@ interface MosaicProps {
     layout?: number;
     showWhyEverywhere?: boolean;
     tileRef?: (element: HTMLElement | null) => void;
+    onRecommend?: (itemId: number) => void;
 }
 
 /**
@@ -189,7 +196,7 @@ interface MosaicProps {
  * of the three layouts. In the one-column layout of narrow screens a side
  * tile puts its picture above the text (app-tile--side, in CSS).
  */
-export function StreamMosaic({ stories, layout = 0, showWhyEverywhere, tileRef }: MosaicProps) {
+export function StreamMosaic({ stories, layout = 0, showWhyEverywhere, tileRef, onRecommend }: MosaicProps) {
     const slots = MOSAIC_LAYOUTS[layout] ?? MOSAIC_LAYOUTS[0];
 
     return (
@@ -202,6 +209,7 @@ export function StreamMosaic({ stories, layout = 0, showWhyEverywhere, tileRef }
                     style={{ gridColumn: slots[i][1], gridRow: slots[i][2] }}
                     showWhyEverywhere={showWhyEverywhere}
                     tileRef={tileRef}
+                    onRecommend={onRecommend}
                 />
             ))}
         </div>

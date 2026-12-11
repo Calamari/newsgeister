@@ -40,21 +40,28 @@ function visitInApp(event: MouseEvent<HTMLDivElement>) {
 
 /**
  * The frame of every signed-in screen: the design system's AppShell layout
- * with the SideNav, and the person's handle on the right. Unlike AppShell it
- * shows no "Public feed" chip (feeds are not public yet) and adds Sign out.
+ * with the SideNav, and the person's handle on the right. Where AppShell has
+ * the "Public feed" chip it links to the person's public page of
+ * recommendations, the only public thing about them; it adds Sign out.
  * On narrow screens the SideNav folds away behind a Menu button.
  */
 export function UserShell({ title, area, children }: Props) {
     const { props, flash } = usePage();
     const handle = props.auth.user?.handle ?? '';
+    const unread = typeof props.friendsUnread === 'number' ? props.friendsUnread : 0;
+    // The Friends entry carries the count of recommendations sent to you
+    // that you haven't seen yet.
+    const nav = items.map((item) =>
+        item.key === 'friends' && unread > 0 ? { ...item, label: `${item.label} · ${unread}` } : item,
+    );
     const [menuOpen, setMenuOpen] = useState(false);
-    const nav = useRef<HTMLDivElement>(null);
+    const navRef = useRef<HTMLDivElement>(null);
     const navId = useId();
     const menuId = useId();
 
     useEffect(() => {
         if (menuOpen) {
-            nav.current?.querySelector('a')?.focus();
+            navRef.current?.querySelector('a')?.focus();
         }
     }, [menuOpen]);
 
@@ -92,6 +99,9 @@ export function UserShell({ title, area, children }: Props) {
                                 Menu
                             </Button>
                         </span>
+                        <Link className="app-link app-underline" href={`/@${handle}/recommends`}>
+                            My recommendations
+                        </Link>
                         <span>@{handle}</span>
                         <Link className="app-link app-signout" href="/logout" method="post" as="button">
                             Sign out
@@ -100,14 +110,14 @@ export function UserShell({ title, area, children }: Props) {
                 </header>
                 <div className="ng-shell__body">
                     <div
-                        ref={nav}
+                        ref={navRef}
                         id={navId}
                         className={menuOpen ? 'app-sidenav app-sidenav--open' : 'app-sidenav'}
                         onClick={visit}
                         onKeyDown={closeMenu}
                     >
                         <SideNav
-                            items={items}
+                            items={nav}
                             active={area}
                             footer={
                                 <Link className="app-link app-underline" href="/settings#plan">

@@ -3,6 +3,7 @@ import { router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import { CardHeading } from '../../components/Layout';
+import { RecommendDialog } from '../../components/RecommendDialog';
 import { StreamMosaic } from '../../components/StreamTile';
 import { UserShell } from '../../components/UserShell';
 import type { StreamBlock } from '../../types/stream';
@@ -16,6 +17,7 @@ interface Props {
 
 export default function Saved({ blocks, page, hasMore, total }: Props) {
     const [loading, setLoading] = useState(false);
+    const [recommending, setRecommending] = useState<number | null>(null);
     const showMore = () => {
         router.reload({
             data: { page: page + 1 },
@@ -50,7 +52,13 @@ export default function Saved({ blocks, page, hasMore, total }: Props) {
                 </Card>
             ) : (
                 blocks.map((block, i) => (
-                    <StreamMosaic key={block.page} stories={block.stories} layout={i % 3} showWhyEverywhere />
+                    <StreamMosaic
+                        key={block.page}
+                        stories={block.stories}
+                        layout={i % 3}
+                        showWhyEverywhere
+                        onRecommend={setRecommending}
+                    />
                 ))
             )}
             {hasMore && (
@@ -60,6 +68,7 @@ export default function Saved({ blocks, page, hasMore, total }: Props) {
                     </Button>
                 </div>
             )}
+            <RecommendDialog itemId={recommending} onClose={() => setRecommending(null)} />
         </UserShell>
     );
 }

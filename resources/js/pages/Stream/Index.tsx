@@ -3,6 +3,7 @@ import { router } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
 import { CardHeading } from '../../components/Layout';
+import { RecommendDialog } from '../../components/RecommendDialog';
 import { StreamMosaic } from '../../components/StreamTile';
 import { UserShell } from '../../components/UserShell';
 import { useImpressions } from '../../lib/impressions';
@@ -54,6 +55,7 @@ function Empty({ hasSources }: { hasSources: boolean }) {
 export default function Index({ blocks, page, hasMore, total, unread, hasSources, showWhyEverywhere }: Props) {
     const [layout, setLayout] = useState(0);
     const [loading, setLoading] = useState(false);
+    const [recommending, setRecommending] = useState<number | null>(null);
     const observe = useImpressions();
 
     useEffect(() => {
@@ -109,6 +111,7 @@ export default function Index({ blocks, page, hasMore, total, unread, hasSources
                         layout={(layout + i) % LAYOUTS}
                         showWhyEverywhere={showWhyEverywhere}
                         tileRef={observe}
+                        onRecommend={setRecommending}
                     />
                 ))
             )}
@@ -119,6 +122,7 @@ export default function Index({ blocks, page, hasMore, total, unread, hasSources
                     </Button>
                 </div>
             )}
+            <RecommendDialog itemId={recommending} onClose={() => setRecommending(null)} />
         </UserShell>
     );
 }

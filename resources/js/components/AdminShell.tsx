@@ -16,6 +16,7 @@ const areas = [
     { href: '/admin/eval/runs', label: 'Runs' },
     { href: '/admin/labels', label: 'Labels' },
     { href: '/admin/costs', label: 'Costs' },
+    { href: '/admin/reports', label: 'Reports' },
 ];
 
 /** The area of the admin a URL belongs to: the longest matching prefix. */
