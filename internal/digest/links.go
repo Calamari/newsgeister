@@ -108,11 +108,15 @@ func seal(key, payload []byte) string {
 }
 
 func open(key []byte, s string) ([]byte, bool) {
-	// Strict: one spelling per token, so a link can't be altered in the
-	// unused bits of its last character and still count.
+	// One spelling per token: only the URL alphabet and the one dot get
+	// through (Go's decoder would skip line breaks), and Strict refuses a
+	// last character altered in its unused bits.
 	enc := base64.RawURLEncoding.Strict()
+	if len(s) > 200 || !urlSafe(s) {
+		return nil, false
+	}
 	data, sig, ok := strings.Cut(s, ".")
-	if !ok || len(s) > 200 {
+	if !ok {
 		return nil, false
 	}
 	payload, err1 := enc.DecodeString(data)
@@ -122,6 +126,19 @@ func open(key []byte, s string) ([]byte, bool) {
 	}
 
 	return payload, subtle.ConstantTimeCompare(given, sign(key, payload)) == 1
+}
+
+// urlSafe reports whether s has only the characters of base64's URL
+// alphabet and dots.
+func urlSafe(s string) bool {
+	for i := range len(s) {
+		c := s[i]
+		if !('A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_' || c == '.') {
+			return false
+		}
+	}
+
+	return true
 }
 
 func sign(key, payload []byte) []byte {
