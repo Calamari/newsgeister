@@ -18,7 +18,7 @@ make seed      # the seed news feeds
 make dev       # web on http://127.0.0.1:8000, queue worker, Vite; reloads on changes
 ```
 
-To collect articles, run `make fetcher` (or `make fetch-once`) next to it; see `docs/how-to/ingest.md`. `make dev` runs one worker for account mail, discovery and ingest: run `make scoring` next to it for signals, embeddings and summaries (`docs/how-to/scoring.md`, keys `VOYAGE_API_KEY` and `NEWSGEISTER_ANTHROPIC_API_KEY` or `ANTHROPIC_API_KEY`). The admin pages are at http://127.0.0.1:8000/admin/sources. They are for signed-in admins: sign up at http://127.0.0.1:8000/register, open the verification link that the queue worker writes to its log (`log` mailer), then run `laravel users:make-admin <handle>` (see `docs/how-to/accounts.md`).
+To collect articles, run `make fetcher` (or `make fetch-once`) next to it; see `docs/how-to/ingest.md`. `make dev` runs one worker for account mail, billing, discovery and ingest: run `make scoring` next to it for signals, embeddings and summaries (`docs/how-to/scoring.md`, keys `VOYAGE_API_KEY` and `NEWSGEISTER_ANTHROPIC_API_KEY` or `ANTHROPIC_API_KEY`). The admin pages are at http://127.0.0.1:8000/admin/sources. They are for signed-in admins: sign up at http://127.0.0.1:8000/register, open the verification link that the queue worker writes to its log (`log` mailer), then run `laravel users:make-admin <handle>` (see `docs/how-to/accounts.md`).
 
 `make help` lists every target. `make stop` stops the app processes started through make (`dev`, `web`, `worker`, `fetcher`, `scoring`) and then the containers.
 
@@ -52,7 +52,7 @@ All four are thin entries into the same Laravel Go app (`cmd/`), so they read th
 | Run | What it does |
 | --- | --- |
 | `make web` / `go run ./cmd/web` | Serves the app (no reload; run `npm run build` first, or use `make dev`) |
-| `make worker` / `go run ./cmd/worker` | Queue worker (`queue:work`). Without `--queue` it works every queue, in this order: `mail`, `discovery`, `reading`, `agent`, `default` (ingest), `enrich-preview`, `enrich`, `summaries`, `labels`, `shadow`. `make worker` and `make dev` also run the agent worker next to it (`go run ./cmd/worker agent`, which is `laravel agent:work`): it works only the `agent` queue and looks for a job every 0.25 s (`--sleep=250ms`), so a reply doesn't wait seconds for a worker to look. Accepts the `queue:work` options, e.g. `--concurrency=4`, `--queue=default,enrich`, `--stop-when-empty` |
+| `make worker` / `go run ./cmd/worker` | Queue worker (`queue:work`). Without `--queue` it works every queue, in this order: `mail`, `billing`, `discovery`, `reading`, `agent`, `default` (ingest), `enrich-preview`, `enrich`, `summaries`, `labels`, `shadow`. `make worker` and `make dev` also run the agent worker next to it (`go run ./cmd/worker agent`, which is `laravel agent:work`): it works only the `agent` queue and looks for a job every 0.25 s (`--sleep=250ms`), so a reply doesn't wait seconds for a worker to look. Accepts the `queue:work` options, e.g. `--concurrency=4`, `--queue=default,enrich`, `--stop-when-empty` |
 | `make fetcher` / `go run ./cmd/fetcher` | Feed fetcher loop; `make fetch-once` (`--once`) polls every due feed once and exits |
 | `make scoring` | Two more workers for scoring alone: `enrich-preview,enrich` (signals, embeddings, clusters) and `summaries,shadow`; needs `make laya`. Useful when a backlog of scoring would keep the one worker busy |
 | `make score-backfill` | Queues scoring for items without it (`SINCE=7d`, `SCORER=name`); `go run . scoring:backfill --failed` re-runs failed enrichments |
@@ -63,6 +63,7 @@ All four are thin entries into the same Laravel Go app (`cmd/`), so they read th
 | Queue | Jobs | Why it has its own |
 | --- | --- | --- |
 | `mail` | verification, reset and email-change links | a sign-up must not wait behind ingest |
+| `billing` | `billing.sync` after each Stripe webhook event, the hourly `billing.check` | a person who just paid waits on Settings for their plan |
 | `discovery` | "Add a source": discovery and the preview items' fetch | the person waits on the page |
 | `reading` | taste update after a vote | the next visit should already use it |
 | `agent` | the language model agent's replies | the person waits on the Agent page, which polls |
@@ -76,7 +77,7 @@ A worker takes its queues strictly in the order given, so a long scoring backlog
 In production run at least two kinds of worker:
 
 1. `worker agent --sleep=250ms --concurrency=4` (`laravel agent:work`): the agent's replies, checked for every 0.25 s. The person waits on the Agent page for each one, and a worker that sleeps the usual seconds between empty checks adds them to every reply.
-2. `worker --queue=mail,discovery,reading,agent,default,enrich-preview --concurrency=4`: everything else a person waits for, and ingest; it lists `agent` as a backstop.
+2. `worker --queue=mail,billing,discovery,reading,agent,default,enrich-preview --concurrency=4`: everything else a person waits for, and ingest; it lists `agent` as a backstop.
 3. `worker --queue=enrich-preview,enrich,summaries,labels,shadow` with the concurrency the scoring model allows (Laya: 1 per instance).
 
 Every queue must be in some worker's list: a queue nobody works just fills up.

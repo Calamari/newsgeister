@@ -24,10 +24,13 @@ UI concepts: [`designs/`](designs/) (stream, sources, add a source, friends, sta
 | Combined "what all your friends recommend" feed | – | ✅ |
 | Ads | later | none |
 | Presentation styles (even grid, compact list) | mosaic only | ✅ |
+| Agent messages to the language model a day | 20 (`AGENT_DAILY_MESSAGES_FREE`) | 100 (`AGENT_DAILY_MESSAGES_PAID`) |
 | Morning digest email | ✅ | ✅ |
 | Morning PDF (later) | – | ✅ |
 
-Entitlements are checked in one place (`internal/domain.Plan`), so plan contents can change without touching features.
+Entitlements are checked in one place (`internal/domain.Plan.Entitlements`, read through `User.Entitlements(ctx)`), so plan contents can change without touching features.
+
+Paid is a Stripe subscription, monthly or yearly, at prices set in Stripe; the app shows the amounts of the two Price objects. Stripe Checkout starts it, the customer portal manages payment methods and invoices, and cancelling is on our own page (one button, at the end of the period). The plan changes only through Stripe's webhook, which reads the subscription back from Stripe (ADR 0008, `docs/how-to/billing.md`). Back on Free, earlier recipients-only recommendations keep their audience, the stream returns to Mosaic (the chosen style is kept), and the friends' feed becomes its preview. Without Stripe keys billing is off and `users:plan` sets plans.
 
 ## 3. The principle that keeps it affordable
 
@@ -87,6 +90,7 @@ cmd/
   worker/       queue consumers + workflows
   fetcher/      crawler loop
   eval/         eval runner (CLI)
+  stripefake/   a fake Stripe for trying billing locally (not built into bin/)
 internal/       ── no Laravel Go imports below this line ──
   domain/       Source, Item, Signals, Label, Rule, User, Connection, Recommendation, Plan …
   ingest/       discovery, fetching, extraction, dedup
@@ -97,6 +101,7 @@ internal/       ── no Laravel Go imports below this line ──
   policy/       visibility: who may see what of whom
   evals/        eval set storage, metrics, runs
   store/        Postgres repositories (adapters for the interfaces their consumers define, e.g. ingest.Store)
+  billing/      the Stripe calls the app makes (stripe-go), webhook signatures; stripefake/ for tests
 main.go, bootstrap/, routes/, handlers/, jobs/, commands/, models/, …
                 Laravel Go glue at the module root, as the framework expects
                 (the Go module is named `app`; there is no app/ directory)
@@ -342,6 +347,12 @@ reports(id, reporter_id, recommendation_id, comment_id, target[note|comment], sn
         reason, status[open|hidden|dismissed], handled_by, handled_at, created_at)
       -- recommendation_id and comment_id are set null when those go; snapshot keeps the text
 
+billing_customers(user_id pk, stripe_customer_id unique, created_at)          -- one Stripe customer per person, made at Checkout
+billing_subscriptions(id, user_id, stripe_subscription_id unique, stripe_customer_id, status, price_id,
+                      interval, current_period_end, cancel_at_period_end, cancel_at, created_at, updated_at)
+      -- Stripe's state as last read back; users.plan follows it. Both tables keep a user from
+      -- being deleted until billing.CloseAccount ran (on delete restrict)
+stripe_events(id pk, type, stripe_customer_id, received_at, processed_at)    -- webhook ids, 30 days
 events(user_id, item_id, kind[impression|open|vote|save|unsave|recommend], at, meta)  -- partitioned by month
 stats_daily(user_id, day, source_id, arrived, shown, opened, liked, disliked, signal sums …)  -- rollups for Stats
 stats_rollups(id, rolled_until, events_until)                                  -- how far the rollup got
@@ -363,7 +374,7 @@ ai_calls(id, task, provider, model, input_tokens, output_tokens, cost, latency_m
 
 - **Hosting**: any Linux server or Laravel Cloud. Fetchers are stateless and can run anywhere that reaches Postgres.
 - **Redis**: only when a measured need appears.
-- **Billing**: `stripe-go`, Stripe Checkout and customer portal; webhooks set `users.plan`.
+- **Billing**: `stripe-go`, Stripe Checkout, the customer portal and Stripe Tax; the webhook queues a job on the `billing` queue that reads the customer's subscriptions back from Stripe and sets `users.plan`; an hourly check catches lost events (ADR 0008).
 - **Email**: Laravel Go notifications; morning digest as a workflow per user, timed to their timezone. Laravel Go v0.3 has no SMTP mailer (only Resend, SES, log, failover), so local dev uses the `log` mailer; production picks Resend or SES.
 - **Scheduler**: Laravel Go's task scheduler (`schedule:work`) for periodic jobs (rollups, cleanup of expired invites). Crawling stays on `sources.next_fetch_at` (ADR 0002).
 - **PDF**: Typst or headless Chromium in a worker.

@@ -24,7 +24,7 @@ Things to try: sign in as @mara and open **Friends** (`/friends`); open `/@mara/
 
 ## Plans
 
-`users.plan` is `free` or `paid`; the app reads it only through `User.CurrentPlan()`, so billing can replace it later.
+`users.plan` is `free` or `paid`; the app reads it only through `User.CurrentPlan()` and `User.Entitlements()`. Stripe subscriptions set it (`docs/how-to/billing.md`); without Stripe keys, and for testing, set it by hand. `users:plan` refuses an account with a Stripe subscription unless `--force`.
 
 ```shell
 go run . users:plan lea paid
