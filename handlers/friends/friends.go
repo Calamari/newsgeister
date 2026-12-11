@@ -1,0 +1,189 @@
+// Package friends is the Friends page: friend cards, the recommendations sent
+// to you, the combined friends' feed (paid), requests, invites and the handle
+// search; and ending a friendship.
+package friends
+
+import (
+	"context"
+	"net/http"
+	"sync"
+	"time"
+
+	"go.laravel.com/inertia"
+	"go.laravel.com/web"
+
+	"app/internal/domain"
+	"app/internal/policy"
+	"app/internal/store"
+	"app/models"
+	"app/services"
+	"app/social"
+)
+
+// Page sizes.
+const (
+	inboxSize   = 10
+	feedSize    = 10
+	friendsSize = 12
+)
+
+type Filter struct {
+	Inbox   int `json:"inbox"`
+	Feed    int `json:"feed"`
+	Friends int `json:"friends"`
+}
+
+// InviteLink is an open copied link; its address is shown once, when made.
+type InviteLink struct {
+	ID        int64     `json:"id"`
+	CreatedAt time.Time `json:"createdAt"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+// SavedStory is a story the invite form may recommend.
+type SavedStory struct {
+	ID    int64  `json:"value"`
+	Title string `json:"label"`
+}
+
+func Index(r *web.Request) *web.Response {
+	filter, err := r.Query[Filter]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	user := models.CurrentUser(r)
+	st := services.From(r).Store
+	self := policy.Relation{Viewer: user.ID, Owner: user.ID}
+	if !social.Allow(r, policy.OwnSocial(self)) {
+		return web.Abort(http.StatusNotFound)
+	}
+	paid := user.CurrentPlan().IsPaid()
+	inboxPage, feedPage, friendsPage := max(1, filter.Inbox), max(1, filter.Feed), max(1, filter.Friends)
+
+	// The inbox is read once for both of its props; opening the page opens
+	// what it shows, so the unread count drops.
+	loadInbox := sync.OnceValues(func() (inboxPart, error) {
+		rows, err := st.Inbox(r, user.ID, inboxSize+1, (inboxPage-1)*inboxSize)
+		if err != nil {
+			return inboxPart{}, err
+		}
+		part := inboxPart{more: len(rows) > inboxSize}
+		rows = rows[:min(len(rows), inboxSize)]
+		if part.cards, err = social.Cards(r, user, rows, social.ListInbox); err != nil {
+			return part, err
+		}
+		unread := []int64{}
+		for _, row := range rows {
+			if row.Unread {
+				unread = append(unread, row.ID)
+			}
+		}
+
+		return part, st.MarkRead(r, user.ID, unread)
+	})
+
+	return inertia.Render("Friends/Index", inertia.Props{
+		"paid": paid,
+		"friends": func(ctx context.Context) (map[string]any, error) {
+			list, total, err := st.Friends(ctx, user.ID, friendsSize, (friendsPage-1)*friendsSize)
+			return map[string]any{"list": list, "total": total, "page": friendsPage, "more": friendsPage*friendsSize < total}, err
+		},
+		"inbox": inertia.Merge(func(context.Context) ([]social.Card, error) {
+			part, err := loadInbox()
+			return part.cards, err
+		}).MatchOn("id"),
+		"inboxPage": inboxPage,
+		"inboxMore": func(context.Context) (bool, error) {
+			part, err := loadInbox()
+			return part.more, err
+		},
+		"feed": inertia.Merge(func(ctx context.Context) ([]social.Card, error) {
+			if !social.Allow(ctx, policy.SeeCombinedFeed(self, user.CurrentPlan())) {
+				return []social.Card{}, nil
+			}
+			rows, err := st.FriendsFeed(ctx, user.ID, feedSize+1, (feedPage-1)*feedSize)
+			if err != nil {
+				return nil, err
+			}
+			return social.Cards(ctx, user, rows[:min(len(rows), feedSize)], social.ListFeed)
+		}).MatchOn("id"),
+		"feedPage": feedPage,
+		"feedMore": func(ctx context.Context) (bool, error) {
+			if !paid {
+				return false, nil
+			}
+			rows, err := st.FriendsFeed(ctx, user.ID, 1, feedPage*feedSize)
+			return len(rows) > 0, err
+		},
+		"requests": func(ctx context.Context) (map[string][]store.Person, error) {
+			incoming, err := st.IncomingRequests(ctx, user.ID, 50)
+			if err != nil {
+				return nil, err
+			}
+			sent, err := st.SentRequests(ctx, user.ID, 50)
+			return map[string][]store.Person{"incoming": incoming, "sent": sent}, err
+		},
+		"inviteLinks": func(ctx context.Context) ([]InviteLink, error) {
+			return inviteLinks(ctx, user.ID)
+		},
+		"maxInviteLinks": domain.MaxOpenInviteLinks,
+		"savedStories": func(ctx context.Context) ([]SavedStory, error) {
+			return savedStories(ctx, user.ID)
+		},
+	})
+}
+
+type inboxPart struct {
+	cards []social.Card
+	more  bool
+}
+
+func inviteLinks(ctx context.Context, userID int64) ([]InviteLink, error) {
+	invites, err := services.From(ctx).Store.OpenInviteLinks(ctx, userID)
+	links := make([]InviteLink, len(invites))
+	for i, inv := range invites {
+		links[i] = InviteLink{ID: inv.ID, CreatedAt: inv.CreatedAt, ExpiresAt: inv.ExpiresAt}
+	}
+
+	return links, err
+}
+
+func savedStories(ctx context.Context, userID int64) ([]SavedStory, error) {
+	st := services.From(ctx).Store
+	ids, _, err := st.SavedItems(ctx, userID, 20, 0)
+	if err != nil || len(ids) == 0 {
+		return []SavedStory{}, err
+	}
+	titles, err := st.ItemTitles(ctx, ids)
+	stories := []SavedStory{}
+	for _, id := range ids {
+		if t, ok := titles[id]; ok {
+			stories = append(stories, SavedStory{ID: id, Title: t})
+		}
+	}
+
+	return stories, err
+}
+
+// Destroy ends a friendship. The other person keeps what is already in
+// their inbox.
+func Destroy(r *web.Request) *web.Response {
+	user := models.CurrentUser(r)
+	rel, ok, err := social.Target(r, user.ID, r.PathValue("handle"))
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !social.Allow(r, ok && rel.Friends) {
+		return web.Abort(http.StatusNotFound)
+	}
+	err = social.Locked(r, user.ID, rel.Owner, func(ctx context.Context, st *store.Store) error {
+		_, err := st.Unfriend(ctx, user.ID, rel.Owner)
+		return err
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	inertia.Flash(r, "toast", "You are no longer friends.")
+
+	return web.Back()
+}

@@ -457,3 +457,32 @@ func (s *Store) UserIDByHandle(ctx context.Context, handle string) (int64, bool,
 
 	return id, err == nil, err
 }
+
+// FriendHandles are the handles of my friends, alphabetically, for the
+// recommend dialog.
+func (s *Store) FriendHandles(ctx context.Context, me int64) ([]string, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select u.handle::text from `+friendsOf("$1")+` as f(id) join users u on u.id = f.id order by u.handle::text`, me)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	handles := []string{}
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return nil, err
+		}
+		handles = append(handles, h)
+	}
+
+	return handles, rows.Err()
+}
+
+// UserHandle returns the handle of the account.
+func (s *Store) UserHandle(ctx context.Context, id int64) (string, error) {
+	var handle string
+	err := s.db(ctx).QueryRowContext(ctx, `select handle::text from users where id = $1`, id).Scan(&handle)
+
+	return handle, err
+}
