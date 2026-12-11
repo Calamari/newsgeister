@@ -183,13 +183,15 @@ Without `ANTHROPIC_API_KEY` there are no summaries or translations: tiles show a
   4. What does the app make of it? `select status, sequence_type, purpose, paid_at, period_end from billing_payments where user_id = …` and `select paid_until, past_due_since, grace_ends, plan_paid_through from billing_customers where user_id = …`. A payment that is `open`, `pending`, `failed`, `canceled` or `expired` doesn't pay for a period; a refunded or charged-back one stops counting.
 
   Calls whose job was lost are processed again by the hourly `billing.CheckSubscriptions` (needs `make scheduler`), which also re-reads people whose paid period or grace ended, and every customer once a day.
+
 - **Settings keeps saying "Finishing your upgrade…"**: the same causes as above. After two minutes it stops and says "This takes longer than usual".
 - **Two subscriptions, or a first payment refunded by the app**: two checkouts were paid at once. The app keeps the first, refunds the other payment in full (or cancels the second subscription) and logs an error. `/admin/people` shows "duplicate refunded". "a refund failed" there means Mollie refused the refund: refund it by hand in the dashboard.
 - **A paid person dropped to Free after a failed payment**: the grace (`BILLING_GRACE`, 7 days) ran out without a successful payment, and the app cancelled the subscription at Mollie. They upgrade again in Settings.
-- **Upgrade says "Coming soon" although a key is set**: billing needs `MOLLIE_API_KEY`, `BILLING_PRICE_MONTHLY` and `BILLING_PRICE_YEARLY`. With some missing, it logs "Billing is off: some Mollie settings are missing" at start. A price below 1.00 or not like `4.90` also keeps it off.
+- **Upgrade says "Coming soon"**: that is the launch state. Billing is off until `MOLLIE_API_KEY` is set, which waits for the business to exist (the "Turn on billing" checklist in `docs/how-to/billing.md`). Meanwhile `users:plan <handle> paid` gives the paid features. If a key is set and it still says "Coming soon", the web server was started before the key was added: restart it.
 - **The app stops at startup with `config: MOLLIE_…` or `config: billing…`**:
-  - Production refuses a half-done billing setup, a missing `BILLING_BUSINESS_NAME` or `BILLING_BUSINESS_ADDRESS`, and any `MOLLIE_API_BASE`.
-  - Everywhere, it refuses a key that isn't `test_…` or `live_…`, and a live key together with `MOLLIE_API_BASE`.
+  - "billing is set up halfway: the receipts need the seller's details": production with `MOLLIE_API_KEY` but without `BILLING_BUSINESS_NAME`, `BILLING_BUSINESS_ADDRESS`, or `BILLING_BUSINESS_TAX_NUMBER` (or `BILLING_BUSINESS_VAT_ID`). Set the named variables, or unset the key to run with billing off.
+  - Production also refuses any `MOLLIE_API_BASE`.
+  - Everywhere, it refuses a key that isn't `test_…` or `live_…`, a live key together with `MOLLIE_API_BASE`, a `BILLING_TAX_MODE` other than `small_business` or `vat`, and a price that isn't like `4.00` (at least 1.00).
   - Outside production, a live key is refused.
 - **Upgrade answers "Mollie didn't answer"**: the Mollie call failed or took longer than `MOLLIE_INTERACTIVE_TIMEOUT` twice. Nothing was charged. A `401` in the log means the key is wrong or from another profile.
 - **Mollie refuses to make the subscription** ("The mandate is invalid", or no mandate on the first payment): the first payment's method can't be used for recurring payments on this profile. Turn on SEPA Direct Debit (and recurring cards) in the Mollie profile. The worker retries, and the hourly check tries again.
