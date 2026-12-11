@@ -249,10 +249,10 @@ func (s *Store) RecommendationsSince(ctx context.Context, userID int64, since ti
 // source, date, the link to the original and the signals. No text of the
 // article and no summary.
 type PublicStory struct {
-	ID          int64     `json:"id"`
-	Title       string    `json:"title"`
-	Source      string    `json:"source"`
-	URL         string    `json:"url"`
+	ID          int64          `json:"id"`
+	Title       string         `json:"title"`
+	Source      string         `json:"source"`
+	URL         string         `json:"url"`
 	PublishedAt time.Time      `json:"publishedAt"`
 	Signals     domain.Signals `json:"signals"`
 }

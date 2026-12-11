@@ -691,7 +691,13 @@ function SocialSamples() {
                     onRecommend={setRecommending}
                 />
                 <RecommendationCard
-                    rec={recommendation({ id: 3, comments: undefined, canComment: false, canReport: false, unread: false })}
+                    rec={recommendation({
+                        id: 3,
+                        comments: undefined,
+                        canComment: false,
+                        canReport: false,
+                        unread: false,
+                    })}
                     context="page"
                 />
             </Sample>
