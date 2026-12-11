@@ -11,6 +11,11 @@ import (
 	"regexp"
 	"slices"
 	"time"
+
+	// The timezone database goes into every binary that schedules
+	// digests, so a server or container without /usr/share/zoneinfo still
+	// knows Europe/Berlin (about 450 KB).
+	_ "time/tzdata"
 )
 
 // The times a digest can be set to: 05:00 to 11:00 local time, in steps of
