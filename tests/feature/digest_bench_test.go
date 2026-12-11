@@ -6,16 +6,17 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	laravel "go.laravel.com"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/mail"
-	"go.laravel.com/mailtest"
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
 
@@ -32,11 +33,19 @@ import (
 //	DIGEST_BENCH_DATABASE_URL=postgres://…/newsgeister_bench go test ./tests/feature -run 'TestDigest.*Benchmark' -v -timeout 60m
 func digestBenchClient(t *testing.T, with ...laraveltest.Option) *laraveltest.Client {
 	t.Helper()
+
+	return digestBenchClientWith(t, func(*laravel.Options) {}, with...)
+}
+
+// digestBenchClientWith is digestBenchClient on options changed from
+// bootstrap.Options (a mailer of the benchmark's own).
+func digestBenchClientWith(t *testing.T, change func(*laravel.Options), with ...laraveltest.Option) *laraveltest.Client {
+	t.Helper()
 	url := os.Getenv("DIGEST_BENCH_DATABASE_URL")
 	if url == "" {
 		t.Skip("set DIGEST_BENCH_DATABASE_URL to the stream benchmark's database to run the digest benchmarks")
 	}
-	client := tests.NewOn(t, url, with...)
+	client := tests.NewOnWith(t, url, change, with...)
 	ctx := client.Context()
 	var bench int64
 	if err := db.From(ctx).QueryRowContext(ctx, "select id from users where handle = 'bench'").Scan(&bench); err != nil {
@@ -109,24 +118,102 @@ var digestBenchSeed = []string{
 	`analyze`,
 }
 
+// digestBench200Seed adds 150 sources of 500 items each (in the 3-day
+// window, scored, a tenth in clusters, half summarised) and a person who
+// follows those and the 50 of the digest benchmark: 200 subscriptions.
+var digestBench200Seed = []string{
+	`insert into sources (kind, url, title, activated_at, created_at, updated_at)
+		select 'rss', 'https://wide' || g || '.example/feed.xml', 'Wide ' || g, now(), now(), now() from generate_series(1, 150) g`,
+	`insert into items (source_id, url, title, published_at, state, language, feed_content, reading_minutes, created_at, updated_at)
+		select s.id, 'https://wide.example/more/' || s.id || '/' || g, 'Wide story ' || g,
+			now() - random() * interval '71 hours', 'ready', 'en', 'A short teaser of wide story ' || g, 3, now(), now()
+		from sources s cross join generate_series(1, 500) g where s.title like 'Wide %'`,
+	`update items set cluster_id = case when id % 10 = 0 then id - 1 else id end where cluster_id is null`,
+	`insert into item_enrichments (item_id, facts_density, facts_sourcing, hype, ai_likelihood, confidences, type, labels, embedding, embedding_model, scorer, model, rubric_version)
+		select i.id, 20 + (random() * 75)::int, 20 + (random() * 75)::int, (random() * 100)::int, (random() * 100)::int,
+			jsonb_build_object('ai_likelihood', random()), 'news', array['economy'],
+			(select array_agg(random() - 0.5)::vector from generate_series(1, 1024) d where i.id > 0), 'voyage-4', 'llm-sonnet', 'bench', 'v1'
+		from items i where not exists (select from item_enrichments e where e.item_id = i.id)`,
+	`update item_enrichments set trusted_labels = labels, labels_checked = array(select key from labels where active order by key)
+		where trusted_labels is null`,
+	`insert into item_summaries (item_id, language, what, model, created_at)
+		select id, 'en', 'What story ' || id || ' reports.', 'bench', now() from items i
+		where id % 2 = 0 and not exists (select from item_summaries s where s.item_id = i.id)`,
+	`insert into users (handle, email, password, email_verified_at, created_at, updated_at)
+		values ('digest_bench200', 'digest_bench200@example.com', 'x', now(), now(), now())`,
+	`insert into subscriptions (user_id, source_id, mode, topics, created_at, updated_at)
+		select u.id, s.id, 'filter', '{}', now(), now()
+		from users u cross join sources s where u.handle = 'digest_bench200' and (s.title like 'Bench %' or s.title like 'Wide %')`,
+	`insert into user_tastes (user_id, vector, votes, updated_at)
+		select u.id, t.vector, 200, now() from users u, user_tastes t join users b on b.id = t.user_id and b.handle = 'digest_bench'
+		where u.handle = 'digest_bench200'`,
+	`vacuum analyze items`, `vacuum analyze item_enrichments`, `analyze`,
+}
+
 // TestDigestBuildBenchmark times building one digest (candidates, ranking,
 // the tiles, recommendations) and rendering its email, for a person with
-// 50 subscriptions: p95 below 500 ms.
+// 50 subscriptions (p95 below 500 ms) and one with 200, each on a usual
+// morning and back after 14 days away (the last digest covered until
+// then, so the whole 3-day window is new).
 func TestDigestBuildBenchmark(t *testing.T) {
 	client := digestBenchClient(t)
 	ctx := client.Context()
+	var n int
+	_ = db.From(ctx).QueryRowContext(ctx, "select count(*) from users where handle = 'digest_bench200'").Scan(&n)
+	if n == 0 {
+		start := time.Now()
+		for _, statement := range digestBench200Seed {
+			if _, err := db.Exec(ctx, statement); err != nil {
+				t.Fatalf("%v\n%s", err, statement)
+			}
+		}
+		exec(t, ctx, `update items set ready_at = published_at + interval '10 minutes' where ready_at is distinct from published_at + interval '10 minutes'`)
+		t.Logf("added 150 sources in %s", time.Since(start).Round(time.Second))
+	}
+	for _, handle := range []string{"digest_bench", "digest_bench200"} {
+		for _, away := range []bool{false, true} {
+			name := handle + ", a usual morning"
+			if away {
+				name = handle + ", 14 days away"
+			}
+			t.Run(name, func(t *testing.T) {
+				exec(t, ctx, `delete from digest_sends where user_id = (select id from users where handle = $1)`, handle)
+				if away {
+					exec(t, ctx, `insert into digest_sends (user_id, local_date, due_at, status, covers_until, created_at, updated_at)
+						select id, (now() - interval '14 days')::date, now() - interval '14 days', 'sent', now() - interval '14 days', now(), now()
+						from users where handle = $1`, handle)
+				}
+				r95 := timeDigest(t, client, handle)
+				exec(t, ctx, `delete from digest_sends where user_id = (select id from users where handle = $1)`, handle)
+				if handle == "digest_bench" && !away && r95 > 500*time.Millisecond {
+					t.Errorf("p95 %s is above 500 ms", r95)
+				}
+			})
+		}
+	}
+}
+
+// timeDigest builds and renders the person's digest 40 times and returns
+// the p95.
+func timeDigest(t *testing.T, client *laraveltest.Client, handle string) time.Duration {
+	t.Helper()
+	ctx := client.Context()
 	var id int64
-	if err := db.From(ctx).QueryRowContext(ctx, "select id from users where handle = 'digest_bench'").Scan(&id); err != nil {
+	if err := db.From(ctx).QueryRowContext(ctx, "select id from users where handle = $1", handle).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	user, err := model.Find[models.User](ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var candidates int
-	_ = db.From(ctx).QueryRowContext(ctx, `select count(*) from items i join subscriptions s on s.source_id = i.source_id
-		where s.user_id = $1 and i.ready_at > now() - interval '24 hours'`, id).Scan(&candidates)
-	t.Logf("%d items of the person's 50 sources became ready in the last 24 hours", candidates)
+	var subscriptions, ready, window int
+	_ = db.From(ctx).QueryRowContext(ctx, `select (select count(*) from subscriptions where user_id = $1),
+		(select count(*) from items i join subscriptions s on s.source_id = i.source_id
+			where s.user_id = $1 and i.ready_at > now() - interval '24 hours'),
+		(select count(*) from items i join subscriptions s on s.source_id = i.source_id
+			where s.user_id = $1 and coalesce(i.published_at, i.created_at) > now() - interval '3 days')`, id).
+		Scan(&subscriptions, &ready, &window)
+	t.Logf("%d subscriptions; %d items ready in the last 24 hours, %d in the 3-day window", subscriptions, ready, window)
 
 	now := date.Now(ctx)
 	var build, render []time.Duration
@@ -156,9 +243,8 @@ func TestDigestBuildBenchmark(t *testing.T) {
 	r50, r95, rmax := percentiles(render)
 	t.Logf("build (rank, tiles, links)      p50 %-8s p95 %-8s max %s", b50.Round(100*time.Microsecond), b95.Round(100*time.Microsecond), bmax.Round(100*time.Microsecond))
 	t.Logf("build and render the email      p50 %-8s p95 %-8s max %s", r50.Round(100*time.Microsecond), r95.Round(100*time.Microsecond), rmax.Round(100*time.Microsecond))
-	if r95 > 500*time.Millisecond {
-		t.Errorf("p95 %s is above 500 ms", r95)
-	}
+
+	return r95
 }
 
 // TestDigestDueQueryBenchmark times the scheduler's due query among
@@ -218,17 +304,164 @@ func TestDigestDueQueryBenchmark(t *testing.T) {
 	exec(t, ctx, `delete from digest_settings where user_id in (select id from users where handle like 'due\_%')`)
 }
 
+// TestDigestLostQueryBenchmark times the scheduler's look for lost
+// digests on 3 million records (100,000 people, 30 days each, all sent)
+// with 1,000 of today's queued or sending, with the partial index on open
+// records and, for comparison, without it: p95 below 50 ms with it.
+func TestDigestLostQueryBenchmark(t *testing.T) {
+	client := digestBenchClient(t)
+	ctx := client.Context()
+	st := services.From(ctx).Store
+	var n int
+	_ = db.From(ctx).QueryRowContext(ctx, "select count(*) from users where handle like 'due\\_%'").Scan(&n)
+	if n < 100_000 {
+		exec(t, ctx, `insert into users (handle, email, password, email_verified_at, created_at, updated_at)
+			select 'due_' || g, 'due_' || g || '@example.com', 'x', now(), now(), now() from generate_series(1, 100000) g`)
+	}
+	now := date.Now(ctx).UTC()
+	var sends int
+	_ = db.From(ctx).QueryRowContext(ctx, "select count(*) from digest_sends").Scan(&sends)
+	if sends < 3_000_000 {
+		start := time.Now()
+		exec(t, ctx, `delete from digest_sends`)
+		exec(t, ctx, `
+			insert into digest_sends (user_id, local_date, due_at, status, stories, covers_until, created_at, updated_at, sent_at)
+			select u.id, ($1::timestamp - d * interval '1 day')::date, $1::timestamp - d * interval '1 day', 'sent', 7,
+				$1::timestamp - d * interval '1 day', $1::timestamp - d * interval '1 day', $1::timestamp - d * interval '1 day',
+				$1::timestamp - d * interval '1 day'
+			from users u cross join generate_series(1, 30) d where u.handle like 'due\_%'`, now)
+		exec(t, ctx, `vacuum analyze digest_sends`)
+		t.Logf("added 3,000,000 digest records in %s", time.Since(start).Round(time.Second))
+	}
+	// Today: 1,000 open records an hour old (500 queued, 500 sending after
+	// a failure); the rest of today's are sent.
+	exec(t, ctx, `delete from digest_sends where local_date = $1::date`, now)
+	exec(t, ctx, `
+		insert into digest_sends (user_id, local_date, due_at, status, attempts, created_at, updated_at)
+		select id, $1::date, $1::timestamp - interval '1 hour', case when n % 2 = 0 then 'queued' else 'sending' end, n % 2,
+			$1::timestamp - interval '1 hour', $1::timestamp - interval '1 hour'
+		from (select id, row_number() over (order by id) n from users where handle like 'due\_%' order by id limit 1000) u`, now)
+	exec(t, ctx, `analyze digest_sends`)
+	_ = db.From(ctx).QueryRowContext(ctx, "select count(*) from digest_sends").Scan(&sends)
+	t.Logf("%d digest records", sends)
+
+	measure := func(name string, dropIndex bool) {
+		var times []time.Duration
+		var plan []string
+		for i := range 53 {
+			var elapsed time.Duration
+			err := db.Transaction(ctx, func(ctx context.Context) error {
+				if dropIndex {
+					if _, err := db.Exec(ctx, "drop index digest_sends_open_index"); err != nil {
+						return err
+					}
+				}
+				if i == 0 {
+					rows, err := db.Select[string](ctx, `explain (analyze, buffers, costs off)
+						select id from digest_sends
+						where status in ('queued', 'sending') and due_at > $1::timestamp - interval '48 hours'
+							and (delivering_until is null or delivering_until < $1::timestamp)
+							and updated_at < case when status = 'sending' and attempts > 0 then $1::timestamp - interval '40 minutes'
+								else $1::timestamp - interval '10 minutes' end
+						order by due_at limit 500 for update skip locked`, now)
+					if err != nil {
+						return err
+					}
+					plan = rows
+				}
+				start := time.Now()
+				lost, err := st.LostDigests(ctx, now, 10*time.Minute, 40*time.Minute, 500)
+				elapsed = time.Since(start)
+				if err != nil {
+					return err
+				}
+				if len(lost) != 500 {
+					return fmt.Errorf("%d lost, want 500", len(lost))
+				}
+				return errRollback
+			})
+			if err != errRollback {
+				t.Fatal(err)
+			}
+			if i >= 3 {
+				times = append(times, elapsed)
+			}
+		}
+		p50, p95, top := percentiles(times)
+		t.Logf("%-36s p50 %-8s p95 %-8s max %s", name, p50.Round(10*time.Microsecond), p95.Round(10*time.Microsecond), top.Round(10*time.Microsecond))
+		for _, line := range plan {
+			t.Logf("    %s", line)
+		}
+		if !dropIndex && p95 > 50*time.Millisecond {
+			t.Errorf("%s: p95 %s is above 50 ms", name, p95)
+		}
+	}
+	measure("lost query, with the open index", false)
+	measure("lost query, without it", true)
+	exec(t, ctx, `delete from digest_sends`)
+}
+
 var errRollback = fmt.Errorf("rolled back")
+
+// latencyMail is a mailer that takes latency for each email, as a
+// provider's HTTPS call does, and counts what it sent.
+type latencyMail struct {
+	latency time.Duration
+	sent    *atomic.Int64
+}
+
+func (m latencyMail) Send(ctx context.Context, _ *mail.Email) error {
+	select {
+	case <-time.After(m.latency):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	m.sent.Add(1)
+
+	return nil
+}
+
+// benchList reads a comma-separated list from the environment.
+func benchList[T any](t *testing.T, name, fallback string, parse func(string) (T, error)) []T {
+	t.Helper()
+	raw := os.Getenv(name)
+	if raw == "" {
+		raw = fallback
+	}
+	var out []T
+	for part := range strings.SplitSeq(raw, ",") {
+		v, err := parse(strings.TrimSpace(part))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		out = append(out, v)
+	}
+
+	return out
+}
 
 // TestDigestPeakBenchmark: 1,000 people due in the same minute, each with
 // 30 of the 50 sources and a taste. The scheduler queues them on the
-// database queue; workers on the digest queue (4, then 8 at once) build
-// and send them. It reports the time to the last email and what the
-// database did meanwhile.
+// database queue; a worker with DIGEST_BENCH_SLOTS slots on the digest
+// queue (2, the default worker's) builds and sends them through a mailer
+// that takes DIGEST_BENCH_MAIL_LATENCY per email (0 and 300 ms). It
+// reports the time to the last email and what the database did meanwhile.
+// With DIGEST_BENCH_MARKER set it writes "start" and "done" to that file,
+// for a load script measuring the stream meanwhile.
 func TestDigestPeakBenchmark(t *testing.T) {
-	client := digestBenchClient(t, laraveltest.Env(map[string]string{"QUEUE_CONNECTION": "database"}))
+	var sent atomic.Int64
+	mailer := &latencyMail{sent: &sent}
+	client := digestBenchClientWith(t, func(o *laravel.Options) {
+		register := o.Register
+		o.Register = func(app *laravel.Registrar) error {
+			if err := register(app); err != nil {
+				return err
+			}
+			app.Mailer("latency", mailer)
+			return nil
+		}
+	}, laraveltest.Env(map[string]string{"QUEUE_CONNECTION": "database", "MAIL_MAILER": "latency"}))
 	ctx := client.Context()
-	emails := mailtest.New(client)
 
 	var n int
 	_ = db.From(ctx).QueryRowContext(ctx, "select count(*) from users where handle like 'peak\\_%'").Scan(&n)
@@ -247,16 +480,19 @@ func TestDigestPeakBenchmark(t *testing.T) {
 			where u.handle like 'peak\_%'`)
 		exec(t, ctx, `analyze`)
 	}
-	for _, workers := range []int{4, 8} {
-		t.Run(strconv.Itoa(workers)+" workers", func(t *testing.T) {
-			peakRound(t, client, emails, workers)
-		})
+	for _, latency := range benchList(t, "DIGEST_BENCH_MAIL_LATENCY", "0s,300ms", time.ParseDuration) {
+		for _, slots := range benchList(t, "DIGEST_BENCH_SLOTS", "2", strconv.Atoi) {
+			t.Run(fmt.Sprintf("%s mailer, %d slots", latency, slots), func(t *testing.T) {
+				mailer.latency = latency
+				peakRound(t, client, &sent, slots)
+			})
+		}
 	}
 }
 
-func peakRound(t *testing.T, client *laraveltest.Client, emails *mailtest.Fake, workers int) {
+func peakRound(t *testing.T, client *laraveltest.Client, sentCount *atomic.Int64, workers int) {
 	ctx := client.Context()
-	sentBefore := len(emails.Emails())
+	sentBefore := sentCount.Load()
 	exec(t, ctx, `delete from events where meta ->> 'from' = 'digest'`)
 	exec(t, ctx, `delete from digest_sends`)
 	exec(t, ctx, `delete from jobs where queue = 'digest'`)
@@ -274,6 +510,10 @@ func peakRound(t *testing.T, client *laraveltest.Client, emails *mailtest.Fake, 
 			from pg_stat_database where datname = current_database()`).Scan(&s.commits, &s.returned, &s.fetched, &s.hit, &s.read, &s.inserted)
 		return s
 	}
+	marker := os.Getenv("DIGEST_BENCH_MARKER")
+	if marker != "" {
+		_ = os.WriteFile(marker, []byte("start\n"), 0o644)
+	}
 	before := snapshot()
 	start := time.Now()
 	queued, err := digest.QueueDueAt(ctx, now)
@@ -285,8 +525,9 @@ func peakRound(t *testing.T, client *laraveltest.Client, emails *mailtest.Fake, 
 		t.Fatalf("%d queued", len(queued))
 	}
 
-	// Sample the busy connections while the workers run.
-	var active, samples, maxActive atomic.Int64
+	// Sample the busy connections, and those idle in a transaction (none
+	// should wait on the mailer), while the workers run.
+	var active, idle, samples, maxActive, maxIdle atomic.Int64
 	done := make(chan struct{})
 	go func() {
 		for {
@@ -294,13 +535,18 @@ func peakRound(t *testing.T, client *laraveltest.Client, emails *mailtest.Fake, 
 			case <-done:
 				return
 			case <-time.After(100 * time.Millisecond):
-				var a int64
-				_ = db.From(ctx).QueryRowContext(ctx, `select count(*) - 1 from pg_stat_activity
-					where datname = current_database() and state = 'active'`).Scan(&a)
+				var a, it int64
+				_ = db.From(ctx).QueryRowContext(ctx, `select count(*) filter (where state = 'active') - 1,
+					count(*) filter (where state = 'idle in transaction')
+					from pg_stat_activity where datname = current_database()`).Scan(&a, &it)
 				active.Add(a)
+				idle.Add(it)
 				samples.Add(1)
 				if a > maxActive.Load() {
 					maxActive.Store(a)
+				}
+				if it > maxIdle.Load() {
+					maxIdle.Store(it)
 				}
 			}
 		}
@@ -339,18 +585,23 @@ func peakRound(t *testing.T, client *laraveltest.Client, emails *mailtest.Fake, 
 	total := time.Since(start)
 	close(done)
 	after := snapshot()
+	if marker != "" {
+		_ = os.WriteFile(marker, []byte("done\n"), 0o644)
+	}
 
-	sent := len(emails.Emails()) - sentBefore
+	sent := sentCount.Load() - sentBefore
 	var statuses string
 	_ = db.From(ctx).QueryRowContext(ctx, `select string_agg(status || coalesce(' ' || reason, '') || ': ' || c, ', ')
 		from (select status, reason, count(*) c from digest_sends group by 1, 2) s`).Scan(&statuses)
 	p50, p95, top := percentiles(jobTimes)
-	t.Logf("%d workers: %d emails (%s); queued in %s; last email after %s (%.1f digests/s)", workers, sent, statuses,
-		queuedIn.Round(time.Millisecond), total.Round(time.Millisecond), float64(sent)/total.Seconds())
+	rate := float64(sent) / total.Seconds()
+	t.Logf("%d slots: %d emails (%s); queued in %s; last email after %s (%.1f digests/s; 10,000 would take %s)", workers, sent, statuses,
+		queuedIn.Round(time.Millisecond), total.Round(time.Millisecond), rate, (time.Duration(10_000/rate) * time.Second).Round(time.Second))
 	t.Logf("  per job p50 %s p95 %s max %s", p50.Round(time.Millisecond), p95.Round(time.Millisecond), top.Round(time.Millisecond))
-	t.Logf("  database: %d transactions, %d rows returned, %d fetched, %d inserted, %d buffer hits, %d reads; busy connections mean %.1f, max %d",
+	t.Logf("  database: %d transactions, %d rows returned, %d fetched, %d inserted, %d buffer hits, %d reads; busy connections mean %.1f, max %d; idle in a transaction mean %.1f, max %d",
 		after.commits-before.commits, after.returned-before.returned, after.fetched-before.fetched, after.inserted-before.inserted,
-		after.hit-before.hit, after.read-before.read, float64(active.Load())/float64(max(1, samples.Load())), maxActive.Load())
+		after.hit-before.hit, after.read-before.read, float64(active.Load())/float64(max(1, samples.Load())), maxActive.Load(),
+		float64(idle.Load())/float64(max(1, samples.Load())), maxIdle.Load())
 	if sent != 1000 {
 		t.Errorf("%d emails, want 1000", sent)
 	}

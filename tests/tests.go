@@ -116,10 +116,20 @@ func NewCommittingWith(t testing.TB, change func(*laravel.Options), with ...lara
 // test transaction, for benchmarks with data of their own.
 func NewOn(t testing.TB, databaseURL string, with ...laraveltest.Option) *laraveltest.Client {
 	t.Helper()
+
+	return NewOnWith(t, databaseURL, func(*laravel.Options) {}, with...)
+}
+
+// NewOnWith is NewOn on options changed from bootstrap.Options (a mail
+// transport of the benchmark's own).
+func NewOnWith(t testing.TB, databaseURL string, change func(*laravel.Options), with ...laraveltest.Option) *laraveltest.Client {
+	t.Helper()
+	options := bootstrap.Options()
+	change(&options)
 	vars := maps.Clone(env)
 	vars["DATABASE_URL"] = databaseURL
 	with = append([]laraveltest.Option{laraveltest.Env(vars), laraveltest.FakeDisk("local")}, with...)
-	client := laraveltest.New(t, bootstrap.Options(), with...)
+	client := laraveltest.New(t, options, with...)
 	client.Command("migrate --force").AssertSuccessful()
 
 	return client
