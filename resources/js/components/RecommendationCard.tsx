@@ -44,7 +44,7 @@ export function PublicStoryBody({ item }: { item: PublicStory }) {
  * where the viewer may read them.
  */
 export function RecommendationCard({ rec, context, onReport, onRecommend }: Props) {
-    const [comments, setComments] = useState<SocialComment[] | null>(rec.comments);
+    const [comments, setComments] = useState<SocialComment[] | null>(rec.comments ?? null);
     const [draft, setDraft] = useState('');
     const [error, setError] = useState('');
     const [posting, setPosting] = useState(false);

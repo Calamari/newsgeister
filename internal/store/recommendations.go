@@ -125,7 +125,7 @@ func (s *Store) FriendsFeed(ctx context.Context, me int64, limit, offset int) ([
 		cross join lateral (
 			select r.* from recommendations r
 			where r.from_user_id = f.id and (r.public or `+isRecipient("$1")+`)
-			order by r.created_at desc, r.id desc limit $2 + $3
+			order by r.created_at desc, r.id desc limit $2::int + $3::int
 		) r
 		join users u on u.id = r.from_user_id
 		order by r.created_at desc, r.id desc limit $2 offset $3`, me, limit, offset)

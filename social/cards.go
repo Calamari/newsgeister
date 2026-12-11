@@ -28,7 +28,7 @@ type Card struct {
 	Story *stream.Story      `json:"story"`
 	Item  *store.PublicStory `json:"item"`
 	// Comments is nil when the viewer may not read them.
-	Comments   []Comment `json:"comments"`
+	Comments   []Comment `json:"comments,omitzero"`
 	CanComment bool      `json:"canComment"`
 	CanReport  bool      `json:"canReport"`
 }

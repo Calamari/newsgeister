@@ -36,8 +36,8 @@ export interface RecommendationCard {
     story: StreamStory | null;
     /** The public face, for everyone else. */
     item: PublicStory | null;
-    /** Null when the viewer may not read the comments. */
-    comments: SocialComment[] | null;
+    /** Left out when the viewer may not read the comments. */
+    comments?: SocialComment[];
     canComment: boolean;
     canReport: boolean;
 }
