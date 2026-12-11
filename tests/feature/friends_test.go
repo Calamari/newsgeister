@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.laravel.com/db"
+	"go.laravel.com/laraveltest"
 
 	"app/tests"
 )
@@ -177,4 +178,23 @@ func TestRequestStateShowsInTheSearch(t *testing.T) {
 	if len(r.Results) != 1 || r.Results[0]["state"] != "requested" {
 		t.Errorf("results: %v", r.Results)
 	}
+}
+
+func TestTheSocialSeedLoadsOnceAndNeverInProduction(t *testing.T) {
+	client := tests.New(t)
+
+	client.Command("db:seed social").AssertSuccessful()
+
+	for _, handle := range []string{"mara", "jonas", "lea", "spammy"} {
+		client.AssertDatabaseHas("users", db.Values{"handle": handle})
+	}
+	client.AssertDatabaseHas("users", db.Values{"handle": "lea", "plan": "paid"})
+	client.AssertDatabaseHas("connections", db.Values{"status": "blocked"})
+	client.AssertDatabaseHas("connections", db.Values{"status": "pending"})
+	client.AssertDatabaseHas("invites", db.Values{"accepted_at": nil})
+	client.Command("db:seed social").AssertFailed()
+
+	production := tests.New(t, laraveltest.Env(map[string]string{"APP_ENV": "production", "EMAIL_HMAC_KEY": "base64:cHJvZHVjdGlvbi1lbWFpbC1rZXktZm9yLXRoZS10ZXN0"}))
+	production.Command("db:seed social").AssertFailed()
+	production.AssertDatabaseMissing("users", db.Values{"handle": "mara"})
 }
