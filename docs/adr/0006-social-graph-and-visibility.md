@@ -21,3 +21,8 @@ Status: accepted · 2026-12-10 (revised the same day: reading is private for eve
 − Server-sent invite emails are an accepted legal risk in Germany (unsolicited advertising case law); mitigated by personal content only, rate limits and opt-out (architecture §13).
 − An invite email can't be re-sent, because the plain address isn't kept.
 − Mock-ups showing "Friends reading", "Public feed" and "Go private" need a redesign.
+
+## Notes from building it (phase 5, 2026-12-11)
+- To give the sender the same answer and the same work whatever an address is, every address becomes a queued job; the decision (opted out, account, new, over a limit) happens in the worker. The job carries the address encrypted with `APP_KEY`, so the queue table holds no plain address; it is decrypted only in memory for the send.
+- The address HMAC uses `EMAIL_HMAC_KEY`, a key of its own, so rotating `APP_KEY` never makes the opt-out list unreadable. It must never be rotated.
+- A friend request that an email invite turned into is hidden from its sender, since it would reveal that the address has an account.

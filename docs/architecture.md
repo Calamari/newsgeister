@@ -231,11 +231,14 @@ Handle rules (adjustable): 3–30 characters, letters, digits, `_`; reserved wor
 - On the free plan the send dialog says "recommendations are public" before sending.
 - A commenter's handle is visible to the recommender's other friends, even if they aren't friends with each other.
 - Catalogue and source cards show only anonymous counts, never handles, not even to friends. Small counts (below ~5) show as "a few readers".
-- Every cross-user read goes through `internal/policy`, wired into Laravel Go policies. Policy tests cover each row of the table above.
+- A recipient may open an item that reached them through a recommendation, whether or not they subscribe to its source.
+- **Blocks** hide both people from each other everywhere: requests, search, recommendations, comments and the public page (404).
+- **After an unfriend** recommendations already in the inbox stay; comments on them are no longer shown or writable.
+- Every cross-user read goes through `internal/policy` (framework-free, a table test per row above and per viewer: anonymous, stranger, friend, recipient, owner, blocked, blocking). Handlers call it through `social.Allow`; the `social.Checked` middleware fails any social route that answers without a policy decision, and a route-coverage test fails when a social route isn't in its table (`docs/how-to/social.md`).
 
 ### 8.3 Friends
 
-Mutual, stored as directed edges in `connections(from, to, kind, status)`: friends = both edges `accepted`. A later one-way **follow** is a new `kind`, no migration. `blocked` hides a user everywhere.
+Mutual, stored as directed edges in `connections(from, to, kind, status)`: friends = both edges `accepted`. A later one-way **follow** is a new `kind`, no migration. `blocked` hides a user everywhere. A declined request, and one across a block, stays on the sender's edge as `declined`, so the sender only ever sees "requested". A request that an email invite turned into (`via_email`) isn't shown to its sender, since that would tell them the address has an account.
 
 **No friend limit.** The friends' recommendation feed is built at read time (`recommendations WHERE from_user_id IN (friends) ORDER BY created_at DESC LIMIT n`, indexed on `(from_user_id, created_at)`); users with very many friends can be switched to a precomputed inbox later without an API change. Abuse is limited by rate (friend requests and invites per day), not by count.
 
@@ -243,9 +246,13 @@ Mutual, stored as directed edges in `connections(from, to, kind, status)`: frien
 
 ```
 @georg recommends an item to an email address
-  → check email_suppressions (HMAC) → opted out: send nothing, still show "sent"
-  → send the email now (plain address only in memory for this send)
-  → store invites(token, inviter_id, email_hmac, item_id, note, expires_at) – no plain address
+  → the request queues one social.invite job per address (address encrypted with APP_KEY)
+    and answers "sent" – the same work and answer whatever the address is
+the worker, on the mail queue:
+  → check email_suppressions (HMAC) → opted out: send nothing
+  → over a limit (1 per sender and address ever, 3 per address in 30 days): send nothing
+  → store invites(token_hash, inviter_id, email_hmac, recommendation_id, expires_at) – no plain address
+  → send the email (plain address only in memory for this send)
 
 recipient signs up via the link       → friends at once, recommendation in their inbox
 recipient signs up on their own       → pending invites matching their verified email
@@ -257,17 +264,26 @@ email already has an account          → delivered in-app as friend request + r
 - **Content** is personal: sender's `@handle`, the article, the sender's note, one short line about NewsGeister. No marketing copy, one email per invite, no reminders, rate-limited per sender and per recipient.
 - **Opt-out button in every email**: one click, no login, plus a `List-Unsubscribe` one-click header (RFC 8058). The address goes to `email_suppressions`; nothing is sent to it again.
 - **No plain recipient addresses stored**: only `HMAC-SHA256(server_secret, normalized_email)`. A plain hash isn't enough because addresses are guessable. The HMAC matches invites at signup, finds existing accounts, and checks opt-outs.
-- An invite can't be re-sent (the address is gone). Invites expire after ~30 days and are deleted.
+- An invite can't be re-sent (the address is gone). Invites expire after 30 days and are deleted daily.
+- **The key** is `EMAIL_HMAC_KEY`, its own secret (not `APP_KEY`), required in production and never rotated: the opt-out list is kept under it.
+- **Matching accounts**: `users.email_hmac` holds the HMAC of each account's address (set at sign-up and email change, backfilled before each delivery), so the worker finds a verified account by the same hash.
+- **Copied links**: Friends → "Copy a link" makes a single-use invite without an address (30 days, at most 20 open); only the token's SHA-256 is stored.
 
 ## 9. Data model (first cut)
 
 ```
-users(id, handle citext unique, email, password, provider, provider_id, is_admin, plan, settings jsonb, …)
+users(id, handle citext unique, email, email_hmac, password, provider, provider_id, is_admin, plan,
+      settings jsonb, …)
 handle_reservations(handle citext, user_id, reserved_until)                    -- old handles, 90 days
 user_tastes(user_id, vector vector(1024), votes, updated_at)                    -- the taste vector
-connections(from_user_id, to_user_id, kind, status, created_at, accepted_at)
-invites(token, inviter_id, email_hmac, item_id, note, expires_at, accepted_by, accepted_at)
-email_suppressions(email_hmac, opt_out_token, created_at)
+connections(from_user_id, to_user_id, kind, status[pending|accepted|declined|blocked],
+            via_email, created_at, updated_at, accepted_at)
+invites(id, token_hash, inviter_id, email_hmac, recommendation_id, expires_at, accepted_by,
+        accepted_at, created_at)
+      -- token only as SHA-256; email_hmac empty for a copied link; the note is the recommendation's
+invite_sends(inviter_id, email_hmac, created_at)                               -- invite emails sent, for the limits
+email_suppressions(email_hmac, created_at)
+      -- the opt-out link carries the HMAC with a signature of its own, so no token is stored
 
 sources(id, kind[rss|atom|page], url, site_url, title, language, extraction_config jsonb,
         health, next_fetch_at, fetch_interval, etag, last_modified, last_fetched_at,
@@ -311,9 +327,11 @@ eval_flags(id, item_id, user_id, note, created_at, handled_at)                 -
 votes(user_id, item_id, value[-1|1], reason, created_at, updated_at)
 saves(user_id, item_id, created_at)
 
-recommendations(id, from_user_id, item_id, note, public bool, created_at)
-recommendation_recipients(recommendation_id, user_id | invite_token)
-comments(id, recommendation_id, user_id, body, created_at)
+recommendations(id, from_user_id, item_id, note, note_hidden_at, public bool, created_at)
+recommendation_recipients(recommendation_id, user_id | invite_id, created_at, read_at)
+comments(id, recommendation_id, user_id, body, hidden_at, created_at)
+reports(id, reporter_id, recommendation_id, comment_id, reason, status[open|hidden|dismissed],
+        handled_by, handled_at, created_at)
 
 events(user_id, item_id, kind[impression|open|vote|save|unsave|recommend], at, meta)  -- partitioned by month
 stats_daily(user_id, day, source_id, arrived, shown, opened, liked, disliked, signal sums …)  -- rollups for Stats

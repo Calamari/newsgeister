@@ -154,3 +154,15 @@ Without `ANTHROPIC_API_KEY` there are no summaries or translations: tiles show a
 - **Stats look different the next hour**: the rollup recounts the last 8 days of people who read, voted or changed subscriptions since its last run; a story read later counts on the day it arrived. Older days are frozen.
 - **Stats "Arrived" is lower than the stories of my sources**: Arrived follows the stream: paused subscriptions send nothing, and a new subscription brings only the stories of the stream window before it.
 - **The first proposal of a quick answer is slow, the next ones fast**: the agent reads the stories of the last 7 days once and shares them for 2 minutes (`STREAM_SIMULATION_TTL`); opening the agent for a story reads them ahead.
+
+## Friends, recommendations and invites
+
+- **An invite email never arrives**: invites go out from the `social.invite` job on the `mail` queue, so a worker must work `mail` (`make worker`). In development the email is only in the worker's log (`MAIL_MAILER=log`). The sender sees "sent" whatever happened, by design, so check the worker's log: nothing is sent when the address opted out, already has a verified account (it gets a friend request and the recommendation in its inbox instead), has had an invite from this sender before (ever), or had three invites in the last 30 days. "Sending an invite email failed." means the provider refused; the job is tried three times and then dropped.
+- **The app stops at startup with `config: EMAIL_HMAC_KEY is required` or `config: EMAIL_HMAC_KEY is APP_KEY`**: production needs an email key of its own (`openssl rand -base64 32`). Once set, never change it (`docs/how-to/social.md`).
+- **"An invite's address could not be decrypted (APP_KEY changed?); dropped."**: invite jobs carry the address encrypted with `APP_KEY`; jobs queued before a key change can't be read and are dropped. Ask the sender to send again.
+- **Opted-out people still get invites**: `EMAIL_HMAC_KEY` changed since they opted out, or (outside production) `APP_KEY` changed while `EMAIL_HMAC_KEY` was empty. The opt-out list is kept under that key and can't be converted; restore the old key.
+- **An invite link says it can't be used**: it was used already, expired (30 days), is your own, or one of you blocked the other. Expired invites are deleted daily.
+- **Sign-up is closed, but an invited person can't sign up**: `INVITES_OPEN_REGISTRATION=false`, or they opened the sign-up page without the invite link first (the link keeps the invite in their session).
+- **A friend request seems lost**: a declined request keeps showing "Requested" to its sender, and requests across a block never arrive; both by design.
+- **`/@handle/recommends` answers 404**: no such handle, or one of you blocked the other.
+- **The Friends feed says it's for the paid plan**: `go run . users:plan <handle> paid` (`docs/how-to/social.md`).
