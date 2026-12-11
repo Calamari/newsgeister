@@ -43,14 +43,16 @@ type SubscriptionView struct {
 
 // ReceiptView is a receipt in Settings.
 type ReceiptView struct {
-	Number      string    `json:"number"`
-	PaidAt      time.Time `json:"paidAt"`
-	Amount      string    `json:"amount"`
-	Tax         string    `json:"tax"`
-	Rate        string    `json:"rate"`
-	Country     string    `json:"country"`
-	PeriodStart time.Time `json:"periodStart"`
-	PeriodEnd   time.Time `json:"periodEnd"`
+	Number string    `json:"number"`
+	PaidAt time.Time `json:"paidAt"`
+	Amount string    `json:"amount"`
+	Tax    string    `json:"tax"`
+	Rate   string    `json:"rate"`
+	// SmallBusiness: no VAT charged (§ 19 UStG); Tax and Rate are empty.
+	SmallBusiness bool      `json:"smallBusiness"`
+	Country       string    `json:"country"`
+	PeriodStart   time.Time `json:"periodStart"`
+	PeriodEnd     time.Time `json:"periodEnd"`
 }
 
 // View is the billing part of Settings.
@@ -60,6 +62,9 @@ type View struct {
 	Enabled bool `json:"enabled"`
 	// Prices come from the configuration.
 	Prices Prices `json:"prices"`
+	// SmallBusiness: the small business rule applies (BILLING_TAX_MODE),
+	// so prices don't mention VAT.
+	SmallBusiness bool `json:"smallBusiness"`
 	// Subscription is the person's subscription while it charges or a
 	// paid period runs; nil otherwise.
 	Subscription *SubscriptionView `json:"subscription"`
@@ -119,7 +124,7 @@ func CurrentView(ctx context.Context, userID int64) (*SubscriptionView, error) {
 // ViewFor returns the billing part of Settings for the person.
 func ViewFor(ctx context.Context, user *models.User) (View, error) {
 	svc := services.From(ctx)
-	v := View{Enabled: svc.Billing.Enabled, Receipts: []ReceiptView{}}
+	v := View{Enabled: svc.Billing.Enabled, Receipts: []ReceiptView{}, SmallBusiness: svc.Billing.Tax.Mode != billing.TaxVAT}
 	receipts, err := svc.Store.BillingReceipts(ctx, user.ID, receiptsShown)
 	if err != nil {
 		return v, err
@@ -146,10 +151,15 @@ func ViewFor(ctx context.Context, user *models.User) (View, error) {
 }
 
 func receiptView(ctx context.Context, r store.Receipt) ReceiptView {
-	return ReceiptView{
-		Number: ReceiptNumber(ctx, r.Number), PaidAt: r.PaidAt, Amount: r.Amount.String(), Tax: r.Tax.String(),
-		Rate: billing.FormatRate(r.RateBasisPoints), Country: r.Country, PeriodStart: r.PeriodStart, PeriodEnd: r.PeriodEnd,
+	v := ReceiptView{
+		Number: ReceiptNumber(ctx, r.Number), PaidAt: r.PaidAt, Amount: r.Amount.String(), Country: r.Country,
+		PeriodStart: r.PeriodStart, PeriodEnd: r.PeriodEnd, SmallBusiness: r.TaxMode == billing.TaxSmallBusiness,
 	}
+	if !v.SmallBusiness {
+		v.Tax, v.Rate = r.Tax.String(), billing.FormatRate(r.RateBasisPoints)
+	}
+
+	return v
 }
 
 // CanUpgrade reports whether the Upgrade buttons show for the person (see

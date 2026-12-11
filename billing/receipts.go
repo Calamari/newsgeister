@@ -24,39 +24,58 @@ func ReceiptNumber(ctx context.Context, number int64) string {
 	return fmt.Sprintf("%s%06d", services.From(ctx).Billing.Business.ReceiptPrefix, number)
 }
 
+// The note on receipts under the small business rule (§ 19 UStG).
+const (
+	SmallBusinessNoteDE = "Gemäß § 19 UStG wird keine Umsatzsteuer berechnet."
+	SmallBusinessNoteEN = "No VAT is charged under the small business rule, § 19 UStG."
+)
+
 // ReceiptMail is the receipt the app sends for each paid period, in
-// German and English. The legal wording is a placeholder until the tax
-// adviser and phase 8's legal texts confirm it (docs/how-to/billing.md).
+// German and English. Under the small business rule (the default tax mode)
+// it shows no VAT and carries the § 19 UStG note; in the vat mode it shows
+// the VAT in the gross amount. The legal wording is a placeholder until
+// the tax adviser confirms it (docs/how-to/billing.md).
 type ReceiptMail struct {
-	Number          string
-	Date            string
-	BusinessName    string
-	BusinessAddress string
-	BusinessVATID   string
-	BusinessEmail   string
-	Gross           string
-	Net             string
-	Tax             string
-	Rate            string
-	Country         string
-	PeriodStart     string
-	PeriodEnd       string
-	Yearly          bool
+	Number            string
+	Date              string
+	BusinessName      string
+	BusinessAddress   string
+	BusinessTaxNumber string
+	BusinessVATID     string
+	BusinessEmail     string
+	SmallBusiness     bool
+	Gross             string
+	Net               string
+	Tax               string
+	Rate              string
+	Country           string
+	PeriodStart       string
+	PeriodEnd         string
+	Yearly            bool
 }
 
 func (m ReceiptMail) Build() mail.Message {
-	var b strings.Builder
 	planDE, planEN := "NewsGeister Bezahl-Plan, monatlich", "NewsGeister paid plan, monthly"
 	if m.Yearly {
 		planDE, planEN = "NewsGeister Bezahl-Plan, jährlich", "NewsGeister paid plan, yearly"
 	}
 	seller := m.BusinessName + "\n" + m.BusinessAddress
+	if m.BusinessTaxNumber != "" {
+		seller += "\nSteuernummer / tax number: " + m.BusinessTaxNumber
+	}
 	if m.BusinessVATID != "" {
 		seller += "\nUSt-IdNr. / VAT ID: " + m.BusinessVATID
 	}
 	if m.BusinessEmail != "" {
 		seller += "\n" + m.BusinessEmail
 	}
+	taxDE := fmt.Sprintf("Betrag: %s\n%s", m.Gross, SmallBusinessNoteDE)
+	taxEN := fmt.Sprintf("Amount: %s\n%s", m.Gross, SmallBusinessNoteEN)
+	if !m.SmallBusiness {
+		taxDE = fmt.Sprintf("Betrag (brutto): %s\ndarin enthaltene Umsatzsteuer %s (%s): %s\nNettobetrag: %s", m.Gross, m.Rate, m.Country, m.Tax, m.Net)
+		taxEN = fmt.Sprintf("Amount (gross): %s\nincluding VAT %s (%s): %s\nNet amount: %s", m.Gross, m.Rate, m.Country, m.Tax, m.Net)
+	}
+	var b strings.Builder
 	fmt.Fprintf(&b, `Quittung %[1]s
 (English below)
 
@@ -67,9 +86,7 @@ Vielen Dank für deine Zahlung.
 Quittungsnummer: %[1]s
 Datum: %[3]s
 Leistung: %[4]s, %[5]s bis %[6]s
-Betrag (brutto): %[7]s
-darin enthaltene Umsatzsteuer %[8]s (%[9]s): %[10]s
-Nettobetrag: %[11]s
+%[7]s
 
 [Platzhalter: Die rechtlichen Angaben dieser Quittung werden vor dem Start von der Steuerberatung geprüft.]
 
@@ -83,13 +100,11 @@ Thank you for your payment.
 
 Receipt number: %[1]s
 Date: %[3]s
-Service: %[12]s, %[5]s to %[6]s
-Amount (gross): %[7]s
-including VAT %[8]s (%[9]s): %[10]s
-Net amount: %[11]s
+Service: %[8]s, %[5]s to %[6]s
+%[9]s
 
 [Placeholder: the legal wording of this receipt is checked by the tax adviser before launch.]
-`, m.Number, seller, m.Date, planDE, m.PeriodStart, m.PeriodEnd, m.Gross, m.Rate, m.Country, m.Tax, m.Net, planEN)
+`, m.Number, seller, m.Date, planDE, m.PeriodStart, m.PeriodEnd, taxDE, planEN, taxEN)
 
 	return mail.Message{Subject: "NewsGeister: Quittung / receipt " + m.Number, Text: b.String()}
 }
@@ -100,7 +115,8 @@ func ReceiptMailOf(ctx context.Context, r store.Receipt) ReceiptMail {
 
 	return ReceiptMail{
 		Number: ReceiptNumber(ctx, r.Number), Date: Date(r.PaidAt),
-		BusinessName: business.Name, BusinessAddress: business.Address, BusinessVATID: business.VATID, BusinessEmail: business.Email,
+		BusinessName: business.Name, BusinessAddress: business.Address, BusinessTaxNumber: business.TaxNumber,
+		BusinessVATID: business.VATID, BusinessEmail: business.Email, SmallBusiness: r.TaxMode == billing.TaxSmallBusiness,
 		Gross: r.Amount.String(), Net: r.Net.String(), Tax: r.Tax.String(), Rate: billing.FormatRate(r.RateBasisPoints),
 		Country: r.Country, PeriodStart: Date(r.PeriodStart), PeriodEnd: Date(r.PeriodEnd),
 		Yearly: r.Interval == string(billing.Yearly),

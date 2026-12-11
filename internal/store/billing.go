@@ -100,7 +100,7 @@ type BillingSync struct {
 	// sync's time for a new chargeback.
 	Payments      []billing.Payment
 	PaymentMethod string
-	VAT           billing.VATRates
+	Tax           billing.Tax
 }
 
 // Receipt is a receipt of a paid payment.
@@ -113,13 +113,16 @@ type Receipt struct {
 	Net             billing.Money `json:"net"`
 	Tax             billing.Money `json:"tax"`
 	RateBasisPoints int64         `json:"rateBasisPoints"`
-	Country         string        `json:"country"`
-	Evidence        string        `json:"-"`
-	Interval        string        `json:"interval"`
-	PeriodStart     time.Time     `json:"periodStart"`
-	PeriodEnd       time.Time     `json:"periodEnd"`
-	PaidAt          time.Time     `json:"paidAt"`
-	CreatedAt       time.Time     `json:"createdAt"`
+	// TaxMode is the mode the receipt was written in: under the small
+	// business rule it shows no VAT and carries the § 19 UStG note.
+	TaxMode     billing.TaxMode `json:"taxMode"`
+	Country     string          `json:"country"`
+	Evidence    string          `json:"-"`
+	Interval    string          `json:"interval"`
+	PeriodStart time.Time       `json:"periodStart"`
+	PeriodEnd   time.Time       `json:"periodEnd"`
+	PaidAt      time.Time       `json:"paidAt"`
+	CreatedAt   time.Time       `json:"createdAt"`
 }
 
 // FinishBillingSync stores what a sync read from the provider, if no other
@@ -165,10 +168,11 @@ func (s *Store) FinishBillingSync(ctx context.Context, userID int64, start Billi
 		if counted {
 			start, end = period.Start.UTC(), period.End.UTC()
 		}
-		var country, evidence, rate, net, tax any
+		var country, evidence, rate, net, tax, mode any
 		if p.Status == billing.PaymentPaid {
-			vat := sync.VAT.For(p)
-			country, evidence, rate, net, tax = vat.Country, vat.Evidence, vat.RateBasisPoints, vat.Net.Cents, vat.Tax.Cents
+			vat := sync.Tax.For(p)
+			country, evidence, rate, net, tax, mode = vat.Country, vat.Evidence, vat.RateBasisPoints, vat.Net.Cents, vat.Tax.Cents,
+				string(vat.Mode)
 		}
 		var chargedBackAt any
 		if p.ChargedBack.Cents > 0 && p.ChargedBackAt != nil {
@@ -178,9 +182,9 @@ func (s *Store) FinishBillingSync(ctx context.Context, userID int64, start Billi
 			insert into billing_payments (user_id, provider, provider_payment_id, provider_customer_id, provider_subscription_id,
 				sequence_type, purpose, interval, status, amount_cents, currency, refunded_cents, charged_back_cents, method,
 				mandate_id, provider_created_at, paid_at, failed_at, charged_back_at, period_start, period_end, vat_country,
-				vat_evidence, vat_rate_basis_points, net_cents, tax_cents, created_at, updated_at)
+				vat_evidence, vat_rate_basis_points, net_cents, tax_cents, tax_mode, created_at, updated_at)
 			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
-				$24, $25, $26, $27, $27)
+				$24, $25, $26, $28, $27, $27)
 			on conflict (provider, provider_payment_id) do update set provider_subscription_id = excluded.provider_subscription_id,
 				status = excluded.status, refunded_cents = excluded.refunded_cents,
 				charged_back_cents = excluded.charged_back_cents, method = excluded.method, mandate_id = excluded.mandate_id,
@@ -193,12 +197,13 @@ func (s *Store) FinishBillingSync(ctx context.Context, userID int64, start Billi
 				vat_rate_basis_points = coalesce(billing_payments.vat_rate_basis_points, excluded.vat_rate_basis_points),
 				net_cents = coalesce(billing_payments.net_cents, excluded.net_cents),
 				tax_cents = coalesce(billing_payments.tax_cents, excluded.tax_cents),
+				tax_mode = coalesce(billing_payments.tax_mode, excluded.tax_mode),
 				updated_at = excluded.updated_at
 			where billing_payments.user_id = excluded.user_id`,
 			userID, sync.Provider, p.ID, p.CustomerID, text(p.SubscriptionID), p.SequenceType, text(string(p.Metadata.Purpose)),
 			text(string(billing.PaymentInterval(p, subs))), string(p.Status), p.Amount.Cents,
 			p.Amount.Currency, p.Refunded.Cents, p.ChargedBack.Cents, text(p.Method), text(p.MandateID), p.CreatedAt.UTC(),
-			utc(p.PaidAt), utc(p.FailedAt), chargedBackAt, start, end, country, evidence, rate, net, tax, now); err != nil {
+			utc(p.PaidAt), utc(p.FailedAt), chargedBackAt, start, end, country, evidence, rate, net, tax, now, mode); err != nil {
 			return false, false, "", nil, err
 		}
 		if counted && p.PaidAt != nil {
@@ -234,10 +239,11 @@ func (s *Store) addReceipt(ctx context.Context, userID int64, provider, paymentI
 	}
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		insert into billing_receipts (number, user_id, provider, provider_payment_id, email, amount_cents, currency, net_cents,
-			tax_cents, vat_rate_basis_points, vat_country, vat_evidence, interval, period_start, period_end, paid_at, created_at)
+			tax_cents, vat_rate_basis_points, tax_mode, vat_country, vat_evidence, interval, period_start, period_end, paid_at,
+			created_at)
 		select $1, p.user_id, p.provider, p.provider_payment_id, u.email, p.amount_cents, p.currency, p.net_cents, p.tax_cents,
-			p.vat_rate_basis_points, p.vat_country, p.vat_evidence, coalesce(p.interval, 'month'), p.period_start, p.period_end,
-			p.paid_at, $4
+			p.vat_rate_basis_points, coalesce(p.tax_mode, 'vat'), p.vat_country, p.vat_evidence, coalesce(p.interval, 'month'),
+			p.period_start, p.period_end, p.paid_at, $4
 		from billing_payments p join users u on u.id = p.user_id
 		where p.provider = $2 and p.provider_payment_id = $3 and p.user_id = $5
 		returning `+receiptColumns, number, provider, paymentID, now, userID)
@@ -253,7 +259,7 @@ func (s *Store) addReceipt(ctx context.Context, userID int64, provider, paymentI
 }
 
 const receiptColumns = `number, coalesce(user_id, 0), provider_payment_id, email, amount_cents, currency, net_cents, tax_cents,
-	vat_rate_basis_points, vat_country, vat_evidence, interval, period_start, period_end, paid_at, created_at`
+	vat_rate_basis_points, tax_mode, vat_country, vat_evidence, interval, period_start, period_end, paid_at, created_at`
 
 func scanReceipts(rows *sql.Rows) ([]Receipt, error) {
 	defer rows.Close()
@@ -262,7 +268,7 @@ func scanReceipts(rows *sql.Rows) ([]Receipt, error) {
 		var r Receipt
 		var currency string
 		if err := rows.Scan(&r.Number, &r.UserID, &r.PaymentID, &r.Email, &r.Amount.Cents, &currency, &r.Net.Cents, &r.Tax.Cents,
-			&r.RateBasisPoints, &r.Country, &r.Evidence, &r.Interval, &r.PeriodStart, &r.PeriodEnd, &r.PaidAt, &r.CreatedAt); err != nil {
+			&r.RateBasisPoints, &r.TaxMode, &r.Country, &r.Evidence, &r.Interval, &r.PeriodStart, &r.PeriodEnd, &r.PaidAt, &r.CreatedAt); err != nil {
 			return nil, err
 		}
 		r.Amount.Currency, r.Net.Currency, r.Tax.Currency = currency, currency, currency
@@ -828,4 +834,30 @@ func (s *Store) HasLiveSubscription(ctx context.Context, userID int64) (bool, er
 	st, err := s.BillingStateOf(ctx, userID)
 
 	return st.Live, err
+}
+
+// BillingYear is what people paid in one calendar year, after refunds
+// and chargebacks: in all, and to other EU countries by the country
+// evidence (the small business rule stops working past a threshold for
+// those, docs/how-to/billing.md).
+type BillingYear struct {
+	Year   int           `json:"year"`
+	All    billing.Money `json:"all"`
+	Abroad billing.Money `json:"abroad"`
+}
+
+// BillingYearOf sums the paid periods of a calendar year (UTC); abroad
+// lists the other EU countries.
+func (s *Store) BillingYearOf(ctx context.Context, year int, abroad []string) (BillingYear, error) {
+	y := BillingYear{Year: year, All: billing.Money{Currency: "EUR"}, Abroad: billing.Money{Currency: "EUR"}}
+	from := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
+	err := s.db(ctx).QueryRowContext(ctx, `
+		select coalesce(sum(kept), 0), coalesce(sum(kept) filter (where vat_country = any($3)), 0)
+		from (
+			select greatest(amount_cents - refunded_cents - charged_back_cents, 0) as kept, vat_country
+			from billing_payments
+			where period_start is not null and currency = 'EUR' and paid_at >= $1 and paid_at < $2
+		) p`, from, from.AddDate(1, 0, 0), labelsArg(abroad)).Scan(&y.All.Cents, &y.Abroad.Cents)
+
+	return y, err
 }

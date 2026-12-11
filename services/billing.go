@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -17,8 +16,8 @@ import (
 )
 
 // Billing holds the Mollie settings (docs/how-to/billing.md). Billing is on
-// only when the API key and both prices are set; otherwise the Upgrade
-// buttons say "Coming soon" and users:plan is the way to the paid plan.
+// only when the API key is set; otherwise the Upgrade buttons say "Coming
+// soon" and users:plan is the way to the paid plan.
 type Billing struct {
 	Enabled bool
 	// Provider is the Mollie client for background work; Interactive the
@@ -28,8 +27,9 @@ type Billing struct {
 	Interactive billing.Provider
 	// Test is true for a test-mode key.
 	Test bool
-	// PriceMonthly and PriceYearly are the plan's gross prices in EUR (VAT
-	// included). A new price applies to new subscriptions only.
+	// PriceMonthly and PriceYearly are the plan's gross prices in EUR
+	// (4.00 and 40.00 unless set). A new price applies to new
+	// subscriptions only.
 	PriceMonthly billing.Money
 	PriceYearly  billing.Money
 	// WebhookBase is the address Mollie calls the webhook at
@@ -39,9 +39,10 @@ type Billing struct {
 	// Grace is how long a failed or charged-back payment may stay unpaid
 	// before the subscription is cancelled and the plan drops to free.
 	Grace time.Duration
-	// VAT are the rates of the receipts (vat_rates.json, or
-	// BILLING_VAT_RATES_FILE).
-	VAT billing.VATRates
+	// Tax is how the receipts treat VAT: BILLING_TAX_MODE (small_business
+	// by default, or vat) and the rates of the vat mode (vat_rates.json,
+	// or BILLING_VAT_RATES_FILE).
+	Tax billing.Tax
 	// Business is who the receipts are from.
 	Business Business
 	// CustomerKey keys the idempotency keys sent to Mollie, so they are the
@@ -52,8 +53,11 @@ type Billing struct {
 // Business is the seller's details on the receipts. Placeholders until the
 // product owner sets them; production refuses billing without them.
 type Business struct {
-	Name          string
-	Address       string
+	Name    string
+	Address string
+	// TaxNumber is the Steuernummer; VATID the USt-IdNr. The receipts need
+	// one of them.
+	TaxNumber     string
 	VATID         string
 	Email         string
 	ReceiptPrefix string
@@ -68,11 +72,16 @@ func (b Billing) Price(interval billing.Interval) billing.Money {
 	return b.PriceMonthly
 }
 
-// billingNames are the variables that billing needs together.
-var billingNames = []string{"MOLLIE_API_KEY", "BILLING_PRICE_MONTHLY", "BILLING_PRICE_YEARLY"}
+// The plan's prices unless BILLING_PRICE_MONTHLY and BILLING_PRICE_YEARLY
+// say otherwise (the product owner's, 2026-12-11).
+const (
+	DefaultPriceMonthly = "4.00"
+	DefaultPriceYearly  = "40.00"
+)
 
-// businessNames are needed on top in production (the receipts name the
-// seller).
+// businessNames are needed in production once billing is on (the receipts
+// name the seller), as is one of BILLING_BUSINESS_TAX_NUMBER and
+// BILLING_BUSINESS_VAT_ID.
 var businessNames = []string{"BILLING_BUSINESS_NAME", "BILLING_BUSINESS_ADDRESS"}
 
 // DefaultGrace is the grace after a failed payment.
@@ -84,10 +93,11 @@ func newBilling(env *config.Env, app config.App) Billing {
 		Test:        strings.HasPrefix(key, "test_"),
 		WebhookBase: strings.TrimSuffix(env.String("BILLING_WEBHOOK_BASE_URL", ""), "/"),
 		Grace:       env.Value("BILLING_GRACE", DefaultGrace, parseDays),
-		VAT:         billing.DefaultVATRates(),
+		Tax:         billing.Tax{Mode: env.Value("BILLING_TAX_MODE", billing.TaxSmallBusiness, billing.ParseTaxMode), Rates: billing.DefaultVATRates()},
 		Business: Business{
 			Name:          env.String("BILLING_BUSINESS_NAME", "NewsGeister (placeholder business name)"),
 			Address:       env.String("BILLING_BUSINESS_ADDRESS", "Placeholder street 1, 10115 Berlin, Germany"),
+			TaxNumber:     env.String("BILLING_BUSINESS_TAX_NUMBER", "00/000/00000 (placeholder)"),
 			VATID:         env.String("BILLING_BUSINESS_VAT_ID", ""),
 			Email:         env.String("BILLING_BUSINESS_EMAIL", ""),
 			ReceiptPrefix: env.String("BILLING_RECEIPT_PREFIX", "NG-"),
@@ -95,16 +105,13 @@ func newBilling(env *config.Env, app config.App) Billing {
 		CustomerKey: customerKey(app.Key),
 	}
 	if file := env.String("BILLING_VAT_RATES_FILE", ""); file != "" {
-		b.VAT = env.Value("BILLING_VAT_RATES_FILE", b.VAT, readVATRates)
+		b.Tax.Rates = env.Value("BILLING_VAT_RATES_FILE", b.Tax.Rates, readVATRates)
 	}
-	if missing := missingNames(env, billingNames); len(missing) > 0 {
-		if len(missing) < len(billingNames) {
-			slog.Warn("Billing is off: some Mollie settings are missing.", "missing", strings.Join(missing, ", "))
-		}
+	if key == "" {
 		return b
 	}
-	b.PriceMonthly = env.Value("BILLING_PRICE_MONTHLY", billing.Money{}, parseEUR)
-	b.PriceYearly = env.Value("BILLING_PRICE_YEARLY", billing.Money{}, parseEUR)
+	b.PriceMonthly = env.Value("BILLING_PRICE_MONTHLY", mustEUR(DefaultPriceMonthly), parseEUR)
+	b.PriceYearly = env.Value("BILLING_PRICE_YEARLY", mustEUR(DefaultPriceYearly), parseEUR)
 	if b.PriceMonthly.Cents == 0 || b.PriceYearly.Cents == 0 {
 		return b
 	}
@@ -132,6 +139,15 @@ func parseEUR(s string) (billing.Money, error) {
 	}
 
 	return m, err
+}
+
+func mustEUR(s string) billing.Money {
+	m, err := parseEUR(s)
+	if err != nil {
+		panic(err)
+	}
+
+	return m
 }
 
 // parseDays reads "7d" or a Go duration ("168h").
@@ -176,9 +192,10 @@ func missingNames(env *config.Env, names []string) []string {
 
 // CheckBilling refuses settings that would charge the wrong account or
 // nobody. Everywhere: a key that isn't a Mollie API key, and a live key
-// with MOLLIE_API_BASE (which sends the calls elsewhere). In production:
-// billing set up halfway, MOLLIE_API_BASE at all, and billing without the
-// seller's details for the receipts. Outside production: a live key, so
+// with MOLLIE_API_BASE (which sends the calls elsewhere), an unknown tax
+// mode, and a price that isn't one. In production: billing set up halfway
+// (a key without the seller's name, address and tax number or VAT ID for
+// the receipts) and MOLLIE_API_BASE at all. Outside production: a live key, so
 // that trying things out can never charge anyone. The errors name the
 // variables, never their values.
 func CheckBilling(env *config.Env, app config.App) error {
@@ -193,14 +210,14 @@ func CheckBilling(env *config.Env, app config.App) error {
 		errs = append(errs, errors.New("config: MOLLIE_API_BASE is set with a live key; a live key only ever talks to Mollie itself"))
 	}
 	if app.Env == config.Production {
-		missing := missingNames(env, billingNames)
-		if len(missing) > 0 && len(missing) < len(billingNames) {
-			errs = append(errs, fmt.Errorf("config: billing is set up halfway; set %s too, or none of %s",
-				strings.Join(missing, ", "), strings.Join(billingNames, ", ")))
-		}
-		if len(missing) == 0 {
-			if m := missingNames(env, businessNames); len(m) > 0 {
-				errs = append(errs, fmt.Errorf("config: billing needs the seller's details for the receipts; set %s", strings.Join(m, ", ")))
+		if key != "" {
+			missing := missingNames(env, businessNames)
+			if env.String("BILLING_BUSINESS_TAX_NUMBER", "") == "" && env.String("BILLING_BUSINESS_VAT_ID", "") == "" {
+				missing = append(missing, "BILLING_BUSINESS_TAX_NUMBER (or BILLING_BUSINESS_VAT_ID)")
+			}
+			if len(missing) > 0 {
+				errs = append(errs, fmt.Errorf("config: billing is set up halfway: the receipts need the seller's details; set %s, or unset MOLLIE_API_KEY",
+					strings.Join(missing, ", ")))
 			}
 		}
 		if base != "" {
@@ -208,6 +225,11 @@ func CheckBilling(env *config.Env, app config.App) error {
 		}
 	} else if live {
 		errs = append(errs, errors.New("config: MOLLIE_API_KEY is a live key; outside production only test keys (test_…) are allowed"))
+	}
+	if v := env.String("BILLING_TAX_MODE", ""); v != "" {
+		if _, err := billing.ParseTaxMode(v); err != nil {
+			errs = append(errs, errors.New("config: BILLING_TAX_MODE is small_business or vat"))
+		}
 	}
 	for _, name := range []string{"BILLING_PRICE_MONTHLY", "BILLING_PRICE_YEARLY"} {
 		if v := env.String(name, ""); v != "" {

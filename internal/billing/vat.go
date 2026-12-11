@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -48,8 +49,68 @@ func ParseVATRates(data []byte) (VATRates, error) {
 	return r, nil
 }
 
+// TaxMode says whether the receipts charge VAT.
+type TaxMode string
+
+const (
+	// TaxSmallBusiness is the small business rule (Kleinunternehmer,
+	// § 19 UStG): no VAT is charged or shown; each receipt carries the
+	// note instead. The country evidence is still stored, since sales to
+	// other EU countries count towards a threshold of their own.
+	TaxSmallBusiness TaxMode = "small_business"
+	// TaxVAT charges the VAT of the buyer's country in the gross price.
+	TaxVAT TaxMode = "vat"
+)
+
+// ParseTaxMode reads BILLING_TAX_MODE.
+func ParseTaxMode(s string) (TaxMode, error) {
+	switch m := TaxMode(s); m {
+	case TaxSmallBusiness, TaxVAT:
+		return m, nil
+	}
+
+	return "", fmt.Errorf("unknown tax mode %q (small_business or vat)", s)
+}
+
+// Tax is how the receipts treat VAT: the mode and the rates the vat mode
+// uses.
+type Tax struct {
+	Mode  TaxMode
+	Rates VATRates
+}
+
+// For works out a payment's tax in the mode: in the vat mode the VAT in
+// the gross amount (VATRates.For); under the small business rule none,
+// with the country evidence all the same.
+func (t Tax) For(p Payment) VAT {
+	vat := t.Rates.For(p)
+	if t.Mode != TaxVAT {
+		vat.Mode, vat.RateBasisPoints = TaxSmallBusiness, 0
+		vat.Net, vat.Tax = p.Amount, Money{Currency: p.Amount.Currency}
+		return vat
+	}
+	vat.Mode = TaxVAT
+
+	return vat
+}
+
+// Abroad lists the EU countries other than the home country.
+func (r VATRates) Abroad() []string {
+	countries := []string{}
+	for c := range r.Rates {
+		if c != r.Default {
+			countries = append(countries, c)
+		}
+	}
+	slices.Sort(countries)
+
+	return countries
+}
+
 // VAT is the tax in a gross amount.
 type VAT struct {
+	// Mode is the tax mode it was worked out in.
+	Mode TaxMode `json:"mode"`
 	// Country is the country whose rate applies; Evidence says where it
 	// came from (billing, card, account, detected or default).
 	Country  string `json:"country"`

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -298,6 +299,28 @@ func TestRefundsEndPaidOnlyWhenNoPaidPeriodIsLeft(t *testing.T) {
 	yearly := paid("tr_9", day(2027, 1, 10), 4900, billing.Metadata{Purpose: billing.PurposeUpgrade, Interval: billing.Yearly})
 	if st = billing.StandingOf([]billing.Payment{yearly}, nil, day(2027, 12, 1), grace); !st.PaidUntil.Equal(day(2028, 1, 10)) {
 		t.Fatalf("yearly: %+v", st)
+	}
+}
+
+func TestTheSmallBusinessRuleChargesNoVATButKeepsTheCountry(t *testing.T) {
+	tax := billing.Tax{Mode: billing.TaxSmallBusiness, Rates: billing.DefaultVATRates()}
+	v := tax.For(billing.Payment{Amount: eur(400), CardCountry: "AT"})
+	if v.Mode != billing.TaxSmallBusiness || v.Country != "AT" || v.Evidence != "card" || v.RateBasisPoints != 0 ||
+		v.Net.Cents != 400 || v.Tax.Cents != 0 {
+		t.Fatalf("small business: %+v", v)
+	}
+	tax.Mode = billing.TaxVAT
+	if v = tax.For(billing.Payment{Amount: eur(400), CardCountry: "AT"}); v.Mode != billing.TaxVAT || v.Tax.Cents != 67 || v.Net.Cents != 333 {
+		t.Fatalf("vat: %+v", v)
+	}
+	if m, err := billing.ParseTaxMode("vat"); err != nil || m != billing.TaxVAT {
+		t.Fatal("ParseTaxMode vat")
+	}
+	if _, err := billing.ParseTaxMode("Kleinunternehmer"); err == nil {
+		t.Fatal("an unknown mode was taken")
+	}
+	if abroad := billing.DefaultVATRates().Abroad(); slices.Contains(abroad, "DE") || !slices.Contains(abroad, "AT") || len(abroad) != 26 {
+		t.Fatalf("abroad: %v", abroad)
 	}
 }
 

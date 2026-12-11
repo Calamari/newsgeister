@@ -43,12 +43,11 @@ func main() {
 
 MOLLIE_API_KEY=test_fake
 MOLLIE_API_BASE=%s/v2
-BILLING_PRICE_MONTHLY=1.11
-BILLING_PRICE_YEARLY=11.11
 
-(The prices are made up, so nobody mistakes them for the real ones.) The
-fake calls the webhook URL the app gives with each payment, so the app's
-APP_URL (or BILLING_WEBHOOK_BASE_URL) must be reachable from here.
+The prices are the configured ones (4.00 and 40.00 EUR unless
+BILLING_PRICE_MONTHLY and BILLING_PRICE_YEARLY say otherwise). The fake
+calls the webhook URL the app gives with each payment, so the app's APP_URL
+(or BILLING_WEBHOOK_BASE_URL) must be reachable from here.
 `, fake.Base, fake.Base)
 
 	server := &http.Server{Handler: fake.Handler(), ReadHeaderTimeout: 10 * time.Second}

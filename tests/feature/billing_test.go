@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -39,8 +40,9 @@ const (
 )
 
 // fakeMollie is a Mollie account in memory (molliefake) and the settings
-// that point the app at it. Tests never reach Mollie.
-func fakeMollie(t *testing.T) (*molliefake.Fake, laraveltest.Option) {
+// that point the app at it, in the default tax mode (the small business
+// rule) unless more settings say otherwise. Tests never reach Mollie.
+func fakeMollie(t *testing.T, more ...map[string]string) (*molliefake.Fake, laraveltest.Option) {
 	t.Helper()
 	f := molliefake.New()
 	f.CancelableOpen = true
@@ -48,12 +50,17 @@ func fakeMollie(t *testing.T) (*molliefake.Fake, laraveltest.Option) {
 	t.Cleanup(server.Close)
 	f.Base = server.URL
 
-	return f, laraveltest.Env(map[string]string{
+	vars := map[string]string{
 		"MOLLIE_API_KEY":        "test_feature",
 		"MOLLIE_API_BASE":       server.URL + "/v2",
 		"BILLING_PRICE_MONTHLY": priceMonthly,
 		"BILLING_PRICE_YEARLY":  priceYearly,
-	})
+	}
+	for _, m := range more {
+		maps.Copy(vars, m)
+	}
+
+	return f, laraveltest.Env(vars)
 }
 
 // clockOf makes the fake's clock the app's, so traveling moves both.
@@ -623,18 +630,26 @@ func TestAChargebackIsPastDueAndANewMethodWithinTheGracePaysIt(t *testing.T) {
 		t.Fatal("paid again, but the grace still ended the subscription")
 	}
 	// Receipts: the first payment, the renewal (charged back later; its
-	// receipt stays) and the make-up, the last with Austria's VAT.
+	// receipt stays) and the make-up, the last paid with an Austrian card.
+	// Under the small business rule none shows VAT; each carries the note.
 	receipts := emails.Queued[billing.ReceiptMail]()
 	if len(receipts) != 3 {
 		t.Fatalf("%d receipts mailed, want 3", len(receipts))
 	}
 	last := receipts[2].Mailable
-	if last.Rate != "20 %" || last.Country != "AT" || last.Gross != "EUR 1.11" || last.Tax != "EUR 0.19" || receipts[2].Queue != "mail" {
+	if !last.SmallBusiness || last.Country != "AT" || last.Gross != "EUR 1.11" || receipts[2].Queue != "mail" {
 		t.Errorf("make-up receipt: %+v", last)
 	}
-	if !strings.Contains(last.Build().Text, "Quittung") || !strings.Contains(last.Build().Text, "Receipt") {
+	text := last.Build().Text
+	if !strings.Contains(text, "Quittung") || !strings.Contains(text, "Receipt") {
 		t.Error("the receipt must be in German and English")
 	}
+	if !strings.Contains(text, billing.SmallBusinessNoteDE) || !strings.Contains(text, billing.SmallBusinessNoteEN) ||
+		strings.Contains(text, "Umsatzsteuer 0") || strings.Contains(text, "including VAT") {
+		t.Errorf("a small business receipt shows no VAT and carries the § 19 note:\n%s", text)
+	}
+	client.ActingAs(&mara).Get("/settings").AssertProp("billing.smallBusiness", true).
+		AssertProp("billing.receipts.0.smallBusiness", true).AssertProp("billing.receipts.0.tax", "")
 
 	// The make-up paid for its subscription: switching and then cancelling
 	// it neither refunds the make-up nor starts a subscription from it.
@@ -728,8 +743,10 @@ func TestARepeatedCallQueuesAgainUnlessItsJobIsWaiting(t *testing.T) {
 	}
 }
 
+// In the vat mode (BILLING_TAX_MODE=vat) the receipts carry the VAT of the
+// buyer's country; the rest of the tests run under the small business rule.
 func TestReceiptsCarryTheVATAndAreNumberedWithoutGaps(t *testing.T) {
-	f, env := fakeMollie(t)
+	f, env := fakeMollie(t, map[string]string{"BILLING_TAX_MODE": "vat"})
 	client := tests.NewCommitting(t, env)
 	clockOf(f, client)
 	s := stamp()
@@ -1197,6 +1214,34 @@ func TestTheAdminSeesPlansAndSubscriptions(t *testing.T) {
 	})
 }
 
+func TestTheAdminSeesThisYearsPaymentsToOtherEUCountries(t *testing.T) {
+	f, env := fakeMollie(t)
+	client := tests.New(t, env)
+	clockOf(f, client)
+	admin := person(t, client, "boss", func(u *models.User) { u.IsAdmin = true })
+	subscribe(t, client, f, person(t, client, "mara"), billing.Monthly, molliefake.How{Method: "creditcard", Country: "DE"})
+	subscribe(t, client, f, person(t, client, "lea"), billing.Yearly, molliefake.How{Method: "creditcard", Country: "AT"})
+	jonas := person(t, client, "jonas")
+	refunded := upgrade(t, client, f, jonas, billing.Monthly)
+	_ = f.Pay(refunded, molliefake.How{Method: "directdebit", Country: "NL"})
+	flush(t, client, f)
+	if err := f.Chargeback(refunded); err != nil {
+		t.Fatal(err)
+	}
+	flush(t, client, f)
+
+	// 1.11 (DE) + 11.11 (AT) in all; the Dutch payment was charged back.
+	client.ActingAs(&admin).Get("/admin/people").AssertOK().
+		AssertProp("year.year", date.Now(client.Context()).Year()).AssertProp("year.all", 1222).
+		AssertProp("year.abroad", 1111).AssertProp("year.smallBusiness", true)
+	var country, mode string
+	_ = db.From(client.Context()).QueryRowContext(client.Context(),
+		`select vat_country, tax_mode from billing_payments where provider_payment_id = $1`, refunded).Scan(&country, &mode)
+	if country != "NL" || mode != "small_business" {
+		t.Errorf("the payment's evidence: %q in %q mode", country, mode)
+	}
+}
+
 func checkBilling(t *testing.T, vars map[string]string, production bool) error {
 	t.Helper()
 	app := config.App{Env: config.Local, Key: "base64:test"}
@@ -1219,9 +1264,12 @@ func TestBillingSettingsAreCheckedAtStartup(t *testing.T) {
 		"halfway in production":       {map[string]string{"MOLLIE_API_KEY": "live_x"}, true, "set up halfway"},
 		"no seller in production": {map[string]string{"MOLLIE_API_KEY": "live_x", "BILLING_PRICE_MONTHLY": "4.90",
 			"BILLING_PRICE_YEARLY": "49.00"}, true, "BILLING_BUSINESS_NAME"},
-		"not a key":     {map[string]string{"MOLLIE_API_KEY": "access_x"}, false, "not a Mollie API key"},
-		"not a price":   {map[string]string{"BILLING_PRICE_MONTHLY": "4,90"}, false, "BILLING_PRICE_MONTHLY"},
-		"a price below": {map[string]string{"BILLING_PRICE_YEARLY": "0.50"}, false, "BILLING_PRICE_YEARLY"},
+		"no tax number in production": {map[string]string{"MOLLIE_API_KEY": "live_x", "BILLING_BUSINESS_NAME": "x",
+			"BILLING_BUSINESS_ADDRESS": "y"}, true, "BILLING_BUSINESS_TAX_NUMBER"},
+		"an unknown tax mode": {map[string]string{"BILLING_TAX_MODE": "reverse"}, false, "BILLING_TAX_MODE"},
+		"not a key":           {map[string]string{"MOLLIE_API_KEY": "access_x"}, false, "not a Mollie API key"},
+		"not a price":         {map[string]string{"BILLING_PRICE_MONTHLY": "4,90"}, false, "BILLING_PRICE_MONTHLY"},
+		"a price below":       {map[string]string{"BILLING_PRICE_YEARLY": "0.50"}, false, "BILLING_PRICE_YEARLY"},
 	} {
 		if err := checkBilling(t, c.env, c.prod); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want an error saying %q", name, err, c.want)
@@ -1235,7 +1283,11 @@ func TestBillingSettingsAreCheckedAtStartup(t *testing.T) {
 		"the fake in development": {map[string]string{"MOLLIE_API_KEY": "test_x", "MOLLIE_API_BASE": "http://x",
 			"BILLING_PRICE_MONTHLY": "1.11", "BILLING_PRICE_YEARLY": "11.11"}, false},
 		"all of it in production": {map[string]string{"MOLLIE_API_KEY": "live_x", "BILLING_PRICE_MONTHLY": "4.90",
-			"BILLING_PRICE_YEARLY": "49.00", "BILLING_BUSINESS_NAME": "x", "BILLING_BUSINESS_ADDRESS": "y"}, true},
+			"BILLING_PRICE_YEARLY": "49.00", "BILLING_BUSINESS_NAME": "x", "BILLING_BUSINESS_ADDRESS": "y",
+			"BILLING_BUSINESS_TAX_NUMBER": "12/345/67890"}, true},
+		"the default prices and the vat mode in production": {map[string]string{"MOLLIE_API_KEY": "live_x",
+			"BILLING_BUSINESS_NAME": "x", "BILLING_BUSINESS_ADDRESS": "y", "BILLING_BUSINESS_VAT_ID": "DE123",
+			"BILLING_TAX_MODE": "vat"}, true},
 	} {
 		if err := checkBilling(t, c.env, c.prod); err != nil {
 			t.Errorf("%s: %v", name, err)

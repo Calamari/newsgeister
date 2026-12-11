@@ -628,7 +628,7 @@ func sync(ctx context.Context, userID int64, client billing.Provider) error {
 		if err := db.Transaction(ctx, func(ctx context.Context) error {
 			written, changed, plan, receipts, err = svc.Store.FinishBillingSync(ctx, userID, start, store.BillingSync{
 				Provider: client.Name(), Standing: st, Subscriptions: a.subs, Payments: a.payments,
-				PaymentMethod: method, VAT: svc.Billing.VAT,
+				PaymentMethod: method, Tax: svc.Billing.Tax,
 			})
 			return err
 		}); err != nil {

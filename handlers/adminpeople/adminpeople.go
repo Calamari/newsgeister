@@ -8,10 +8,12 @@ import (
 	"context"
 	"strconv"
 
+	"go.laravel.com/date"
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
 
 	"app/billing"
+	internalbilling "app/internal/billing"
 	"app/internal/domain"
 	"app/services"
 )
@@ -55,6 +57,15 @@ func Index(r *web.Request) *web.Response {
 		"counts": func(ctx context.Context) (map[string]int64, error) {
 			paid, all, err := st.CountPlans(ctx)
 			return map[string]int64{"paid": paid, "all": all}, err
+		},
+		// What people paid this calendar year, and how much of it to other
+		// EU countries: under the small business rule that total decides
+		// when the rule stops working (docs/how-to/billing.md).
+		"year": func(ctx context.Context) (map[string]any, error) {
+			cfg := services.From(ctx).Billing
+			y, err := st.BillingYearOf(ctx, date.Now(ctx).UTC().Year(), cfg.Tax.Rates.Abroad())
+			return map[string]any{"year": y.Year, "all": y.All.Cents, "abroad": y.Abroad.Cents,
+				"smallBusiness": cfg.Tax.Mode != internalbilling.TaxVAT}, err
 		},
 	})
 }
