@@ -110,13 +110,18 @@ func Web(route *routing.Router, cfg *config.Config) {
 	// signed for one person and story and records their open; the
 	// unsubscribe code is signed per person. The unsubscribe POST is RFC
 	// 8058 one-click from a mail client, without a CSRF token.
-	route.Get("/d/{token}", digestlinks.Show).Name("digest.links.show").
-		Middleware(middleware.ThrottlePerMinute(120).WithBucket("digest-links"))
+	//
+	// A story link always redirects: over its limit (120 a minute per
+	// client, in the handler) it only stops recording. The unsubscribe is
+	// limited per code in the handler (10 a minute), since one-click POSTs
+	// of many people come from a mail provider's few servers; the limit
+	// per client here is only against floods.
+	route.Get("/d/{token}", digestlinks.Show).Name("digest.links.show")
 	route.Get("/digest/unsubscribe/{code}", digestunsubscribes.Show).Name("digest.unsubscribes.show").
-		Middleware(middleware.ThrottlePerMinute(30).WithBucket("digest-unsubscribes"))
+		Middleware(middleware.ThrottlePerMinute(600).WithBucket("digest-unsubscribes"))
 	route.Post("/digest/unsubscribe/{code}", digestunsubscribes.Store).Name("digest.unsubscribes.store").
 		Without(middleware.ValidateCSRFToken{}).
-		Middleware(middleware.ThrottlePerMinute(30).WithBucket("digest-unsubscribes"))
+		Middleware(middleware.ThrottlePerMinute(600).WithBucket("digest-unsubscribes"))
 
 	route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(route *routing.Router) {
 		route.Get("/login", sessions.Create).Name("login")

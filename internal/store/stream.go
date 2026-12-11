@@ -444,7 +444,8 @@ func (s *Store) activeSubscriptions(ctx context.Context, userID int64) (map[int6
 }
 
 // SourceAffinity is the person's leaning towards one of their sources from
-// their votes and opens, -1 to 1, and how many of its stories they opened.
+// their votes and opens, -1 to 1, and how many of its stories they opened
+// (an open from a digest's link counting half, rounded down).
 type SourceAffinity struct {
 	Affinity float64
 	Opens    int
@@ -457,9 +458,15 @@ func (s *Store) SourceAffinities(ctx context.Context, userID int64, since time.T
 		with votes as (
 			select i.source_id, sum(v.value)::int as total from votes v join items i on i.id = v.item_id
 			where v.user_id = $1 and v.updated_at >= $2 group by i.source_id
+		), opened as (
+			-- Each story counts once, as its strongest open: a full one from
+			-- the app, half of one from a digest's link (a link in an email
+			-- says less about a source than choosing it in the stream).
+			select item_id, max(case when meta ->> 'from' = 'digest' then 0.5 else 1 end) as weight
+			from events where user_id = $1 and kind = 'open' and at >= $2 group by item_id
 		), opens as (
-			select i.source_id, count(distinct ev.item_id)::int as total from events ev join items i on i.id = ev.item_id
-			where ev.user_id = $1 and ev.kind = 'open' and ev.at >= $2 group by i.source_id
+			select i.source_id, sum(o.weight)::float8 as total from opened o join items i on i.id = o.item_id
+			group by i.source_id
 		)
 		select coalesce(v.source_id, o.source_id), coalesce(v.total, 0), coalesce(o.total, 0)
 		from votes v full join opens o on o.source_id = v.source_id`,
@@ -472,11 +479,12 @@ func (s *Store) SourceAffinities(ctx context.Context, userID int64, since time.T
 	affinities := map[int64]SourceAffinity{}
 	for rows.Next() {
 		var source int64
-		var votes, opens int
+		var votes int
+		var opens float64
 		if err := rows.Scan(&source, &votes, &opens); err != nil {
 			return nil, err
 		}
-		affinities[source] = SourceAffinity{Affinity: rank.Affinity(votes, opens), Opens: opens}
+		affinities[source] = SourceAffinity{Affinity: rank.Affinity(votes, opens), Opens: int(opens)}
 	}
 
 	return affinities, rows.Err()
