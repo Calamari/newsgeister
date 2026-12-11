@@ -34,7 +34,9 @@ type LabelStore interface {
 	Article(ctx context.Context, id int64) (Article, error)
 	// ActiveLabels are the labels in use, for every article.
 	ActiveLabels(ctx context.Context) ([]rubric.Label, error)
-	// CheckedLabels are the labels the labeller has answered for the item.
+	// CheckedLabels are the labels the labeller has answered for the item;
+	// for a trusted labeller, those any trusted labeller (the scorer
+	// included) has answered.
 	CheckedLabels(ctx context.Context, id int64, labeller string) ([]string, error)
 	// SaveLabels adds the labeller's answer to what it answered before.
 	SaveLabels(ctx context.Context, id int64, labels Labels) error

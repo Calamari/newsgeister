@@ -130,18 +130,16 @@ func generationKey(userID int64) string {
 	return fmt.Sprintf("stream.generation:%d", userID)
 }
 
+// cacheKey carries the person's generation and the global label
+// generation (jobs.LabelsChanged).
 func cacheKey(ctx context.Context, userID int64, visit time.Time) (string, error) {
 	generation, _, err := cache.Get[int64](ctx, generationKey(userID))
+	if err != nil {
+		return "", err
+	}
+	labels, err := jobs.LabelsGeneration(ctx)
 
-	return fmt.Sprintf("stream:%d:%d:%d", userID, visit.UnixMicro(), generation), err
-}
-
-// Generation is the person's ranking generation, which Forget moves on:
-// caches of what depends on their rules and settings carry it in the key.
-func Generation(ctx context.Context, userID int64) (int64, error) {
-	generation, _, err := cache.Get[int64](ctx, generationKey(userID))
-
-	return generation, err
+	return fmt.Sprintf("stream:%d:%d:%d:%d", userID, visit.UnixMicro(), generation, labels), err
 }
 
 // Forget drops the person's cached rankings on all their devices, so that

@@ -1,6 +1,8 @@
 package feature_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -10,7 +12,9 @@ import (
 	"go.laravel.com/laraveltest"
 
 	"app/database/factories"
+	"app/internal/ai/decide"
 	"app/models"
+	"app/services"
 	"app/tests"
 )
 
@@ -109,7 +113,7 @@ func TestNewLabelsAreLimitedPerPersonAndDay(t *testing.T) {
 	client.AssertDatabaseCount("labels", 15)
 }
 
-func TestNewStoriesGetTheirLabelsFromTheLabellerInEnrichment(t *testing.T) {
+func TestNewStoriesGetTheirLabelsFromTheLabellerInAJobOfTheirOwn(t *testing.T) {
 	client := tests.New(t, laraveltest.Env(map[string]string{"ANTHROPIC_API_KEY": "test-key"}))
 	exec(t, client.Context(), `insert into labels (key, description, created_at) values ('night_bus', 'The article is about night buses.', now())`)
 	site := newsSite(t)
@@ -131,6 +135,34 @@ func TestNewStoriesGetTheirLabelsFromTheLabellerInEnrichment(t *testing.T) {
 		t.Errorf("%d ready items without labels", unlabelled)
 	}
 	client.AssertDatabaseHas("ai_calls", db.Values{"task": "labels"})
+}
+
+// failingLabeller is a language model labeller whose every call fails.
+type failingLabeller struct{}
+
+func (failingLabeller) Name() string { return "llm-haiku" }
+
+func (failingLabeller) Decide(context.Context, string, []decide.Question) (decide.Decision, error) {
+	return decide.Decision{}, errors.New("labeller down")
+}
+
+func TestALabellingFailureNeverHoldsUpOrFailsAStory(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"ANTHROPIC_API_KEY": "test-key"}))
+	services.From(client.Context()).Enricher.Labeller = failingLabeller{}
+	site := newsSite(t)
+	addSource(t, client, site.URL+"/feed.xml")
+	client.Command("fetcher:run --once").AssertSuccessful()
+
+	ctx := client.Context()
+	var states string
+	_ = db.From(ctx).QueryRowContext(ctx, `select string_agg(state, ' ' order by id) from items`).Scan(&states)
+	// The third article repeats the first: dedup's job, not labelling's.
+	if states != "ready ready duplicate" {
+		t.Errorf("states %q", states)
+	}
+	// The scorer's rubric labels are there; the labeller's are not yet.
+	client.AssertDatabaseHas("item_labels", db.Values{"labeller": "llm-sonnet"})
+	client.AssertDatabaseMissing("item_labels", db.Values{"labeller": "llm-haiku"})
 }
 
 func TestWithoutALabellerLabelRulesWaitAndNoStoryGetsLabels(t *testing.T) {
@@ -186,4 +218,42 @@ func TestAdminsReviewLabelsWithoutSeeingWhoAskedForThem(t *testing.T) {
 	}
 	operator.PatchJSON(fmt.Sprintf("/admin/labels/%d", crypto), map[string]any{"active": false}).AssertRedirectBack()
 	client.AssertDatabaseHas("labels", db.Values{"id": crypto, "active": false})
+}
+
+func TestTheLabellerAsksOnlyTheLabelsTheScorerDidntAnswer(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"ANTHROPIC_API_KEY": "test-key"}))
+	exec(t, client.Context(), `insert into labels (key, description, created_at) values ('night_bus', 'The article is about night buses.', now())`)
+	site := newsSite(t)
+	addSource(t, client, site.URL+"/feed.xml")
+	client.Command("fetcher:run --once").AssertSuccessful()
+
+	ctx := client.Context()
+	rows, err := db.From(ctx).QueryContext(ctx, `
+		select labeller, cardinality(checked), 'night_bus' = any(checked) from item_labels
+		where item_id = (select min(id) from items where state = 'ready') order by labeller`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var answers []string
+	for rows.Next() {
+		var labeller string
+		var n int
+		var night bool
+		if err := rows.Scan(&labeller, &n, &night); err != nil {
+			t.Fatal(err)
+		}
+		answers = append(answers, fmt.Sprintf("%s:%d:%v", labeller, n, night))
+	}
+	// The scorer answered the rubric's 15 labels, the labeller only the new
+	// one; together they are the story's trusted labels.
+	if strings.Join(answers, " ") != "llm-haiku:1:true llm-sonnet:15:false" {
+		t.Errorf("answers %v", answers)
+	}
+	var checked int
+	_ = db.From(ctx).QueryRowContext(ctx, `select cardinality(labels_checked) from item_enrichments
+		where item_id = (select min(id) from items where state = 'ready')`).Scan(&checked)
+	if checked != 16 {
+		t.Errorf("%d labels checked, want 16", checked)
+	}
 }

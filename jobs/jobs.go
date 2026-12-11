@@ -15,6 +15,7 @@ var All = []any{
 	PickEvalSample{},
 	DiscoverSource{},
 	BackfillLabel{},
+	LabelItem{},
 	RollUpStats{},
 	PruneConversations{},
 }

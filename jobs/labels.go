@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"go.laravel.com/cache"
 	"go.laravel.com/date"
 	"go.laravel.com/queue"
 
@@ -14,8 +15,8 @@ import (
 	"app/services"
 )
 
-// QueueLabels takes the backfills of new labels, behind ingest and
-// enrichment: new stories are labelled in enrichment first.
+// QueueLabels takes the labelling of new stories and the backfills of new
+// labels, behind ingest and enrichment, so that labels never hold a story up.
 const QueueLabels = "labels"
 
 // backfillBatch is how many stories one run of a backfill labels.
@@ -54,7 +55,10 @@ func (j BackfillLabel) Handle(ctx context.Context) error {
 		return err
 	}
 	if len(ids) == 0 {
-		return svc.Store.FinishLabelBackfill(ctx, label.ID)
+		if err := svc.Store.FinishLabelBackfill(ctx, label.ID); err != nil {
+			return err
+		}
+		return LabelsChanged(ctx, true)
 	}
 	for _, id := range ids {
 		err := enrich.Label(ctx, svc.Store, labeller, id)
@@ -69,7 +73,81 @@ func (j BackfillLabel) Handle(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := LabelsChanged(ctx, false); err != nil {
+		return err
+	}
 	_, err = queue.Dispatch(ctx, j)
+
+	return err
+}
+
+// LabelItem asks the labeller about the global labels of a ready item, in
+// a job of its own on the labels queue: labelling never holds an item up
+// or fails it. A failure is logged and retried; when the retries run out
+// the item simply has no labels yet, and a backfill or the next label
+// change asks again.
+type LabelItem struct {
+	ItemID int64 `json:"item_id"`
+}
+
+func (LabelItem) JobName() string { return "items.label" }
+
+func (LabelItem) JobOptions() queue.Options {
+	return queue.Options{
+		Queue:     QueueLabels,
+		RetryFor:  6 * time.Hour,
+		MaxErrors: 10,
+		Backoff:   []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour},
+		Timeout:   5 * time.Minute,
+	}
+}
+
+func (j LabelItem) Handle(ctx context.Context) error {
+	return withItemLock(ctx, "items.label", j.ItemID, func(ctx context.Context) error {
+		err := services.From(ctx).Enricher.Label(ctx, j.ItemID)
+		if errors.Is(err, ai.ErrDisabled) {
+			slog.WarnContext(ctx, "Labelling waits for a disabled labeller.", "item", j.ItemID, "error", err)
+			return nil
+		}
+		if err != nil {
+			slog.WarnContext(ctx, "Labelling failed; it is retried.", "item", j.ItemID, "error", err)
+			return failIfPermanent(err)
+		}
+
+		return LabelsChanged(ctx, false)
+	})
+}
+
+func (j LabelItem) Failed(ctx context.Context, err error) error {
+	slog.ErrorContext(ctx, "Labelling gave up; the item stays without labels until it is asked again.", "item", j.ItemID, "error", err)
+
+	return nil
+}
+
+// labelsGenerationKey holds the global label generation: the streams'
+// cached rankings carry it in their keys, since rules match labels.
+const labelsGenerationKey = "stream.labels.generation"
+
+// LabelsGeneration is the global label generation.
+func LabelsGeneration(ctx context.Context) (int64, error) {
+	generation, _, err := cache.Get[int64](ctx, labelsGenerationKey)
+
+	return generation, err
+}
+
+// LabelsChanged moves the global label generation on, so that rankings
+// cached before match the new labels. Labelled stories move it at most
+// once a minute (now false), so that a busy labeller doesn't empty every
+// cache; a finished backfill and a label turned on, off or merged move it
+// at once.
+func LabelsChanged(ctx context.Context, now bool) error {
+	if !now {
+		first, err := cache.Add(ctx, labelsGenerationKey+".recent", true, time.Minute)
+		if err != nil || !first {
+			return err
+		}
+	}
+	_, err := cache.IncrementOrAdd(ctx, labelsGenerationKey, 1, 30*24*time.Hour)
 
 	return err
 }

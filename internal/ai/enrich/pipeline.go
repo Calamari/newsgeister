@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -109,6 +110,9 @@ type Pipeline struct {
 type Next struct {
 	Summary bool
 	Shadow  bool
+	// Labels: the labeller answers the item's global labels in a job of
+	// its own, after the item is ready, so that it can't hold the item up.
+	Labels bool
 }
 
 // Enrich takes item id from extracted to ready. A ready item from before
@@ -141,11 +145,6 @@ func (p *Pipeline) Enrich(ctx context.Context, id int64) (Next, error) {
 	if err := p.embed(ctx, article); err != nil {
 		return Next{}, err
 	}
-	if p.Labeller != nil {
-		if err := label(ctx, p.Store, p.Labeller, article); err != nil && !errors.Is(err, ai.ErrDisabled) {
-			return Next{}, err
-		}
-	}
 	if err := p.Store.MarkReady(ctx, id); err != nil {
 		return Next{}, err
 	}
@@ -153,7 +152,7 @@ func (p *Pipeline) Enrich(ctx context.Context, id int64) (Next, error) {
 		return Next{}, err
 	}
 
-	var next Next
+	next := Next{Labels: p.Labeller != nil}
 	if p.Shadow != nil && InShare(id, p.ShadowShare) {
 		_, done, err := p.Store.StoredScore(ctx, id, p.Shadow.Name(), rubric.Version)
 		if err != nil {
@@ -177,8 +176,45 @@ func (p *Pipeline) signals(ctx context.Context, article Article) error {
 	if err != nil {
 		return err
 	}
+	if err := p.Store.SaveSignals(ctx, article.ID, score); err != nil {
+		return err
+	}
 
-	return p.Store.SaveSignals(ctx, article.ID, score)
+	return p.rubricLabels(ctx, article.ID, score)
+}
+
+// rubricLabels keeps a language model scorer's answers to the rubric's
+// labels as that labeller's (trusted) labels, so that the labeller asks
+// only the other global labels: no label is asked twice.
+func (p *Pipeline) rubricLabels(ctx context.Context, id int64, score Score) error {
+	if score.Error != "" || !Trusted(score.Scorer) {
+		return nil
+	}
+	answer := Labels{Labeller: score.Scorer, Model: score.Model, Trusted: true, Labels: score.Labels, Checked: []string{}}
+	if answer.Labels == nil {
+		answer.Labels = []string{}
+	}
+	for question := range score.Confidences {
+		if key, ok := strings.CutPrefix(question, "label_"); ok {
+			answer.Checked = append(answer.Checked, key)
+		}
+	}
+	if len(answer.Checked) == 0 {
+		return nil
+	}
+	slices.Sort(answer.Checked)
+
+	return p.Store.SaveLabels(ctx, id, answer)
+}
+
+// Label asks the labeller about the global labels no trusted labeller has
+// answered for the item yet; without a labeller it does nothing.
+func (p *Pipeline) Label(ctx context.Context, id int64) error {
+	if p.Labeller == nil {
+		return nil
+	}
+
+	return Label(ctx, p.Store, p.Labeller, id)
 }
 
 // unusable records that the scorer gave no usable answer and turns to the

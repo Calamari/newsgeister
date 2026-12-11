@@ -29,14 +29,20 @@ func (s *Store) ActiveLabels(ctx context.Context) ([]rubric.Label, error) {
 	return labels, rows.Err()
 }
 
-// CheckedLabels are the labels the labeller has answered for the item.
+// trustedLabellers matches the item_labels rows of the trusted (language
+// model) labellers: enrich.Trusted.
+const trustedLabellers = `labeller like 'llm-%'`
+
+// CheckedLabels are the labels the labeller has answered for the item; for
+// a trusted labeller, those any trusted labeller has answered (the
+// language model scorer answers the rubric's labels).
 func (s *Store) CheckedLabels(ctx context.Context, id int64, labeller string) ([]string, error) {
 	var checked string
 	err := s.db(ctx).QueryRowContext(ctx, `
-		select array_to_string(checked, chr(31)) from item_labels where item_id = $1 and labeller = $2`, id, labeller).Scan(&checked)
-	if isNoRows(err) {
-		return nil, nil
-	}
+		select coalesce(array_to_string(array(
+			select distinct k from item_labels, unnest(checked) k
+			where item_id = $1 and (labeller = $2 or ($3 and `+trustedLabellers+`)) order by 1), chr(31)), '')`,
+		id, labeller, enrich.Trusted(labeller)).Scan(&checked)
 
 	return splitList(checked), err
 }
@@ -64,11 +70,21 @@ func (s *Store) SaveLabels(ctx context.Context, id int64, l enrich.Labels) error
 	if err != nil || !l.Trusted || len(l.Checked) == 0 {
 		return err
 	}
-	_, err = s.exec(ctx, `
+	return s.refreshTrustedLabels(ctx, []int64{id})
+}
+
+// refreshTrustedLabels sets the items' trusted labels, which the stream
+// reads, to all the trusted labellers' answers together.
+func (s *Store) refreshTrustedLabels(ctx context.Context, ids []int64) error {
+	_, err := s.exec(ctx, `
 		insert into item_enrichments (item_id, trusted_labels, labels_checked, created_at, updated_at)
-		select item_id, labels, checked, $3, $3 from item_labels where item_id = $1 and labeller = $2
+		select il.item_id,
+			array(select distinct k from item_labels t, unnest(t.labels) k where t.item_id = il.item_id and t.`+trustedLabellers+` order by 1),
+			array(select distinct k from item_labels t, unnest(t.checked) k where t.item_id = il.item_id and t.`+trustedLabellers+` order by 1),
+			$2, $2
+		from (select distinct item_id from item_labels where item_id = any($1::bigint[]) and `+trustedLabellers+`) il
 		on conflict (item_id) do update set trusted_labels = excluded.trusted_labels, labels_checked = excluded.labels_checked`,
-		id, l.Labeller, now)
+		ids, s.now(ctx))
 
 	return err
 }
@@ -142,20 +158,6 @@ func (s *Store) LabelByID(ctx context.Context, id int64) (LabelInfo, bool, error
 	}
 
 	return l, err == nil, err
-}
-
-// ActiveLabelKeys are the keys of the active labels.
-func (s *Store) ActiveLabelKeys(ctx context.Context) (map[string]bool, error) {
-	labels, err := s.ActiveLabels(ctx)
-	if err != nil {
-		return nil, err
-	}
-	keys := make(map[string]bool, len(labels))
-	for _, l := range labels {
-		keys[l.Key] = true
-	}
-
-	return keys, nil
 }
 
 // LabelsCreatedSince counts the labels the person's rules created since.

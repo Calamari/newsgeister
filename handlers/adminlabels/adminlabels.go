@@ -9,6 +9,8 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
 
+	"app/agent"
+	"app/jobs"
 	"app/services"
 )
 
@@ -34,7 +36,8 @@ type Change struct {
 	Active bool `json:"active"`
 }
 
-// Update turns a label on or off.
+// Update turns a label on or off. Turned on again, the label's backfill
+// asks about it for the stories of the last days.
 func Update(r *web.Request) *web.Response {
 	id, err := r.PathInt("label")
 	if err != nil {
@@ -60,6 +63,16 @@ func Update(r *web.Request) *web.Response {
 	}
 	if !found {
 		return web.Abort(http.StatusNotFound)
+	}
+	if form.Active {
+		if err := agent.StartBackfill(r, int64(id)); err != nil {
+			return web.Fail(err)
+		}
+	}
+	// Rules on the label match nothing while it is off: every stream ranks
+	// again.
+	if err := jobs.LabelsChanged(r, true); err != nil {
+		return web.Fail(err)
 	}
 
 	return web.Back()

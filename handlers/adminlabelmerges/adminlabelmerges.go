@@ -11,6 +11,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/jobs"
 	"app/services"
 	"app/stream"
 )
@@ -63,6 +64,9 @@ func Store(r *web.Request) *web.Response {
 		if err := stream.Forget(r, user); err != nil {
 			return web.Fail(err)
 		}
+	}
+	if err := jobs.LabelsChanged(r, true); err != nil {
+		return web.Fail(err)
 	}
 
 	return web.Back()

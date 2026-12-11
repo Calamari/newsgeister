@@ -214,6 +214,26 @@ func plural(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
+// StartBackfill has the labeller ask about the label for the ready stories
+// of the last days (jobs.BackfillLabel); without a labeller it does
+// nothing.
+func StartBackfill(ctx context.Context, labelID int64) error {
+	svc := services.From(ctx)
+	if svc.Enricher.Labeller == nil {
+		return nil
+	}
+	label, found, err := svc.Store.LabelByID(ctx, labelID)
+	if err != nil || !found {
+		return err
+	}
+	if _, err := svc.Store.StartLabelBackfill(ctx, label.ID, label.Key, date.Now(ctx).Add(-svc.Labels.BackfillWindow), svc.Enricher.Labeller.Name()); err != nil {
+		return err
+	}
+	_, err = queue.Dispatch(ctx, jobs.BackfillLabel{LabelID: label.ID})
+
+	return err
+}
+
 // createRule stores a checked rule: its new labels first (each with its
 // backfill), then the rule. The stream ranks with it from the next request.
 func createRule(ctx context.Context, user *models.User, r rules.Rule, labels []llm.NewLabel) (int64, error) {
@@ -235,14 +255,10 @@ func createRule(ctx context.Context, user *models.User, r rules.Rule, labels []l
 		if err != nil {
 			return 0, err
 		}
-		if !created || svc.Enricher.Labeller == nil {
-			continue
-		}
-		if _, err := svc.Store.StartLabelBackfill(ctx, id, l.Key, date.Now(ctx).Add(-svc.Labels.BackfillWindow), svc.Enricher.Labeller.Name()); err != nil {
-			return 0, err
-		}
-		if _, err := queue.Dispatch(ctx, jobs.BackfillLabel{LabelID: id}); err != nil {
-			return 0, err
+		if created {
+			if err := StartBackfill(ctx, id); err != nil {
+				return 0, err
+			}
 		}
 	}
 	for _, key := range r.Labels() {
