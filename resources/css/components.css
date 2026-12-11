@@ -197,11 +197,16 @@
     .app-sidenav:not(.app-sidenav--open) {
         display: none;
     }
-    /* In one column a side tile puts its picture on top, like a tall tile. */
-    .app-tile--side {
+    /*
+     * In one column a side tile puts its picture on top, like a tall tile:
+     * ours (StreamTile) and the design system's Mosaic's alike.
+     */
+    .app-tile--side,
+    .ng-mosaic .ng-tile--side {
         flex-direction: column;
     }
-    .app-tile--side .ng-cover--side {
+    .app-tile--side .ng-cover--side,
+    .ng-mosaic .ng-tile--side .ng-cover--side {
         width: auto;
         aspect-ratio: 5 / 2;
     }

@@ -3,6 +3,7 @@ import type { NavItem } from '@ds';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
+import type { TermsUpdate } from '../types/app';
 import { Footer } from './Footer';
 import { Notice, NoticeBox, toastLink } from './Notice';
 import { usePhoneNav } from './PhoneNav';
@@ -26,9 +27,13 @@ interface Props {
     children?: ReactNode;
 }
 
-/** The banner about new terms: non-blocking, with what changed and an Accept button. */
-export function TermsBanner() {
-    const { termsUpdate } = usePage().props;
+/**
+ * The banner about new terms: non-blocking, with what changed and an Accept
+ * button. It shows the page's `termsUpdate` unless given an `update`.
+ */
+export function TermsBanner({ update }: { update?: TermsUpdate }) {
+    const page = usePage().props.termsUpdate;
+    const termsUpdate = update ?? page;
     if (!termsUpdate) {
         return null;
     }
