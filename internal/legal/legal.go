@@ -11,6 +11,8 @@ import (
 	"strings"
 	"text/template"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
@@ -72,6 +74,27 @@ var CurrentTerms = Terms{
 
 // Pages are the legal pages, by their path.
 var Pages = []string{"impressum", "privacy", "terms"}
+
+// Plain makes s plain text inside the pages' Markdown: every ASCII
+// punctuation character is escaped, so a value from config can't become a
+// link, emphasis, a heading or a list, and each line break becomes a hard
+// line break, so an address keeps its lines.
+func Plain(s string) string {
+	var b strings.Builder
+	for i, line := range strings.Split(s, "\n") {
+		if i > 0 {
+			b.WriteString("\\\n")
+		}
+		for _, r := range line {
+			if r < utf8.RuneSelf && (unicode.IsPunct(r) || unicode.IsSymbol(r)) {
+				b.WriteByte('\\')
+			}
+			b.WriteRune(r)
+		}
+	}
+
+	return b.String()
+}
 
 // Placeholder marks a value that config doesn't set, so a local page shows
 // clearly what is missing. Production renders no placeholder: the required

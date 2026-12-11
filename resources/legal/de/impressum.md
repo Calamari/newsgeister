@@ -13,13 +13,19 @@ fassungen (Art. 50 Abs. 4 KI-Verordnung).
 
 Angaben gemäß § 5 Digitale-Dienste-Gesetz (DDG):
 
-{{.Operator.Name}}  
+{{.Operator.Name}}{{with .Operator.Form}}, {{.}}{{end}}  
 {{.Operator.Address}}
-
+{{with .Operator.Representative}}
+Vertreten durch: {{.}}
+{{end}}{{with .Operator.Register}}
+Registereintrag: {{.}}
+{{end}}
 ## Kontakt
 
 E-Mail: {{.Operator.Email}}  
 {{with .Operator.Phone}}Telefon: {{.}}{{end}}
+
+Oder schreib uns über das [Kontaktformular](/contact).
 
 {{with .Operator.VATID}}Umsatzsteuer-Identifikationsnummer gemäß § 27a UStG: {{.}}
 {{end}}
@@ -28,7 +34,7 @@ E-Mail: {{.Operator.Email}}
 Verantwortlich gemäß § 18 Abs. 2 Medienstaatsvertrag (MStV) für die Inhalte, die {{.AppName}} selbst schreibt, etwa die Zusammenfassungen von Artikeln:
 
 {{.Operator.EditorialResponsible}}  
-{{.Operator.Address}}
+{{.Operator.EditorialAddress}}
 
 Die Zusammenfassungen („Was“) und die Bewertungen (Fakten, Hype, KI) erstellen Sprachmodelle automatisch; sie sind als solche gekennzeichnet und können falsch sein. Die Artikel selbst gehören ihren Verlagen; {{.AppName}} zeigt den Titel, einen kurzen Auszug von höchstens {{.ExcerptLength}} Zeichen und einen Link zum Original.
 

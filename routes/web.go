@@ -34,6 +34,7 @@ import (
 	"app/handlers/cancellations"
 	"app/handlers/checkouts"
 	"app/handlers/comments"
+	"app/handlers/contacts"
 	"app/handlers/deletions"
 	"app/handlers/devcomponents"
 	"app/handlers/devmail"
@@ -92,6 +93,11 @@ func Web(route *routing.Router, cfg *config.Config) {
 	for _, page := range legal.Pages {
 		route.Get("/"+page, legalpages.Show).Name("legal." + page)
 	}
+	// The contact form, linked from the Impressum: it mails LEGAL_EMAIL.
+	route.Get("/contact", contacts.Show).Name("contact.show").
+		Middleware(middleware.ThrottlePerMinute(60).WithBucket("contact-form"))
+	route.Post("/contact", contacts.Store).Name("contact.store").
+		Middleware(middleware.ThrottlePerMinute(5).WithBucket("contact"))
 	route.Post("/locale", locales.Store).Name("locale.store").
 		Middleware(middleware.ThrottlePerMinute(30).WithBucket("locale"))
 	route.Get("/handles/{handle}", handles.Show).

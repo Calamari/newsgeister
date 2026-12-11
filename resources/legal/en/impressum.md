@@ -12,13 +12,19 @@ for the AI summaries (Art. 50 (4) AI Act).
 
 Information under § 5 of the German Digital Services Act (DDG):
 
-{{.Operator.Name}}  
+{{.Operator.Name}}{{with .Operator.Form}}, {{.}}{{end}}  
 {{.Operator.Address}}
-
+{{with .Operator.Representative}}
+Represented by: {{.}}
+{{end}}{{with .Operator.Register}}
+Register entry: {{.}}
+{{end}}
 ## Contact
 
 Email: {{.Operator.Email}}  
 {{with .Operator.Phone}}Phone: {{.}}{{end}}
+
+Or write to us with the [contact form](/contact).
 
 {{with .Operator.VATID}}VAT identification number under § 27a UStG: {{.}}
 {{end}}
@@ -27,7 +33,7 @@ Email: {{.Operator.Email}}
 Responsible under § 18 (2) of the German Interstate Media Treaty (MStV) for the content {{.AppName}} writes itself, such as the summaries of articles:
 
 {{.Operator.EditorialResponsible}}  
-{{.Operator.Address}}
+{{.Operator.EditorialAddress}}
 
 The summaries ("What") and the scores (Facts, Hype, AI) are generated automatically by language models and marked as such. They can be wrong. The articles themselves belong to their publishers; {{.AppName}} shows their title, a short excerpt of at most {{.ExcerptLength}} characters and a link to the original.
 

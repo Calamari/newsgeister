@@ -24,6 +24,7 @@ Password reset works the same way: http://127.0.0.1:8000/forgot-password, then t
 - Reserved words (`admin`, `support`, route names, …) are in `internal/domain/reserved_handles.txt`, one per line; `#` starts a comment. A handle that starts with a reserved word and `_` (`admin_team`) is reserved too.
 - The forms check availability as you type (`GET /handles/{handle}`, 60 a minute per client).
 - After a rename the old handle stays reserved for its former owner for 90 days (`handle_reservations`); they can take it back, nobody else can. Since every rename holds a handle, a handle can change once a day.
+- **Accepted:** once the 90 days are over, the old handle is free, and someone else can take it. Old links to `/@old/recommends` (in emails, bookmarks, other sites) then lead to the new owner's page. We don't redirect old handles or keep them forever: a handle is how people find each other, and holding every former handle would let one person take many. This is a product decision, not a bug (phase 8a review, Minor 14).
 - Others only ever see the handle. The email appears only in the owner's Settings.
 
 ## Changing the email

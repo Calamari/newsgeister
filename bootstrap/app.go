@@ -1,7 +1,9 @@
 package bootstrap
 
 import (
+	"context"
 	"errors"
+	"html/template"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/auth"
@@ -61,6 +63,11 @@ func Options() laravel.Options {
 			m.Web.Append(security.ExpiredPage{}, middleware.ValidateCSRFToken{})
 		},
 		Views: resources.Views,
+		// <html lang> is the language the page is written in: the guest
+		// pages follow the request's language, the others are English.
+		ViewFuncs: func(context.Context) template.FuncMap {
+			return template.FuncMap{"pageLang": legal.PageLang}
+		},
 		// Invite addresses are other people's: an invalid recommend form
 		// must not keep them in the session as old input.
 		Errors: web.Errors{DontFlash: []string{"emails"}},
@@ -77,6 +84,7 @@ func Options() laravel.Options {
 
 		Services: laravel.BuildServices(services.New),
 		Configure: func(cfg *config.Config, env *config.Env) {
+			services.ConfigureApp(cfg, env)
 			mailers.Configure(cfg, env)
 			security.Configure(cfg)
 		},

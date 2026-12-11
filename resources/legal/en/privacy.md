@@ -1,10 +1,17 @@
 {{/*
 DRAFT for a lawyer's review (phase 8a). Not legal advice. Points to check:
-the legal basis named for each purpose, the transfer basis for Anthropic
-(Art. 46 GDPR or an adequacy decision; check Anthropic's current DPA), the
-retention periods (they come from internal/domain/retention.go, so change
-them there), the receipts' period (8 years since BEG IV; a tax adviser
-should confirm), and the cookie section (§ 25 TDDDG).
+the legal basis named for each purpose; the transfer basis for Anthropic
+(the EU-US Data Privacy Framework, Art. 45 GDPR, if Anthropic is certified
+under it, with the standard contractual clauses of its DPA as the
+fallback: check the current certification and DPA); the statement that no
+data protection officer is needed (§ 38 BDSG: fewer than 20 people
+regularly processing personal data, and no core activity that would need
+one under Art. 37 GDPR); the retention periods (they come from
+internal/domain/retention.go, so change them there); the receipts' period
+(8 years since BEG IV) and whether a receipt may be kept without the
+buyer's email address (a question for the tax adviser,
+docs/how-to/legal.md); the contact form; and the cookie section (§ 25
+TDDDG).
 */ -}}
 # Privacy policy
 
@@ -32,6 +39,7 @@ We have not appointed a data protection officer: the law doesn't require one for
 | The paid plan | Your customer number, subscription and payments at Mollie, and your receipts | Contract, Art. 6 (1)(b) GDPR; keeping receipts is a legal duty, Art. 6 (1)(c) GDPR with § 147 AO and § 14b UStG |
 {{- end}}
 | Reports and moderation | A report: what was reported, where, why, and if you give them your name and email address; our decision and its reasons; an objection to it | Legal duty, Art. 6 (1)(c) GDPR with Art. 16, 17 and 20 DSA |
+| The contact form | Your message, your name if you give it and the email address we answer to (a signed-in person's account address). The form sends it to us by email; {{.AppName}} keeps no copy | Contract or pre-contractual steps, Art. 6 (1)(b) GDPR, where you write about your account; otherwise our legitimate interest in answering, Art. 6 (1)(f) GDPR |
 | Security and limits | The IP address and the time of a request, for the limits that stop abuse (for example how many sign-ups an address may try) and in the server's logs; a keyed hash (HMAC) of an email address we send a link or a confirmation to, so one address can't be flooded with our emails | Legitimate interest in a secure service, Art. 6 (1)(f) GDPR |
 | Backups | Copies of the database, to recover from a failure | Legitimate interest in not losing your data, Art. 6 (1)(f) GDPR |
 | Email we send you | Your address, to send what you asked for (links to confirm your address, reset your password, your export, your digest) | Contract, Art. 6 (1)(b) GDPR |
@@ -47,7 +55,7 @@ To have an account you need to give a handle and an email address; without them 
 - **Hosting**: {{if .Operator.HostingProvider}}{{.Operator.HostingProvider}}, {{end}}which runs our servers, database and file storage for us under a data processing agreement (Art. 28 GDPR).
 - **Sending email**: {{if .Operator.MailProvider}}{{.Operator.MailProvider}}, {{end}}which delivers our emails for us under a data processing agreement.
 {{- if .AIOn}}
-- **Anthropic** (Anthropic PBC, USA, and its EU entity): the language models that write summaries, score articles and answer the agent. Anthropic receives article texts and, for the agent, your messages; never your email address. The transfer to the USA is based on the European Commission's standard contractual clauses (Art. 46 (2)(c) GDPR) in Anthropic's data processing addendum; Anthropic doesn't train its models on this data.
+- **Anthropic** (Anthropic PBC, USA, and its EU entity): the language models that write summaries, score articles and answer the agent. Anthropic receives article texts and, for the agent, your messages; never your email address. The transfer to the USA is based on the European Commission's adequacy decision for the EU-US Data Privacy Framework (Art. 45 GDPR), under which Anthropic is certified, and where that doesn't apply on the standard contractual clauses (Art. 46 (2)(c) GDPR) in Anthropic's data processing addendum; Anthropic doesn't train its models on this data.
 {{- end}}
 {{- if .BillingOn}}
 - **Mollie** (Mollie B.V., Amsterdam): takes your payments. Mollie is responsible for the payment data you give it; its own privacy policy applies.
@@ -72,14 +80,15 @@ We don't sell data, show ads or use tracking. Opening a page makes no request to
 | Records of morning digests | {{period .Retain.DigestSends}} |
 | Hits on the digest's story links | {{period .Retain.DigestLinkHits}} |
 | Who flagged a score as wrong | {{period .Retain.EvalFlagReaders}}; the flag stays without you |
-| Reports and decisions | {{period .Retain.Reports}} after the last decision; the email address you gave in a report until we have told you our decision |
+| Reports and decisions | {{period .Retain.Reports}} after the last decision; the name and email address you gave in a report until we have told you our decision, and at most {{period .Retain.Reports}} |
+| Messages from the contact form | In our email inbox, until your request is settled |
 | Jobs that failed | {{period .Retain.FailedJobs}} |
 | Server logs | {{period .Retain.Logs}} |
 | Backups | {{period .Retain.Backups}} |
 {{- if .BillingOn}}
 | Mollie's notices of payments | {{period .Retain.BillingEvents}} |
 {{- end}}
-| Receipts | {{years .Retain.ReceiptYears}} from the end of the year they were issued in (§ 147 AO, § 14b UStG) |
+| Receipts | {{years .Retain.ReceiptYears}} from the end of the year they were issued in (§ 147 AO, § 14b UStG); without your email address once you delete your account |
 
 ## When you delete your account
 
@@ -87,10 +96,14 @@ Deleting your account (Settings → "Delete my account") removes it at once, in 
 
 Some things are kept, and why:
 
-- **Receipts** stay for {{years .Retain.ReceiptYears}} from the end of the year they were issued in, because tax law requires it (§ 147 AO, § 14b UStG). They are then linked to an anonymous record of the deleted account, not to you.
+- **Receipts** stay for {{years .Retain.ReceiptYears}} from the end of the year they were issued in, because tax law requires it (§ 147 AO, § 14b UStG). They are then linked to an anonymous record of the deleted account, not to you, and no longer hold your email address.
 - **Reports you filed** stay, without your name, so that our decisions remain traceable.
 - **Reports about your content** stay with the reported text, for {{period .Retain.Reports}} after the last decision, as the record of our moderation (Art. 17 DSA).
 - **Your handle** can't be taken by anyone for {{period .Retain.DeletedHandles}}, so nobody can pose as you right away.
+- **A keyed hash (HMAC) of your email address** stays for {{period .Retain.GoneAddresses}}, so that no email of ours that was already on its way reaches you after the deletion, apart from its confirmation.
+{{- if .BillingOn}}
+- **Your customer number at Mollie** stays for {{period .Retain.ClosedBillingCustomers}}, without your account, so that a payment still under way can be matched and refunded.
+{{- end}}
 - **Backups** still hold your data until they are replaced, at most {{period .Retain.Backups}}.
 
 ## Cookies

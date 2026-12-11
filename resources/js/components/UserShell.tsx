@@ -3,6 +3,7 @@ import type { NavItem } from '@ds';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
+import { useLocale } from '../lib/i18n';
 import type { TermsUpdate } from '../types/app';
 import { Footer } from './Footer';
 import { Notice, NoticeBox, toastLink } from './Notice';
@@ -33,6 +34,7 @@ interface Props {
  */
 export function TermsBanner({ update }: { update?: TermsUpdate }) {
     const page = usePage().props.termsUpdate;
+    const locale = useLocale();
     const termsUpdate = update ?? page;
     if (!termsUpdate) {
         return null;
@@ -53,7 +55,7 @@ export function TermsBanner({ update }: { update?: TermsUpdate }) {
                 </>
             }
         >
-            {termsUpdate.changes} Version {termsUpdate.version}.
+            <span lang={locale}>{termsUpdate.changes}</span> Version {termsUpdate.version}.
         </NoticeBox>
     );
 }

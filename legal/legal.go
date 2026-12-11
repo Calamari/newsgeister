@@ -6,6 +6,7 @@ package legal
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,6 +53,28 @@ func Lang(ctx context.Context) string {
 	return legal.Languages[0]
 }
 
+// Bilingual are the pages written in the request's language, English or
+// German: the guest pages, which signed-in people also see for the legal
+// pages, the notice form and the error pages. Every other page is English
+// (its footer carries its own lang). bilingualPages in
+// resources/js/lib/i18n.ts is the same list, for the client's navigation;
+// tests/feature/legal_test.go keeps both in step with the pages.
+var Bilingual = []string{
+	"Auth/ChooseHandle", "Auth/ForgotPassword", "Auth/Login", "Auth/Register", "Auth/ResetPassword", "Auth/VerifyEmail",
+	"Contact/Show", "DigestUnsubscribes/Show", "Error", "Invites/Show", "Legal/Show", "OptOuts/Show",
+	"Reports/New", "Reports/Objection", "Welcome",
+}
+
+// PageLang is the language page component is shown in, for <html lang>:
+// locale (the request's language) on a bilingual page, else English.
+func PageLang(component string, locale any) string {
+	if l, ok := locale.(string); ok && legal.Supported(l) && slices.Contains(Bilingual, component) {
+		return l
+	}
+
+	return legal.Languages[0]
+}
+
 // Pick returns the text for the request's language.
 func Pick(ctx context.Context, en, de string) string {
 	if Lang(ctx) == "de" {
@@ -82,10 +105,13 @@ type Page struct {
 
 // Operator is services.Legal as the pages show it: in production a value
 // config doesn't set is empty (the page leaves it out); elsewhere it is a
-// visible placeholder.
+// visible placeholder. Every value is plain text: it is escaped for the
+// Markdown the pages are written in (Plain), and the lines of an address
+// are kept as line breaks.
 type Operator struct {
 	Name, Address, Email, Phone, VATID, EditorialResponsible string
 	SupervisoryAuthority, HostingProvider, MailProvider      string
+	Form, Representative, Register, EditorialAddress         string
 }
 
 // Retention are the periods of internal/domain the privacy policy quotes.
@@ -93,7 +119,7 @@ type Retention struct {
 	AgentConversations, Invites, LimitUses, Exports, PasswordResets time.Duration
 	DigestSends, DigestLinkHits, RawHTML, BillingEvents, FailedJobs time.Duration
 	EvalFlagReaders, DeletedHandles, Reports, Logs, Backups         time.Duration
-	Session                                                         time.Duration
+	Session, GoneAddresses, ClosedBillingCustomers                  time.Duration
 	ReceiptYears                                                    int
 }
 
@@ -104,9 +130,9 @@ func PageFor(ctx context.Context, lang string) Page {
 	production := cfg.App.Env == config.Production
 	value := func(v, name string, required bool) string {
 		if v != "" || (production && !required) {
-			return v
+			return legal.Plain(v)
 		}
-		return legal.Placeholder(name)
+		return legal.Plain(legal.Placeholder(name))
 	}
 	l := svc.Legal
 	op := Operator{
@@ -115,13 +141,22 @@ func PageFor(ctx context.Context, lang string) Page {
 		Email:                value(l.Email, "LEGAL_EMAIL", true),
 		Phone:                value(l.Phone, "LEGAL_PHONE", false),
 		VATID:                value(l.VATID, "LEGAL_VAT_ID", false),
-		EditorialResponsible: l.EditorialResponsible,
+		EditorialResponsible: legal.Plain(l.EditorialResponsible),
 		SupervisoryAuthority: value(l.SupervisoryAuthority, "LEGAL_SUPERVISORY_AUTHORITY", false),
 		HostingProvider:      value(l.HostingProvider, "LEGAL_HOSTING_PROVIDER", false),
 		MailProvider:         value(l.MailProvider, "LEGAL_MAIL_PROVIDER", false),
+		// Optional and only for a company: left out when unset, also
+		// locally.
+		Form:             legal.Plain(l.Form),
+		Representative:   legal.Plain(l.Representative),
+		Register:         legal.Plain(l.Register),
+		EditorialAddress: legal.Plain(l.EditorialAddress),
 	}
 	if op.EditorialResponsible == "" {
 		op.EditorialResponsible = op.Name
+	}
+	if op.EditorialAddress == "" {
+		op.EditorialAddress = op.Address
 	}
 	session := cfg.Session.Lifetime
 
@@ -136,23 +171,25 @@ func PageFor(ctx context.Context, lang string) Page {
 		PriceYearly:  svc.Billing.PriceYearly.String(),
 		Terms:        legal.CurrentTerms,
 		Retain: Retention{
-			AgentConversations: domain.RetainAgentConversations,
-			Invites:            svc.Social.InviteLifetime,
-			LimitUses:          domain.RetainLimitUses,
-			Exports:            domain.RetainExports,
-			PasswordResets:     domain.RetainPasswordResets,
-			DigestSends:        domain.RetainDigestSends,
-			DigestLinkHits:     domain.RetainDigestLinkHits,
-			RawHTML:            svc.RawHTML.Retention,
-			BillingEvents:      domain.RetainBillingEvents,
-			FailedJobs:         domain.RetainFailedJobs,
-			EvalFlagReaders:    domain.RetainEvalFlagReaders,
-			DeletedHandles:     domain.RetainDeletedHandles,
-			Reports:            domain.RetainReports,
-			Logs:               domain.RetainLogs,
-			Backups:            domain.RetainBackups,
-			Session:            session,
-			ReceiptYears:       domain.RetainReceiptYears,
+			AgentConversations:     domain.RetainAgentConversations,
+			Invites:                svc.Social.InviteLifetime,
+			LimitUses:              domain.RetainLimitUses,
+			Exports:                domain.RetainExports,
+			PasswordResets:         domain.RetainPasswordResets,
+			DigestSends:            domain.RetainDigestSends,
+			DigestLinkHits:         domain.RetainDigestLinkHits,
+			RawHTML:                svc.RawHTML.Retention,
+			BillingEvents:          domain.RetainBillingEvents,
+			FailedJobs:             domain.RetainFailedJobs,
+			EvalFlagReaders:        domain.RetainEvalFlagReaders,
+			DeletedHandles:         domain.RetainDeletedHandles,
+			Reports:                domain.RetainReports,
+			Logs:                   domain.RetainLogs,
+			Backups:                domain.RetainBackups,
+			Session:                session,
+			GoneAddresses:          domain.RetainGoneAddresses,
+			ClosedBillingCustomers: domain.RetainClosedBillingCustomers,
+			ReceiptYears:           domain.RetainReceiptYears,
 		},
 		ExcerptLength: domain.ExcerptLength,
 		SessionCookie: cfg.Session.Cookie,
@@ -206,7 +243,7 @@ type RequireTerms struct {
 
 // termsOpen are the paths a person who must accept new terms can still
 // reach.
-var termsOpen = []string{"/terms", "/privacy", "/impressum", "/logout", "/locale", "/settings"}
+var termsOpen = []string{"/terms", "/privacy", "/impressum", "/contact", "/logout", "/locale", "/settings"}
 
 func (m RequireTerms) Handle(r *web.Request, next web.Next) *web.Response {
 	if !legal.CurrentTerms.Blocking {

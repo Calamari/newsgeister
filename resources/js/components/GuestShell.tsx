@@ -2,7 +2,7 @@ import { Logo } from '@ds';
 import { Head, Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
-import { useTexts } from '../lib/i18n';
+import { useLocale, useTexts } from '../lib/i18n';
 import type { SharedProps } from '../types/app';
 import { Footer } from './Footer';
 import { Notice } from './Notice';
@@ -31,6 +31,7 @@ export function GuestShell({ title, wide, children }: Props) {
     const { url, flash, props } = usePage();
     const path = url.split('?')[0];
     const t = useTexts(texts);
+    const locale = useLocale();
     // Error pages can render without the shared props.
     const signedIn = (props.auth as SharedProps['auth'] | undefined)?.user != null;
 
@@ -42,7 +43,7 @@ export function GuestShell({ title, wide, children }: Props) {
                     <Link className="ng-shell__home" href={signedIn ? '/stream' : '/'}>
                         <Logo />
                     </Link>
-                    <nav className="app-guestnav nav" aria-label={t.account}>
+                    <nav className="app-guestnav nav" aria-label={t.account} lang={locale}>
                         {signedIn && (
                             <Link className="app-link" href="/stream">
                                 {t.stream}

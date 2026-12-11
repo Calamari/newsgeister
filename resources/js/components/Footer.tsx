@@ -64,10 +64,12 @@ export function LanguageSwitch() {
 /** The links every page ends with: the legal pages, the report form and the language switch. */
 export function Footer() {
     const t = useTexts(texts);
+    const locale = useLocale();
     const { url } = usePage();
 
+    // In the request's language, also below an English page.
     return (
-        <footer className="app-footer meta">
+        <footer className="app-footer meta" lang={locale}>
             <nav className="app-footer__group" aria-label={t.impressum}>
                 <Link className="app-link" href="/impressum">
                     {t.impressum}

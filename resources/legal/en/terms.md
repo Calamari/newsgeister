@@ -7,6 +7,16 @@ withdrawal (§§ 312g, 355, 356 (5) BGB; the model notice in Annex 1 EGBGB)
 and the "contracts can be cancelled here" button (§ 312k BGB).
 To publish a new version, change this text and internal/legal.CurrentTerms
 (docs/how-to/legal.md).
+
+Section 8, for the lawyer: a clause that deems silence to be acceptance of
+changed terms is void against consumers (§ 307 BGB; BGH, 27 April 2021, XI
+ZR 26/20, on banks' terms, widely applied to other consumer contracts), and
+§ 308 no. 5 BGB allows deemed declarations only under narrow conditions.
+So a change applies to a person only once they accept it (the banner's
+Accept button, POST /terms/acceptance); the code never sets
+users.terms_version without that click or the box at sign-up
+(tests/feature/legal_test.go). Please check the wording, and what we may do
+with someone who never accepts (section 9's notice period).
 */ -}}
 # Terms of service
 
@@ -29,7 +39,7 @@ With friends you can recommend stories and talk about them. Your reading stays p
 {{if .BillingOn -}}
 The free plan costs nothing. The paid plan costs {{.PriceMonthly}} a month or {{.PriceYearly}} a year, paid in advance through Mollie; the prices are final prices. It renews until you cancel it, which you can do at any time in Settings, to the end of the period you paid for. The details, including your right of withdrawal as a consumer, are shown before you pay.
 {{- else -}}
-Right now there is only the free plan, and it costs nothing. If we offer a paid plan later, these terms will say what it includes and costs before anyone can buy it, and nothing changes for the free plan without notice (section 8).
+Right now there is only the free plan, and it costs nothing. If we offer a paid plan later, these terms will say what it includes and costs before anyone can buy it, and nothing changes for the free plan without your consent (section 8).
 {{- end}}
 
 ## 4. Your content and conduct
@@ -59,7 +69,7 @@ We are liable without limit for intent and gross negligence, for injury to life,
 
 ## 8. Changes to these terms
 
-We may change these terms for a valid reason, such as a new feature or a change in the law. We tell you about a change in the app at least four weeks before it applies. A change to what you pay for applies only once you accept it.
+We may propose changes to these terms for a valid reason, such as a new feature or a change in the law. We show you the change in the app and ask you to accept it. A change applies to you only once you accept it; your silence is never acceptance. Until you accept, the version you accepted last keeps applying. If we can't keep offering {{.AppName}} to you under it, we may end the contract as section 9 says.
 
 ## 9. Ending the contract
 

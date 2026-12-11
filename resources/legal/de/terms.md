@@ -7,6 +7,17 @@ Bedingungen des bezahlten Tarifs mit der Widerrufsbelehrung (§§ 312g, 355,
 356 Abs. 5 BGB; Muster in Anlage 1 EGBGB) und der Kündigungsbutton
 (§ 312k BGB). Für eine neue Version diesen Text und
 internal/legal.CurrentTerms ändern (docs/how-to/legal.md).
+
+Abschnitt 8, für die Anwältin oder den Anwalt: Eine Klausel, nach der
+Schweigen als Zustimmung zu geänderten Bedingungen gilt, ist gegenüber
+Verbrauchern unwirksam (§ 307 BGB; BGH, Urteil vom 27. April 2021, XI ZR
+26/20, zu Banken-AGB, vielfach auf andere Verbraucherverträge übertragen),
+und § 308 Nr. 5 BGB lässt fingierte Erklärungen nur eng zu. Deshalb gilt
+eine Änderung erst, wenn die Person ihr zustimmt (Button „Akzeptieren“ im
+Banner, POST /terms/acceptance); der Code setzt users.terms_version nie ohne
+diesen Klick oder das Häkchen bei der Registrierung
+(tests/feature/legal_test.go). Bitte die Formulierung prüfen und was wir
+mit jemandem tun dürfen, der nie zustimmt (Kündigungsfrist in Abschnitt 9).
 */ -}}
 # Nutzungsbedingungen
 
@@ -29,7 +40,7 @@ Mit Freunden kannst du Artikel empfehlen und darüber sprechen. Was du liest, bl
 {{if .BillingOn -}}
 Der kostenlose Tarif kostet nichts. Der bezahlte Tarif kostet {{.PriceMonthly}} im Monat oder {{.PriceYearly}} im Jahr, im Voraus über Mollie bezahlt; die Preise sind Endpreise. Er verlängert sich, bis du ihn kündigst, was du jederzeit in den Einstellungen zum Ende des bezahlten Zeitraums tun kannst. Die Einzelheiten, auch dein Widerrufsrecht als Verbraucherin oder Verbraucher, zeigen wir dir vor der Zahlung.
 {{- else -}}
-Derzeit gibt es nur den kostenlosen Tarif, und er kostet nichts. Bieten wir später einen bezahlten Tarif an, sagen diese Bedingungen, was er enthält und kostet, bevor jemand ihn kaufen kann, und für den kostenlosen Tarif ändert sich nichts ohne Ankündigung (Abschnitt 8).
+Derzeit gibt es nur den kostenlosen Tarif, und er kostet nichts. Bieten wir später einen bezahlten Tarif an, sagen diese Bedingungen, was er enthält und kostet, bevor jemand ihn kaufen kann, und für den kostenlosen Tarif ändert sich nichts ohne deine Zustimmung (Abschnitt 8).
 {{- end}}
 
 ## 4. Deine Inhalte und dein Verhalten
@@ -59,7 +70,7 @@ Wir haften unbeschränkt bei Vorsatz und grober Fahrlässigkeit, bei Verletzung 
 
 ## 8. Änderungen dieser Bedingungen
 
-Wir dürfen diese Bedingungen aus einem triftigen Grund ändern, etwa für eine neue Funktion oder wegen einer Gesetzesänderung. Wir kündigen eine Änderung in der App mindestens vier Wochen vor ihrem Inkrafttreten an. Eine Änderung dessen, wofür du bezahlst, gilt erst, wenn du ihr zustimmst.
+Wir dürfen Änderungen dieser Bedingungen aus einem triftigen Grund vorschlagen, etwa für eine neue Funktion oder wegen einer Gesetzesänderung. Wir zeigen dir die Änderung in der App und bitten dich, ihr zuzustimmen. Eine Änderung gilt für dich erst, wenn du ihr zustimmst; dein Schweigen ist nie eine Zustimmung. Bis dahin gilt weiter die Fassung, der du zuletzt zugestimmt hast. Können wir dir {{.AppName}} unter ihr nicht weiter anbieten, dürfen wir den Vertrag kündigen, wie Abschnitt 9 es sagt.
 
 ## 9. Vertragsende
 
