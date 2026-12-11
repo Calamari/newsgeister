@@ -371,7 +371,7 @@
 
 /* Social: dialogs, recommendation cards, notes and comments. */
 .app-dialog {
-    width: min(36rem, calc(100vw - var(--space-32)));
+    width: min(calc(var(--sidebar) * 3), calc(100vw - var(--space-32)));
     max-height: calc(100vh - var(--space-40));
     padding: var(--space-24);
     border: 1px solid var(--line);
@@ -402,9 +402,9 @@
 }
 .app-picklist {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(calc(var(--sidebar) - var(--space-20)), 1fr));
     gap: var(--space-8) var(--space-16);
-    max-height: 12rem;
+    max-height: calc(var(--field) * 4);
     overflow-y: auto;
 }
 .app-error {
