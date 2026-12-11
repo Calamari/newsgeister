@@ -3,8 +3,9 @@ import { router, usePoll } from '@inertiajs/react';
 import { useState } from 'react';
 
 import { AdminShell } from '../../../components/AdminShell';
+import { AdminTiles } from '../../../components/AdminTile';
 import { Dialog } from '../../../components/Dialog';
-import { CardHeading, Lines, Row } from '../../../components/Layout';
+import { CardHeading, Lines } from '../../../components/Layout';
 
 interface Queue {
     queue: string;
@@ -261,12 +262,12 @@ export default function Index({ queue, before, queues, running, failed, schedule
                 title="Jobs"
                 subtitle="The queues and the scheduler. Updates every 5 seconds while this tab is open."
             />
-            <Row>
+            <AdminTiles>
                 <StatTile label="Waiting" value={number(totals.waiting)} note="can be taken now" />
                 <StatTile label="Running" value={number(totals.running)} note="a worker holds them" />
                 <StatTile label="Delayed" value={number(totals.delayed)} note="due later" />
                 <StatTile label="Failed" value={number(totals.failed24h)} note="in the last 24 hours" />
-            </Row>
+            </AdminTiles>
             <Card>
                 <CardHeading>Queues</CardHeading>
                 <div className="app-stack">

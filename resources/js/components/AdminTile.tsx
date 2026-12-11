@@ -25,7 +25,7 @@ export function AdminTile({ href, label, value, note }: Props) {
     );
 }
 
-/** The tiles of the admin overview in an even grid: four to a row, fewer on narrow screens. */
+/** Tiles (AdminTile or StatTile) in an even grid: as many to a row as fit, fewer on narrow screens. */
 export function AdminTiles({ children }: { children?: ReactNode }) {
     return <div className="app-tiles">{children}</div>;
 }

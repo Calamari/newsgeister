@@ -574,8 +574,8 @@
 }
 
 /*
- * AdminTile: a StatTile that links to its admin page. AdminTiles lays them
- * out four to a row, fewer as the screen narrows.
+ * AdminTile: a StatTile that links to its admin page. AdminTiles lays out
+ * tiles (linked or not) in an even grid, fewer to a row as the screen narrows.
  */
 .app-tiles {
     display: grid;
