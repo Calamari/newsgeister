@@ -68,8 +68,11 @@ type emailTexts struct {
 	Unsubscribe                     string
 	Weekdays                        [7]string
 	Months                          [12]string
-	DateFormat                      string
-	ShortDate                       string
+	// ShortMonths are the months' usual short forms (German ones carry
+	// their own dot where they have one: "Jan.", "Mai").
+	ShortMonths [12]string
+	DateFormat  string
+	ShortDate   string
 }
 
 var emailLanguages = map[string]emailTexts{
@@ -95,13 +98,14 @@ var emailLanguages = map[string]emailTexts{
 		Unsubscribe: "Unsubscribe",
 		Weekdays:    [7]string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"},
 		Months:      [12]string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"},
+		ShortMonths: [12]string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"},
 		DateFormat:  "%[1]s, %[2]d %[3]s",
 		ShortDate:   "%d %s, %s",
 	},
 	"de": {
 		SubjectMore:     "Dein Morgen: %s und %d weitere",
 		SubjectOne:      "Dein Morgen: %s",
-		SubjectRecsOne:  "Dein Morgen: 1 neue Empfehlung von Freunden",
+		SubjectRecsOne:  "Dein Morgen: 1 neue Empfehlung von einem Freund",
 		SubjectRecsMany: "Dein Morgen: %d neue Empfehlungen von Freunden",
 		Heading:         "Dein Morgen",
 		Intro:           "Die neuen Top-Artikel deiner Quellen, in der Reihenfolge deines Streams.",
@@ -111,7 +115,7 @@ var emailLanguages = map[string]emailTexts{
 		NotScored: "nicht bewertet", Unsure: "unsicher",
 		Yesterday:   "gestern",
 		RecsHeading: "Für dich empfohlen",
-		RecsOne:     "1 neue Empfehlung von Freunden.",
+		RecsOne:     "1 neue Empfehlung von einem Freund.",
 		RecsMany:    "%d neue Empfehlungen von Freunden.",
 		RecsMore:    "und %d weitere",
 		RecsLink:    "Freunde öffnen",
@@ -120,8 +124,9 @@ var emailLanguages = map[string]emailTexts{
 		Unsubscribe: "Abbestellen",
 		Weekdays:    [7]string{"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"},
 		Months:      [12]string{"Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"},
+		ShortMonths: [12]string{"Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."},
 		DateFormat:  "%[1]s, %[2]d. %[3]s",
-		ShortDate:   "%d. %s., %s",
+		ShortDate:   "%d. %s, %s",
 	},
 }
 
@@ -206,6 +211,12 @@ func (m Email) Subject() string {
 	return fmt.Sprintf(t.SubjectMore, title, len(m.Stories)-1)
 }
 
+// oneLine collapses the runs of white space in s (line breaks and tabs
+// from feeds) into single spaces, so the text part keeps its layout.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
 func shorten(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if utf8.RuneCountInString(s) <= n {
@@ -239,7 +250,10 @@ func (m Email) Build() mail.Message {
 	}
 	view.Preheader = shorten(strings.Join(titles, " · "), 140)
 	if m.RecommendationCount > 0 {
-		r := &recsView{Heading: t.RecsHeading, Count: t.RecsOne, Items: m.Recommendations, Link: t.RecsLink, URL: m.FriendsURL}
+		r := &recsView{Heading: t.RecsHeading, Count: t.RecsOne, Link: t.RecsLink, URL: m.FriendsURL}
+		for _, rec := range m.Recommendations {
+			r.Items = append(r.Items, EmailRecommendation{From: oneLine(rec.From), Title: oneLine(rec.Title)})
+		}
 		if m.RecommendationCount > 1 {
 			r.Count = fmt.Sprintf(t.RecsMany, m.RecommendationCount)
 		}
@@ -268,7 +282,7 @@ func (m Email) Build() mail.Message {
 }
 
 func (m Email) story(t emailTexts, s EmailStory) storyView {
-	v := storyView{Title: s.Title, Source: s.Source, What: s.What, Why: s.Why, URL: s.URL, Time: m.clock(t, s.At)}
+	v := storyView{Title: oneLine(s.Title), Source: oneLine(s.Source), What: oneLine(s.What), Why: oneLine(s.Why), URL: s.URL, Time: m.clock(t, s.At)}
 	bars := []struct {
 		label  string
 		value  *int
@@ -316,7 +330,5 @@ func (m Email) clock(t emailTexts, at time.Time) string {
 		return t.Yesterday + " " + hm
 	}
 
-	month := []rune(t.Months[mo-1])
-
-	return fmt.Sprintf(t.ShortDate, d, string(month[:min(3, len(month))]), hm)
+	return fmt.Sprintf(t.ShortDate, d, t.ShortMonths[mo-1], hm)
 }
