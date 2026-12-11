@@ -8,7 +8,9 @@ import (
 	"go.laravel.com/db/postgres"
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
+	"slices"
 
+	"app/agent"
 	"app/commands"
 	"app/database/migrations"
 	"app/database/schema"
@@ -47,7 +49,7 @@ func Options() laravel.Options {
 		Commands:  commands.All,
 		Schedule:  commands.Schedule,
 		Listeners: listeners.All,
-		Jobs:      jobs.All,
+		Jobs:      slices.Concat(jobs.All, agent.Jobs),
 
 		Services: laravel.BuildServices(services.New),
 	}

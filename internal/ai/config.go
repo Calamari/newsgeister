@@ -15,6 +15,8 @@ const (
 	TaskSummary       = "summary"
 	TaskTranslation   = "translation"
 	TaskEmbedding     = "embedding"
+	TaskLabels        = "labels"
+	TaskAgent         = "agent"
 )
 
 //go:embed defaults.json
@@ -158,6 +160,9 @@ const (
 const (
 	LLMScorer  = "llm-sonnet"
 	LayaScorer = "laya-multilingual"
+	// LLMLabeller labels articles: a yes/no question per label is an easier
+	// task than the rubric, and every article gets one call.
+	LLMLabeller = "llm-haiku"
 )
 
 // ResolveScorers replaces "auto": with an Anthropic key the LLM scorer is
@@ -185,6 +190,17 @@ func (c *Config) ResolveScorers(llm bool) {
 		shadow.Scorer = NoScorer
 	}
 	c.Tasks[TaskSignals], c.Tasks[TaskSignalsShadow] = signals, shadow
+
+	// Labels only an LLM may give are worth asking for, so without a key
+	// there is no labeller.
+	labels := c.Tasks[TaskLabels]
+	if labels.Scorer == AutoScorer || labels.Scorer == "" {
+		labels.Scorer = NoScorer
+		if llm {
+			labels.Scorer = LLMLabeller
+		}
+	}
+	c.Tasks[TaskLabels] = labels
 }
 
 // TasteModel is the embedding model when its first 256 dimensions, on their

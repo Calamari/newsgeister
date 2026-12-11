@@ -177,6 +177,9 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if err := s.Store.HandleEvalFlags(r, item.ID); err != nil {
+		return web.Fail(err)
+	}
 
 	inertia.Flash(r, "toast", fmt.Sprintf("Saved as eval entry #%d (%s split). The scorers' values are shown below.", id, split))
 

@@ -15,6 +15,7 @@ import (
 	"app/internal/domain"
 	"app/internal/ingest"
 	"app/internal/rank"
+	"app/internal/rules"
 )
 
 // listSep joins text arrays in queries; scanning a joined string is much
@@ -42,16 +43,24 @@ type CandidateQuery struct {
 	// taste is compared in; items embedded by another model, or every item
 	// when it is empty, get no similarity.
 	TasteModel string
+	// Rules are the person's enabled rules: the stories of sources a rule
+	// reads the content of come with it.
+	Rules *rules.Set
+	// Unfiltered keeps the stories the Settings filters would drop, for a
+	// rule that always shows stories and for simulations.
+	Unfiltered bool
 }
 
 // StreamCandidates are the ready items of the person's active subscriptions
 // published in the query's window, with their taste similarity computed
 // exactly over the 256-dimension taste embeddings (no index; see the
-// migration add_ranking_columns). Title, summary and labels, which only
-// topics are matched against, come only for subscriptions with topics. The
-// query leaves out what rank would drop for certain (the hard filters, and
-// stories of "only strong matches" subscriptions without topics that aren't
-// close to the taste), so that fewer rows travel; rank checks them all again.
+// migration add_ranking_columns). Title, summary, trusted labels, type and
+// language, which topics and rules read, come only for the sources whose
+// subscription has topics or that a rule reads the content of. Unless the
+// query is Unfiltered, it leaves out what rank would drop for certain (the
+// hard filters, and stories of "only strong matches" subscriptions without
+// topics that aren't close to the taste), so that fewer rows travel; rank
+// checks them all again.
 func (s *Store) StreamCandidates(ctx context.Context, userID int64, q CandidateQuery) ([]rank.Candidate, error) {
 	subs, err := s.activeSubscriptions(ctx, userID)
 	if err != nil || len(subs) == 0 {
@@ -59,23 +68,29 @@ func (s *Store) StreamCandidates(ctx context.Context, userID int64, q CandidateQ
 	}
 
 	// The subscriptions go in as lists rather than a join: all of them,
-	// those with topics (whose titles and labels are matched), and the
+	// those whose stories' content is read (topics and rules), and the
 	// "only strong matches" ones without topics (whose stories need to be
 	// close to the taste).
-	sources, topical, strongOnly := []int64{}, []int64{}, []int64{}
+	ruleSources, allContent := q.Rules.ContentSources()
+	sources, content, strongOnly := []int64{}, []int64{}, []int64{}
 	for id, sub := range subs {
 		sources = append(sources, id)
-		if len(sub.topics) > 0 {
-			topical = append(topical, id)
-		} else if sub.mode == rank.ModeStrongOnly {
+		if len(sub.topics) > 0 || allContent || slices.Contains(ruleSources, id) {
+			content = append(content, id)
+		}
+		if len(sub.topics) == 0 && sub.mode == rank.ModeStrongOnly {
 			strongOnly = append(strongOnly, id)
 		}
+	}
+	ruleLabels := q.Rules.Labels()
+	if ruleLabels == nil {
+		ruleLabels = []string{}
 	}
 
 	// The fence (offset 0) computes each row's similarity once, for the
 	// filter and the result. Signals come packed in one integer and the
-	// title with the labels in one text: with tens of thousands of rows,
-	// every column scanned costs milliseconds.
+	// content in one text: with tens of thousands of rows, every column
+	// scanned costs milliseconds.
 	//
 	// The query is planned for its window every time (customPlan): the
 	// generic plan of a prepared statement can't use the statistics of the
@@ -84,6 +99,7 @@ func (s *Store) StreamCandidates(ctx context.Context, userID int64, q CandidateQ
 	// Doubling, not append's slower growth for large slices: a stream can
 	// have tens of thousands of candidates, and copying them added up.
 	candidates := make([]rank.Candidate, 0, 1024)
+	var withText []int
 	err = s.scanMany(ctx, func(rows rowScanner) error {
 		var c rank.Candidate
 		var text string
@@ -94,8 +110,12 @@ func (s *Store) StreamCandidates(ctx context.Context, userID int64, q CandidateQ
 		}
 		sub := subs[c.SourceID]
 		c.Source, c.Mode, c.Topics = sub.name, sub.mode, sub.topics
-		title, labels, _ := strings.Cut(text, "\x1e")
-		c.Text, c.Labels = title, splitList(labels)
+		if text != "" {
+			parts := strings.SplitN(text, "\x1e", 6)
+			c.Text, c.Labels, c.Type, c.Language = parts[0], splitList(parts[1]), parts[2], parts[3]
+			c.Labelled, c.Unchecked = parts[4] == "1", splitList(parts[5])
+			withText = append(withText, len(candidates))
+		}
 		// One allocation for the values the candidate points to, not four.
 		v := &packed{}
 		c.Signals = v.unpack(signals)
@@ -120,8 +140,13 @@ func (s *Store) StreamCandidates(ctx context.Context, userID int64, q CandidateQ
 			similarity, published_at
 		from (
 			select i.id, i.source_id, coalesce(i.cluster_id, i.id) as cluster_id,
-				case when i.source_id = any($10::bigint[])
-					then coalesce(i.title, '') || chr(30) || coalesce(array_to_string(e.labels, chr(31)), '') else '' end as text,
+				case when i.source_id = any($10::bigint[]) then concat_ws(chr(30),
+					coalesce(i.title, ''), coalesce(array_to_string(e.trusted_labels, chr(31)), ''),
+					case when e.llm_scored then coalesce(e.type, '') else '' end, coalesce(i.language, ''),
+					(e.labels_checked is not null)::int,
+					case when cardinality($12::text[]) > 0 then coalesce(array_to_string(
+						array(select unnest($12::text[]) except select unnest(e.labels_checked)), chr(31)), '') else '' end)
+				else '' end as text,
 				e.facts, e.hype, e.ai_likelihood as ai, `+aiTrust+` as ai_trust,
 				case when e.embedding_model = $8 then 1 - (e.taste_embedding <=> (select vector from taste)) end as similarity,
 				coalesce(i.published_at, i.created_at) as published_at
@@ -131,15 +156,15 @@ func (s *Store) StreamCandidates(ctx context.Context, userID int64, q CandidateQ
 				and coalesce(i.published_at, i.created_at) >= $2 and coalesce(i.published_at, i.created_at) <= $7
 			offset 0
 		) c
-		where coalesce(facts >= $3, true) and (coalesce(ai <= $4, true) or ai_trust < $5)
-			and (source_id <> all($11::bigint[]) or coalesce(similarity >= $6, false))`,
+		where $13 or (coalesce(facts >= $3, true) and (coalesce(ai <= $4, true) or ai_trust < $5)
+			and (source_id <> all($11::bigint[]) or coalesce(similarity >= $6, false)))`,
 		customPlan, userID, q.Since.UTC(), q.Limits.FactsMin, q.Limits.AIMax, domain.AIConfidenceMin, q.Weights.StrongSimilarity,
-		q.Until.UTC(), q.TasteModel, sources, topical, strongOnly)
+		q.Until.UTC(), q.TasteModel, sources, content, strongOnly, ruleLabels, q.Unfiltered || q.Rules.HasAlwaysShow())
 	if err != nil {
 		return nil, err
 	}
 
-	return candidates, s.addSummaries(ctx, candidates, q.Language)
+	return candidates, s.addSummaries(ctx, candidates, withText, q.Language)
 }
 
 // rowScanner is what scanMany's callback reads a row with.
@@ -264,17 +289,15 @@ func (s *Store) activeSubscriptions(ctx context.Context, userID int64) (map[int6
 	return subs, rows.Err()
 }
 
-// addSummaries adds the "what" line to the text of the candidates with
-// topics. A query of its own: joined into the candidates query, a generic
-// plan hashed all candidates to find a few thousand summaries.
-func (s *Store) addSummaries(ctx context.Context, candidates []rank.Candidate, language string) error {
-	byID := map[int64]int{}
-	var ids []int64
-	for i, c := range candidates {
-		if len(c.Topics) > 0 {
-			byID[c.ItemID] = i
-			ids = append(ids, c.ItemID)
-		}
+// addSummaries adds the "what" line to the text of the candidates whose
+// content is read. A query of its own: joined into the candidates query, a
+// generic plan hashed all candidates to find a few thousand summaries.
+func (s *Store) addSummaries(ctx context.Context, candidates []rank.Candidate, withText []int, language string) error {
+	byID := make(map[int64]int, len(withText))
+	ids := make([]int64, 0, len(withText))
+	for _, i := range withText {
+		byID[candidates[i].ItemID] = i
+		ids = append(ids, candidates[i].ItemID)
 	}
 	if len(ids) == 0 {
 		return nil
@@ -370,6 +393,7 @@ func (s *Store) ReadClusters(ctx context.Context, userID int64, since, before ti
 // StreamStory is a story as its tile shows it.
 type StreamStory struct {
 	ID             int64          `json:"id"`
+	SourceID       int64          `json:"sourceId"`
 	Source         string         `json:"source"`
 	Title          string         `json:"title"`
 	PublishedAt    time.Time      `json:"publishedAt"`
@@ -398,11 +422,11 @@ const (
 // Missing items are left out.
 func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, language string) ([]StreamStory, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		select i.id, coalesce(nullif(s.title, ''), s.url), coalesce(i.title, ''), coalesce(i.published_at, i.created_at),
+		select i.id, i.source_id, coalesce(nullif(s.title, ''), s.url), coalesce(i.title, ''), coalesce(i.published_at, i.created_at),
 			i.reading_minutes, coalesce(i.image_url, ''), coalesce(i.language, ''),
 			coalesce(su.what, ''), coalesce(other.what, ''), coalesce(left(c.text, 600), i.feed_content, ''),
 			case when `+sure("'type'")+` then coalesce(e.type, '') else '' end,
-			coalesce(array_to_string(array(select l from unnest(e.labels) l where `+sure("'label_' || l")+`), chr(31)), ''),
+			coalesce(array_to_string(e.trusted_labels, chr(31)), ''),
 			`+signalColumns+`,
 			exists (select from saves sv where sv.user_id = $2 and sv.item_id = i.id),
 			coalesce((select v.value from votes v where v.user_id = $2 and v.item_id = i.id), 0)
@@ -430,7 +454,7 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, la
 		var summary, original, excerpt, labels string
 		var facts, hype, ai sql.NullInt64
 		var aiConfidence sql.NullFloat64
-		if err := rows.Scan(&st.ID, &st.Source, &st.Title, &st.PublishedAt, &reading, &st.Image, &st.Language,
+		if err := rows.Scan(&st.ID, &st.SourceID, &st.Source, &st.Title, &st.PublishedAt, &reading, &st.Image, &st.Language,
 			&summary, &original, &excerpt, &st.Type, &labels, &facts, &hype, &ai, &aiConfidence, &st.Saved, &st.Vote); err != nil {
 			return nil, err
 		}

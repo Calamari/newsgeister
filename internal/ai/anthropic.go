@@ -138,3 +138,15 @@ func retryAfter(value string) time.Duration {
 
 	return 0
 }
+
+// Messages makes one Messages API call with the request as given, for
+// callers that run their own tool loop (the agent). Errors are mapped as
+// for Send; stop reasons are the caller's to check.
+func (a *Anthropic) Messages(ctx context.Context, params anthropic.MessageNewParams) (*anthropic.Message, error) {
+	res, err := a.client.Messages.New(ctx, params)
+	if err != nil {
+		return nil, statusError(err)
+	}
+
+	return res, nil
+}

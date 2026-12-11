@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -469,4 +470,36 @@ func contains(list []string, s string) bool {
 	}
 
 	return false
+}
+
+// MatchLabel finds an existing label for a key a rule names: the same key,
+// or one that differs only in form (case, separators, a plural "s").
+func MatchLabel(key string, existing map[string]bool) (string, bool) {
+	if existing[key] {
+		return key, true
+	}
+	want := labelStem(key)
+	for k := range existing {
+		if labelStem(k) == want {
+			return k, true
+		}
+	}
+
+	return "", false
+}
+
+func labelStem(key string) string {
+	words := strings.FieldsFunc(strings.ToLower(key), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	for i, w := range words {
+		switch {
+		case strings.HasSuffix(w, "ies") && len(w) > 4:
+			words[i] = strings.TrimSuffix(w, "ies") + "y"
+		case strings.HasSuffix(w, "s") && !strings.HasSuffix(w, "ss") && len(w) > 3:
+			words[i] = strings.TrimSuffix(w, "s")
+		}
+	}
+
+	return strings.Join(words, "_")
 }

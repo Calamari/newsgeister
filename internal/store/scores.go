@@ -25,8 +25,10 @@ func (s *Store) LogCall(ctx context.Context, call ai.Call) error {
 	return err
 }
 
+// Labels are the labels the signals rubric asks about: the ones it was
+// built with, so that new labels leave rubric_version as it is.
 func (s *Store) Labels(ctx context.Context) ([]rubric.Label, error) {
-	rows, err := s.db(ctx).QueryContext(ctx, `select key, description from labels order by id`)
+	rows, err := s.db(ctx).QueryContext(ctx, `select key, description from labels where rubric order by id`)
 	if err != nil {
 		return nil, err
 	}

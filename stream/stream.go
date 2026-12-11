@@ -17,6 +17,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/internal/rank"
+	"app/internal/rules"
 	"app/internal/store"
 	"app/jobs"
 	"app/models"
@@ -135,6 +136,14 @@ func cacheKey(ctx context.Context, userID int64, visit time.Time) (string, error
 	return fmt.Sprintf("stream:%d:%d:%d", userID, visit.UnixMicro(), generation), err
 }
 
+// Generation is the person's ranking generation, which Forget moves on:
+// caches of what depends on their rules and settings carry it in the key.
+func Generation(ctx context.Context, userID int64) (int64, error) {
+	generation, _, err := cache.Get[int64](ctx, generationKey(userID))
+
+	return generation, err
+}
+
 // Forget drops the person's cached rankings on all their devices, so that
 // changed subscriptions or settings apply on their next look at the stream,
 // within the visit.
@@ -154,23 +163,20 @@ func Rank(ctx context.Context, user *models.User, visit time.Time, shown []int64
 	since := visit.Add(-svc.Stream.Window)
 
 	limits, w := rank.LimitsOf(settings), rank.DefaultWeights
+	enabled, err := svc.Store.EnabledRules(ctx, user.ID)
+	if err != nil {
+		return Ranking{}, err
+	}
+	set := rules.Compile(enabled)
 
-	// The person's affinities and read stories are read while the
-	// candidates query runs.
-	var affinities map[int64]store.SourceAffinity
+	// The person's read stories are read while the candidates query runs.
 	var read map[int64]bool
-	var affinitiesErr, readErr error
+	var readErr error
 	var wg sync.WaitGroup
-	wg.Go(func() {
-		affinities, affinitiesErr = svc.Store.SourceAffinities(db.Concurrent(ctx), user.ID, visit.Add(-AffinityWindow))
-	})
 	wg.Go(func() { read, readErr = svc.Store.ReadClusters(db.Concurrent(ctx), user.ID, since, visit) })
-	candidates, err := svc.Store.StreamCandidates(db.Concurrent(ctx), user.ID, store.CandidateQuery{
-		Since: since, Until: visit, Language: settings.SummaryLanguage,
-		Limits: limits, Weights: w, TasteModel: svc.Stream.TasteModel,
-	})
+	candidates, err := Candidates(ctx, user, since, visit, set, false)
 	wg.Wait()
-	if err := errors.Join(err, affinitiesErr, readErr); err != nil {
+	if err := errors.Join(err, readErr); err != nil {
 		return Ranking{}, err
 	}
 
@@ -181,12 +187,7 @@ func Rank(ctx context.Context, user *models.User, visit time.Time, shown []int64
 		}
 		candidates = slices.DeleteFunc(candidates, func(c rank.Candidate) bool { return skip[c.ClusterID] })
 	}
-	for i := range candidates {
-		a := affinities[candidates[i].SourceID]
-		candidates[i].Affinity, candidates[i].Opens = a.Affinity, a.Opens
-	}
-
-	stories := rank.Rank(candidates, limits, w, nil, visit)
+	stories := rank.Rank(candidates, limits, w, set, visit)
 	unread := make([]rank.Story, 0, len(stories))
 	var seen []rank.Story
 	for _, s := range stories {
@@ -206,6 +207,63 @@ func Rank(ctx context.Context, user *models.User, visit time.Time, shown []int64
 	}
 
 	return ranking, nil
+}
+
+// Candidates are the person's stream candidates published between since
+// and until, with the person's leaning towards their sources. The query
+// brings what set's rules read; unfiltered keeps the stories the Settings
+// filters drop, for simulations.
+func Candidates(ctx context.Context, user *models.User, since, until time.Time, set *rules.Set, unfiltered bool) ([]rank.Candidate, error) {
+	svc := services.From(ctx)
+	settings := user.StreamSettings()
+
+	var affinities map[int64]store.SourceAffinity
+	var affinitiesErr error
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		affinities, affinitiesErr = svc.Store.SourceAffinities(db.Concurrent(ctx), user.ID, until.Add(-AffinityWindow))
+	})
+	candidates, err := svc.Store.StreamCandidates(db.Concurrent(ctx), user.ID, store.CandidateQuery{
+		Since: since, Until: until, Language: settings.SummaryLanguage,
+		Limits: rank.LimitsOf(settings), Weights: rank.DefaultWeights, TasteModel: svc.Stream.TasteModel,
+		Rules: set, Unfiltered: unfiltered,
+	})
+	wg.Wait()
+	if err := errors.Join(err, affinitiesErr); err != nil {
+		return nil, err
+	}
+	for i := range candidates {
+		a := affinities[candidates[i].SourceID]
+		candidates[i].Affinity, candidates[i].Opens = a.Affinity, a.Opens
+	}
+
+	return candidates, nil
+}
+
+// SimulationWindow is how far back a proposed rule is tried.
+const SimulationWindow = 7 * 24 * time.Hour
+
+// Simulate tries rule next to the person's other enabled rules (leaving out
+// the rule with id except, when it is one of them) over the stories
+// published between since and until, ranking them as the stream does.
+func Simulate(ctx context.Context, user *models.User, rule rules.Rule, except int64, since, until time.Time) (rank.Effect, error) {
+	stored, err := services.From(ctx).Store.Rules(ctx, user.ID)
+	if err != nil {
+		return rank.Effect{}, err
+	}
+	var others []rules.Rule
+	for _, r := range stored {
+		if r.Rule.Enabled && r.ID != except {
+			others = append(others, r.Rule)
+		}
+	}
+	rule.Enabled = true
+	candidates, err := Candidates(ctx, user, since, until, rules.Compile(append(slices.Clip(others), rule)), true)
+	if err != nil {
+		return rank.Effect{}, err
+	}
+
+	return rank.Simulate(candidates, rank.LimitsOf(user.StreamSettings()), rank.DefaultWeights, others, rule, until), nil
 }
 
 // Story is a tile of the stream.

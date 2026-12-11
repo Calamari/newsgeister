@@ -38,9 +38,12 @@ type Candidate struct {
 	// scored the story. Rules read only these trusted values.
 	Labels   []string
 	Labelled bool
-	Type     string
-	Language string
-	Signals  domain.Signals
+	// Unchecked are the labels of the person's rules the labeller hasn't
+	// been asked about for this story yet.
+	Unchecked []string
+	Type      string
+	Language  string
+	Signals   domain.Signals
 	// Similarity is the cosine of the item's embedding and the person's taste
 	// vector; nil without either.
 	Similarity *float64
@@ -234,13 +237,14 @@ func apply(set *rules.Set, c *Candidate) rules.Outcome {
 		return rules.Outcome{Factor: 1}
 	}
 	item := rules.Item{
-		SourceID: c.SourceID,
-		Signals:  c.Signals,
-		Labelled: c.Labelled,
-		Labels:   c.Labels,
-		Type:     c.Type,
-		Language: c.Language,
-		Text:     c.Text,
+		SourceID:  c.SourceID,
+		Signals:   c.Signals,
+		Labelled:  c.Labelled,
+		Labels:    c.Labels,
+		Unchecked: c.Unchecked,
+		Type:      c.Type,
+		Language:  c.Language,
+		Text:      c.Text,
 	}
 
 	return set.Apply(&item)

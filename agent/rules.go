@@ -1,0 +1,236 @@
+// Package agent is the app side of the Agent page: quick answers, the
+// language model agent's tools, and applying proposals. Proposals are
+// checked here, whoever made them; only the person's Apply creates a rule.
+package agent
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"go.laravel.com/date"
+	"go.laravel.com/queue"
+
+	llm "app/internal/ai/agent"
+	"app/internal/ai/rubric"
+	"app/internal/rank"
+	"app/internal/rules"
+	"app/internal/store"
+	"app/jobs"
+	"app/models"
+	"app/services"
+	"app/stream"
+)
+
+// book is what checking a rule needs of the person and the labels.
+type book struct {
+	rules   rules.Context
+	sources map[int64]string
+	labels  map[string]store.LabelInfo
+}
+
+func load(ctx context.Context, user *models.User) (book, error) {
+	svc := services.From(ctx)
+	weeks, err := svc.Store.SourceWeeks(ctx, user.ID, time.Time{})
+	if err != nil {
+		return book{}, err
+	}
+	all, err := svc.Store.AllLabels(ctx)
+	if err != nil {
+		return book{}, err
+	}
+	b := book{
+		rules:   rules.Context{Sources: map[int64]string{}, Labels: map[string]bool{}, Types: map[string]bool{}},
+		sources: map[int64]string{},
+		labels:  map[string]store.LabelInfo{},
+	}
+	for id, w := range weeks {
+		b.rules.Sources[id], b.sources[id] = w.Name, w.Name
+	}
+	for _, l := range all {
+		b.labels[l.Key] = l
+		if l.Active {
+			b.rules.Labels[l.Key] = true
+		}
+	}
+	for _, t := range rubric.Types {
+		b.rules.Types[t.Key] = true
+	}
+
+	return b, nil
+}
+
+// check validates a rule for the person. Labels are mapped onto existing
+// ones where only their form differs; labels that are still new need a
+// definition in defs and must fit the limits on new labels.
+func check(ctx context.Context, user *models.User, b book, r rules.Rule, defs []llm.NewLabel) (rules.Rule, []llm.NewLabel, error) {
+	r.Enabled = true
+	r.Name = strings.TrimSpace(r.Name)
+	var problems rules.Problems
+	for _, key := range r.Labels() {
+		if l, ok := b.labels[key]; ok && !l.Active {
+			if l.MergedInto != "" {
+				r.RenameLabel(key, l.MergedInto)
+				continue
+			}
+			problems = append(problems, fmt.Sprintf("The label %s is turned off.", key))
+			continue
+		}
+		if existing, ok := rules.MatchLabel(key, b.rules.Labels); ok && existing != key {
+			r.RenameLabel(key, existing)
+		}
+	}
+	newKeys, err := rules.Validate(r, b.rules)
+	if err != nil {
+		return r, nil, append(problems, err.(rules.Problems)...)
+	}
+
+	var labels []llm.NewLabel
+	for _, key := range newKeys {
+		def, ok := definition(defs, key)
+		if !ok {
+			problems = append(problems, fmt.Sprintf("The label %s doesn't exist; a new label needs a one-sentence definition.", key))
+			continue
+		}
+		labels = append(labels, def)
+	}
+	if len(labels) > 0 {
+		if err := newLabelsFit(ctx, user, len(labels)); err != nil {
+			problems = append(problems, err.Error())
+		}
+	}
+	if len(problems) > 0 {
+		return r, nil, problems
+	}
+
+	return r, labels, nil
+}
+
+func definition(defs []llm.NewLabel, key string) (llm.NewLabel, bool) {
+	for _, d := range defs {
+		d.Description = strings.TrimSpace(d.Description)
+		if d.Key == key && d.Description != "" && utf8.RuneCountInString(d.Description) <= 300 {
+			return d, true
+		}
+	}
+
+	return llm.NewLabel{}, false
+}
+
+// newLabelsFit checks the limits on new labels: a few per person and day,
+// and a cap on all active labels, since each costs a question per article.
+func newLabelsFit(ctx context.Context, user *models.User, n int) error {
+	svc := services.From(ctx)
+	today, err := svc.Store.LabelsCreatedSince(ctx, user.ID, date.Now(ctx).Add(-24*time.Hour))
+	if err != nil {
+		return err
+	}
+	if today+n > svc.Labels.PerPersonPerDay {
+		return fmt.Errorf("Your rules can add at most %d new labels a day; use an existing label for now.", svc.Labels.PerPersonPerDay)
+	}
+	active, err := svc.Store.ActiveLabelCount(ctx)
+	if err != nil {
+		return err
+	}
+	if active+n > svc.Labels.MaxActive {
+		return fmt.Errorf("No new labels can be added right now (at most %d); use an existing label.", svc.Labels.MaxActive)
+	}
+
+	return nil
+}
+
+// ruleProposal turns a checked rule into a proposal with its explanation
+// and its simulation over the last 7 days.
+func ruleProposal(ctx context.Context, user *models.User, b book, r rules.Rule, labels []llm.NewLabel) (llm.Proposal, error) {
+	now := date.Now(ctx)
+	effect, err := stream.Simulate(ctx, user, r, 0, now.Add(-stream.SimulationWindow), now)
+	if err != nil {
+		return llm.Proposal{}, err
+	}
+
+	return llm.Proposal{
+		Kind:        llm.KindRule,
+		Title:       r.Name,
+		Description: rules.Explain(r, b.sources),
+		Effect:      EffectLine(r, effect, labels, services.From(ctx).Enricher.Labeller != nil),
+		Rule:        r.JSON(),
+		NewLabels:   labels,
+	}, nil
+}
+
+// EffectLine says what a rule would have done over the last 7 days.
+func EffectLine(r rules.Rule, e rank.Effect, newLabels []llm.NewLabel, labeller bool) string {
+	var line string
+	stories := plural(e.Arrived, "story", "stories")
+	switch r.Action.Type {
+	case rules.Hide:
+		line = fmt.Sprintf("Would have hidden %d of the %s from the last 7 days.", e.Hidden, stories)
+	case rules.AlwaysShow:
+		line = fmt.Sprintf("Would have shown %d more of the %s from the last 7 days.", e.Shown, stories)
+	case rules.Downrank:
+		line = fmt.Sprintf("Would have turned down %d of the %s from the last 7 days.", e.Lowered, stories)
+	case rules.Boost:
+		line = fmt.Sprintf("Would have turned up %d of the %s from the last 7 days.", e.Raised, stories)
+	}
+	switch {
+	case len(r.Labels()) > 0 && !labeller:
+		line += " It waits for labelling: without a language model labeller no story has labels yet."
+	case len(newLabels) > 0:
+		names := make([]string, len(newLabels))
+		for i, l := range newLabels {
+			names[i] = "“" + rules.LabelName(l.Key) + "”"
+		}
+		line += fmt.Sprintf(" %s is new: the stories of the last 7 days are checked for it once you apply the rule.", strings.Join(names, " and "))
+	}
+
+	return line
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// createRule stores a checked rule: its new labels first (each with its
+// backfill), then the rule. The stream ranks with it from the next request.
+func createRule(ctx context.Context, user *models.User, r rules.Rule, labels []llm.NewLabel) (int64, error) {
+	svc := services.From(ctx)
+	n, err := svc.Store.CountRules(ctx, user.ID)
+	if err != nil {
+		return 0, err
+	}
+	if n >= rules.MaxRules {
+		return 0, rules.Problems{fmt.Sprintf("You have %d rules, the most there can be; delete one first.", rules.MaxRules)}
+	}
+	for _, l := range labels {
+		id, created, err := svc.Store.CreateLabel(ctx, user.ID, l.Key, l.Description)
+		if err != nil {
+			return 0, err
+		}
+		if !created || svc.Enricher.Labeller == nil {
+			continue
+		}
+		if _, err := svc.Store.StartLabelBackfill(ctx, id, l.Key, date.Now(ctx).Add(-svc.Labels.BackfillWindow), svc.Enricher.Labeller.Name()); err != nil {
+			return 0, err
+		}
+		if _, err := queue.Dispatch(ctx, jobs.BackfillLabel{LabelID: id}); err != nil {
+			return 0, err
+		}
+	}
+	for _, key := range r.Labels() {
+		if err := svc.Store.RequestLabel(ctx, user.ID, key); err != nil {
+			return 0, err
+		}
+	}
+	id, err := svc.Store.CreateRule(ctx, user.ID, r)
+	if err != nil {
+		return 0, err
+	}
+
+	return id, stream.Forget(ctx, user.ID)
+}

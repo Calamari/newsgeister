@@ -71,3 +71,42 @@ func (f Fake) Decide(ctx context.Context, state string, questions []Question) (D
 
 	return decision, nil
 }
+
+// Keywords answers yes/no questions from the words of the question's ID:
+// label_funding_announcement is yes when the text has "funding" and
+// "announcement". For tests only, where a labeller's answer must be
+// predictable from the article.
+type Keywords struct {
+	Scorer  string
+	Gateway *ai.Gateway
+	Task    string
+}
+
+func (k Keywords) Name() string { return k.Scorer }
+
+func (k Keywords) Decide(ctx context.Context, state string, questions []Question) (Decision, error) {
+	if k.Gateway != nil {
+		err := k.Gateway.Do(ctx, k.Task, "fake", "fake", func(context.Context) (ai.Usage, error) {
+			return ai.Tokens(len(strings.Fields(state)), len(questions)), nil
+		})
+		if err != nil {
+			return Decision{}, err
+		}
+	}
+	text := strings.ToLower(state)
+	decision := Decision{Answers: map[string]Answer{}, Model: "fake"}
+	for _, q := range questions {
+		a := Answer{Kind: q.Kind, Confidence: 0.95, Route: RouteAuto, Probability: 0.05}
+		yes := true
+		for _, word := range strings.Split(strings.TrimPrefix(q.ID, "label_"), "_") {
+			yes = yes && strings.Contains(text, word)
+		}
+		if yes {
+			a.Probability = 0.95
+		}
+		decision.Answers[q.ID] = a
+	}
+	decision.Raw, _ = json.Marshal(decision.Answers)
+
+	return decision, nil
+}

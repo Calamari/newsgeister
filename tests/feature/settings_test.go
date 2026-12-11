@@ -171,7 +171,7 @@ func TestComingSoonAreasAreCalm(t *testing.T) {
 	client := tests.New(t)
 	user := client.Create(factories.User)
 
-	for _, path := range []string{"/friends", "/stats", "/agent"} {
+	for _, path := range []string{"/friends"} {
 		client.ActingAs(&user).Get(path).AssertOK().AssertInertia("ComingSoon")
 	}
 }

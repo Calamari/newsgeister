@@ -17,6 +17,9 @@ type Item struct {
 	// missing from Labels is known to be absent.
 	Labelled bool
 	Labels   []string
+	// Unchecked are labels the labeller hasn't been asked about for this
+	// story yet (new labels, until the backfill reaches it).
+	Unchecked []string
 	// Type is empty when no trusted scorer gave one.
 	Type     string
 	Language string
@@ -89,6 +92,23 @@ func (s *Set) NeedsContent() bool { return s != nil && s.content }
 // HasAlwaysShow reports whether some rule always shows stories, which then
 // must reach the ranking even when the Settings filters would drop them.
 func (s *Set) HasAlwaysShow() bool { return s != nil && s.always }
+
+// Labels are the labels the enabled rules ask about.
+func (s *Set) Labels() []string {
+	if s == nil {
+		return nil
+	}
+	var labels []string
+	for _, c := range s.rules {
+		for _, l := range c.rule.Labels() {
+			if !slices.Contains(labels, l) {
+				labels = append(labels, l)
+			}
+		}
+	}
+
+	return labels
+}
 
 // ContentSources are the sources whose stories some rule reads the content
 // of; any is true when such a rule covers every source.
@@ -253,7 +273,7 @@ func (n *node) eval(item *Item) truth {
 		}
 		return of(*v >= n.lo && *v <= n.hi)
 	case opLabel:
-		if !item.Labelled {
+		if !item.Labelled || slices.Contains(item.Unchecked, n.text) {
 			return unknown
 		}
 		return of(slices.Contains(item.Labels, n.text))

@@ -314,6 +314,21 @@ func (s *Store) SampleCandidates(ctx context.Context, limit int) ([]Candidate, e
 		limit $1`, limit)
 }
 
+// FlaggedCandidates are items readers found wrongly scored ("The score
+// seems wrong" on the Agent page), latest first, with their notes but
+// never who flagged them.
+func (s *Store) FlaggedCandidates(ctx context.Context, limit int) ([]Candidate, error) {
+	return s.candidates(ctx, `
+		select `+candidateColumns+`, 'flagged by ' || f.n || case when f.n = 1 then ' reader' else ' readers' end
+			|| coalesce(': ' || f.notes, '')
+		from (
+			select item_id, count(*) as n, string_agg(note, ' · ' order by id) as notes, max(id) as last
+			from eval_flags where handled_at is null group by item_id
+		) f join items i on i.id = f.item_id join sources s on s.id = i.source_id
+		order by f.last desc
+		limit $1`, limit)
+}
+
 // LowConfidenceCandidates are items the scorer routed to review, least sure
 // first.
 func (s *Store) LowConfidenceCandidates(ctx context.Context, scorer string, limit int) ([]Candidate, error) {

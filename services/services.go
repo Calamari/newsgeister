@@ -35,6 +35,30 @@ type Services struct {
 	Enricher *enrich.Pipeline
 	Eval     Eval
 	Stream   Stream
+	Agent    Agent
+	Labels   Labels
+}
+
+// Agent holds the limits of the Agent page.
+type Agent struct {
+	// DailyMessages caps the messages a person sends the language model
+	// agent per day.
+	DailyMessages int
+	// Retention is how long conversations are kept after their last
+	// message.
+	Retention time.Duration
+}
+
+// Labels holds the limits on labels that rules create.
+type Labels struct {
+	// MaxActive caps the active labels: every one costs a question per
+	// article.
+	MaxActive int
+	// PerPersonPerDay caps the new labels one person's rules create a day.
+	PerPersonPerDay int
+	// BackfillWindow is how far back a new label is asked of stored
+	// stories.
+	BackfillWindow time.Duration
 }
 
 // Stream holds the settings of the personal stream.
@@ -126,7 +150,16 @@ func New(env *config.Env, app *laravel.App) Services {
 		AI:       models,
 		Enricher: enricher,
 		Eval:     Eval{DailySample: env.Int("EVAL_DAILY_SAMPLE", 10)},
-		Ingest:   cfg,
+		Agent: Agent{
+			DailyMessages: env.Int("AGENT_DAILY_MESSAGES", 40),
+			Retention:     30 * 24 * time.Hour,
+		},
+		Labels: Labels{
+			MaxActive:       env.Int("LABELS_MAX_ACTIVE", 60),
+			PerPersonPerDay: env.Int("LABELS_PER_DAY", 3),
+			BackfillWindow:  7 * 24 * time.Hour,
+		},
+		Ingest: cfg,
 		Fetcher: Fetcher{
 			Concurrency: env.Int("FETCHER_CONCURRENCY", 4),
 			BatchSize:   env.Int("FETCHER_BATCH_SIZE", 10),

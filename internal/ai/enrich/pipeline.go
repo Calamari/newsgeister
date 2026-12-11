@@ -74,6 +74,9 @@ type Store interface {
 	// OtherSummary returns the item's summary in another language than the one
 	// given, preferring the article's own; "" when it has none.
 	OtherSummary(ctx context.Context, id int64, language string) (string, error)
+	ActiveLabels(ctx context.Context) ([]rubric.Label, error)
+	CheckedLabels(ctx context.Context, id int64, labeller string) ([]string, error)
+	SaveLabels(ctx context.Context, id int64, labels Labels) error
 }
 
 // Pipeline enriches items. Every step reads what is already stored, so a
@@ -89,7 +92,10 @@ type Pipeline struct {
 	// in a job of its own (ShadowScore); nil turns it off.
 	Shadow      decide.Decider
 	ShadowShare float64
-	Embedder    ai.Embedder
+	// Labeller answers the global labels (the labels task); nil without
+	// one, and then no story gets labels that tiles show or rules match.
+	Labeller decide.Decider
+	Embedder ai.Embedder
 	// Summarizer and Translator are nil when no LLM is configured.
 	Summarizer ai.Summarizer
 	Translator ai.Translator
@@ -134,6 +140,11 @@ func (p *Pipeline) Enrich(ctx context.Context, id int64) (Next, error) {
 	}
 	if err := p.embed(ctx, article); err != nil {
 		return Next{}, err
+	}
+	if p.Labeller != nil {
+		if err := label(ctx, p.Store, p.Labeller, article); err != nil && !errors.Is(err, ai.ErrDisabled) {
+			return Next{}, err
+		}
 	}
 	if err := p.Store.MarkReady(ctx, id); err != nil {
 		return Next{}, err

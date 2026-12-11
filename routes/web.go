@@ -15,8 +15,13 @@ import (
 	"app/handlers/adminevalentries"
 	"app/handlers/adminevalitems"
 	"app/handlers/adminevalruns"
+	"app/handlers/adminlabelmerges"
+	"app/handlers/adminlabels"
 	"app/handlers/adminsourcefetches"
 	"app/handlers/adminsources"
+	"app/handlers/agent"
+	"app/handlers/agentapplications"
+	"app/handlers/agentmessages"
 	"app/handlers/comingsoon"
 	"app/handlers/devcomponents"
 	"app/handlers/emailchanges"
@@ -27,6 +32,7 @@ import (
 	"app/handlers/passwordlinks"
 	"app/handlers/passwordresets"
 	"app/handlers/registrations"
+	"app/handlers/rules"
 	"app/handlers/saved"
 	"app/handlers/saves"
 	"app/handlers/sessions"
@@ -36,6 +42,7 @@ import (
 	"app/handlers/socialsignups"
 	"app/handlers/sourcediscoveries"
 	"app/handlers/sources"
+	"app/handlers/stats"
 	"app/handlers/stream"
 	"app/handlers/subscriptions"
 	"app/handlers/verifiedemails"
@@ -109,8 +116,17 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Delete("/subscriptions/{source}", subscriptions.Destroy).Name("subscriptions.destroy")
 
 			route.Get("/friends", comingsoon.Friends).Name("friends")
-			route.Get("/stats", comingsoon.Stats).Name("stats")
-			route.Get("/agent", comingsoon.Agent).Name("agent")
+			route.Get("/stats", stats.Index).Name("stats")
+
+			route.Get("/agent", agent.Index).Name("agent")
+			route.Post("/agent/messages", agentmessages.Store).Name("agent.messages.store").
+				Middleware(middleware.ThrottlePerMinute(20).WithBucket("agent-messages"))
+			route.Post("/agent/applications", agentapplications.Store).Name("agent.applications.store").
+				Middleware(middleware.ThrottlePerMinute(30).WithBucket("agent-applications"))
+			route.Get("/rules", rules.Index).Name("rules.index")
+			route.Patch("/rules/{rule}", rules.Update).Name("rules.update").
+				Middleware(middleware.ThrottlePerMinute(60).WithBucket("rules"))
+			route.Delete("/rules/{rule}", rules.Destroy).Name("rules.destroy")
 
 		})
 
@@ -128,6 +144,9 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Delete("/eval/entries/{entry}", adminevalentries.Destroy).Name("eval.entries.destroy")
 			route.Get("/eval/runs", adminevalruns.Index).Name("eval.runs.index")
 			route.Get("/costs", admincosts.Index).Name("costs.index")
+			route.Get("/labels", adminlabels.Index).Name("labels.index")
+			route.Patch("/labels/{label}", adminlabels.Update).Name("labels.update")
+			route.Post("/labels/{label}/merges", adminlabelmerges.Store).Name("labels.merges.store")
 		})
 	})
 

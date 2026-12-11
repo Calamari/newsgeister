@@ -14,7 +14,7 @@ import (
 const listLength = 50
 
 // Lists are the candidate lists, keyed as the origin their entries get.
-var Lists = []string{"random", "low_conf", "disagreement", "search"}
+var Lists = []string{"random", "low_conf", "disagreement", "user_flag", "search"}
 
 type Filters struct {
 	List string `json:"list"`
@@ -41,6 +41,8 @@ func Index(r *web.Request) *web.Response {
 		candidates, err = s.Store.LowConfidenceCandidates(r, active, listLength)
 	case "disagreement":
 		candidates, err = s.Store.DisagreementCandidates(r, listLength)
+	case "user_flag":
+		candidates, err = s.Store.FlaggedCandidates(r, listLength)
 	case "search":
 		if filters.Q != "" {
 			candidates, err = s.Store.SearchCandidates(r, filters.Q, listLength)

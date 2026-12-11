@@ -271,3 +271,19 @@ func TestExplanationsAreGeneratedFromTheRule(t *testing.T) {
 		}
 	}
 }
+
+func TestLabelsMatchInAnyForm(t *testing.T) {
+	existing := map[string]bool{"funding_announcement": true, "local": true, "press_release": true}
+	for key, want := range map[string]string{
+		"funding_announcement":  "funding_announcement",
+		"funding_announcements": "funding_announcement",
+		"Funding-Announcement":  "funding_announcement",
+		"press_releases":        "press_release",
+		"crypto":                "",
+	} {
+		got, ok := rules.MatchLabel(key, existing)
+		if got != want || ok != (want != "") {
+			t.Errorf("MatchLabel(%q) = %q, %v; want %q", key, got, ok, want)
+		}
+	}
+}
