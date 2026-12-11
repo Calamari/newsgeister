@@ -16,17 +16,17 @@ UI concepts: [`designs/`](designs/) (stream, sources, add a source, friends, sta
 
 ## 2. Plans
 
-|                                                                         | Free                             | Paid                                                 |
-| ----------------------------------------------------------------------- | -------------------------------- | ---------------------------------------------------- |
-| Stream, sources, signals, summaries, Agent, rules, Stats                | ✅                               | ✅                                                   |
-| Recommendations sent to you (inbox), each friend's recommendations page | ✅                               | ✅                                                   |
-| Your recommendations                                                    | always public                    | public or recipients-only, chosen per recommendation |
-| Combined "what all your friends recommend" feed                         | –                                | ✅                                                   |
-| Ads                                                                     | later                            | none                                                 |
-| Presentation styles (even grid, compact list)                           | mosaic only                      | ✅                                                   |
-| Agent messages to the language model a day                              | 20 (`AGENT_DAILY_MESSAGES_FREE`) | 100 (`AGENT_DAILY_MESSAGES_PAID`)                    |
-| Morning digest email                                                    | ✅                               | ✅                                                   |
-| Morning PDF (later)                                                     | –                                | ✅                                                   |
+| | Free | Paid |
+|---|---|---|
+| Stream, sources, signals, summaries, Agent, rules, Stats | ✅ | ✅ |
+| Recommendations sent to you (inbox), each friend's recommendations page | ✅ | ✅ |
+| Your recommendations | always public | public or recipients-only, chosen per recommendation |
+| Combined "what all your friends recommend" feed | – | ✅ |
+| Ads | later | none |
+| Presentation styles (even grid, compact list) | mosaic only | ✅ |
+| Agent messages to the language model a day | 20 (`AGENT_DAILY_MESSAGES_FREE`) | 100 (`AGENT_DAILY_MESSAGES_PAID`) |
+| Morning digest email | ✅ | ✅ |
+| Morning PDF (later) | – | ✅ |
 
 Entitlements are checked in one place (`internal/domain.Plan.Entitlements`, read through `User.Entitlements(ctx)`), so plan contents can change without touching features.
 
@@ -36,17 +36,17 @@ Paid is a Mollie subscription, monthly or yearly, at €4.00 a month or €40.00
 
 **Expensive work happens once per article. Work per user must be (almost) free.**
 
-| Once per article (models allowed)                                               | Per user × article (no model calls by default)                    |
-| ------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| fetch, extract main content, dedup                                              | candidate selection: items from the user's sources                |
-| signals: facts, hype, AI (+ confidence)                                         | hard filters: thresholds from Settings, rules from the Agent      |
+| Once per article (models allowed) | Per user × article (no model calls by default) |
+|---|---|
+| fetch, extract main content, dedup | candidate selection: items from the user's sources |
+| signals: facts, hype, AI (+ confidence) | hard filters: thresholds from Settings, rules from the Agent |
 | type + labels (opinion, press_release, funding_announcement, listicle, topics…) | score: embedding similarity, label/topic weights, source affinity |
-| "what" summary (cached per language)                                            | "Why?" text built from the score's features                       |
-| embedding vector                                                                | tile size = score bucket                                          |
+| "what" summary (cached per language) | "Why?" text built from the score's features |
+| embedding vector | tile size = score bucket |
 
-A model call per (user, article) grows with users × articles and is not allowed in the hot path. The one exception: a cheap decision call for _borderline_ items against a user's free-text topic, only in an uncertain score band, cached (ADR 0003).
+A model call per (user, article) grows with users × articles and is not allowed in the hot path. The one exception: a cheap decision call for *borderline* items against a user's free-text topic, only in an uncertain score band, cached (ADR 0003).
 
-Agent rules that name a _semantic category_ ("turn down funding announcements") are normalised to a **global label**. The label is classified once per article, so cost grows with the number of distinct labels, not with users.
+Agent rules that name a *semantic category* ("turn down funding announcements") are normalised to a **global label**. The label is classified once per article, so cost grows with the number of distinct labels, not with users.
 
 ## 4. Stack and components
 
@@ -122,7 +122,7 @@ source due ─▶ fetch ─▶ new entries ─▶ fetch article ─▶ extract m
 
 - **Item state machine** on `items.state`: `discovered → fetched → extracted → enriched → ready` (plus `failed`, `duplicate`, and `skipped` for pages without article text and without usable feed content). An `extracted` item with a `cluster_id` has passed dedup; `enriched` has signals, `ready` also an embedding and cluster. Each step is an idempotent job keyed by item id; a crash re-runs the step. When the page can't be fetched for good or has no article text, the feed entry's own content stands in if it has enough words (`content_origin = feed`).
 - **Feeds**: `gofeed`; respect ETag/Last-Modified and robots.txt (RFC 9309, `grobotstxt`); interval adapts to how often a source publishes (half the mean gap of the latest ten entries, bounded 10 min – 6 h); failures back off exponentially from 10 min and turn a source `failing` after 5 in a row. Per host: one request at a time and at least 2 s between requests, across all fetcher and worker processes (a turn per host in `host_turns`, claimed with one conditional upsert; a dead process's turn runs out after 3× the request timeout). Redirects are followed one hop at a time, each with its robots.txt check, SSRF check and its host's turn. The fetcher claims due sources by setting a lease on `next_fetch_at` (`FOR UPDATE SKIP LOCKED`), so several fetchers can run side by side. How-to: `docs/how-to/ingest.md`.
-- **Web pages without a feed** (after launch; feeds only until then): a per-source _extraction config_ (list selector, link pattern). When list extraction breaks, the source goes to `layout_changed`; a repair workflow asks an LLM to propose a new config from the current HTML, validates it against recently known items, and applies it or flags it for review.
+- **Web pages without a feed** (after launch; feeds only until then): a per-source *extraction config* (list selector, link pattern). When list extraction breaks, the source goes to `layout_changed`; a repair workflow asks an LLM to propose a new config from the current HTML, validates it against recently known items, and applies it or flags it for review.
 - **Main content**: readability-style extraction (`codeberg.org/readeck/go-readability`, the maintained successor of `go-shiori/go-readability`), stored as clean text + minimal HTML sanitised with `bluemonday` (ADR 0005). Raw HTML goes to object storage under `raw/YYYY/MM/DD/<item_id>.html` for 30 days (configurable) for re-extraction.
 - **Dedup**: canonical URL (tracking parameters stripped, `rel=canonical` honoured) per source, then a 64-bit simhash over the article's words: an item within 3 bits of an item from the last 7 days that passed dedup becomes `duplicate` with `duplicate_of` set to the original and `cluster_id` to the original's cluster (texts under 50 words are not compared). Candidates come from four indexed 16-bit simhash bands (within 3 bits, two hashes share one); dedup holds advisory locks on the item's bands, so near-copies processed at once are deduplicated one after the other. "Same story, other outlet": after scoring, an item joins the cluster of the most similar item from another source within 48 h at cosine similarity ≥ 0.85 (Voyage embeddings, `CLUSTER_THRESHOLD`). The lookup compares the item exactly with every embedded item of other sources in the window (pgvector distance over a partial index on the publication time; about 70 ms for 6,000 items in the window at 50,000 items in all); an approximate HNSW index would return its nearest candidates before the window and source filters and miss matches. The stream shows one item per cluster, preferring a source the user follows.
 - **Enrichment** (job on the `enrich` queue; how-to: `docs/how-to/scoring.md`): language (lingua-go), one Decider call returns signals + type + labels (rubric in `internal/ai/rubric`), one embedding call, clustering, source averages. One job works on an item at a time (a cache lock per item). A retry repeats only what isn't stored, plus the cheap writes that may not have happened (stored score → signals, clustering an item that isn't ready). A disabled provider (no key) leaves items waiting; after 6 hours of retries an item is `failed` with `failed_step = enrichment`, and `scoring:backfill --failed` queues it again. A share of items (10 %) is also scored by a shadow Decider in its own job (`shadow` queue), which can't fail the item. The summary is a separate job on the `summaries` queue; an item is `ready` without it. Scores store `scorer`, `model` and `rubric_version`, so we can re-score and compare.
@@ -134,24 +134,24 @@ A durable workflow behind the "Add a source" screen: discover options (feed auto
 
 ## 6. Signals (ADR 0004)
 
-| Signal            | Meaning                                                                                                                                                                | Stored                                                               |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| **Facts**         | Does the article back up what it says? Factual density (numbers, dates, names, places, quotes) and sourcing (links, attributions, primary sources). Not a truth check. | `facts_density`, `facts_sourcing` (shown as one number) + confidence |
-| **Hype**          | Marketing tone of the article's _own voice_: superlatives, sales pitch, no downsides. An article criticising hype scores low.                                          | `hype` + confidence                                                  |
-| **AI**            | Likelihood the text was written by AI.                                                                                                                                 | `ai_likelihood` + confidence + `ai_disclosed`                        |
-| **Type / labels** | `report`, `opinion`, `announcement`, `press_release`, `listicle`, `sponsored`, `funding_announcement`, topics… Announcements are a type, not hype.                     | `type`, `labels text[]`                                              |
+| Signal | Meaning | Stored |
+|---|---|---|
+| **Facts** | Does the article back up what it says? Factual density (numbers, dates, names, places, quotes) and sourcing (links, attributions, primary sources). Not a truth check. | `facts_density`, `facts_sourcing` (shown as one number) + confidence |
+| **Hype** | Marketing tone of the article's *own voice*: superlatives, sales pitch, no downsides. An article criticising hype scores low. | `hype` + confidence |
+| **AI** | Likelihood the text was written by AI. | `ai_likelihood` + confidence + `ai_disclosed` |
+| **Type / labels** | `report`, `opinion`, `announcement`, `press_release`, `listicle`, `sponsored`, `funding_announcement`, topics… Announcements are a type, not hype. | `type`, `labels text[]` |
 
 AI detection is unreliable on single articles. Below a confidence threshold the UI shows "AI ?" instead of a number, and source averages (last 20 items) carry more weight than single scores. "Amount of AI" (per paragraph) is deferred.
 
 ## 7. Decision layer (ADR 0003)
 
-| Job                            | Tool                                                                                                         | Called                                                             |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| Summary ("what", per language) | LLM, model from config                                                                                       | once per item (+ per extra language)                               |
-| Signals, type, labels          | `Decider`: Laya (self-hosted), with an LLM-with-structured-output implementation for comparison and fallback | once per item; once per item per new global label (7-day backfill) |
-| Agent chat → rule proposals    | LLM with tool calling, output = rule DSL JSON                                                                | per chat turn                                                      |
-| Personal ranking               | own code in `internal/rank`, no API call                                                                     | per user × candidate, at read time                                 |
-| Borderline free-text topics    | `Decider`                                                                                                    | only in the uncertain score band, cached per (topic, item)         |
+| Job | Tool | Called |
+|---|---|---|
+| Summary ("what", per language) | LLM, model from config | once per item (+ per extra language) |
+| Signals, type, labels | `Decider`: Laya (self-hosted), with an LLM-with-structured-output implementation for comparison and fallback | once per item; once per item per new global label (7-day backfill) |
+| Agent chat → rule proposals | LLM with tool calling, output = rule DSL JSON | per chat turn |
+| Personal ranking | own code in `internal/rank`, no API call | per user × candidate, at read time |
+| Borderline free-text topics | `Decider` | only in the uncertain score band, cached per (topic, item) |
 
 ```go
 type Decider interface {
@@ -178,7 +178,7 @@ The eval set is not labelled up front. The scorer runs on real articles; an admi
 - **Blind mode**: hides the model's scores until the admin has entered their own.
 - **Snapshot**: each entry keeps the article text as it was scored.
 - **Rubric version** per entry; a rubric change flags entries for review.
-- **Dev / test split** at random (~70/30). Prompts are tuned on _dev_ only; _test_ compares models.
+- **Dev / test split** at random (~70/30). Prompts are tuned on *dev* only; *test* compares models.
 - **Runner**: `go run ./cmd/eval --task signals --scorer laya-multilingual --split test` reports error per signal (mean absolute error, share within ±10), type and `ai_disclosed` accuracy, label precision/recall/F1, cost and p50/p95 latency, and stores the run. How-to: `docs/how-to/eval.md`.
 
 ### 7.2 Ranking
@@ -205,14 +205,10 @@ score = w1·cos(item.embedding, user.taste_vector)
 The Agent never filters directly. It proposes rules in a small DSL; the user applies them; `internal/rules` evaluates them deterministically.
 
 ```json
-{
-  "id": "r_42",
-  "name": "Turn down funding announcements",
-  "enabled": true,
-  "when": { "all": [{ "label": "funding_announcement" }] },
-  "scope": { "sources": "any" },
-  "action": { "type": "downrank", "factor": 0.3 }
-}
+{ "id": "r_42", "name": "Turn down funding announcements", "enabled": true,
+  "when":   { "all": [ { "label": "funding_announcement" } ] },
+  "scope":  { "sources": "any" },
+  "action": { "type": "downrank", "factor": 0.3 } }
 ```
 
 Actions: `hide`, `downrank`, `boost`, `always_show`. Conditions: signal comparisons, labels, type, source, language, topic. Simulation ("would have hidden 9 of 212 in the last 7 days") ranks the stored items of the last 7 days with the stream's own code, with and without the rule. A rule naming a label that doesn't exist yet creates a global label and triggers a backfill. As built (phase 4): `docs/how-to/agent.md`.
@@ -227,15 +223,15 @@ Handle rules (adjustable): 3–30 characters, letters, digits, `_`; reserved wor
 
 ### 8.2 Who sees what
 
-| What                                                           | Anyone             | Friends                            | Only me |
-| -------------------------------------------------------------- | ------------------ | ---------------------------------- | ------- |
-| My public recommendations, `/@handle/recommends`               | ✅                 | ✅                                 | ✅      |
-| Recommendations sent to a friend, free plan                    | ✅ (always public) | ✅ recipient's inbox               | ✅      |
-| Recommendations sent to a friend, paid, marked recipients-only | ❌                 | ✅ recipients only                 | ✅      |
-| Comments on my public recommendations                          | ❌                 | ✅ all my friends (read and write) | ✅      |
-| Comments on my recipients-only recommendations                 | ❌                 | ✅ recipients only                 | ✅      |
-| My sources, reads, likes, votes, rules, stats                  | ❌                 | ❌                                 | ✅      |
-| Combined feed of my friends' recommendations                   | –                  | –                                  | ✅ paid |
+| What | Anyone | Friends | Only me |
+|---|---|---|---|
+| My public recommendations, `/@handle/recommends` | ✅ | ✅ | ✅ |
+| Recommendations sent to a friend, free plan | ✅ (always public) | ✅ recipient's inbox | ✅ |
+| Recommendations sent to a friend, paid, marked recipients-only | ❌ | ✅ recipients only | ✅ |
+| Comments on my public recommendations | ❌ | ✅ all my friends (read and write) | ✅ |
+| Comments on my recipients-only recommendations | ❌ | ✅ recipients only | ✅ |
+| My sources, reads, likes, votes, rules, stats | ❌ | ❌ | ✅ |
+| Combined feed of my friends' recommendations | – | – | ✅ paid |
 
 - On the free plan the send dialog says "recommendations are public" before sending.
 - A commenter's handle is visible to the recommender's other friends, even if they aren't friends with each other.
@@ -397,13 +393,13 @@ ai_calls(id, task, provider, model, input_tokens, output_tokens, cost, latency_m
 
 Unknown, so: one Postgres server, one web process, a few workers, one fetcher. Paths that stay open:
 
-| Pressure            | Next step                                                               |
-| ------------------- | ----------------------------------------------------------------------- |
-| many sources        | more fetcher instances (SKIP LOCKED already supports it), different IPs |
-| enrichment backlog  | more workers; several Decider questions per call                        |
-| slow stream queries | partition items by month, precompute candidates, cache                  |
-| events volume       | partitions + rollups, later columnar storage                            |
-| model cost          | `ai_calls` shows which task to move to a cheaper model                  |
+| Pressure | Next step |
+|---|---|
+| many sources | more fetcher instances (SKIP LOCKED already supports it), different IPs |
+| enrichment backlog | more workers; several Decider questions per call |
+| slow stream queries | partition items by month, precompute candidates, cache |
+| events volume | partitions + rollups, later columnar storage |
+| model cost | `ai_calls` shows which task to move to a cheaper model |
 
 ## 12. Open questions
 

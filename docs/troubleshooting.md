@@ -183,7 +183,6 @@ Without `ANTHROPIC_API_KEY` there are no summaries or translations: tiles show a
   4. What does the app make of it? `select status, sequence_type, purpose, paid_at, period_end from billing_payments where user_id = …` and `select paid_until, past_due_since, grace_ends, plan_paid_through from billing_customers where user_id = …`. A payment that is `open`, `pending`, `failed`, `canceled` or `expired` doesn't pay for a period; a refunded or charged-back one stops counting.
 
   Calls whose job was lost are processed again by the hourly `billing.CheckSubscriptions` (needs `make scheduler`), which also re-reads people whose paid period or grace ended, and every customer once a day.
-
 - **Settings keeps saying "Finishing your upgrade…"**: the same causes as above. After two minutes it stops and says "This takes longer than usual".
 - **Two subscriptions, or a first payment refunded by the app**: two checkouts were paid at once. The app keeps the first, refunds the other payment in full (or cancels the second subscription) and logs an error. `/admin/people` shows "duplicate refunded". "a refund failed" there means Mollie refused the refund: refund it by hand in the dashboard.
 - **A paid person dropped to Free after a failed payment**: the grace (`BILLING_GRACE`, 7 days) ran out without a successful payment, and the app cancelled the subscription at Mollie. They upgrade again in Settings.
