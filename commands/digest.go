@@ -2,7 +2,6 @@ package commands
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"time"
@@ -30,7 +29,7 @@ type PreviewDigest struct {
 
 func (*PreviewDigest) Name() string { return "digest:preview" }
 func (*PreviewDigest) Description() string {
-	return "Send a person's morning digest now through the log mailer, recording nothing"
+	return "Send a person's morning digest now through the log mailer, recording nothing; local and testing only"
 }
 
 func (p *PreviewDigest) Flags(flags *flag.FlagSet) {
@@ -42,6 +41,9 @@ func (*PreviewDigest) Arguments() []laravel.Argument {
 }
 
 func (p *PreviewDigest) Run(ctx context.Context, c *console.Console) error {
+	if err := developmentOnly(ctx, "digest:preview"); err != nil {
+		return err
+	}
 	user, err := userByHandle(ctx, c.Args[0])
 	if err != nil {
 		return err
@@ -64,14 +66,15 @@ func (p *PreviewDigest) Run(ctx context.Context, c *console.Console) error {
 
 // RunDigests runs the digest scheduler once, at --at instead of now when
 // given, and sends what it queued at once in this process: a fake clock
-// for trying the schedule (a DST morning) by hand. Refused in production.
+// for trying the schedule (a DST morning) by hand. Only in the local and
+// testing environments.
 type RunDigests struct {
 	at string
 }
 
 func (*RunDigests) Name() string { return "digest:run" }
 func (*RunDigests) Description() string {
-	return "Queue the due morning digests (at --at) and send them now; not in production"
+	return "Queue the due morning digests (at --at) and send them now; local and testing only"
 }
 
 func (r *RunDigests) Flags(flags *flag.FlagSet) {
@@ -79,8 +82,8 @@ func (r *RunDigests) Flags(flags *flag.FlagSet) {
 }
 
 func (r *RunDigests) Run(ctx context.Context, c *console.Console) error {
-	if config.From(ctx).App.Env == config.Production {
-		return errors.New("digest:run moves the clock and is refused in production; the scheduler sends digests there")
+	if err := developmentOnly(ctx, "digest:run"); err != nil {
+		return err
 	}
 	now := date.Now(ctx)
 	if r.at != "" {
@@ -113,6 +116,17 @@ func (r *RunDigests) Run(ctx context.Context, c *console.Console) error {
 	}
 
 	return nil
+}
+
+// developmentOnly refuses a command outside the local and testing
+// environments: staging and production send real email to real people.
+func developmentOnly(ctx context.Context, name string) error {
+	switch env := config.From(ctx).App.Env; env {
+	case config.Local, config.Testing:
+		return nil
+	default:
+		return fmt.Errorf("%s only runs with APP_ENV=local or testing, not %s: there the scheduler sends the digests", name, env)
+	}
 }
 
 func userByHandle(ctx context.Context, handle string) (*models.User, error) {
