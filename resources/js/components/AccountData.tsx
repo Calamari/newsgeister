@@ -1,8 +1,9 @@
-import { Button, Card, TextField } from '@ds';
+import { Button, Card } from '@ds';
 import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { CardHeading } from './Layout';
+import { TextInput } from './TextInput';
 
 /** The person's latest data export, as the settings page shows it. */
 export interface ExportView {
@@ -55,7 +56,11 @@ export function DataExport({ view }: { view: ExportView }) {
                 {view.nextAt && (
                     <p className="meta ng-muted">You can ask for a new one after {formatTime(view.nextAt)}.</p>
                 )}
-                {errors.export && <p className="app-error meta">{errors.export}</p>}
+                {errors.export && (
+                    <p className="app-error meta" role="alert">
+                        {errors.export}
+                    </p>
+                )}
                 <div>
                     <Button type="submit" disabled={request.processing || view.nextAt !== null}>
                         Download my data
@@ -86,23 +91,23 @@ export function AccountDeletion({ handle, hasPassword }: { handle: string; hasPa
                     undone. Receipts stay for the tax office without your name, and your handle stays blocked for 90
                     days. Download your data first if you want a copy.
                 </p>
-                <TextField
+                <TextInput
                     label={`Type your handle, ${handle}, to confirm`}
                     name="handle"
                     autoComplete="off"
                     value={form.data.handle}
                     onChange={(event) => form.setData('handle', event.target.value)}
-                    hint={form.errors.handle}
+                    error={form.errors.handle}
                 />
                 {hasPassword ? (
-                    <TextField
+                    <TextInput
                         label="Password"
                         name="password"
                         type="password"
                         autoComplete="current-password"
                         value={form.data.password}
                         onChange={(event) => form.setData('password', event.target.value)}
-                        hint={form.errors.password}
+                        error={form.errors.password}
                     />
                 ) : (
                     <p className="meta ng-muted">

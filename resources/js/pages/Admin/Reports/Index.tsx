@@ -149,9 +149,8 @@ function HideForm({
                 maxLength={2000}
                 rows={4}
                 onChange={(e) => setStatement(e.target.value)}
-                hint={
-                    errors.statement ?? errors.ground ?? 'What in the text breaks the law or the terms, in plain words.'
-                }
+                error={errors.statement ?? errors.ground}
+                hint={'What in the text breaks the law or the terms, in plain words.'}
             />
             <div className="app-buttons">
                 <Button size="sm" variant="danger" onClick={submit}>

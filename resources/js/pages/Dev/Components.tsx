@@ -60,6 +60,7 @@ import { PublicStoryBody, RecommendationCard } from '../../components/Recommenda
 import { RecommendDialog } from '../../components/RecommendDialog';
 import { ReportDialog } from '../../components/ReportDialog';
 import { TextArea } from '../../components/TextArea';
+import { TextInput } from '../../components/TextInput';
 import { Notice, NoticeBox } from '../../components/Notice';
 import { PeriodBars } from '../../components/PeriodBars';
 import { usePhoneNav } from '../../components/PhoneNav';
@@ -855,6 +856,11 @@ function SocialSamples() {
             </Sample>
             <Sample name="TextArea" column>
                 <TextArea label="Note (optional)" hint="0 / 500" />
+                <TextArea label="Your message" error="The message field must be at least 10 characters." />
+            </Sample>
+            <Sample name="TextInput" column>
+                <TextInput label="Email" type="email" hint="We answer to this address." />
+                <TextInput label="Email" type="email" error="The email field must be a valid email address." />
             </Sample>
             <Sample name="FriendTile">
                 <FriendTile

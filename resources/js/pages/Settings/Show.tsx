@@ -1,4 +1,4 @@
-import { Button, Card, Checkbox, OptionCard, PageHeader, SegmentedControl, SelectField, Slider, TextField } from '@ds';
+import { Button, Card, Checkbox, OptionCard, PageHeader, SegmentedControl, SelectField, Slider } from '@ds';
 import { router, useForm } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -17,6 +17,7 @@ import { UserShell } from '../../components/UserShell';
 import type { BillingView } from '../../types/billing';
 import type { Person } from '../../types/social';
 import type { Presentation } from '../../types/stream';
+import { TextInput } from '../../components/TextInput';
 
 interface Settings {
     handle: string;
@@ -359,7 +360,9 @@ export default function Show({
                                     })}
                                 </div>
                                 {form.errors.presentation && (
-                                    <p className="app-error meta">{form.errors.presentation}</p>
+                                    <p className="app-error meta" role="alert">
+                                        {form.errors.presentation}
+                                    </p>
                                 )}
                                 {plan === 'free' ? (
                                     <p className="meta ng-muted">
@@ -481,7 +484,7 @@ function EmailFields({
                     </>
                 )}
             </p>
-            <TextField
+            <TextInput
                 label="New email"
                 name="email"
                 type="email"
@@ -489,10 +492,10 @@ function EmailFields({
                 form={EMAIL_FORM}
                 value={change.data.email}
                 onChange={(event) => change.setData('email', event.target.value)}
-                hint={change.errors.email}
+                error={change.errors.email}
             />
             {check.password ? (
-                <TextField
+                <TextInput
                     label="Current password"
                     name="current_password"
                     type="password"
@@ -500,7 +503,8 @@ function EmailFields({
                     form={EMAIL_FORM}
                     value={change.data.current_password}
                     onChange={(event) => change.setData('current_password', event.target.value)}
-                    hint={change.errors.current_password ?? 'We ask for it before your email changes.'}
+                    error={change.errors.current_password}
+                    hint={'We ask for it before your email changes.'}
                 />
             ) : (
                 !check.confirmed && (

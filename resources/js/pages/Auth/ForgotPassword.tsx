@@ -1,9 +1,10 @@
-import { Button, Card, PageHeader, TextField } from '@ds';
+import { Button, Card, PageHeader } from '@ds';
 import { Form } from '@inertiajs/react';
 
 import { GuestShell } from '../../components/GuestShell';
 import { TextLink } from '../../components/TextLink';
 import { useServerMessage, useTexts } from '../../lib/i18n';
+import { TextInput } from '../../components/TextInput';
 
 const texts = {
     en: {
@@ -36,13 +37,13 @@ export default function ForgotPassword() {
                     {({ errors, processing }) => (
                         <div className="app-stack">
                             <p className="body ng-soft">{t.intro}</p>
-                            <TextField
+                            <TextInput
                                 label={t.email}
                                 name="email"
                                 type="email"
                                 autoComplete="email"
                                 required
-                                hint={message(errors.email)}
+                                error={message(errors.email)}
                             />
                             <div>
                                 <Button type="submit" variant="primary" disabled={processing}>

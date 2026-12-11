@@ -1,7 +1,8 @@
-import { Checkbox, SelectField, TextField } from '@ds';
+import { Checkbox, SelectField } from '@ds';
 
 import { CardHeading } from './Layout';
 import type { RubricForm, Signals } from '../types/eval';
+import { TextInput } from './TextInput';
 
 interface Props {
     rubric: RubricForm;
@@ -22,7 +23,7 @@ export function RubricFields({ rubric, values, notes, errors }: Props) {
         <div className="app-stack">
             <div className="app-fields">
                 {rubric.scores.map((score) => (
-                    <TextField
+                    <TextInput
                         key={score.key}
                         name={score.key}
                         label={`${score.label}, 1 to 100`}
@@ -31,9 +32,8 @@ export function RubricFields({ rubric, values, notes, errors }: Props) {
                         max={100}
                         required
                         defaultValue={values?.[score.key] ?? ''}
-                        hint={
-                            errors[score.key] ?? `1: ${score.levels[0]} · 100: ${score.levels[score.levels.length - 1]}`
-                        }
+                        error={errors[score.key]}
+                        hint={`1: ${score.levels[0]} · 100: ${score.levels[score.levels.length - 1]}`}
                     />
                 ))}
                 <SelectField
@@ -69,7 +69,7 @@ export function RubricFields({ rubric, values, notes, errors }: Props) {
                     ))}
                 </div>
             </div>
-            <TextField name="notes" label="Note" defaultValue={notes ?? ''} hint={errors.notes} />
+            <TextInput name="notes" label="Note" defaultValue={notes ?? ''} error={errors.notes} />
         </div>
     );
 }

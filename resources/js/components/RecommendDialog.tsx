@@ -7,6 +7,7 @@ import type { RecommendOptions } from '../types/social';
 import { Dialog } from './Dialog';
 import { TextArea } from './TextArea';
 import { TextLink } from './TextLink';
+import { TextInput } from './TextInput';
 
 interface Props {
     /** The story to recommend; null keeps the dialog closed. */
@@ -138,26 +139,29 @@ export function RecommendDialog({ itemId, onClose }: Props) {
                                 </div>
                             </>
                         )}
-                        {errors.friends && <p className="meta app-error">{errors.friends}</p>}
+                        {errors.friends && (
+                            <p className="meta app-error" role="alert">
+                                {errors.friends}
+                            </p>
+                        )}
                     </fieldset>
-                    <TextField
+                    <TextInput
                         label="Email addresses"
                         type="text"
                         inputMode="email"
                         autoComplete="off"
                         value={emails}
                         onChange={(e) => setEmails(e.target.value)}
-                        hint={
-                            errors.emails ??
-                            `Up to ${options.maxEmails}, separated by commas. People without an account get one email with an invite; addresses are never shown to anyone.`
-                        }
+                        error={errors.emails}
+                        hint={`Up to ${options.maxEmails}, separated by commas. People without an account get one email with an invite; addresses are never shown to anyone.`}
                     />
                     <TextArea
                         label="Note (optional)"
                         value={note}
                         maxLength={options.maxNote}
                         onChange={(e) => setNote(e.target.value)}
-                        hint={errors.note ?? `${note.length} / ${options.maxNote}`}
+                        error={errors.note}
+                        hint={`${note.length} / ${options.maxNote}`}
                     />
                     {options.paid ? (
                         <div className="app-stack app-stack--tight">
@@ -185,7 +189,11 @@ export function RecommendDialog({ itemId, onClose }: Props) {
                             {options.wasPaid && ' The ones you sent only to some people stay that way.'}
                         </p>
                     )}
-                    {errors.form && <p className="meta app-error">{errors.form}</p>}
+                    {errors.form && (
+                        <p className="meta app-error" role="alert">
+                            {errors.form}
+                        </p>
+                    )}
                     <div className="app-buttons">
                         <Button variant="primary" icon="send" onClick={submit} disabled={sending}>
                             Recommend

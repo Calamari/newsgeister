@@ -1,4 +1,4 @@
-import { Button, Card, Checkbox, PageHeader, SelectField, TextField } from '@ds';
+import { Button, Card, Checkbox, PageHeader, SelectField } from '@ds';
 import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
@@ -6,6 +6,7 @@ import { GuestShell } from '../../components/GuestShell';
 import { TextArea } from '../../components/TextArea';
 import { TextLink } from '../../components/TextLink';
 import { useServerMessage, useTexts } from '../../lib/i18n';
+import { TextInput } from '../../components/TextInput';
 
 interface Props {
     /** The page the form was opened from, if it is one of ours. */
@@ -97,13 +98,14 @@ export default function New({ location, recommendationId, commentId, signedIn }:
             <Card>
                 <form onSubmit={submit} className="app-stack">
                     <p className="body ng-soft">{t.intro}</p>
-                    <TextField
+                    <TextInput
                         label={t.location}
                         name="location"
                         type="url"
                         value={form.data.location}
                         onChange={(event) => form.setData('location', event.target.value)}
-                        hint={message(form.errors.location) ?? t.locationHint}
+                        error={message(form.errors.location)}
+                        hint={t.locationHint}
                     />
                     <SelectField
                         label={t.reason}
@@ -122,28 +124,29 @@ export default function New({ location, recommendationId, commentId, signedIn }:
                         maxLength={2000}
                         rows={6}
                         onChange={(event) => form.setData('explanation', event.target.value)}
-                        hint={message(form.errors.explanation) ?? t.explanationHint}
+                        error={message(form.errors.explanation)}
+                        hint={t.explanationHint}
                     />
                     {signedIn ? (
                         <p className="meta ng-muted">{t.emailSignedIn}</p>
                     ) : (
                         <>
-                            <TextField
+                            <TextInput
                                 label={t.name}
                                 name="name"
                                 autoComplete="name"
                                 value={form.data.name}
                                 onChange={(event) => form.setData('name', event.target.value)}
-                                hint={message(form.errors.name)}
+                                error={message(form.errors.name)}
                             />
-                            <TextField
+                            <TextInput
                                 label={t.email}
                                 name="email"
                                 type="email"
                                 autoComplete="email"
                                 value={form.data.email}
                                 onChange={(event) => form.setData('email', event.target.value)}
-                                hint={message(form.errors.email)}
+                                error={message(form.errors.email)}
                             />
                         </>
                     )}
@@ -154,7 +157,11 @@ export default function New({ location, recommendationId, commentId, signedIn }:
                         onChange={(event) => form.setData('goodFaith', event.target.checked)}
                         description={form.errors.goodFaith ? message(form.errors.goodFaith) : undefined}
                     />
-                    {form.errors.reason && <p className="app-error meta">{message(form.errors.reason)}</p>}
+                    {form.errors.reason && (
+                        <p className="app-error meta" role="alert">
+                            {message(form.errors.reason)}
+                        </p>
+                    )}
                     <div>
                         <Button type="submit" variant="primary" disabled={form.processing}>
                             {t.submit}

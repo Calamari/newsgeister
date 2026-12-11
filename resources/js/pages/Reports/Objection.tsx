@@ -129,7 +129,8 @@ export default function Objection(props: Props) {
                                 maxLength={2000}
                                 value={form.data.text}
                                 onChange={(event) => form.setData('text', event.target.value)}
-                                hint={message(form.errors.text) ?? t.hint}
+                                error={message(form.errors.text)}
+                                hint={t.hint}
                             />
                             <div>
                                 <Button type="submit" variant="primary" disabled={form.processing}>

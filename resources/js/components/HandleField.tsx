@@ -1,5 +1,6 @@
-import { TextField } from '@ds';
 import { useEffect, useState } from 'react';
+
+import { TextInput } from './TextInput';
 
 interface Props {
     /** The handle the field starts with, e.g. the current one in Settings. */
@@ -52,10 +53,10 @@ export function HandleField({ initial = '', error, hint, label = 'Handle', onVal
     }, [handle, initial]);
 
     const live = check && check.handle === handle ? check.message : '';
-    const message = error ?? (live || hint || '3 to 30 letters, digits or _. This is how others see you.');
+    const message = live || hint || '3 to 30 letters, digits or _. This is how others see you.';
 
     return (
-        <TextField
+        <TextInput
             label={label}
             name="handle"
             value={value}
@@ -68,6 +69,7 @@ export function HandleField({ initial = '', error, hint, label = 'Handle', onVal
             spellCheck={false}
             required
             aria-invalid={error || (check && check.handle === handle && !check.available) ? true : undefined}
+            error={error}
             hint={message}
         />
     );

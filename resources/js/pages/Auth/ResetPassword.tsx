@@ -1,8 +1,9 @@
-import { Button, Card, PageHeader, TextField } from '@ds';
+import { Button, Card, PageHeader } from '@ds';
 import { Form } from '@inertiajs/react';
 
 import { GuestShell } from '../../components/GuestShell';
 import { useServerMessage, useTexts } from '../../lib/i18n';
+import { TextInput } from '../../components/TextInput';
 
 interface Props {
     token: string;
@@ -38,22 +39,23 @@ export default function ResetPassword({ token, email }: Props) {
                     {({ errors, processing }) => (
                         <div className="app-stack">
                             <input type="hidden" name="token" value={token} />
-                            <TextField
+                            <TextInput
                                 label={t.email}
                                 name="email"
                                 type="email"
                                 autoComplete="email"
                                 defaultValue={email}
                                 required
-                                hint={message(errors.email ?? errors.token)}
+                                error={message(errors.email ?? errors.token)}
                             />
-                            <TextField
+                            <TextInput
                                 label={t.password}
                                 name="password"
                                 type="password"
                                 autoComplete="new-password"
                                 required
-                                hint={message(errors.password) ?? t.hint}
+                                error={message(errors.password)}
+                                hint={t.hint}
                             />
                             <div>
                                 <Button type="submit" variant="primary" disabled={processing}>

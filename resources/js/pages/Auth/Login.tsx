@@ -1,4 +1,4 @@
-import { Button, Card, Checkbox, PageHeader, TextField } from '@ds';
+import { Button, Card, Checkbox, PageHeader } from '@ds';
 import { Form } from '@inertiajs/react';
 
 import { GuestShell } from '../../components/GuestShell';
@@ -6,6 +6,7 @@ import { SocialButtons } from '../../components/SocialButtons';
 import { TextLink } from '../../components/TextLink';
 import { useServerMessage, useTexts } from '../../lib/i18n';
 import type { SocialProvider } from '../../types/app';
+import { TextInput } from '../../components/TextInput';
 
 interface Props {
     socialProviders: SocialProvider[];
@@ -43,21 +44,21 @@ export default function Login({ socialProviders }: Props) {
                 <Form action="/login" method="post" resetOnError={['password']}>
                     {({ errors, processing }) => (
                         <div className="app-stack">
-                            <TextField
+                            <TextInput
                                 label={t.email}
                                 name="email"
                                 type="email"
                                 autoComplete="email"
                                 required
-                                hint={message(errors.email)}
+                                error={message(errors.email)}
                             />
-                            <TextField
+                            <TextInput
                                 label={t.password}
                                 name="password"
                                 type="password"
                                 autoComplete="current-password"
                                 required
-                                hint={message(errors.password)}
+                                error={message(errors.password)}
                             />
                             <Checkbox label={t.remember} name="remember" value="1" />
                             <div className="app-buttons">

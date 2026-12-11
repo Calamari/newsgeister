@@ -9,6 +9,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/db/postgres"
 	"go.laravel.com/inertia"
+	"go.laravel.com/middleware"
 	"go.laravel.com/web"
 
 	"app/billing"
@@ -50,10 +51,14 @@ func Options() laravel.Options {
 				return nil, false
 			}})
 
+			// The CSRF check runs inside the Inertia middleware, so a failed
+			// check renders the Error page (419) in the page's language.
+			m.Web.Remove(middleware.ValidateCSRFToken{})
 			m.Web.Append(inertia.Middleware{
 				Share:     share,
 				ErrorPage: "Error",
 			})
+			m.Web.Append(security.ExpiredPage{}, middleware.ValidateCSRFToken{})
 		},
 		Views: resources.Views,
 		// Invite addresses are other people's: an invalid recommend form

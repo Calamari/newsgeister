@@ -1,4 +1,4 @@
-import { Button, Card, PageHeader, TextField } from '@ds';
+import { Button, Card, PageHeader } from '@ds';
 import { Form } from '@inertiajs/react';
 
 import { GuestShell } from '../../components/GuestShell';
@@ -9,6 +9,7 @@ import { TermsConsent } from '../../components/TermsConsent';
 import { TextLink } from '../../components/TextLink';
 import { useServerMessage, useTexts } from '../../lib/i18n';
 import type { SocialProvider } from '../../types/app';
+import { TextInput } from '../../components/TextInput';
 
 interface Props {
     open: boolean;
@@ -69,21 +70,23 @@ export default function Register({ open, socialProviders }: Props) {
                     {({ errors, processing }) => (
                         <div className="app-stack">
                             <HandleField error={message(errors.handle)} label={t.handle} hint={t.handleHint} />
-                            <TextField
+                            <TextInput
                                 label={t.email}
                                 name="email"
                                 type="email"
                                 autoComplete="email"
                                 required
-                                hint={message(errors.email) ?? t.emailHint}
+                                error={message(errors.email)}
+                                hint={t.emailHint}
                             />
-                            <TextField
+                            <TextInput
                                 label={t.password}
                                 name="password"
                                 type="password"
                                 autoComplete="new-password"
                                 required
-                                hint={message(errors.password) ?? t.passwordHint}
+                                error={message(errors.password)}
+                                hint={t.passwordHint}
                             />
                             <TermsConsent error={message(errors.terms)} />
                             <div>
