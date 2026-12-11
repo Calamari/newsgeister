@@ -931,3 +931,25 @@ func TestAMailerErrorIsRetriedWithinTheWindowThenRecorded(t *testing.T) {
 		t.Errorf("after Failed: %s %s", status, reason)
 	}
 }
+
+func TestTheDigestPreviewShowsTheEmailWhileDeveloping(t *testing.T) {
+	t.Run("local", func(t *testing.T) {
+		client := tests.New(t, laraveltest.Env(map[string]string{"APP_ENV": "local"}))
+		ana := newDigestReader(t, client, "ana")
+		readyStories(t, client, ana, fixtureStory{Title: "Tram line 4 extended", Facts: 90})
+		client.TravelTo(berlinMorning)
+		as := client.ActingAs(&ana.User)
+		as.Get("/dev/mail/digest").AssertOK().AssertSee("Tram line 4 extended").AssertSee("Your morning")
+		as.Get("/dev/mail/digest?format=text&language=de").AssertOK().
+			AssertSee("Subject: Dein Morgen: Tram line 4 extended").AssertSee("Abbestellen")
+		// A preview records nothing.
+		if sends := digestSends(t, client, ana.ID); len(sends) != 0 {
+			t.Errorf("sends %+v", sends)
+		}
+	})
+	t.Run("not local", func(t *testing.T) {
+		client := tests.New(t)
+		ana := newDigestReader(t, client, "ana")
+		client.ActingAs(&ana.User).Get("/dev/mail/digest").AssertNotFound()
+	})
+}
