@@ -4,305 +4,325 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"app/internal/billing"
-	"app/internal/billing/stripefake"
-	"app/internal/domain"
+	"app/internal/billing/molliefake"
 )
 
-func fake(t *testing.T) (*stripefake.Fake, *billing.Client) {
+func newFake(t *testing.T) (*molliefake.Fake, *billing.Mollie) {
 	t.Helper()
-	f := stripefake.New(
-		stripefake.Price{ID: "price_month", Amount: 123, Currency: "eur", Interval: "month", TaxBehavior: "inclusive"},
-		stripefake.Price{ID: "price_year", Amount: 1234, Currency: "eur", Interval: "year", TaxBehavior: "inclusive", LookupKey: "plan_yearly"},
-	)
-	server := httptest.NewServer(f.Handler())
+	fake := molliefake.New()
+	server := httptest.NewServer(fake.Handler())
 	t.Cleanup(server.Close)
-	f.Base = server.URL
+	fake.Base = server.URL
 
-	return f, billing.NewClient(billing.Config{SecretKey: "sk_test_fake", APIBase: server.URL, Timeout: 5 * time.Second})
+	return fake, billing.NewMollie(billing.MollieConfig{APIKey: "test_unit", APIBase: server.URL + "/v2", Timeout: 5 * time.Second})
 }
 
-func TestPricesComeFromStripe(t *testing.T) {
-	_, client := fake(t)
-	p, err := client.Price(context.Background(), "price_year")
+func eur(cents int64) billing.Money { return billing.Money{Cents: cents, Currency: "EUR"} }
+
+func TestMoneyParsesAndWritesMollieValues(t *testing.T) {
+	for in, cents := range map[string]int64{"4.90": 490, "49": 4900, "0.01": 1, "12.5": 1250} {
+		m, err := billing.ParseMoney(in, "EUR")
+		if err != nil || m.Cents != cents {
+			t.Fatalf("ParseMoney(%q) = %v, %v; want %d", in, m, err, cents)
+		}
+	}
+	for _, bad := range []string{"", "-1.00", "1.234", "abc", "1,00"} {
+		if _, err := billing.ParseMoney(bad, "EUR"); err == nil {
+			t.Fatalf("ParseMoney(%q) took it", bad)
+		}
+	}
+	if v := eur(490).Value(); v != "4.90" {
+		t.Fatalf("Value = %q", v)
+	}
+}
+
+func TestTheCustomerIsMadeOnceForAnIdempotencyKey(t *testing.T) {
+	fake, client := newFake(t)
+	ctx := context.Background()
+	a, err := client.CreateCustomer(ctx, billing.NewCustomer{UserID: 7, Email: "a@example.com", IdempotencyKey: "k1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := billing.Price{ID: "price_year", LookupKey: "plan_yearly", Amount: 1234, Currency: "eur", Interval: "year", IntervalCount: 1, TaxBehavior: "inclusive"}
-	if p != want {
-		t.Errorf("got %+v, want %+v", p, want)
-	}
-	if _, err := client.Price(context.Background(), "price_gone"); err == nil {
-		t.Error("an unknown price is an error")
-	}
-}
-
-func TestAPriceIsFoundByItsLookupKeyWhichCanMove(t *testing.T) {
-	f, client := fake(t)
-	ctx := context.Background()
-	p, err := client.Price(ctx, "plan_yearly")
-	if err != nil || p.ID != "price_year" || p.LookupKey != "plan_yearly" || p.Amount != 1234 {
-		t.Fatalf("by lookup key: %+v, %v", p, err)
-	}
-	// A new price takes the key over (transfer_lookup_key): no deploy.
-	f.AddPrice(stripefake.Price{ID: "price_year_2", Amount: 2345, Currency: "eur", Interval: "year", TaxBehavior: "inclusive", LookupKey: "plan_yearly"})
-	if p, err = client.Price(ctx, "plan_yearly"); err != nil || p.ID != "price_year_2" || p.Amount != 2345 {
-		t.Errorf("after the transfer: %+v, %v", p, err)
-	}
-	if _, err := client.Price(ctx, "plan_nobody_has"); !errors.Is(err, billing.ErrNoPrice) {
-		t.Errorf("an unknown lookup key: %v", err)
-	}
-}
-
-func TestACustomerIsMadeOncePerIdempotencyKey(t *testing.T) {
-	f, client := fake(t)
-	ctx := context.Background()
-	a, err := client.CreateCustomer(ctx, 5, "mara@example.com", "key-5")
+	b, err := client.CreateCustomer(ctx, billing.NewCustomer{UserID: 7, Email: "a@example.com", IdempotencyKey: "k1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := client.CreateCustomer(ctx, 5, "mara@example.com", "key-5")
-	if err != nil || a != b || len(f.Customers()) != 1 {
-		t.Errorf("a repeat made another customer: %s, %s, %v (%v)", a, b, f.Customers(), err)
+	if a.ID != b.ID || len(fake.Customers()) != 1 {
+		t.Fatalf("two customers: %v %v", a, b)
 	}
-	if err := client.UpdateCustomerEmail(ctx, a, "mara@new.example"); err != nil || f.CustomerEmail(a) != "mara@new.example" {
-		t.Errorf("email update: %v, %q", err, f.CustomerEmail(a))
+	if a.DashboardURL == "" {
+		t.Fatal("no dashboard link")
 	}
-}
-
-func TestInteractiveRequestsAreTriedTwiceAtMost(t *testing.T) {
-	f, client := fake(t)
-	f.FailNext(2)
-	if _, err := client.Interactive().Price(context.Background(), "price_month"); err == nil {
-		t.Error("two failures must give an error")
+	// The same key with other parameters is refused, as Mollie does.
+	if _, err := client.CreateCustomer(ctx, billing.NewCustomer{UserID: 7, Email: "b@example.com", IdempotencyKey: "k1"}); err == nil {
+		t.Fatal("a reused key with other parameters went through")
 	}
-	if n := f.Requests("GET /v1/prices/price_month"); n != 2 {
-		t.Errorf("%d attempts, want 2", n)
-	}
-	if _, err := client.Price(context.Background(), "price_month"); err != nil {
-		t.Errorf("background requests retry: %v", err)
+	if err := client.UpdateCustomerEmail(ctx, a.ID, "c@example.com"); err != nil || fake.CustomerEmail(a.ID) != "c@example.com" {
+		t.Fatalf("email not updated: %v", err)
 	}
 }
 
-func TestOpenCheckoutSessionsCanBeExpired(t *testing.T) {
-	f, client := fake(t)
+func TestAFirstPaymentGivesAMandateAndASubscriptionCanBeMadeOnIt(t *testing.T) {
+	fake, client := newFake(t)
 	ctx := context.Background()
-	customer, _ := client.CreateCustomer(ctx, 8, "", "key-8")
-	for range 2 {
-		if _, err := client.CheckoutURL(ctx, billing.Checkout{UserID: 8, CustomerID: customer, PriceID: "price_month",
-			SuccessURL: "x", CancelURL: "y", ExpiresAt: time.Now().Add(31 * time.Minute)}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := client.CheckoutURL(ctx, billing.Checkout{UserID: 8, CustomerID: customer, PriceID: "price_month",
-		SuccessURL: "x", CancelURL: "y", ExpiresAt: time.Now().Add(29 * time.Minute)}); err == nil {
-		t.Error("Stripe refuses a session that expires in less than 30 minutes")
-	}
-	open, err := client.OpenCheckoutSessions(ctx, customer)
-	if err != nil || len(open) != 2 {
-		t.Fatalf("open sessions: %v, %v", open, err)
-	}
-	if _, err := f.Complete(open[0]); err != nil {
-		t.Fatal(err)
-	}
-	if err := client.ExpireCheckoutSession(ctx, open[0]); !errors.Is(err, billing.ErrCheckoutCompleted) {
-		t.Errorf("expiring a paid session: %v", err)
-	}
-	for range 2 {
-		if err := client.ExpireCheckoutSession(ctx, open[1]); err != nil {
-			t.Errorf("expiring (again): %v", err)
-		}
-	}
-	if _, err := f.Complete(open[1]); err == nil {
-		t.Error("an expired session can't be paid")
-	}
-	if open, _ := client.OpenCheckoutSessions(ctx, customer); len(open) != 0 {
-		t.Errorf("still open: %v", open)
-	}
-}
-
-func TestADuplicateIsRefundedOnce(t *testing.T) {
-	f, client := fake(t)
-	ctx := context.Background()
-	customer, _ := client.CreateCustomer(ctx, 9, "", "key-9")
-	if _, err := client.CheckoutURL(ctx, billing.Checkout{UserID: 9, CustomerID: customer, PriceID: "price_year", SuccessURL: "x", CancelURL: "y"}); err != nil {
-		t.Fatal(err)
-	}
-	sub, _ := f.Complete(f.LastSession())
-	for range 2 {
-		refund, err := client.RefundLatestInvoice(ctx, sub)
-		if err != nil || refund.Amount != 1234 || refund.Currency != "eur" || refund.Invoice == "" {
-			t.Errorf("refund: %+v, %v", refund, err)
-		}
-	}
-	if refunds := f.Refunds(); len(refunds) != 1 || refunds[0].Amount != 1234 || refunds[0].Reason != "duplicate" {
-		t.Errorf("refunds: %+v", refunds)
-	}
-	for range 2 {
-		if s, err := client.CancelNow(ctx, sub); err != nil || s.Status != domain.SubscriptionCanceled {
-			t.Errorf("cancel now (again): %+v, %v", s, err)
-		}
-	}
-}
-
-func TestCheckoutAsksForTaxAddressAndConsent(t *testing.T) {
-	f, client := fake(t)
-	ctx := context.Background()
-	customer, err := client.CreateCustomer(ctx, 42, "mara@example.com", "key-42")
-	if err != nil {
-		t.Fatal(err)
-	}
-	url, err := client.CheckoutURL(ctx, billing.Checkout{
-		UserID: 42, CustomerID: customer, PriceID: "price_month",
-		SuccessURL: "https://app.example/settings?checkout=done", CancelURL: "https://app.example/settings?checkout=cancelled",
-		SubmitMessage: "The service starts at once.", TermsConsent: true,
+	c, _ := client.CreateCustomer(ctx, billing.NewCustomer{UserID: 1})
+	p, err := client.CreateFirstPayment(ctx, billing.NewFirstPayment{
+		CustomerID: c.ID, Amount: eur(490), Description: "Paid plan", RedirectURL: "http://app/settings",
+		WebhookURL: "http://app/billing/webhook", Metadata: billing.Metadata{UserID: 1, Purpose: billing.PurposeUpgrade, Interval: billing.Monthly},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if url == "" {
-		t.Fatal("no Checkout URL")
+	if p.Status != billing.PaymentOpen || p.CheckoutURL == "" || p.SequenceType != "first" {
+		t.Fatalf("payment: %+v", p)
 	}
-	params := f.CheckoutParams()
-	if len(params) != 1 {
-		t.Fatalf("%d sessions", len(params))
+	if _, err := client.CreateSubscription(ctx, billing.NewSubscription{CustomerID: c.ID, Amount: eur(490), Interval: billing.Monthly,
+		StartDate: time.Now().AddDate(0, 1, 0), Description: "x"}); err == nil {
+		t.Fatal("a subscription without a mandate was made")
 	}
-	for key, want := range map[string]string{
-		"mode": "subscription", "customer": customer, "client_reference_id": "42",
-		"line_items[0][price]": "price_month", "line_items[0][quantity]": "1",
-		"automatic_tax[enabled]": "true", "billing_address_collection": "required",
-		"tax_id_collection[enabled]": "true", "customer_update[address]": "auto", "customer_update[name]": "auto",
-		"consent_collection[terms_of_service]": "required", "custom_text[submit][message]": "The service starts at once.",
-		"subscription_data[metadata][user_id]": "42",
-		"success_url":                          "https://app.example/settings?checkout=done",
-	} {
-		if got := params[0].Get(key); got != want {
-			t.Errorf("%s = %q, want %q", key, got, want)
-		}
+	if err := fake.Pay(p.ID, molliefake.How{Method: "creditcard", Country: "AT"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls := fake.Pending(); len(calls) != 1 || calls[0].ID != p.ID || calls[0].URL != "http://app/billing/webhook" {
+		t.Fatalf("webhook calls: %v", calls)
+	}
+	p, err = client.Payment(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Status != billing.PaymentPaid || p.MandateID == "" || p.CardCountry != "AT" || p.Metadata.Purpose != billing.PurposeUpgrade ||
+		p.Metadata.Interval != billing.Monthly || p.Metadata.UserID != 1 || p.PaidAt == nil {
+		t.Fatalf("paid payment: %+v", p)
+	}
+	mandates, err := client.Mandates(ctx, c.ID)
+	if err != nil || len(mandates) != 1 || mandates[0].Summary != "Visa ••4242" || !mandates[0].Valid() {
+		t.Fatalf("mandates: %+v, %v", mandates, err)
+	}
+	start := time.Date(2027, 1, 11, 0, 0, 0, 0, time.UTC)
+	sub, err := client.CreateSubscription(ctx, billing.NewSubscription{CustomerID: c.ID, MandateID: p.MandateID, Amount: eur(4900),
+		Interval: billing.Yearly, StartDate: start, Description: "Paid plan, yearly", Metadata: billing.Metadata{FirstPayment: p.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sub.Interval != billing.Yearly || !sub.StartDate.Equal(start) || sub.Metadata.FirstPayment != p.ID || !sub.Live() {
+		t.Fatalf("subscription: %+v", sub)
+	}
+	subs, err := client.Subscriptions(ctx, c.ID)
+	if err != nil || len(subs) != 1 {
+		t.Fatalf("subscriptions: %v %v", subs, err)
+	}
+	ended, err := client.CancelSubscription(ctx, c.ID, sub.ID)
+	if err != nil || ended.Status != billing.SubscriptionCanceled {
+		t.Fatalf("cancel: %+v %v", ended, err)
+	}
+	// Cancelling again answers with the ended subscription, not an error.
+	if again, err := client.CancelSubscription(ctx, c.ID, sub.ID); err != nil || again.Status != billing.SubscriptionCanceled {
+		t.Fatalf("cancel again: %+v %v", again, err)
+	}
+	if _, err := client.UpdateSubscriptionMandate(ctx, c.ID, sub.ID, p.MandateID); err == nil {
+		t.Fatal("a cancelled subscription was updated")
 	}
 }
 
-func TestSubscriptionsAreReadAsStripeHasThemNow(t *testing.T) {
-	f, client := fake(t)
+func TestRefundsChargebacksAndASEPAMandateReadBack(t *testing.T) {
+	fake, client := newFake(t)
 	ctx := context.Background()
-	customer, _ := client.CreateCustomer(ctx, 7, "", "key-7")
-	if _, err := client.CheckoutURL(ctx, billing.Checkout{UserID: 7, CustomerID: customer, PriceID: "price_year", SuccessURL: "x", CancelURL: "y"}); err != nil {
+	c, _ := client.CreateCustomer(ctx, billing.NewCustomer{UserID: 1})
+	p, _ := client.CreateFirstPayment(ctx, billing.NewFirstPayment{CustomerID: c.ID, Amount: eur(1), Description: "Check", RedirectURL: "http://app"})
+	if err := fake.Pay(p.ID, molliefake.How{Method: "directdebit", Country: "NL"}); err != nil {
 		t.Fatal(err)
 	}
-	subID, err := f.Complete(f.LastSession())
-	if err != nil {
+	if _, err := client.Refund(ctx, billing.NewRefund{PaymentID: p.ID, Amount: eur(1), Description: "Check"}); err != nil {
 		t.Fatal(err)
 	}
-	subs, err := client.CustomerSubscriptions(ctx, customer)
-	if err != nil {
-		t.Fatal(err)
+	p, _ = client.Payment(ctx, p.ID)
+	if p.Refunded.Cents != 1 || p.Settled() || p.AccountCountry != "NL" {
+		t.Fatalf("refunded payment: %+v", p)
 	}
-	if len(subs) != 1 {
-		t.Fatalf("got %d subscriptions", len(subs))
-	}
-	s := subs[0]
-	if s.ID != subID || s.CustomerID != customer || s.Status != domain.SubscriptionActive || s.PriceID != "price_year" ||
-		s.Interval != "year" || s.CurrentPeriodEnd == nil || s.Cancelling() {
-		t.Errorf("got %+v", s)
+	mandates, _ := client.Mandates(ctx, c.ID)
+	if len(mandates) != 1 || !strings.HasPrefix(mandates[0].Summary, "SEPA NL…") {
+		t.Fatalf("mandates: %+v", mandates)
 	}
 
-	s, err = client.CancelAtPeriodEnd(ctx, subID)
-	if err != nil {
-		t.Fatal(err)
+	q, _ := client.CreateFirstPayment(ctx, billing.NewFirstPayment{CustomerID: c.ID, Amount: eur(490), Description: "Plan", RedirectURL: "http://app"})
+	_ = fake.Pay(q.ID, molliefake.How{})
+	_ = fake.Chargeback(q.ID)
+	q, _ = client.Payment(ctx, q.ID)
+	if q.ChargedBack.Cents != 490 || q.Settled() {
+		t.Fatalf("charged back: %+v", q)
 	}
-	if !s.CancelAtPeriodEnd || s.CancelAt == nil || !s.CancelAt.Equal(*s.CurrentPeriodEnd) {
-		t.Errorf("cancelling: got %+v", s)
-	}
-	// Keep sends one of cancel_at_period_end and cancel_at; the fake, like
-	// Stripe, refuses both in one request.
-	s, err = client.Keep(ctx, s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s.Cancelling() {
-		t.Errorf("taking the cancellation back: got %+v", s)
-	}
-	if s.Created.IsZero() || !s.Live() {
-		t.Errorf("created and live: got %+v", s)
-	}
-	// An end date set in the dashboard is taken back by clearing cancel_at.
-	end := time.Now().Add(48 * time.Hour).UTC().Truncate(time.Second)
-	s.CancelAt = &end
-	if s, err = client.Keep(ctx, s); err != nil || s.Cancelling() {
-		t.Errorf("taking a dashboard end date back: %+v, %v", s, err)
-	}
-	if s, err = client.CancelNow(ctx, subID); err != nil || s.Status != domain.SubscriptionCanceled {
-		t.Errorf("cancel now: %+v, %v", s, err)
+	payments, err := client.CustomerPayments(ctx, c.ID, 10)
+	if err != nil || len(payments) != 2 || payments[0].ID != q.ID {
+		t.Fatalf("payments newest first: %+v %v", payments, err)
 	}
 }
 
-func TestStripeErrorsReachTheCaller(t *testing.T) {
-	f, client := fake(t)
-	f.FailNext(10)
-	if _, err := client.CreateCustomer(context.Background(), 1, "", "key-1"); err == nil {
-		t.Error("a failing Stripe must give an error")
+func TestTheClientRetriesMollieErrorsAndReportsUnknownObjects(t *testing.T) {
+	fake, client := newFake(t)
+	ctx := context.Background()
+	fake.FailNext(2)
+	c, err := client.CreateCustomer(ctx, billing.NewCustomer{UserID: 1, IdempotencyKey: "retry"})
+	if err != nil || c.ID == "" {
+		t.Fatalf("not retried: %v", err)
 	}
-	bad := billing.NewClient(billing.Config{SecretKey: "sk_live_wrong", APIBase: f.Base})
-	if _, err := bad.Price(context.Background(), "price_month"); err == nil {
-		t.Error("a key Stripe refuses must give an error")
+	if n := fake.Requests("POST /v2/customers"); n != 3 {
+		t.Fatalf("requests = %d", n)
 	}
-}
-
-const secret = "whsec_test_secret"
-
-var payload = []byte(`{"id":"evt_1","object":"event","type":"checkout.session.completed","api_version":"2020-08-27",
-	"data":{"object":{"object":"checkout.session","customer":"cus_9","client_reference_id":"12"}}}`)
-
-func TestAValidSignatureGivesTheEvent(t *testing.T) {
-	e, err := billing.ParseEvent(payload, billing.Sign(payload, secret, time.Now()), secret)
-	if err != nil {
-		t.Fatal(err)
+	fake.FailNext(5)
+	if _, err := client.Interactive().Payment(ctx, "tr_x"); err == nil {
+		t.Fatal("no error")
 	}
-	if e.ID != "evt_1" || e.Type != "checkout.session.completed" || e.CustomerID != "cus_9" || !e.Handled() {
-		t.Errorf("got %+v", e)
+	fake.FailNext(0)
+	if _, err := client.Payment(ctx, "tr_unknown"); !errors.Is(err, billing.ErrNotFound) {
+		t.Fatalf("unknown payment: %v", err)
 	}
-	if id, ok := e.UserID(); !ok || id != 12 {
-		t.Errorf("user id %d, %t", id, ok)
+	if _, err := client.Subscriptions(ctx, "cst_unknown"); !errors.Is(err, billing.ErrNotFound) {
+		t.Fatalf("unknown customer: %v", err)
+	}
+	bad := billing.NewMollie(billing.MollieConfig{APIKey: "live_nope", APIBase: fake.Base + "/v2"})
+	if _, err := bad.Payment(ctx, "tr_x"); err == nil {
+		t.Fatal("the fake took a live key")
 	}
 }
 
-func TestEveryOtherSignatureIsRefused(t *testing.T) {
-	for name, header := range map[string]string{
-		"missing":        "",
-		"garbage":        "nonsense",
-		"other secret":   billing.Sign(payload, "whsec_other", time.Now()),
-		"too old":        billing.Sign(payload, secret, time.Now().Add(-10*time.Minute)),
-		"other payload":  billing.Sign([]byte(`{"id":"evt_2"}`), secret, time.Now()),
-		"no v1 scheme":   "t=1700000000,v0=abc",
-		"only timestamp": "t=1700000000",
+func TestMandateSummariesGiveNoWholeNumberAway(t *testing.T) {
+	for _, c := range []struct{ method, label, number, account, want string }{
+		{"creditcard", "Mastercard", "5555", "", "Mastercard ••5555"},
+		{"creditcard", "", "1234", "", "Card ••1234"},
+		{"directdebit", "", "", "DE89 3704 0044 0532 0130 00", "SEPA DE…3000"},
+		{"paypal", "", "", "", "PayPal"},
 	} {
-		if _, err := billing.ParseEvent(payload, header, secret); !errors.Is(err, billing.ErrSignature) {
-			t.Errorf("%s: got %v, want ErrSignature", name, err)
+		if got := billing.MandateSummary(c.method, c.label, c.number, c.account); got != c.want {
+			t.Fatalf("%s: %q, want %q", c.method, got, c.want)
 		}
 	}
-	if _, err := billing.ParseEvent(payload, billing.Sign(payload, "", time.Now()), ""); err == nil {
-		t.Error("without a secret nothing is accepted")
+}
+
+func day(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 12, 0, 0, 0, time.UTC) }
+
+func paid(id string, at time.Time, cents int64, md billing.Metadata) billing.Payment {
+	return billing.Payment{ID: id, Status: billing.PaymentPaid, Amount: eur(cents), CreatedAt: at, PaidAt: &at, Metadata: md}
+}
+
+const grace = 7 * 24 * time.Hour
+
+func TestRenewalsContinueThePaidPeriod(t *testing.T) {
+	first := paid("tr_1", day(2027, 1, 10), 490, billing.Metadata{Purpose: billing.PurposeUpgrade, Interval: billing.Monthly})
+	sub := billing.Subscription{ID: "sub_1", Status: billing.SubscriptionActive, Interval: billing.Monthly, Metadata: billing.Metadata{FirstPayment: "tr_1"}}
+	// The renewal is made two days late (Mollie's start date is a day,
+	// SEPA takes time): the period still runs on from the first.
+	renewal := paid("tr_2", day(2027, 2, 12), 490, billing.Metadata{})
+	renewal.SubscriptionID = "sub_1"
+	st := billing.StandingOf([]billing.Payment{renewal, first}, []billing.Subscription{sub}, day(2027, 2, 20), grace)
+	if !st.PaidUntil.Equal(day(2027, 3, 10)) || !st.Paid || st.PastDueSince != nil {
+		t.Fatalf("standing: %+v", st)
 	}
-	notEvent := []byte(`{"id":"x","object":"customer"}`)
-	if _, err := billing.ParseEvent(notEvent, billing.Sign(notEvent, secret, time.Now()), secret); err == nil {
-		t.Error("a signed payload that isn't an event is refused")
+	// With the subscription live, the plan stays paid through the grace
+	// after the period while the next renewal is on its way.
+	st = billing.StandingOf([]billing.Payment{renewal, first}, []billing.Subscription{sub}, day(2027, 3, 15), grace)
+	if !st.Paid || st.CancelNow || !st.PaidThrough.Equal(day(2027, 3, 17)) {
+		t.Fatalf("on its way: %+v", st)
+	}
+	// No renewal by the end of the grace: past due and cancelled.
+	st = billing.StandingOf([]billing.Payment{renewal, first}, []billing.Subscription{sub}, day(2027, 3, 18), grace)
+	if st.Paid || !st.CancelNow {
+		t.Fatalf("lost renewal: %+v", st)
+	}
+	// Cancelled: paid until the period's end, then free.
+	sub.Status = billing.SubscriptionCanceled
+	st = billing.StandingOf([]billing.Payment{renewal, first}, []billing.Subscription{sub}, day(2027, 3, 9), grace)
+	if !st.Paid || st.CancelNow || !st.PaidThrough.Equal(day(2027, 3, 10)) {
+		t.Fatalf("cancelled: %+v", st)
+	}
+	if st = billing.StandingOf([]billing.Payment{renewal, first}, []billing.Subscription{sub}, day(2027, 3, 11), grace); st.Paid {
+		t.Fatalf("cancelled after the period: %+v", st)
 	}
 }
 
-func TestEventsWithAnExpandedCustomer(t *testing.T) {
-	p := []byte(`{"id":"evt_3","object":"event","type":"invoice.paid","data":{"object":{"customer":{"id":"cus_x","object":"customer"}}}}`)
-	e, err := billing.ParseEvent(p, billing.Sign(p, secret, time.Now()), secret)
-	if err != nil || e.CustomerID != "cus_x" {
-		t.Errorf("got %+v, %v", e, err)
+func TestAFailedRenewalOrAChargebackIsPastDueForTheGrace(t *testing.T) {
+	first := paid("tr_1", day(2027, 1, 10), 490, billing.Metadata{Purpose: billing.PurposeUpgrade, Interval: billing.Monthly})
+	sub := billing.Subscription{ID: "sub_1", Status: billing.SubscriptionActive, Interval: billing.Monthly, Metadata: billing.Metadata{FirstPayment: "tr_1"}}
+	failedAt := day(2027, 2, 10)
+	failed := billing.Payment{ID: "tr_2", SubscriptionID: "sub_1", Status: billing.PaymentFailed, Amount: eur(490), CreatedAt: failedAt, FailedAt: &failedAt}
+	payments := []billing.Payment{first, failed}
+	st := billing.StandingOf(payments, []billing.Subscription{sub}, day(2027, 2, 12), grace)
+	if !st.Paid || st.PastDueSince == nil || !st.GraceEnds.Equal(day(2027, 2, 17)) || st.CancelNow {
+		t.Fatalf("in the grace: %+v", st)
 	}
-	if _, ok := e.UserID(); ok {
-		t.Error("an invoice names no person")
+	if st = billing.StandingOf(payments, []billing.Subscription{sub}, day(2027, 2, 17), grace); st.Paid || !st.CancelNow {
+		t.Fatalf("after the grace: %+v", st)
 	}
-	other := billing.Event{Type: "charge.refunded"}
-	if other.Handled() {
-		t.Error("only the subscribed events are handled")
+	// A make-up payment with a new method within the grace: paid again,
+	// on the same billing dates.
+	makeup := paid("tr_3", day(2027, 2, 14), 490, billing.Metadata{Purpose: billing.PurposeMakeUp, Subscription: "sub_1", Interval: billing.Monthly})
+	st = billing.StandingOf(append(payments, makeup), []billing.Subscription{sub}, day(2027, 2, 20), grace)
+	if !st.Paid || st.PastDueSince != nil || !st.PaidUntil.Equal(day(2027, 3, 10)) {
+		t.Fatalf("made up: %+v", st)
+	}
+	// A chargeback of the renewal takes its period away and is past due.
+	renewal := paid("tr_2", day(2027, 2, 10), 490, billing.Metadata{})
+	renewal.SubscriptionID = "sub_1"
+	renewal.ChargedBack = eur(490)
+	back := day(2027, 2, 25)
+	renewal.ChargedBackAt = &back
+	st = billing.StandingOf([]billing.Payment{first, renewal}, []billing.Subscription{sub}, day(2027, 2, 26), grace)
+	if !st.Paid || st.PastDueSince == nil || !st.PastDueSince.Equal(back) || !st.PaidUntil.Equal(day(2027, 2, 10)) {
+		t.Fatalf("charged back: %+v", st)
+	}
+	// A pending SEPA renewal isn't owed yet.
+	pending := billing.Payment{ID: "tr_4", SubscriptionID: "sub_1", Status: billing.PaymentPending, Amount: eur(490), CreatedAt: day(2027, 2, 10)}
+	if st = billing.StandingOf([]billing.Payment{first, pending}, []billing.Subscription{sub}, day(2027, 2, 15), grace); st.PastDueSince != nil || !st.Paid {
+		t.Fatalf("pending: %+v", st)
+	}
+}
+
+func TestRefundsEndPaidOnlyWhenNoPaidPeriodIsLeft(t *testing.T) {
+	first := paid("tr_1", day(2027, 1, 10), 490, billing.Metadata{Purpose: billing.PurposeUpgrade, Interval: billing.Monthly})
+	dup := paid("tr_2", day(2027, 1, 10).Add(time.Minute), 490, billing.Metadata{Purpose: billing.PurposeUpgrade, Interval: billing.Monthly})
+	dup.Refunded = eur(490)
+	method := paid("tr_3", day(2027, 1, 20), 1, billing.Metadata{Purpose: billing.PurposeMethod})
+	st := billing.StandingOf([]billing.Payment{first, dup, method}, nil, day(2027, 1, 21), grace)
+	if !st.Paid || !st.PaidUntil.Equal(day(2027, 2, 10)) || len(st.Periods) != 1 {
+		t.Fatalf("a refunded duplicate or a method check changed the period: %+v", st)
+	}
+	first.Refunded = eur(490)
+	if st = billing.StandingOf([]billing.Payment{first, dup}, nil, day(2027, 1, 21), grace); st.Paid || st.PaidUntil != nil {
+		t.Fatalf("the only payment refunded: %+v", st)
+	}
+	// A yearly payment pays for a year.
+	yearly := paid("tr_9", day(2027, 1, 10), 4900, billing.Metadata{Purpose: billing.PurposeUpgrade, Interval: billing.Yearly})
+	if st = billing.StandingOf([]billing.Payment{yearly}, nil, day(2027, 12, 1), grace); !st.PaidUntil.Equal(day(2028, 1, 10)) {
+		t.Fatalf("yearly: %+v", st)
+	}
+}
+
+func TestVATFollowsTheBestCountryEvidence(t *testing.T) {
+	rates := billing.DefaultVATRates()
+	p := billing.Payment{Amount: eur(490)}
+	v := rates.For(p)
+	if v.Country != "DE" || v.Evidence != "default" || v.RateBasisPoints != 1900 || v.Net.Cents != 412 || v.Tax.Cents != 78 {
+		t.Fatalf("default: %+v", v)
+	}
+	p.CardCountry, p.DetectedCountry = "at", "NL"
+	if v = rates.For(p); v.Country != "AT" || v.Evidence != "card" || v.RateBasisPoints != 2000 || v.Net.Cents != 408 || v.Tax.Cents != 82 {
+		t.Fatalf("card: %+v", v)
+	}
+	p.BillingCountry = "FI"
+	if v = rates.For(p); v.Country != "FI" || v.Evidence != "billing" || v.RateBasisPoints != 2550 {
+		t.Fatalf("billing address: %+v", v)
+	}
+	if v = rates.For(billing.Payment{Amount: eur(490), CardCountry: "US"}); v.RateBasisPoints != 1900 {
+		t.Fatalf("outside the table: %+v", v)
+	}
+	if billing.FormatRate(1900) != "19 %" || billing.FormatRate(2550) != "25.5 %" {
+		t.Fatal("FormatRate")
+	}
+	if _, err := billing.ParseVATRates([]byte(`{"default":"XX","rates":{"DE":1900}}`)); err == nil {
+		t.Fatal("a default without a rate was taken")
 	}
 }

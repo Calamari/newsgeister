@@ -1,0 +1,33 @@
+{
+    "_note": "Standard VAT rates in basis points (1900 = 19 %) for electronically supplied services to consumers, by ISO country code, as of December 2026. To be confirmed by the tax adviser before going live (docs/how-to/billing.md). Countries not listed are charged the default.",
+    "default": "DE",
+    "rates": {
+        "AT": 2000,
+        "BE": 2100,
+        "BG": 2000,
+        "CY": 1900,
+        "CZ": 2100,
+        "DE": 1900,
+        "DK": 2500,
+        "EE": 2400,
+        "ES": 2100,
+        "FI": 2550,
+        "FR": 2000,
+        "GR": 2400,
+        "HR": 2500,
+        "HU": 2700,
+        "IE": 2300,
+        "IT": 2200,
+        "LT": 2100,
+        "LU": 1700,
+        "LV": 2100,
+        "MT": 1800,
+        "NL": 2100,
+        "PL": 2300,
+        "PT": 2300,
+        "RO": 2100,
+        "SE": 2500,
+        "SI": 2200,
+        "SK": 2300
+    }
+}
