@@ -79,11 +79,13 @@ func (s *Store) OpenInvitesForEmail(ctx context.Context, emailHMAC []byte) ([]In
 
 // AcceptInvite marks the invite used by the person and moves its place among
 // a recommendation's recipients to them. It reports false when someone used
-// it first.
+// it first or it expired: the update is the claim, so of two people using
+// one invite at once only one gets true.
 func (s *Store) AcceptInvite(ctx context.Context, inviteID, userID int64) (bool, error) {
 	now := s.now(ctx)
 	n, err := s.exec(ctx, `
-		update invites set accepted_by = $2, accepted_at = $3 where id = $1 and accepted_at is null`, inviteID, userID, now)
+		update invites set accepted_by = $2, accepted_at = $3
+		where id = $1 and accepted_at is null and expires_at > $3`, inviteID, userID, now)
 	if err != nil || n == 0 {
 		return false, err
 	}

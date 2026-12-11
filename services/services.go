@@ -220,7 +220,7 @@ func New(env *config.Env, app *laravel.App) Services {
 			RecommendationsPerDay:   env.Int("RECOMMENDATIONS_PER_DAY", 50),
 			EmailInvitesPerDay:      env.Int("EMAIL_INVITES_PER_DAY", 10),
 			CommentsPerMinute:       10,
-			CommentsPerDay:          200,
+			CommentsPerDay:          env.Int("COMMENTS_PER_DAY", 200),
 			InvitesPerAddress:       3,
 		},
 		Stream: Stream{

@@ -32,11 +32,17 @@ func Target(ctx context.Context, viewer int64, handle string) (policy.Relation, 
 
 // RequestFriend sends a friend request from one person to another as the
 // policy decides: refused, dropped (stored as declined, which the sender
-// can't tell from waiting), sent, or not needed.
+// can't tell from waiting), sent, or not needed. A request that may go
+// counts against the sender's daily limit (an input error on "handle" when
+// it is used up).
 func RequestFriend(ctx context.Context, from, to int64) (store.Request, error) {
 	st := services.From(ctx).Store
 	var result store.Request
 	err := db.Transaction(ctx, func(ctx context.Context) error {
+		// The person's limits lock before the pair's, as everywhere.
+		if err := st.Lock(ctx, "limits", from); err != nil {
+			return err
+		}
 		if err := st.LockPair(ctx, from, to); err != nil {
 			return err
 		}
@@ -45,13 +51,22 @@ func RequestFriend(ctx context.Context, from, to int64) (store.Request, error) {
 			return err
 		}
 		outcome := Allowed(ctx, policy.FriendRequest(rel))
-		if outcome == policy.RequestRefused {
+		switch outcome {
+		case policy.RequestRefused:
 			if rel.Blocking {
 				return ErrUnblockFirst
 			}
 			return ErrNoSuchHandle
+		case policy.RequestNotNeeded:
+			return nil
 		}
-		result, err = st.RequestFriend(ctx, from, to, outcome, false)
+		// Every request that may go counts, dropped ones too, so the limit
+		// can't tell a block from a request.
+		err = UseLimit(ctx, from, store.LimitFriendRequests, 1, services.From(ctx).Social.RequestsPerDay, "handle", "friend requests")
+		if err != nil {
+			return err
+		}
+		result, err = st.RequestFriend(ctx, from, to, outcome)
 
 		return err
 	})

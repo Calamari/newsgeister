@@ -112,16 +112,20 @@ func Recommend(r *web.Request, user *models.User, rec Recommendation) (Recommend
 		if len(emails) == 0 {
 			return Recommended{}, invalid("emails", "Enter the address to invite.")
 		}
-		if err := limitEmails(r, user.ID, len(emails)); err != nil {
-			return Recommended{}, err
-		}
 
-		return Recommended{}, SendInvites(r, user.ID, 0, emails)
+		return Recommended{}, db.Transaction(r, func(ctx context.Context) error {
+			if err := limitEmails(ctx, user.ID, len(emails)); err != nil {
+				return err
+			}
+			return SendInvites(ctx, user.ID, 0, emails)
+		})
 	}
 
-	// Recipients-only without recipients would reach nobody.
-	if !public && len(handles) == 0 && len(emails) == 0 {
-		return Recommended{}, invalid("friends", "Pick at least one person, or make it public.")
+	// Recipients-only without recipients would reach nobody. Counted after
+	// leaving out who isn't a friend (or is hidden by a block), with one
+	// answer for all of them.
+	if !public && len(recipients) == 0 && len(emails) == 0 {
+		return Recommended{}, invalid("friends", "Pick at least one friend or address, or make it public.")
 	}
 	visible, err := st.ItemVisible(r, user.ID, rec.ItemID)
 	if err != nil {
@@ -131,16 +135,15 @@ func Recommend(r *web.Request, user *models.User, rec Recommendation) (Recommend
 		return Recommended{}, ErrNotFound
 	}
 
-	if _, err := rate.Attempt(r, fmt.Sprintf("recommendations:%d", user.ID), rate.PerDay(svc.Social.RecommendationsPerDay)); err != nil {
-		return Recommended{}, tooMany(err, "note", "You made a lot of recommendations today. Try again in :seconds seconds.")
-	}
-	if err := limitEmails(r, user.ID, len(emails)); err != nil {
-		return Recommended{}, err
-	}
-
 	var id int64
 	err = db.Transaction(r, func(ctx context.Context) error {
-		var err error
+		err := UseLimit(ctx, user.ID, store.LimitRecommendations, 1, svc.Social.RecommendationsPerDay, "note", "recommendations")
+		if err != nil {
+			return err
+		}
+		if err := limitEmails(ctx, user.ID, len(emails)); err != nil {
+			return err
+		}
 		id, err = st.CreateRecommendation(ctx, store.NewRecommendation{FromID: user.ID, ItemID: rec.ItemID, Note: note, Public: public})
 		if err != nil {
 			return err
@@ -195,27 +198,10 @@ func friendRecipients(ctx context.Context, me int64, handles []string) ([]int64,
 }
 
 // limitEmails counts n email deliveries against the sender's daily limit,
-// whatever becomes of them, so the limit tells nothing about the addresses.
+// every submitted address whatever becomes of it, so the limit tells
+// nothing about the addresses. Call it in the transaction that queues them.
 func limitEmails(ctx context.Context, userID int64, n int) error {
-	if n == 0 {
-		return nil
-	}
-	limit := rate.PerDay(services.From(ctx).Social.EmailInvitesPerDay)
-	key := fmt.Sprintf("email-invites:%d", userID)
-	quota, err := rate.Check(ctx, key, limit)
-	if err == nil && quota.Remaining < n {
-		return invalid("emails", fmt.Sprintf("You can send %d more emails today.", quota.Remaining))
-	}
-	if err != nil {
-		return tooMany(err, "emails", "You sent a lot of emails today. Try again in :seconds seconds.")
-	}
-	for range n {
-		if err := rate.Hit(ctx, key, limit); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return UseLimit(ctx, userID, store.LimitEmailInvites, n, services.From(ctx).Social.EmailInvitesPerDay, "emails", "emails")
 }
 
 func tooMany(err error, field, message string) error {

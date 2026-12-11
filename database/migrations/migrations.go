@@ -31,4 +31,5 @@ var All = []db.Migration{
 	{Name: "2026_12_18_000000_add_agent_review_fixes", Run: addAgentReviewFixes},
 	{Name: "2026_12_18_000001_add_stream_match_columns", Run: addStreamMatchColumns},
 	{Name: "2026_12_19_000000_create_social_tables", Run: createSocialTables},
+	{Name: "2026_12_20_000000_add_social_review_fixes", Run: addSocialReviewFixes},
 }

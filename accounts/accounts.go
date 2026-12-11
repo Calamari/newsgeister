@@ -104,7 +104,9 @@ func Create(ctx context.Context, a NewAccount) (*models.User, error) {
 		return nil, handleError(err)
 	}
 
-	err := model.Create(ctx, &user)
+	// In a savepoint, so a taken handle or address doesn't abort the
+	// caller's transaction (sign-up through an invite runs in one).
+	err := db.Transaction(ctx, func(ctx context.Context) error { return model.Create(ctx, &user) })
 	if db.IsUniqueViolation(err) {
 		taken, lookupErr := db.Table("users").WhereEq("handle", user.Handle).Exists(ctx)
 		if lookupErr == nil && taken {

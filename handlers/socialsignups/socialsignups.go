@@ -3,6 +3,7 @@
 package socialsignups
 
 import (
+	"context"
 	"errors"
 
 	"go.laravel.com/auth"
@@ -15,6 +16,7 @@ import (
 	"app/accounts"
 	"app/handlers/sociallogin"
 	"app/internal/domain"
+	"app/models"
 	"app/social"
 )
 
@@ -53,7 +55,13 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	} else if !open {
 		r.Session().Forget(sociallogin.PendingKey)
-		inertia.Flash(r, "toast", "Sign-ups are closed right now.")
+		message := "Sign-ups are closed right now."
+		if social.HoldsInvite(r) {
+			// The invite that let them in was used meanwhile.
+			r.Session().Forget(social.InviteKey)
+			message = social.ErrInviteUsed.Error()
+		}
+		inertia.Flash(r, "toast", message)
 
 		return web.RedirectRoute("login")
 	}
@@ -63,24 +71,29 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	// The invite link used makes the two friends (and, while sign-up is
+	// closed, must still be unused when the account is made); invites sent
+	// to the now verified address are delivered as to an account.
 	now := date.Now(r)
-	user, err := accounts.Create(r, accounts.NewAccount{
-		Handle:     form.Handle,
-		Email:      pending.Email,
-		VerifiedAt: &now,
-		Provider:   &pending.Provider,
-		ProviderID: &pending.ID,
+	user, err := social.SignUp(r, func(ctx context.Context) (*models.User, error) {
+		return accounts.Create(ctx, accounts.NewAccount{
+			Handle:     form.Handle,
+			Email:      pending.Email,
+			VerifiedAt: &now,
+			Provider:   &pending.Provider,
+			ProviderID: &pending.ID,
+		})
 	})
+	if errors.Is(err, social.ErrInviteUsed) {
+		r.Session().Forget(sociallogin.PendingKey)
+		inertia.Flash(r, "toast", err.Error())
+		return web.RedirectRoute("login")
+	}
 	if err != nil {
 		return web.Fail(err)
 	}
 
 	r.Session().Forget(sociallogin.PendingKey)
-	// The address is verified: the invite link used, and invites sent to
-	// the address, become friendships and requests.
-	if err := social.AcceptPendingInvite(r, user); err != nil && !errors.Is(err, social.ErrInviteUsed) {
-		return web.Fail(err)
-	}
 	if err := social.ClaimInvites(r, user); err != nil {
 		return web.Fail(err)
 	}

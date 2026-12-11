@@ -85,16 +85,24 @@ func (s *Store) Relation(ctx context.Context, viewer, other int64) (policy.Relat
 	return relations[other], err
 }
 
-// edge returns the status of the edge from a to b, "" without one.
-func (s *Store) edge(ctx context.Context, from, to int64) (string, error) {
-	var status string
+// edge is a directed connection as the store reads it: its status ("" when
+// there is none) and whether it is hidden from its sender.
+type edge struct {
+	status string
+	hidden bool
+}
+
+// edge returns the edge from a to b.
+func (s *Store) edge(ctx context.Context, from, to int64) (edge, error) {
+	var e edge
 	err := s.db(ctx).QueryRowContext(ctx, `
-		select status from connections where from_user_id = $1 and to_user_id = $2 and kind = 'friend'`, from, to).Scan(&status)
+		select status, hidden_from_sender from connections where from_user_id = $1 and to_user_id = $2 and kind = 'friend'`,
+		from, to).Scan(&e.status, &e.hidden)
 	if isNoRows(err) {
-		return "", nil
+		return edge{}, nil
 	}
 
-	return status, err
+	return e, err
 }
 
 func (s *Store) setEdge(ctx context.Context, from, to int64, status string) error {
@@ -108,8 +116,19 @@ func (s *Store) setEdge(ctx context.Context, from, to int64, status string) erro
 		values ($1, $2, 'friend', $3, $4, $4, $5)
 		on conflict (from_user_id, to_user_id, kind) do update
 			set status = excluded.status, updated_at = excluded.updated_at, accepted_at = excluded.accepted_at,
-				via_email = connections.via_email and excluded.status in ('pending', 'declined')`,
+				hidden_from_sender = connections.hidden_from_sender and excluded.status in ('pending', 'declined')`,
 		from, to, status, now, accepted)
+
+	return err
+}
+
+// showToSender makes a hidden request of from's visible to them again, as
+// if they had just sent it: its dates become now, so nothing about it tells
+// when (or whether) an email invite made it.
+func (s *Store) showToSender(ctx context.Context, from, to int64) error {
+	_, err := s.exec(ctx, `
+		update connections set hidden_from_sender = false, created_at = $3, updated_at = $3
+		where from_user_id = $1 and to_user_id = $2 and kind = 'friend' and hidden_from_sender`, from, to, s.now(ctx))
 
 	return err
 }
@@ -132,9 +151,11 @@ func (s *Store) LockPair(ctx context.Context, a, b int64) error {
 type Request int
 
 const (
-	// RequestNothing: friends already, or a request was waiting already.
+	// RequestNothing: a request was waiting already (or declined, which
+	// looks the same to the sender).
 	RequestNothing Request = iota
-	// RequestWaiting: a new request waits for the recipient.
+	// RequestWaiting: the request waits for the recipient (or waits again,
+	// as far as the sender can tell).
 	RequestWaiting
 	// RequestFriends: the recipient had asked first, so they are friends now.
 	RequestFriends
@@ -143,23 +164,23 @@ const (
 	RequestStoredDeclined
 )
 
-// RequestFriend applies a friend request from one person to another whose
-// outcome the policy decided (policy.FriendRequest): sent or dropped. Call
-// it in a transaction after LockPair.
+// RequestFriend applies a friend request by handle from one person to
+// another whose outcome the policy decided (policy.FriendRequest): sent or
+// dropped. Call it in a transaction after LockPair.
 //
-// viaEmail marks a request that an email invite made because the address
-// has an account: the sender doesn't see it among their requests (or in the
-// search) while it waits, so it can't tell them whose address it was. A
-// request by handle shows it again.
-func (s *Store) RequestFriend(ctx context.Context, from, to int64, outcome policy.RequestOutcome, viaEmail bool) (Request, error) {
+// What the sender sees afterwards is the same whatever was between the two
+// before, as far as the sender couldn't see it: a request an email invite
+// made, or one they took back after it was declined, shows again dated now
+// and doesn't reach the recipient a second time.
+func (s *Store) RequestFriend(ctx context.Context, from, to int64, outcome policy.RequestOutcome) (Request, error) {
 	mine, err := s.edge(ctx, from, to)
 	if err != nil {
 		return RequestNothing, err
 	}
 	switch outcome {
 	case policy.RequestDropped:
-		if mine != "" {
-			return RequestNothing, nil
+		if mine.status != "" {
+			return RequestNothing, s.showToSender(ctx, from, to)
 		}
 		return RequestStoredDeclined, s.setEdge(ctx, from, to, ConnectionDeclined)
 	case policy.RequestSent:
@@ -171,36 +192,75 @@ func (s *Store) RequestFriend(ctx context.Context, from, to int64, outcome polic
 	if err != nil {
 		return RequestNothing, err
 	}
-	// They asked first (a declined request of theirs counts: they asked):
-	// friends at once.
-	if theirs == ConnectionPending || theirs == ConnectionDeclined {
+	// They asked first (a request of theirs that I declined counts: they
+	// asked): friends at once. A request of theirs they can't see (an email
+	// invite made it, or they took it back) doesn't count, since they would
+	// see a friend appear without having asked.
+	if (theirs.status == ConnectionPending || theirs.status == ConnectionDeclined) && !theirs.hidden {
 		if err := s.setEdge(ctx, to, from, ConnectionAccepted); err != nil {
 			return RequestNothing, err
 		}
 		return RequestFriends, s.setEdge(ctx, from, to, ConnectionAccepted)
 	}
-	if mine == ConnectionPending || mine == ConnectionDeclined || mine == ConnectionAccepted {
-		if !viaEmail {
-			_, err := s.exec(ctx, `
-				update connections set via_email = false
-				where from_user_id = $1 and to_user_id = $2 and kind = 'friend' and via_email`, from, to)
-			return RequestNothing, err
+	if mine.status != "" {
+		if !mine.hidden {
+			return RequestNothing, nil
 		}
-		return RequestNothing, nil
+		return RequestWaiting, s.showToSender(ctx, from, to)
 	}
-	if err := s.setEdge(ctx, from, to, ConnectionPending); err != nil {
-		return RequestNothing, err
-	}
-	_, err = s.exec(ctx, `
-		update connections set via_email = $3 where from_user_id = $1 and to_user_id = $2 and kind = 'friend'`, from, to, viaEmail)
 
-	return RequestWaiting, err
+	return RequestWaiting, s.setEdge(ctx, from, to, ConnectionPending)
+}
+
+// Delivery is what an email invite to an address with an account may do
+// between the sender and the account.
+type Delivery int
+
+const (
+	// DeliverNothing: the account declined the sender's request.
+	DeliverNothing Delivery = iota
+	// DeliverInbox: the recommendation goes to the inbox; nothing changes
+	// between the two (friends already, or a request either way).
+	DeliverInbox
+	// DeliverRequest: a request from the sender that the sender can't see,
+	// and the recommendation in the inbox.
+	DeliverRequest
+)
+
+// DeliverByEmail decides and applies what an email invite from one person
+// to another's address does to their connections (blocks and friendship are
+// the caller's policy check): with no edge either way, a request from the
+// sender that the sender can't see; otherwise nothing changes, and a
+// declined request of the sender's stops the delivery. It never makes
+// friends. Call it in a transaction after LockPair.
+func (s *Store) DeliverByEmail(ctx context.Context, from, to int64) (Delivery, error) {
+	mine, err := s.edge(ctx, from, to)
+	if err != nil {
+		return DeliverNothing, err
+	}
+	theirs, err := s.edge(ctx, to, from)
+	if err != nil {
+		return DeliverNothing, err
+	}
+	switch {
+	case mine.status == ConnectionDeclined || mine.status == ConnectionBlocked || theirs.status == ConnectionBlocked:
+		return DeliverNothing, nil
+	case mine.status != "" || theirs.status != "":
+		return DeliverInbox, nil
+	}
+	if _, err := s.exec(ctx, `
+		insert into connections (from_user_id, to_user_id, kind, status, created_at, updated_at, hidden_from_sender)
+		values ($1, $2, 'friend', 'pending', $3, $3, true)`, from, to, s.now(ctx)); err != nil {
+		return DeliverNothing, err
+	}
+
+	return DeliverRequest, nil
 }
 
 // AcceptRequest makes the two friends if from's request to me is waiting.
 func (s *Store) AcceptRequest(ctx context.Context, me, from int64) (bool, error) {
 	theirs, err := s.edge(ctx, from, me)
-	if err != nil || theirs != ConnectionPending {
+	if err != nil || theirs.status != ConnectionPending {
 		return false, err
 	}
 	if err := s.setEdge(ctx, from, me, ConnectionAccepted); err != nil {
@@ -214,8 +274,8 @@ func (s *Store) AcceptRequest(ctx context.Context, me, from int64) (bool, error)
 // blocked the other (an invite link that was accepted).
 func (s *Store) MakeFriends(ctx context.Context, a, b int64) (bool, error) {
 	for _, pair := range [][2]int64{{a, b}, {b, a}} {
-		status, err := s.edge(ctx, pair[0], pair[1])
-		if err != nil || status == ConnectionBlocked {
+		e, err := s.edge(ctx, pair[0], pair[1])
+		if err != nil || e.status == ConnectionBlocked {
 			return false, err
 		}
 	}
@@ -236,9 +296,23 @@ func (s *Store) DeclineRequest(ctx context.Context, me, from int64) (bool, error
 	return n > 0, err
 }
 
-// CancelRequest takes back my request to another person.
+// CancelRequest takes back my request to another person, as far as I can
+// see it: a waiting one goes; a declined one stays declined (so asking again
+// doesn't reach them) and is hidden from me. Requests I can't see are left
+// alone, so taking back answers as if there were none.
 func (s *Store) CancelRequest(ctx context.Context, me, to int64) (bool, error) {
-	return s.deleteEdge(ctx, me, to, ConnectionPending, ConnectionDeclined)
+	hidden, err := s.exec(ctx, `
+		update connections set hidden_from_sender = true, updated_at = $3
+		where from_user_id = $1 and to_user_id = $2 and kind = 'friend' and status = 'declined' and not hidden_from_sender`,
+		me, to, s.now(ctx))
+	if err != nil {
+		return false, err
+	}
+	deleted, err := s.exec(ctx, `
+		delete from connections
+		where from_user_id = $1 and to_user_id = $2 and kind = 'friend' and status = 'pending' and not hidden_from_sender`, me, to)
+
+	return hidden+deleted > 0, err
 }
 
 // Unfriend ends a friendship: both edges go.
@@ -303,11 +377,12 @@ func (s *Store) IncomingRequests(ctx context.Context, me int64, limit int) ([]Pe
 }
 
 // SentRequests are my requests that wait (or were declined, which looks the
-// same to me), newest first, without those an email invite made.
+// same to me), newest first, without those hidden from me (made by an email
+// invite, or taken back after a decline).
 func (s *Store) SentRequests(ctx context.Context, me int64, limit int) ([]Person, error) {
 	return s.people(ctx, `
 		select u.id, u.handle::text, c.created_at from connections c join users u on u.id = c.to_user_id
-		where c.from_user_id = $1 and c.kind = 'friend' and c.status in ('pending', 'declined') and not c.via_email
+		where c.from_user_id = $1 and c.kind = 'friend' and c.status in ('pending', 'declined') and not c.hidden_from_sender
 			and not `+hasBlocked("$1", "u.id")+`
 		order by c.created_at desc, u.id desc limit $2`, me, limit)
 }
@@ -424,7 +499,7 @@ func (s *Store) SearchHandles(ctx context.Context, me int64, prefix string, limi
 			(select count(*) from recommendations r where r.from_user_id = u.id and r.public),
 			`+relationColumns("$1", "u.id")+`,
 			coalesce((select status from connections where from_user_id = $1 and to_user_id = u.id and kind = 'friend'
-				and not via_email), ''),
+				and not hidden_from_sender), ''),
 			coalesce((select status from connections where from_user_id = u.id and to_user_id = $1 and kind = 'friend'), '')
 		from users u
 		where u.handle::text like $2 || '%' and u.id <> $1 and u.email_verified_at is not null

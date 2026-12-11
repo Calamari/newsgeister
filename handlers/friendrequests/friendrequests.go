@@ -5,11 +5,9 @@ package friendrequests
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 
 	"go.laravel.com/inertia"
-	"go.laravel.com/rate"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -18,7 +16,6 @@ import (
 	"app/internal/policy"
 	"app/internal/store"
 	"app/models"
-	"app/services"
 	"app/social"
 )
 
@@ -45,15 +42,6 @@ func Store(r *web.Request) *web.Response {
 	if !social.Allow(r, ok && !rel.Self()) {
 		return web.Invalid("handle", social.ErrNoSuchHandle.Error())
 	}
-	limit := rate.PerDay(services.From(r).Social.RequestsPerDay)
-	if _, err := rate.Attempt(r, fmt.Sprintf("friend-requests:%d", user.ID), limit); err != nil {
-		var tooMany *rate.TooManyAttemptsError
-		if errors.As(err, &tooMany) {
-			return web.Fail(tooMany.On("handle", "You sent a lot of friend requests today. Try again in :seconds seconds."))
-		}
-		return web.Fail(err)
-	}
-
 	result, err := social.RequestFriend(r, user.ID, rel.Owner)
 	switch {
 	case errors.Is(err, social.ErrUnblockFirst), errors.Is(err, social.ErrNoSuchHandle):

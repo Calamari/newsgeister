@@ -184,7 +184,7 @@ func TestTheSenderCantTellWhatBecameOfAnAddress(t *testing.T) {
 	}
 	// Jonas, who has an account, gets a friend request and nothing by email;
 	// Mara doesn't see that request, so she can't tell whose address it was.
-	client.AssertDatabaseHas("connections", db.Values{"from_user_id": mara.ID, "status": "pending", "via_email": true})
+	client.AssertDatabaseHas("connections", db.Values{"from_user_id": mara.ID, "status": "pending", "hidden_from_sender": true})
 	asMara.Get("/friends").AssertProp("requests.sent", []any{})
 	found := asMara.GetJSON("/friends/search?q=jonas").JSON[searchResults]()
 	if len(found.Results) != 1 || found.Results[0]["state"] != "" {

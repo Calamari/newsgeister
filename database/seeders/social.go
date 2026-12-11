@@ -127,7 +127,7 @@ func socialSeed(ctx context.Context) error {
 			return err
 		}),
 		pair(jonas, lea, func(ctx context.Context, st *store.Store) error {
-			_, err := st.RequestFriend(ctx, jonas.ID, lea.ID, policy.RequestSent, false)
+			_, err := st.RequestFriend(ctx, jonas.ID, lea.ID, policy.RequestSent)
 			return err
 		}),
 		pair(lea, spammy, func(ctx context.Context, st *store.Store) error { return st.Block(ctx, lea.ID, spammy.ID) }),

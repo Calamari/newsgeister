@@ -4,11 +4,13 @@
 package comments
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 
 	"go.laravel.com/date"
+	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/rate"
 	"go.laravel.com/validation"
@@ -17,6 +19,7 @@ import (
 
 	"app/internal/domain"
 	"app/internal/policy"
+	"app/internal/store"
 	"app/models"
 	"app/services"
 	"app/social"
@@ -54,15 +57,22 @@ func Store(r *web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)
 	}
 
-	_, err = rate.Attempt(r, fmt.Sprintf("comments:%d", user.ID),
-		rate.PerMinute(svc.Social.CommentsPerMinute), rate.PerDay(svc.Social.CommentsPerDay))
+	_, err = rate.Attempt(r, fmt.Sprintf("comments:%d", user.ID), rate.PerMinute(svc.Social.CommentsPerMinute))
 	if tooMany, ok := errors.AsType[*rate.TooManyAttemptsError](err); ok {
 		return web.Fail(tooMany.On("body", "You wrote a lot of comments. Try again in :seconds seconds."))
 	} else if err != nil {
 		return web.Fail(err)
 	}
 
-	commentID, err := svc.Store.CreateComment(r, id, user.ID, body)
+	var commentID int64
+	err = db.Transaction(r, func(ctx context.Context) error {
+		err := social.UseLimit(ctx, user.ID, store.LimitComments, 1, svc.Social.CommentsPerDay, "body", "comments")
+		if err != nil {
+			return err
+		}
+		commentID, err = svc.Store.CreateComment(ctx, id, user.ID, body)
+		return err
+	})
 	if err != nil {
 		return web.Fail(err)
 	}

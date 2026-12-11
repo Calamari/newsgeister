@@ -107,13 +107,16 @@ func SendInvites(ctx context.Context, senderID, recommendationID int64, addresse
 }
 
 // DeliverInvite delivers a recommendation (or a plain invite, without one)
-// to an email address, on the mail queue:
+// to an email address, on the mail queue. The same rules hold whoever has
+// the address:
 //
-//   - opted out: nothing;
-//   - a verified account has the address: a friend request (unless they are
-//     friends) and the recommendation in their inbox, no email; across a
-//     block nothing;
-//   - otherwise, within the limits per address: an invite and its email.
+//   - opted out, or over the limits per address (one delivery per sender
+//     and address ever, InvitesPerAddress per address in 30 days): nothing;
+//   - a verified account has the address: what DeliverByEmail allows (the
+//     recommendation in their inbox, and a request the sender can't see if
+//     nothing is between them), no email; across a block, or when they
+//     declined the sender, nothing;
+//   - otherwise: an invite and its email.
 //
 // The address is in Address encrypted with the application key, decrypted
 // only in memory for the send.
@@ -164,32 +167,34 @@ func deliver(ctx context.Context, senderID, recommendationID int64, email string
 	if err := HashEmails(ctx); err != nil {
 		return err
 	}
-
 	if suppressed, err := st.Suppressed(ctx, emailHMAC); err != nil || suppressed {
 		return err
 	}
-	userID, isAccount, err := st.VerifiedUserByEmailHMAC(ctx, emailHMAC)
-	if err != nil {
-		return err
-	}
-	if isAccount {
-		return deliverInApp(ctx, senderID, userID, recommendationID)
-	}
-
 	sender, err := sender(ctx, senderID)
 	if err != nil || sender == nil {
 		return err
 	}
 
 	return db.Transaction(ctx, func(ctx context.Context) error {
-		if err := st.Lock(ctx, "invite-address:"+base64.RawURLEncoding.EncodeToString(emailHMAC), 0); err != nil {
+		if err := lockAddress(ctx, emailHMAC); err != nil {
 			return err
 		}
-		now := date.Now(ctx)
-		ok, err := st.MayInviteEmail(ctx, senderID, emailHMAC, now.Add(-30*24*time.Hour), svc.Social.InvitesPerAddress)
+		ok, err := mayDeliver(ctx, senderID, emailHMAC)
 		if err != nil || !ok {
 			return err
 		}
+		if err := st.RecordInviteEmail(ctx, senderID, emailHMAC); err != nil {
+			return err
+		}
+		userID, isAccount, err := st.VerifiedUserByEmailHMAC(ctx, emailHMAC)
+		if err != nil {
+			return err
+		}
+		if isAccount {
+			return deliverToAccount(ctx, senderID, userID, recommendationID)
+		}
+
+		now := date.Now(ctx)
 		token, hash := NewToken()
 		var rec *int64
 		if recommendationID != 0 {
@@ -204,9 +209,6 @@ func deliver(ctx context.Context, senderID, recommendationID int64, email string
 				return err
 			}
 		}
-		if err := st.RecordInviteEmail(ctx, senderID, emailHMAC); err != nil {
-			return err
-		}
 		message, err := inviteEmail(ctx, sender, recommendationID, token, emailHMAC)
 		if err != nil {
 			return err
@@ -216,6 +218,21 @@ func deliver(ctx context.Context, senderID, recommendationID int64, email string
 		// the job tries again.
 		return mail.To(mail.Addr(email)).Send(ctx, message)
 	})
+}
+
+// lockAddress makes deliveries to one address take turns until the
+// transaction ends (taken before any pair's lock).
+func lockAddress(ctx context.Context, emailHMAC []byte) error {
+	return services.From(ctx).Store.Lock(ctx, "invite-address:"+base64.RawURLEncoding.EncodeToString(emailHMAC), 0)
+}
+
+// mayDeliver applies the limits per address to a delivery from the sender,
+// whoever has the address: one per sender and address ever, and
+// InvitesPerAddress per address in 30 days from anyone.
+func mayDeliver(ctx context.Context, senderID int64, emailHMAC []byte) (bool, error) {
+	svc := services.From(ctx)
+
+	return svc.Store.MayInviteEmail(ctx, senderID, emailHMAC, date.Now(ctx).Add(-30*24*time.Hour), svc.Social.InvitesPerAddress)
 }
 
 func sender(ctx context.Context, id int64) (*models.User, error) {
@@ -229,21 +246,24 @@ func sender(ctx context.Context, id int64) (*models.User, error) {
 	return &user, err
 }
 
-// deliverInApp delivers to an account found by its address: a friend
-// request from the sender unless they are friends, and the recommendation in
-// the inbox. Across a block, nothing.
-func deliverInApp(ctx context.Context, senderID, userID, recommendationID int64) error {
+// deliverToAccount delivers an email invite to the account that has the
+// address. It never makes friends or answers a request: with nothing
+// between the two, a request from the sender that the sender can't see;
+// friends, or a request either way, the inbox only; across a block, or
+// when the account declined the sender, nothing.
+func deliverToAccount(ctx context.Context, senderID, userID, recommendationID int64) error {
 	if senderID == userID {
 		return nil
 	}
 
 	return Locked(ctx, senderID, userID, func(ctx context.Context, st *store.Store) error {
 		rel, err := st.Relation(ctx, senderID, userID)
-		if err != nil || rel.Hidden() {
+		if err != nil || !policy.DeliverByEmail(rel) {
 			return err
 		}
-		if outcome := policy.FriendRequest(rel); outcome == policy.RequestSent {
-			if _, err := st.RequestFriend(ctx, senderID, userID, outcome, true); err != nil {
+		if !rel.Friends {
+			d, err := st.DeliverByEmail(ctx, senderID, userID)
+			if err != nil || d == store.DeliverNothing {
 				return err
 			}
 		}
@@ -293,14 +313,26 @@ func RememberInvite(r *web.Request, token string) {
 	r.Session().Put(InviteKey, token)
 }
 
+// HoldsInvite reports whether the session holds an invite token, open or
+// not.
+func HoldsInvite(r *web.Request) bool {
+	token, ok := r.Session().Value[string](InviteKey)
+
+	return ok && token != ""
+}
+
 // PendingInvite returns the open invite whose token the session holds.
 func PendingInvite(r *web.Request) (store.Invite, bool, error) {
+	return pendingInvite(r, r)
+}
+
+func pendingInvite(ctx context.Context, r *web.Request) (store.Invite, bool, error) {
 	token, ok := r.Session().Value[string](InviteKey)
 	if !ok || token == "" {
 		return store.Invite{}, false, nil
 	}
 
-	return services.From(r).Store.OpenInvite(r, TokenHash(token))
+	return services.From(ctx).Store.OpenInvite(ctx, TokenHash(token))
 }
 
 // MayRegister reports whether this request may sign up: sign-up is open, or
@@ -318,26 +350,50 @@ func MayRegister(r *web.Request) (bool, error) {
 	return ok, err
 }
 
-// AcceptPendingInvite uses the invite the session holds, if any, for the
-// account just made: the two become friends and its recommendation moves to
-// the new inbox.
-func AcceptPendingInvite(r *web.Request, user *models.User) error {
-	invite, ok, err := PendingInvite(r)
-	if err != nil || !ok {
-		return err
-	}
-	r.Session().Forget(InviteKey)
-	_, err = AcceptInvite(r, invite, user.ID)
+// SignUp makes an account with create and uses the invite the session
+// holds, if any, in one transaction: the two become friends and its
+// recommendation moves to the new inbox. While sign-up is closed the invite
+// is what lets the person in, so when it can't be used (someone used it
+// first) nothing is made and ErrInviteUsed returns; with sign-up open the
+// account is made anyway.
+func SignUp(r *web.Request, create func(ctx context.Context) (*models.User, error)) (*models.User, error) {
+	var user *models.User
+	err := db.Transaction(r, func(ctx context.Context) error {
+		var err error
+		if user, err = create(ctx); err != nil {
+			return err
+		}
+		invite, ok, err := pendingInvite(ctx, r)
+		if err != nil || !ok {
+			if err == nil && !services.From(r).Accounts.RegistrationOpen {
+				err = ErrInviteUsed
+			}
+			return err
+		}
+		_, err = AcceptInvite(ctx, invite, user.ID)
+		if errors.Is(err, ErrInviteUsed) && services.From(r).Accounts.RegistrationOpen {
+			err = nil
+		}
 
-	return err
+		return err
+	})
+	if err == nil || errors.Is(err, ErrInviteUsed) {
+		r.Session().Forget(InviteKey)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return user, nil
 }
 
 // ErrInviteUsed is an invite that can't be used (any more).
-var ErrInviteUsed = errors.New("This invite has expired or was already used.")
+var ErrInviteUsed = errors.New("This invite was already used, or has expired. Ask for a new one.")
 
 // AcceptInvite makes the inviter and the person friends and moves the
-// invite's recommendation into the person's inbox. Across a block, or for
-// one's own invite, it fails as a used invite would.
+// invite's recommendation into the person's inbox. Across a block, for
+// one's own invite, or for an invite someone used first, it fails with
+// ErrInviteUsed.
 func AcceptInvite(ctx context.Context, invite store.Invite, userID int64) (inviter int64, err error) {
 	err = Locked(ctx, invite.InviterID, userID, func(ctx context.Context, st *store.Store) error {
 		rel, err := st.Relation(ctx, userID, invite.InviterID)
@@ -362,9 +418,12 @@ func AcceptInvite(ctx context.Context, invite store.Invite, userID int64) (invit
 	return invite.InviterID, err
 }
 
-// ClaimInvites turns the open invites sent to the person's now verified
-// address into friend requests from the inviters and recommendations in
-// their inbox. It also stores the address's HMAC on the account.
+// errSkip rolls back one invite's claim.
+var errSkip = errors.New("skip")
+
+// ClaimInvites delivers the open invites sent to the person's now verified
+// address as DeliverInvite would have to an account (never a friendship),
+// and stores the address's HMAC on the account.
 func ClaimInvites(ctx context.Context, user *models.User) error {
 	st := services.From(ctx).Store
 	emailHMAC := EmailHMAC(ctx, user.Email)
@@ -376,21 +435,32 @@ func ClaimInvites(ctx context.Context, user *models.User) error {
 		return err
 	}
 	for _, invite := range invites {
-		err := Locked(ctx, invite.InviterID, user.ID, func(ctx context.Context, st *store.Store) error {
-			rel, err := st.Relation(ctx, invite.InviterID, user.ID)
-			if err != nil || rel.Hidden() || rel.Self() {
+		err := db.Transaction(ctx, func(ctx context.Context) error {
+			if err := lockAddress(ctx, emailHMAC); err != nil {
 				return err
 			}
-			if _, err := st.AcceptInvite(ctx, invite.ID, user.ID); err != nil {
-				return err
-			}
-			if outcome := policy.FriendRequest(rel); outcome == policy.RequestSent {
-				_, err = st.RequestFriend(ctx, invite.InviterID, user.ID, outcome, true)
-			}
+			return Locked(ctx, invite.InviterID, user.ID, func(ctx context.Context, st *store.Store) error {
+				rel, err := st.Relation(ctx, invite.InviterID, user.ID)
+				if err != nil || !policy.DeliverByEmail(rel) {
+					return err
+				}
+				// The invite moves its recommendation into the inbox.
+				accepted, err := st.AcceptInvite(ctx, invite.ID, user.ID)
+				if err != nil || !accepted {
+					return err
+				}
+				if rel.Friends {
+					return nil
+				}
+				d, err := st.DeliverByEmail(ctx, invite.InviterID, user.ID)
+				if err == nil && d == store.DeliverNothing {
+					err = errSkip
+				}
 
-			return err
+				return err
+			})
 		})
-		if err != nil {
+		if err != nil && !errors.Is(err, errSkip) {
 			return err
 		}
 	}
@@ -398,15 +468,20 @@ func ClaimInvites(ctx context.Context, user *models.User) error {
 	return nil
 }
 
-// PruneInvites deletes expired invites and fills in the address HMAC of
-// accounts made before it existed.
+// PruneInvites deletes expired invites and the uses of daily limits that no
+// longer count, and fills in the address HMAC of accounts made before it
+// existed.
 type PruneInvites struct{}
 
 func (PruneInvites) JobName() string { return "social.prune-invites" }
 
 func (PruneInvites) Handle(ctx context.Context) error {
 	st := services.From(ctx).Store
-	if _, err := st.PruneInvites(ctx, date.Now(ctx)); err != nil {
+	now := date.Now(ctx)
+	if _, err := st.PruneInvites(ctx, now); err != nil {
+		return err
+	}
+	if _, err := st.PruneLimitUses(ctx, now); err != nil {
 		return err
 	}
 

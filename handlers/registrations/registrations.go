@@ -3,6 +3,7 @@
 package registrations
 
 import (
+	"context"
 	"errors"
 
 	"go.laravel.com/hash"
@@ -52,6 +53,11 @@ func Store(r *web.Request) *web.Response {
 	if open, err := social.MayRegister(r); err != nil {
 		return web.Fail(err)
 	} else if !open {
+		// An invite link that let them in before was used meanwhile.
+		if social.HoldsInvite(r) {
+			r.Session().Forget(social.InviteKey)
+			inertia.Flash(r, "toast", social.ErrInviteUsed.Error())
+		}
 		return web.Redirect("/register")
 	}
 
@@ -68,19 +74,20 @@ func Store(r *web.Request) *web.Response {
 	signUp := accounts.SignUp{Email: form.Email}
 	taken, err := accounts.EmailInUse(r, form.Email)
 	if err == nil && !taken {
+		// Signing up through an invite link makes the two friends at
+		// once; while sign-up is closed, the link must still be unused
+		// when the account is made.
 		var user *models.User
-		user, err = accounts.Create(r, accounts.NewAccount{Handle: form.Handle, Email: form.Email, Password: &hashed})
+		user, err = social.SignUp(r, func(ctx context.Context) (*models.User, error) {
+			return accounts.Create(ctx, accounts.NewAccount{Handle: form.Handle, Email: form.Email, Password: &hashed})
+		})
+		if errors.Is(err, social.ErrInviteUsed) {
+			inertia.Flash(r, "toast", err.Error())
+			return web.Redirect("/register")
+		}
 		if err == nil {
 			signUp.UserID = user.ID
-			// Signing up through an invite link makes the two friends at
-			// once.
-			err = social.AcceptPendingInvite(r, user)
-			if errors.Is(err, social.ErrInviteUsed) {
-				err = nil
-			}
-			if err == nil {
-				err = accounts.SendVerificationLink(r, user)
-			}
+			err = accounts.SendVerificationLink(r, user)
 		}
 		taken = errors.Is(err, accounts.ErrEmailTaken)
 	}

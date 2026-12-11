@@ -228,6 +228,14 @@ func ReportComment(r Relation, rec Recommendation) bool {
 	return ReadComments(r, rec)
 }
 
+// DeliverByEmail decides whether an email invite from the viewer may reach
+// the account that has the address at all: not oneself, and nothing across
+// a block. What it does there (never a friendship) is the store's
+// DeliverByEmail.
+func DeliverByEmail(r Relation) bool {
+	return !r.Anonymous() && !r.Self() && !r.Hidden()
+}
+
 // UseInvite decides whether the viewer may use an invite of the owner (the
 // inviter): anyone signed out, to sign up; signed in, not their own invite
 // and not across a block (which then reads as an expired invite).
