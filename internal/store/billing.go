@@ -343,8 +343,8 @@ const CheckoutPendingFor = 2 * time.Minute
 type BillingState struct {
 	// Live: a subscription that still charges.
 	Live bool
-	// Pending: a first payment is being processed (paid at the checkout a
-	// moment ago, or a SEPA payment on its way).
+	// Pending: a first payment is being processed (back from the checkout a
+	// moment ago and not read yet, or a payment Mollie hasn't settled).
 	Pending bool
 	// LastCheckout is the status of the first payment the person was last
 	// sent to the checkout for ("open" until stored, "" without one):
@@ -371,9 +371,10 @@ func (s *Store) BillingStateOf(ctx context.Context, userID int64) (BillingState,
 		)
 		select
 			exists (select from billing_subscriptions where user_id = $1 and status in ('pending', 'active', 'suspended')),
-			-- Back from the checkout a moment ago, unless it ended unpaid.
+			-- Back from the checkout a moment ago, while Mollie hasn't
+			-- settled it either way.
 			coalesce((select c.checkout_returned_at > $2 from c), false)
-				and (select status not in ('canceled', 'expired', 'failed') from last)
+				and (select status in ('open', 'pending', 'authorized') from last)
 			or exists (select from billing_payments where user_id = $1 and sequence_type = 'first'
 				and purpose in ('upgrade', 'makeup') and status in ('pending', 'authorized')),
 			(select status from last)`,

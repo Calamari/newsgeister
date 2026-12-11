@@ -245,6 +245,16 @@ func TestACheckoutLeftUnpaidSaysSoAndOffersUpgradeAgain(t *testing.T) {
 	if planOf(t, client, mara.ID) != domain.PlanPaid {
 		t.Fatal("the second checkout, paid, didn't upgrade")
 	}
+
+	// Cancelled, then the bank takes the only payment back: Free at once,
+	// and Upgrade shows again although the return was a moment ago.
+	settings.Post("/billing/cancel", nil).AssertRedirect("/settings")
+	if err := f.Chargeback(again); err != nil {
+		t.Fatal(err)
+	}
+	flush(t, client, f)
+	settings.Get("/settings").AssertOK().AssertProp("plan", string(domain.PlanFree)).
+		AssertProp("billing.pending", false).AssertProp("billing.canUpgrade", true)
 }
 
 func TestTheFirstPaymentMakesExactlyOneSubscription(t *testing.T) {
