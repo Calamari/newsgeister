@@ -133,3 +133,12 @@ The taste is updated by the `UpdateTaste` job on the `reading` queue. A worker s
 ## Tiles show summaries in another language or excerpts
 
 Without `ANTHROPIC_API_KEY` there are no summaries or translations: tiles show an excerpt of the feed or article. With the key, a summary in another language shows until its translation (the `summaries` queue, `make scoring`) is done.
+
+## Agent, rules and labels
+
+- **Written messages to the agent only get a notice**: no `ANTHROPIC_API_KEY`, so there is no language model agent. Quick answers work without it.
+- **The agent's reply never comes** (the page keeps polling): nothing works the `agent` queue. `make worker` takes every queue; a worker with its own `--queue` list must include `agent`.
+- **A label rule matches nothing / "It waits for labelling"**: there is no labeller without an Anthropic key (`LABELS_SCORER=auto`), so no story has trusted labels. A new label's backfill runs on the `labels` queue.
+- **"Your rules can add at most 3 new labels a day"**: the per-person limit (`LABELS_PER_DAY`); `LABELS_MAX_ACTIVE` caps all active labels. Use an existing label, or turn an unused one off on /admin/labels.
+- **A rule shows "hid 0 stories since"**: counts look only at stories that arrived after the rule was made.
+- **Stats look different the next hour**: the rollup recounts the last 8 days of people who read or voted since its last run; a story read later counts on the day it arrived.

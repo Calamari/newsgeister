@@ -52,7 +52,7 @@ All four are thin entries into the same Laravel Go app (`cmd/`), so they read th
 | Run | What it does |
 | --- | --- |
 | `make web` / `go run ./cmd/web` | Serves the app (no reload; run `npm run build` first, or use `make dev`) |
-| `make worker` / `go run ./cmd/worker` | Queue worker (`queue:work`). Without `--queue` it works every queue, in this order: `mail`, `discovery`, `reading`, `default` (ingest), `enrich-preview`, `enrich`, `summaries`, `shadow`. `make dev` runs the same worker. Accepts the `queue:work` options, e.g. `--concurrency=4`, `--queue=default,enrich`, `--stop-when-empty` |
+| `make worker` / `go run ./cmd/worker` | Queue worker (`queue:work`). Without `--queue` it works every queue, in this order: `mail`, `discovery`, `reading`, `agent`, `default` (ingest), `enrich-preview`, `enrich`, `summaries`, `labels`, `shadow`. `make dev` runs the same worker. Accepts the `queue:work` options, e.g. `--concurrency=4`, `--queue=default,enrich`, `--stop-when-empty` |
 | `make fetcher` / `go run ./cmd/fetcher` | Feed fetcher loop; `make fetch-once` (`--once`) polls every due feed once and exits |
 | `make scoring` | Two more workers for scoring alone: `enrich-preview,enrich` (signals, embeddings, clusters) and `summaries,shadow`; needs `make laya`. Useful when a backlog of scoring would keep the one worker busy |
 | `make score-backfill` | Queues scoring for items without it (`SINCE=7d`, `SCORER=name`); `go run . scoring:backfill --failed` re-runs failed enrichments |
@@ -65,16 +65,18 @@ All four are thin entries into the same Laravel Go app (`cmd/`), so they read th
 | `mail` | verification, reset and email-change links | a sign-up must not wait behind ingest |
 | `discovery` | "Add a source": discovery and the preview items' fetch | the person waits on the page |
 | `reading` | taste update after a vote | the next visit should already use it |
+| `agent` | the language model agent's replies | the person waits on the Agent page, which polls |
 | `default` | ingest: fetch and extract an article | |
 | `enrich-preview` | scoring of preview items | the person waits for the preview |
 | `enrich`, `summaries`, `shadow` | scoring, embeddings, summaries and translations, shadow scores | can take hours behind a slow model |
+| `labels` | the 7-day backfill of a label a rule created | new stories are labelled in enrichment first |
 
 A worker takes its queues strictly in the order given, so a long scoring backlog never holds up the queues before it, but one busy worker still works one job at a time.
 
 In production run at least two kinds of worker:
 
-1. `worker --queue=mail,discovery,reading,default,enrich-preview --concurrency=4`: everything a person waits for, and ingest.
-2. `worker --queue=enrich-preview,enrich,summaries,shadow` with the concurrency the scoring model allows (Laya: 1 per instance).
+1. `worker --queue=mail,discovery,reading,agent,default,enrich-preview --concurrency=4`: everything a person waits for, and ingest.
+2. `worker --queue=enrich-preview,enrich,summaries,labels,shadow` with the concurrency the scoring model allows (Laya: 1 per instance).
 
 Every queue must be in some worker's list: a queue nobody works just fills up.
 

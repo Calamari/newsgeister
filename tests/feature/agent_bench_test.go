@@ -11,6 +11,7 @@ import (
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
+	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 
 	"app/internal/ai"
@@ -73,8 +74,7 @@ var benchRules = []string{
 // TestRulesBenchmark adds 20 enabled rules to the stream benchmark's
 // person (STREAM_BENCH_DATABASE_URL, see TestStreamBenchmark, which seeds
 // it) and measures ranking with them, a simulation over 7 days and a
-// label backfill with the fake labeller. LAYA_LABELS=1 also times Laya as
-// a labeller (its labels are stored only).
+// label backfill with the fake labeller.
 func TestRulesBenchmark(t *testing.T) {
 	url := os.Getenv("STREAM_BENCH_DATABASE_URL")
 	if url == "" {
@@ -175,7 +175,21 @@ func TestRulesBenchmark(t *testing.T) {
 	took := time.Since(start)
 	t.Logf("label backfill, fake labeller: %d stories in %s, %.0f stories/s", len(ids), took.Round(time.Millisecond), float64(len(ids))/took.Seconds())
 
-	if os.Getenv("LAYA_LABELS") != "" {
+}
+
+// TestLayaLabellerBenchmark times Laya as a labeller of all active labels
+// in one call, over 20 real articles of the database at
+// LAYA_LABELS_DATABASE_URL (the dev database; only ai_calls are written). Laya's
+// labels are stored only, never shown or matched.
+func TestLayaLabellerBenchmark(t *testing.T) {
+	url := os.Getenv("LAYA_LABELS_DATABASE_URL")
+	if url == "" {
+		t.Skip("set LAYA_LABELS_DATABASE_URL to a database with articles, and run make laya")
+	}
+	client := tests.NewOn(t, url, laraveltest.Env(map[string]string{"AI_FAKE": "false"}))
+	ctx := client.Context()
+	svc := services.From(ctx)
+	{
 		laya, err := svc.AI.Decider("laya-multilingual", ai.TaskLabels)
 		if err != nil {
 			t.Fatal(err)
@@ -221,6 +235,9 @@ func TestStatsBenchmark(t *testing.T) {
 	var userID int64
 	if err := db.From(ctx).QueryRowContext(ctx, "select id from users where handle = 'heavy'").Scan(&userID); err != nil {
 		start := time.Now()
+		if err := services.From(ctx).Store.EnsureEventPartitions(ctx, date.Now(ctx).AddDate(0, -13, 0), 15); err != nil {
+			t.Fatal(err)
+		}
 		for _, statement := range statsSeed {
 			if _, err := db.Exec(ctx, statement); err != nil {
 				t.Fatalf("%v\n%s", err, statement)
@@ -329,11 +346,11 @@ var statsSeed = []string{
 			case when i.id % 3 = 0 then 'llm-sonnet' else 'laya-multilingual' end, 'bench', 'v1',
 			case when i.id % 7 = 0 then array['economy'] else '{}' end, array['economy']
 		from items i`,
-	// About 2 million events of the heavy reader: impressions of 3 in 10
-	// stories, three times each, and opens of 1 in 10.
+	// About 2 million events of the heavy reader: impressions of 9 in 10
+	// stories, four times each, and opens of 1 in 10.
 	`insert into events (user_id, item_id, kind, at)
-		select u.id, i.id, 'impression', i.published_at + (r * interval '6 hours')
-		from users u, items i, generate_series(1, 3) r where u.handle = 'heavy' and i.id % 10 < 4`,
+		select u.id, i.id, 'impression', i.published_at + (r * interval '5 hours')
+		from users u, items i, generate_series(1, 4) r where u.handle = 'heavy' and i.id % 10 < 9`,
 	`insert into events (user_id, item_id, kind, at)
 		select u.id, i.id, 'open', i.published_at + interval '7 hours'
 		from users u, items i where u.handle = 'heavy' and i.id % 10 = 1`,

@@ -82,6 +82,7 @@ const statsQuery = `
 		join items i on i.source_id = s.source_id
 		where s.user_id = any($1::bigint[]) and i.state = 'ready'
 			and coalesce(i.published_at, i.created_at) < $3::timestamp
+			and coalesce(i.published_at, i.created_at) >= $2::timestamp - interval '10 days'
 			and coalesce(i.published_at, i.created_at) >= case
 				when s.created_at >= $2::timestamp - interval '3 days' then s.created_at - interval '7 days'
 				else $2::timestamp - interval '3 days' end
@@ -93,10 +94,10 @@ const statsQuery = `
 		where ev.user_id = any($1::bigint[]) and ev.kind in ('impression', 'open') and ev.at >= $2::timestamp - interval '3 days'
 		group by 1, 2
 	), voted as (
-		select distinct on (v.user_id, coalesce(i.cluster_id, i.id)) v.user_id, coalesce(i.cluster_id, i.id) as cluster_id, v.value
-		from votes v join items i on i.id = v.item_id
+		select distinct on (v.user_id, i.cluster_id) v.user_id, i.cluster_id, v.value
+		from votes v cross join lateral (select coalesce(cluster_id, id) as cluster_id from items where id = v.item_id) i
 		where v.user_id = any($1::bigint[])
-		order by v.user_id, coalesce(i.cluster_id, i.id), v.updated_at desc
+		order by v.user_id, i.cluster_id, v.updated_at desc
 	), facts as (
 		select a.user_id, a.at::date as day, a.source_id,
 			coalesce(sn.shown, false) as shown, coalesce(sn.opened, false) as opened, vo.value as vote,
@@ -138,23 +139,19 @@ func (s *Store) RollUpStats(ctx context.Context, users []int64, from, to time.Ti
 // LiveStats computes the person's stats rows from from to to as the
 // rollup would, for days it hasn't rolled up yet (today).
 func (s *Store) LiveStats(ctx context.Context, userID int64, from, to time.Time) ([]StatsRow, error) {
-	rows, err := s.db(ctx).QueryContext(ctx, statsQuery, []int64{userID}, from.UTC(), to.UTC(), domain.AIConfidenceMin)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
 	list := []StatsRow{}
-	for rows.Next() {
+	err := s.scanMany(ctx, func(rows rowScanner) error {
 		var r StatsRow
 		var user int64
 		if err := scanStats(rows, &r, &user, &r.Day, &r.SourceID); err != nil {
-			return nil, err
+			return err
 		}
 		list = append(list, r)
-	}
 
-	return list, rows.Err()
+		return nil
+	}, statsQuery, customPlan, []int64{userID}, from.UTC(), to.UTC(), domain.AIConfidenceMin)
+
+	return list, err
 }
 
 // RolledStats are the person's rolled-up stats rows from from to to (UTC

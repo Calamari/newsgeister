@@ -264,7 +264,7 @@ var ErrNoRaw = errors.New("no raw connection")
 // parallelFriendly lets PostgreSQL plan parallel workers for a query that
 // reads tens of thousands of rows of a large table: with the default costs
 // it scanned all of item_enrichments alone, taking twice as long.
-const parallelFriendly = `set local parallel_setup_cost = 0; set local parallel_tuple_cost = 0.01`
+const parallelFriendly = `set local parallel_setup_cost = 0; set local parallel_tuple_cost = 0.01; set local jit = off`
 
 // scanMany runs a query that returns many rows and calls scan for each, on
 // a raw pgx connection when the store has one.

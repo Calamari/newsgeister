@@ -9,21 +9,22 @@ Sign up and verify (`docs/how-to/accounts.md`), subscribe to sources on http://1
 ## Ranking v0
 
 1. **Candidates**: `ready` items of the person's active (not paused) subscriptions published in the last `STREAM_WINDOW_DAYS` (default 3; items without a date count from when we found them), up to the start of the visit.
-2. **Hard filters** from Settings: facts below "Hide stories with facts below" (default 30) and AI above "Hide stories with AI above" (default 85) are hidden. Only an AI value from an LLM scorer (a scorer named `llm-*`) with a confidence of at least 0.5 can hide a story. Every other AI value shows as "AI ?" and hides nothing: Laya's, and an LLM's given with less confidence. A missing signal hides nothing either, so unscored stories stay in the stream. Settings says the same under the sliders.
-3. **"Only strong matches"** subscriptions keep only stories that match one of the subscription's topics or are close to the person's taste. Without topics and before the first like, such a subscription shows nothing.
-4. **Score** (weights in `rank.DefaultWeights`):
+2. **Rules** the person made with the Agent run first (`docs/how-to/agent.md`): a rule that always shows a story beats every filter below and "only strong matches"; a hiding rule drops the story; turning down and up multiply its weight (the score gets `ln(factor)`; all factors together stay within 0.05–3).
+3. **Hard filters** from Settings: facts below "Hide stories with facts below" (default 30) and AI above "Hide stories with AI above" (default 85) are hidden. Only an AI value from an LLM scorer (a scorer named `llm-*`) with a confidence of at least 0.5 can hide a story. Every other AI value shows as "AI ?" and hides nothing: Laya's, and an LLM's given with less confidence. A missing signal hides nothing either, so unscored stories stay in the stream. Settings says the same under the sliders.
+4. **"Only strong matches"** subscriptions keep only stories that match one of the subscription's topics or are close to the person's taste. Without topics and before the first like, such a subscription shows nothing.
+5. **Score** (weights in `rank.DefaultWeights`):
 
    | Feature | Value | Weight |
    | --- | --- | --- |
    | Taste | cosine similarity to the taste vector (0 without one) | 1.0 |
-   | Topics | subscription topics found in the labels, title or summary (case and accents ignored) | 0.6, +25 % per extra topic up to three |
+   | Topics | subscription topics found in the labels of the language model labeller, the title or the summary (case and accents ignored) | 0.6, +25 % per extra topic up to three |
    | Source affinity | `tanh(0.4·votes + 0.1·opens)` over the source's last 90 days | 0.4 |
    | Freshness | 1 for a new story, halving every 18 h | 1.0 |
    | High hype | hype above "Turn down stories with hype above" (default 70) | −0.8 |
 
-5. **One story per cluster**: of a story's versions across sources, the best-scored one stays.
-6. **Order**: unread stories first, then the ones already read or shown, each by score (ties: newer first). At most 350 stories (50 blocks).
-7. **Source mix**: a block of seven holds at most two stories of one source. When a source has its two, the next best story of another source takes the place; the passed-over stories come back as soon as their source has room again. Only when nothing else is left do more stories of one source follow each other (`rank.Mix`).
+6. **One story per cluster**: of a story's versions across sources, the best-scored one stays.
+7. **Order**: unread stories first, then the ones already read or shown, each by score (ties: newer first). At most 350 stories (50 blocks).
+8. **Source mix**: a block of seven holds at most two stories of one source. When a source has its two, the next best story of another source takes the place; the passed-over stories come back as soon as their source has room again. Only when nothing else is left do more stories of one source follow each other (`rank.Mix`).
 
 Blocks hold seven stories; the first in a block gets the largest tile of the `Mosaic` layout, so tile size follows score rank inside the block. "Shuffle layout" only cycles the three layouts (kept in the browser), it doesn't reorder.
 
