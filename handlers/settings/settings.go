@@ -3,6 +3,7 @@ package settings
 
 import (
 	"context"
+	"slices"
 
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
@@ -13,6 +14,8 @@ import (
 
 	"app/accounts"
 	"app/billing"
+	"app/digest"
+	core "app/internal/digest"
 	"app/internal/domain"
 	"app/internal/store"
 	"app/models"
@@ -33,6 +36,70 @@ type Form struct {
 	RecommendPublic *bool `json:"recommendPublic"`
 	// Presentation is the stream style; left out, it stays as it was.
 	Presentation string `json:"presentation"`
+	// Digest is the morning digest section; left out, it stays as it was.
+	Digest *DigestForm `json:"digest"`
+}
+
+// DigestForm is the "Morning digest" section of Settings.
+type DigestForm struct {
+	Enabled      bool   `json:"enabled"`
+	Time         string `json:"time"`
+	WeekdaysOnly bool   `json:"weekdaysOnly"`
+	Stories      int    `json:"stories"`
+	Timezone     string `json:"timezone"`
+}
+
+// DigestView is the section as Settings shows it.
+type DigestView struct {
+	DigestForm
+	// Asked is false until the person answered the stream's offer or saved
+	// the section; Timezone is empty then, and the browser fills in its own.
+	Asked bool `json:"asked"`
+	// Next is when the next digest comes ("tomorrow at 07:00"), empty
+	// while it is off.
+	Next string `json:"next"`
+	// Suppressed is why the app turned it off (a bounce, a complaint).
+	Suppressed string `json:"suppressed"`
+	Entitled   bool   `json:"entitled"`
+}
+
+func digestView(ctx context.Context, user *models.User) (DigestView, error) {
+	s, asked, err := digest.Current(ctx, user.ID)
+	if err != nil {
+		return DigestView{}, err
+	}
+	if !asked {
+		c := digest.DefaultChoice("")
+		s = store.DigestSettings{Minute: c.Minute, Stories: c.Stories}
+	}
+
+	return DigestView{
+		DigestForm: DigestForm{
+			Enabled: s.Enabled, Time: core.ClockOf(s.Minute), WeekdaysOnly: s.WeekdaysOnly, Stories: s.Stories, Timezone: s.Timezone,
+		},
+		Asked: asked, Next: digest.Next(ctx, s), Suppressed: s.SuppressedReason,
+		Entitled: user.Entitlements(ctx).MorningDigest,
+	}, nil
+}
+
+// digestChoice checks the section; field is the input an error belongs to.
+func (f DigestForm) choice() (c digest.Choice, field, message string) {
+	minute, ok := core.ParseClock(f.Time)
+	if !ok || !core.ValidMinute(minute) {
+		return c, "digest.time", "Pick a time between 05:00 and 11:00."
+	}
+	c = digest.Choice{Enabled: f.Enabled, Minute: minute, WeekdaysOnly: f.WeekdaysOnly, Stories: f.Stories, Timezone: f.Timezone}
+	if !slices.Contains(core.StoryCounts, f.Stories) {
+		return c, "digest.stories", "Pick 5, 7 or 10 stories."
+	}
+	if _, err := core.LoadTimezone(f.Timezone); err != nil {
+		if f.Enabled {
+			return c, "digest.timezone", "Pick a timezone from the list."
+		}
+		c.Timezone = "UTC"
+	}
+
+	return c, "", ""
 }
 
 func (f *Form) Rules() validation.Rules {
@@ -99,7 +166,11 @@ func Show(r *web.Request) *web.Response {
 			"presentations":  entitled.Presentations,
 			"agentMessages":  entitled.AgentMessagesPerDay,
 		},
-		"agentCaps":    map[string]int{"free": caps.Free, "paid": caps.Paid},
+		"agentCaps": map[string]int{"free": caps.Free, "paid": caps.Paid},
+		"digest": func(ctx context.Context) (DigestView, error) {
+			return digestView(ctx, user)
+		},
+		"digestTimes":  digestTimes(),
 		"presentation": entitled.Presentation(s.Presentation),
 		"billing": func(ctx context.Context) (billing.View, error) {
 			return billing.ViewFor(ctx, user)
@@ -110,12 +181,40 @@ func Show(r *web.Request) *web.Response {
 	})
 }
 
+func digestTimes() []string {
+	var times []string
+	for _, m := range core.Minutes() {
+		times = append(times, core.ClockOf(m))
+	}
+
+	return times
+}
+
 func Update(r *web.Request) *web.Response {
 	form, err := r.Validate[Form]()
 	if err != nil {
 		return web.Fail(err)
 	}
 	user := models.CurrentUser(r)
+	var choice *digest.Choice
+	if form.Digest != nil {
+		c, field, message := form.Digest.choice()
+		if field != "" {
+			return web.Invalid(field, message)
+		}
+		if c.Enabled && !user.Entitlements(r).MorningDigest {
+			return web.Invalid("digest.enabled", "The morning digest isn't in your plan.")
+		}
+		// Left off before anyone asked, the section isn't an answer: the
+		// stream's offer still shows.
+		_, asked, err := digest.Current(r, user.ID)
+		if err != nil {
+			return web.Fail(err)
+		}
+		if asked || c.Enabled {
+			choice = &c
+		}
+	}
 	current := user.StreamSettings()
 	// Kept as stored (empty until someone picks one) when the form leaves it out.
 	presentation := user.Settings.V.Presentation
@@ -151,6 +250,11 @@ func Update(r *web.Request) *web.Response {
 		}
 		if form.RecommendPublic != nil {
 			settings.RecommendPrivate = !*form.RecommendPublic
+		}
+		if choice != nil {
+			if err := digest.Save(ctx, user.ID, *choice); err != nil {
+				return err
+			}
 		}
 
 		return model.Update(ctx, user, db.Values{"settings": db.JSON[domain.Settings]{V: settings}})
