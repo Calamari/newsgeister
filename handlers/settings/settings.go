@@ -13,7 +13,9 @@ import (
 
 	"app/accounts"
 	"app/internal/domain"
+	"app/internal/store"
 	"app/models"
+	"app/services"
 	"app/stream"
 )
 
@@ -25,6 +27,8 @@ type Form struct {
 	ShowWhyEverywhere bool   `json:"showWhyEverywhere"`
 	SummaryLanguage   string `json:"summaryLanguage"`
 	SummaryLength     string `json:"summaryLength"`
+	// RecommendPublic is the recommend dialog's default on the paid plan.
+	RecommendPublic bool `json:"recommendPublic"`
 }
 
 func (f *Form) Rules() validation.Rules {
@@ -59,9 +63,13 @@ func Show(r *web.Request) *web.Response {
 			ShowWhyEverywhere: !s.HideWhyOnSmallTiles,
 			SummaryLanguage:   s.SummaryLanguage,
 			SummaryLength:     s.SummaryLength,
+			RecommendPublic:   !s.RecommendPrivate,
 		},
 		"languages": domain.SummaryLanguages,
-		"plan":      user.Plan,
+		"plan":      user.CurrentPlan(),
+		"blocked": func(ctx context.Context) ([]store.Person, error) {
+			return services.From(ctx).Store.Blocked(ctx, user.ID)
+		},
 	})
 }
 
@@ -84,6 +92,7 @@ func Update(r *web.Request) *web.Response {
 			HideWhyOnSmallTiles: !form.ShowWhyEverywhere,
 			SummaryLanguage:     form.SummaryLanguage,
 			SummaryLength:       form.SummaryLength,
+			RecommendPrivate:    !form.RecommendPublic,
 		}
 
 		return model.Update(ctx, user, db.Values{"settings": db.JSON[domain.Settings]{V: settings}})

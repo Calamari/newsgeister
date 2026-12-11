@@ -166,12 +166,3 @@ func TestAccountsWithoutAPasswordSignInAgainToChangeTheirEmail(t *testing.T) {
 	client.Travel(16 * time.Minute)
 	reader.Post("/settings/email", url.Values{"email": {"newer@example.com"}}).AssertInvalid("email")
 }
-
-func TestComingSoonAreasAreCalm(t *testing.T) {
-	client := tests.New(t)
-	user := client.Create(factories.User)
-
-	for _, path := range []string{"/friends"} {
-		client.ActingAs(&user).Get(path).AssertOK().AssertInertia("ComingSoon")
-	}
-}

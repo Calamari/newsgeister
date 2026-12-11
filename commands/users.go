@@ -46,3 +46,36 @@ func (m *MakeAdmin) Run(ctx context.Context, c *console.Console) error {
 
 	return nil
 }
+
+// SetPlan puts an account on a plan. Billing comes later; until then this is
+// how a person gets the paid plan. Recommendations made earlier keep their
+// audience: going back to free doesn't make recipients-only ones public.
+type SetPlan struct{}
+
+func (*SetPlan) Name() string        { return "users:plan" }
+func (*SetPlan) Description() string { return "Put an account on the free or the paid plan" }
+
+func (*SetPlan) Arguments() []laravel.Argument {
+	return []laravel.Argument{
+		{Name: "handle", Description: "The handle of the account, with or without @", Required: true},
+		{Name: "plan", Description: "free or paid", Required: true},
+	}
+}
+
+func (*SetPlan) Run(ctx context.Context, c *console.Console) error {
+	handle := domain.NormalizeHandle(c.Args[0])
+	plan, ok := domain.ParsePlan(c.Args[1])
+	if !ok {
+		return fmt.Errorf("unknown plan %q: use free or paid", c.Args[1])
+	}
+	n, err := db.Table("users").WhereEq("handle", handle).Update(ctx, db.Values{"plan": string(plan)})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("no account has the handle @%s", handle)
+	}
+	c.Successf("@%s is on the %s plan now.", handle, plan)
+
+	return nil
+}
