@@ -33,6 +33,7 @@ func main() {
 	fake.Base = "http://" + *addr
 	fake.AutoFlush = true
 	fake.CancelableOpen = true
+	fake.RenewEarly = true
 
 	listener, err := net.Listen("tcp", *addr)
 	if err != nil {

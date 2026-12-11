@@ -42,6 +42,10 @@ type Fake struct {
 	// CancelableOpen makes open payments cancelable (Mollie allows it for
 	// some methods only).
 	CancelableOpen bool
+	// RenewEarly dates a renewal now instead of on the subscription's next
+	// payment date: the local server's dashboard charges "the next payment"
+	// at once, since the app there runs on the real clock.
+	RenewEarly bool
 
 	mu            sync.Mutex
 	next          int
@@ -996,7 +1000,7 @@ func (f *Fake) Renew(subscriptionID string, paid bool) (string, error) {
 	}
 	m := f.mandates[s.Mandate]
 	created := s.NextPayment
-	if now := f.now(); now.After(created) {
+	if now := f.now(); now.After(created) || f.RenewEarly {
 		created = now
 	}
 	p := &payment{ID: f.id("tr"), Customer: s.Customer, Subscription: s.ID, Mandate: s.Mandate, SequenceType: "recurring",
@@ -1127,7 +1131,7 @@ func (f *Fake) dashboardPage(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Unlock()
 	_ = page.Execute(w, pageData{Title: "Customer " + c + " (fake dashboard)", Lines: lines,
-		Actions: []action{{"renew", "Next payment: paid"}, {"fail", "Next payment: failed"}, {"chargeback", "Charge back the last paid payment"}}})
+		Actions: []action{{"renew", "Charge the next payment now: paid"}, {"fail", "Charge the next payment now: failed"}, {"chargeback", "Charge back the last paid payment"}}})
 }
 
 func (f *Fake) dashboardAction(w http.ResponseWriter, r *http.Request) {
