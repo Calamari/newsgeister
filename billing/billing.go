@@ -687,9 +687,7 @@ func settle(ctx context.Context, client billing.Provider, userID int64, customer
 			if !p.Settled() || a.madeFor(p.ID) {
 				continue
 			}
-			if p.Metadata.Purpose == billing.PurposeMakeUp && slices.ContainsFunc(live, func(s billing.Subscription) bool {
-				return s.ID == p.Metadata.Subscription
-			}) {
+			if p.Metadata.Purpose == billing.PurposeMakeUp && paidFor(a.subs, p) {
 				continue
 			}
 			if len(live) > 0 {
@@ -731,6 +729,20 @@ func settle(ctx context.Context, client billing.Provider, userID int64, customer
 	}
 
 	return false
+}
+
+// paidFor reports whether a make-up payment paid for the subscription it
+// was made for: that subscription is live, or ended only after the payment
+// (cancelled or switched by the person since). Only a subscription the app
+// ended at the grace while the person was paying leaves the payment
+// without one, so it then starts a subscription like an upgrade.
+func paidFor(subs []billing.Subscription, p billing.Payment) bool {
+	return slices.ContainsFunc(subs, func(s billing.Subscription) bool {
+		if s.ID != p.Metadata.Subscription {
+			return false
+		}
+		return s.Live() || s.CanceledAt == nil || p.PaidAt == nil || !s.CanceledAt.Before(*p.PaidAt)
+	})
 }
 
 // refundDuplicate refunds a first payment in full that was paid while the

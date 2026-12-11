@@ -615,6 +615,23 @@ func TestAChargebackIsPastDueAndANewMethodWithinTheGracePaysIt(t *testing.T) {
 	if !strings.Contains(last.Build().Text, "Quittung") || !strings.Contains(last.Build().Text, "Receipt") {
 		t.Error("the receipt must be in German and English")
 	}
+
+	// The make-up paid for its subscription: switching and then cancelling
+	// it neither refunds the make-up nor starts a subscription from it.
+	refunds := len(f.Refunds())
+	customerID := customerOf(t, client, mara.ID)
+	client.ActingAs(&mara).Put("/billing/interval", url.Values{"interval": {"yearly"}}).AssertRedirect("/settings")
+	if live := f.LiveSubscriptions(customerID); len(live) != 1 || live[0] == sub || len(f.Refunds()) != refunds {
+		t.Fatalf("after the switch: live %v, %d refunds (had %d)", live, len(f.Refunds()), refunds)
+	}
+	client.ActingAs(&mara).Post("/billing/cancel", nil).AssertRedirect("/settings")
+	call(t, client, makeup)
+	if live := f.LiveSubscriptions(customerID); len(live) != 0 || len(f.Refunds()) != refunds {
+		t.Fatalf("after cancelling: live %v, %d refunds (had %d)", live, len(f.Refunds()), refunds)
+	}
+	if planOf(t, client, mara.ID) != domain.PlanPaid {
+		t.Fatal("cancelling ended the period paid for")
+	}
 }
 
 func TestWebhookCallsAreTrustedOnlyAsFarAsMollieConfirmsThem(t *testing.T) {
