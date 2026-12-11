@@ -17,8 +17,12 @@ interface Props {
     location: string;
     kind: string;
     decidedAt: string;
+    /** The party's objection to this decision, if they made one, and its outcome ('' while waiting). */
     objectedAt: string | null;
-    outcome: '' | 'upheld' | 'reversed';
+    outcome: '' | 'upheld' | 'reversed' | 'superseded';
+    /** The outcome of the party's objection to an earlier decision (a reversal made this one). */
+    previous: '' | 'upheld' | 'reversed' | 'superseded';
+    canObject: boolean;
 }
 
 const texts = {
@@ -31,12 +35,15 @@ const texts = {
         where: 'Where',
         decided: 'Decided on',
         label: 'Why is the decision wrong?',
-        hint: 'A person looks at the decision again and tells you the outcome. You can object once.',
+        hint: 'A person looks at the decision again and tells you the outcome. You can object to each decision once.',
         submit: 'Send objection',
         sent: 'You objected on',
         waiting: 'We are looking at the decision again.',
         upheld: 'We looked at it again and kept the decision.',
         reversed: 'We looked at it again and reversed the decision.',
+        superseded: 'We made a new decision on the content since, shown above.',
+        newDecision: 'This is a new decision: we reversed the one you objected to. You can object to it too.',
+        nothing: 'The content is shown, so there is nothing to object to.',
         redress:
             'You can also turn to a certified out-of-court dispute settlement body (Art. 21 DSA) or to the courts.',
     },
@@ -49,18 +56,22 @@ const texts = {
         where: 'Wo',
         decided: 'Entschieden am',
         label: 'Warum ist die Entscheidung falsch?',
-        hint: 'Ein Mensch prüft die Entscheidung erneut und teilt dir das Ergebnis mit. Du kannst einmal widersprechen.',
+        hint: 'Ein Mensch prüft die Entscheidung erneut und teilt dir das Ergebnis mit. Du kannst jeder Entscheidung einmal widersprechen.',
         submit: 'Widerspruch senden',
         sent: 'Du hast widersprochen am',
         waiting: 'Wir prüfen die Entscheidung erneut.',
         upheld: 'Wir haben erneut geprüft und bleiben bei der Entscheidung.',
         reversed: 'Wir haben erneut geprüft und die Entscheidung aufgehoben.',
+        superseded: 'Wir haben seitdem neu über den Inhalt entschieden, wie oben steht.',
+        newDecision:
+            'Das ist eine neue Entscheidung: Wir haben die aufgehoben, der du widersprochen hast. Du kannst auch ihr widersprechen.',
+        nothing: 'Der Inhalt ist sichtbar, es gibt also nichts zu widersprechen.',
         redress:
             'Du kannst dich auch an eine zertifizierte außergerichtliche Streitbeilegungsstelle wenden (Art. 21 DSA) oder an die Gerichte.',
     },
 };
 
-/** The one objection to a report's decision (Art. 20 DSA), from the signed link in the decision's email. */
+/** An objection to a report's decision (Art. 20 DSA), one per party and decision, from the signed link in the decision's email. */
 export default function Objection(props: Props) {
     const t = useTexts(texts);
     const message = useServerMessage();
@@ -101,11 +112,14 @@ export default function Objection(props: Props) {
                             <dd>{new Date(props.decidedAt).toLocaleDateString()}</dd>
                         </div>
                     </dl>
+                    {props.previous === 'reversed' && <p className="body">{t.newDecision}</p>}
                     {props.objectedAt ? (
                         <p className="body">
                             {t.sent} {new Date(props.objectedAt).toLocaleDateString()}.{' '}
-                            {props.outcome === '' ? t.waiting : props.outcome === 'upheld' ? t.upheld : t.reversed}
+                            {props.outcome === '' ? t.waiting : t[props.outcome]}
                         </p>
+                    ) : !props.canObject ? (
+                        <p className="body">{t.nothing}</p>
                     ) : (
                         <form onSubmit={submit} className="app-stack app-stack--tight">
                             <TextArea

@@ -3,8 +3,10 @@ package feature_test
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"go.laravel.com/config"
 	"go.laravel.com/db"
@@ -72,8 +74,10 @@ func TestAGuestReportsAnyPageWithANotice(t *testing.T) {
 	if len(got) != 1 || got[0].Subject != "Wir haben deine Meldung erhalten" {
 		t.Fatalf("want one German confirmation, got %+v", got)
 	}
-	if !strings.Contains(strings.Join(got[0].Lines, "\n"), page(client, "/@mara/recommends")) {
-		t.Errorf("the confirmation doesn't say where: %v", got[0].Lines)
+	// The address was typed in, so never confirmed: the mail carries
+	// nothing the sender chose, not even the page.
+	if strings.Contains(strings.Join(got[0].Lines, "\n"), "/@mara") {
+		t.Errorf("the confirmation to an unconfirmed address says where: %v", got[0].Lines)
 	}
 
 	// The form is a guest page: it shows the same to people signed in.
@@ -210,15 +214,19 @@ func TestADecisionTellsTheReportersAndTheAuthor(t *testing.T) {
 	}
 }
 
-func TestEachDecisionTakesOneObjection(t *testing.T) {
+func TestEachPartyObjectsOnceToEachDecision(t *testing.T) {
 	w := reportNote(t)
 	ids := w.reports(t)
 	w.hide(t, ids[0])
 	author := queuedTo(w.emails, "mara@example.com", "We hid content of yours")[0].URL
 	reporter := queuedTo(w.emails, "jonas@example.com", "Our decision on your report")[0].URL
+	// The statement of reasons is on the report the admin decided.
+	if !strings.Contains(author, fmt.Sprintf("/reports/%d/", ids[0])) {
+		t.Fatalf("the author's link isn't on the decided report %d: %s", ids[0], author)
+	}
 
 	w.client.Get(author).AssertOK().AssertInertia("Reports/Objection").
-		AssertProp("decision", "hidden").AssertProp("party", "author").
+		AssertProp("decision", "hidden").AssertProp("party", "author").AssertProp("canObject", true).
 		AssertProp("statement", "The note calls a named person a crook without any facts.")
 	w.client.Get(reporter).AssertOK().AssertProp("statement", "")
 	// The party is part of the signature.
@@ -228,25 +236,164 @@ func TestEachDecisionTakesOneObjection(t *testing.T) {
 	w.client.From(author).PostJSON(author, map[string]any{"text": "Mr X was convicted; the note states a fact."}).AssertRedirect(author)
 	w.client.PostJSON(author, map[string]any{"text": "And once more, objecting twice."}).AssertInvalid("text")
 	w.client.AssertDatabaseHas("report_events", db.Values{"report_id": ids[0], "kind": "objected:author"})
+	w.client.AssertDatabaseHas("report_objections", db.Values{"report_id": ids[0], "party": "author", "decision": 1, "outcome": nil})
+	w.client.Get(author).AssertProp("canObject", false).AssertProp("outcome", "")
 
 	asAdmin := w.client.ActingAs(&w.admin).From("/admin/reports?status=objected")
 	asAdmin.Get("/admin/reports?status=objected").AssertProp("counts.objected", 1.0)
 	asAdmin.PatchJSON(fmt.Sprintf("/admin/reports/%d/objection", ids[0]), map[string]any{"outcome": "reversed", "note": "Proven true."}).
 		AssertRedirect("/admin/reports?status=objected")
-	w.client.AssertDatabaseHas("reports", db.Values{"id": ids[0], "status": "dismissed", "objection_outcome": "reversed"})
+	w.client.AssertDatabaseHas("report_objections", db.Values{"report_id": ids[0], "party": "author", "outcome": "reversed"})
+	// The reversal is the content's: both reports of the note are dismissed
+	// now, as a second decision.
+	for _, id := range ids {
+		w.client.AssertDatabaseHas("reports", db.Values{"id": id, "status": "dismissed", "decision": 2, "basis": nil})
+	}
 	w.client.AssertDatabaseHas("recommendations", db.Values{"id": w.recommendation, "note_hidden_at": nil})
 	if got := queuedTo(w.emails, "mara@example.com", "Our decision on your objection"); len(got) != 1 ||
-		!strings.Contains(strings.Join(got[0].Lines, " "), "reversed") {
-		t.Errorf("the author isn't told the outcome: %+v", got)
+		!strings.Contains(strings.Join(got[0].Lines, " "), "reversed") || got[0].URL != "" {
+		t.Errorf("the author isn't told the outcome (with nothing left to object to): %+v", got)
+	}
+	// The reporters learn the new decision, with a way to object to it.
+	if got := queuedTo(w.emails, "jonas@example.com", "Our decision on your report"); len(got) != 2 ||
+		!strings.Contains(got[1].URL, "/objection/reporter") {
+		t.Errorf("the reporter isn't told the new decision: %d", len(got))
 	}
 	// Decided once.
 	asAdmin.PatchJSON(fmt.Sprintf("/admin/reports/%d/objection", ids[0]), map[string]any{"outcome": "upheld"}).AssertRedirect("/admin/reports?status=objected")
-	w.client.AssertDatabaseHas("reports", db.Values{"id": ids[0], "objection_outcome": "reversed"})
-	w.client.Get(author).AssertProp("outcome", "reversed")
+	w.client.AssertDatabaseHas("report_objections", db.Values{"report_id": ids[0], "outcome": "reversed"})
+	w.client.Get(author).AssertProp("previous", "reversed").AssertProp("canObject", false)
 
 	// The link ends with the objection window.
 	w.client.Travel(moderation.ObjectionWindow + domain.Day)
 	w.client.Get(author).AssertForbidden()
+}
+
+// Art. 20 DSA gives both the reporter and the author a way to object:
+// one's objection doesn't take away the other's.
+func TestTheReporterObjectingLeavesTheAuthorTheirObjection(t *testing.T) {
+	w := reportNote(t)
+	ids := w.reports(t)
+	w.hide(t, ids[0])
+	author := queuedTo(w.emails, "mara@example.com", "We hid content of yours")[0].URL
+	var reporter string
+	for _, m := range queuedTo(w.emails, "jonas@example.com", "Our decision on your report") {
+		reporter = m.URL
+	}
+	// Jonas's report is ids[1]; the author's link is on ids[0]. Make both
+	// objections land on one report: the reporter of ids[0] is the guest.
+	guest := queuedTo(w.emails, "erika@example.org", "Our decision on your report")[0].URL
+	if !strings.Contains(guest, fmt.Sprintf("/reports/%d/", ids[0])) {
+		t.Fatalf("the guest's link isn't on report %d: %s", ids[0], guest)
+	}
+	w.client.From(guest).PostJSON(guest, map[string]any{"text": "Hiding is not enough, the account should go."}).AssertRedirect(guest)
+	w.client.From(author).PostJSON(author, map[string]any{"text": "Mr X was convicted; the note states a fact."}).AssertRedirect(author)
+	w.client.From(reporter).PostJSON(reporter, map[string]any{"text": "Hiding is right, but the account should go."}).AssertRedirect(reporter)
+	w.client.AssertDatabaseCount("report_objections", 3)
+
+	// The admin keeps the decision against the reporter: the author's
+	// objection still waits.
+	asAdmin := w.client.ActingAs(&w.admin).From("/admin/reports?status=objected")
+	page := asAdmin.Get("/admin/reports?status=objected").AssertProp("counts.objected", 2.0)
+	if r := page.Prop[[]map[string]any]("reports"); len(r) != 2 || len(r[0]["objections"].([]any)) != 2 {
+		t.Fatalf("the admin page lacks the objections: %v", r)
+	}
+	asAdmin.PatchJSON(fmt.Sprintf("/admin/reports/%d/objection", ids[0]), map[string]any{"party": "reporter", "outcome": "upheld"}).
+		AssertRedirect("/admin/reports?status=objected")
+	w.client.AssertDatabaseHas("report_objections", db.Values{"report_id": ids[0], "party": "author", "outcome": nil})
+	// Reversed on the author's objection: the note shows again, and Jonas's
+	// objection to the old decision is superseded by the new one.
+	asAdmin.PatchJSON(fmt.Sprintf("/admin/reports/%d/objection", ids[0]), map[string]any{"party": "author", "outcome": "reversed"}).
+		AssertRedirect("/admin/reports?status=objected")
+	w.client.AssertDatabaseHas("report_objections", db.Values{"report_id": ids[1], "party": "reporter", "outcome": "superseded"})
+	asAdmin.Get("/admin/reports?status=objected").AssertProp("counts.objected", 0.0)
+	// Jonas may object to the new decision.
+	w.client.Get(reporter).AssertProp("decision", "dismissed").AssertProp("canObject", true).AssertProp("previous", "superseded")
+	w.client.From(reporter).PostJSON(reporter, map[string]any{"text": "It is plainly defamatory."}).AssertRedirect(reporter)
+}
+
+// A decision is the content's: whichever report of a note is decided, and
+// whichever objection is reversed, every report of it says the same, and
+// the note is hidden exactly when they say "hidden".
+func TestEveryReportOfTheSameContentHasOneDecision(t *testing.T) {
+	w := reportNote(t)
+	ids := w.reports(t)
+	hidden := func() bool {
+		var at *time.Time
+		_ = db.From(w.client.Context()).QueryRowContext(w.client.Context(),
+			`select note_hidden_at from recommendations where id = $1`, w.recommendation).Scan(&at)
+		return at != nil
+	}
+	statuses := func() []string {
+		var out []string
+		for _, id := range ids {
+			var s string
+			_ = db.From(w.client.Context()).QueryRowContext(w.client.Context(), `select status from reports where id = $1`, id).Scan(&s)
+			out = append(out, s)
+		}
+		return out
+	}
+	w.hide(t, ids[1])
+	if got := statuses(); got[0] != "hidden" || got[1] != "hidden" || !hidden() {
+		t.Fatalf("after hiding one report: %v, hidden %v", got, hidden())
+	}
+	// A third report of the hidden note comes in, and is dismissed: the
+	// note shows again, and all three reports say so.
+	cleo := person(t, w.client, "cleo")
+	w.client.ActingAs(&cleo).PostJSON("/reports", map[string]any{"recommendationId": w.recommendation, "reason": "other"}).AssertNoContent()
+	ids = w.reports(t)
+	w.client.ActingAs(&w.admin).From("/admin/reports").PatchJSON(fmt.Sprintf("/admin/reports/%d", ids[2]), map[string]any{"action": "dismiss"}).
+		AssertRedirect("/admin/reports")
+	if got := statuses(); got[0] != "dismissed" || got[1] != "dismissed" || got[2] != "dismissed" || hidden() {
+		t.Fatalf("after dismissing the third: %v, hidden %v", got, hidden())
+	}
+	// The admin page says that a decision applies to the others.
+	page := w.client.ActingAs(&w.admin).Get("/admin/reports?status=dismissed")
+	for _, r := range page.Prop[[]map[string]any]("reports") {
+		if r["others"] != 2.0 {
+			t.Errorf("report %v: others %v, want 2", r["id"], r["others"])
+		}
+	}
+	// Erika (ids[0]) objects; reversing hides the note for all of them.
+	var erika string
+	for _, m := range queuedTo(w.emails, "erika@example.org", "Our decision on your report") {
+		erika = m.URL
+	}
+	w.client.From(erika).PostJSON(erika, map[string]any{"text": "It is plainly defamatory."}).AssertRedirect(erika)
+	w.client.ActingAs(&w.admin).From("/admin/reports?status=objected").PatchJSON(fmt.Sprintf("/admin/reports/%d/objection", ids[0]), map[string]any{
+		"outcome": "reversed", "basis": "law", "ground": moderation.Grounds["law"][0], "statement": "Calls a named person a crook.",
+	}).AssertRedirect("/admin/reports?status=objected")
+	if got := statuses(); got[0] != "hidden" || got[1] != "hidden" || got[2] != "hidden" || !hidden() {
+		t.Fatalf("after reversing: %v, hidden %v", got, hidden())
+	}
+}
+
+// Reversing a dismissal is a new decision against the author: their
+// statement of reasons offers an objection, which is taken.
+func TestAReversalCanBeObjectedTo(t *testing.T) {
+	w := reportNote(t)
+	ids := w.reports(t)
+	w.client.ActingAs(&w.admin).From("/admin/reports").PatchJSON(fmt.Sprintf("/admin/reports/%d", ids[0]), map[string]any{"action": "dismiss"}).
+		AssertRedirect("/admin/reports")
+	reporter := queuedTo(w.emails, "jonas@example.com", "Our decision on your report")[0].URL
+	w.client.From(reporter).PostJSON(reporter, map[string]any{"text": "It is plainly defamatory."}).AssertRedirect(reporter)
+	w.client.ActingAs(&w.admin).From("/admin/reports?status=objected").PatchJSON(fmt.Sprintf("/admin/reports/%d/objection", ids[1]), map[string]any{
+		"outcome": "reversed", "basis": "law", "ground": moderation.Grounds["law"][0], "statement": "Calls a named person a crook.",
+	}).AssertRedirect("/admin/reports?status=objected")
+	statement := queuedTo(w.emails, "mara@example.com", "We hid content of yours")
+	if len(statement) != 1 {
+		t.Fatalf("statements: %d", len(statement))
+	}
+	link := statement[0].URL
+	w.client.Get(link).AssertProp("decision", "hidden").AssertProp("canObject", true)
+	w.client.From(link).PostJSON(link, map[string]any{"text": "Mr X was convicted; the note states a fact."}).AssertRedirect(link)
+	w.client.AssertDatabaseHas("report_objections", db.Values{"report_id": ids[1], "party": "author", "decision": 2})
+	// The reporter who objected learns the outcome, with a way to object
+	// to the new decision too.
+	if got := queuedTo(w.emails, "jonas@example.com", "Our decision on your objection"); len(got) != 1 ||
+		!strings.Contains(got[0].URL, "/objection/reporter") {
+		t.Errorf("the reporter's outcome: %+v", got)
+	}
 }
 
 func TestReversingADismissalHidesWithReasons(t *testing.T) {
@@ -279,4 +426,61 @@ func TestReversingADismissalHidesWithReasons(t *testing.T) {
 	if got := queuedTo(w.emails, "jonas@example.com", "Our decision on your report"); len(got) != 1 {
 		t.Errorf("the reporter got the first decision again: %d", len(got))
 	}
+}
+
+// The notice form sends a receipt to any address it is given: that mail
+// carries no text the sender chose, not even the page's address.
+func TestAGuestsReceiptCarriesNoTextOfTheirs(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	person(t, client, "mara")
+	loc := page(client, "/CHEAP-PILLS?CALL-NOW=evil.example#BUY")
+	body := notice(loc, "victim@example.org")
+	body["explanation"] = "Buy CHEAP-PILLS at evil.example now, this is not spam at all."
+	body["name"] = "CHEAP-PILLS-NAME"
+	client.PostJSON("/reports", body).AssertNoContent()
+	got := queuedTo(emails, "victim@example.org", "")
+	if len(got) != 1 {
+		t.Fatalf("receipts: %d", len(got))
+	}
+	if text := fmt.Sprint(got[0]); strings.Contains(text, "CHEAP-PILLS") || strings.Contains(text, "evil.example") {
+		t.Errorf("an unverified address gets the sender's text: %q", got[0].Lines)
+	}
+}
+
+// Mail to an account names the page by its path on NewsGeister only:
+// no query, no fragment, whatever host the notice gave.
+func TestAnAccountsMailNamesThePathOnly(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	jonas := person(t, client, "jonas")
+	body := notice(page(client, "/@mara/recommends?x=CALL-NOW#frag"), "")
+	delete(body, "email")
+	client.ActingAs(&jonas).PostJSON("/reports", body).AssertNoContent()
+	got := queuedTo(emails, "jonas@example.com", "We received your report")
+	want := "Where: " + strings.TrimRight(config.From(client.Context()).App.URL, "/") + "/@mara/recommends"
+	if len(got) != 1 || !slices.Contains(got[0].Lines, want) {
+		t.Fatalf("want %q in %+v", want, got)
+	}
+}
+
+// Reporter details of a report still open after RetainReports go; the
+// overview counts reports open past the target.
+func TestOldOpenReportsLoseTheReportersDetails(t *testing.T) {
+	w := reportNote(t)
+	ids := w.reports(t)
+	w.client.Travel(moderation.DecideWithin + domain.Day)
+	warnings := w.client.ActingAs(&w.admin).Get("/admin").AssertOK().Prop[[]map[string]any]("warnings")
+	found := false
+	for _, warning := range warnings {
+		if warning["key"] == "reports" && strings.Contains(fmt.Sprint(warning["text"]), "2 of them for more than 7 days") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no warning about late reports: %v", warnings)
+	}
+	w.client.Travel(domain.RetainReports)
+	w.client.Command("privacy:prune").AssertSuccessful()
+	w.client.AssertDatabaseHas("reports", db.Values{"id": ids[0], "status": "open", "reporter_email": nil, "reporter_name": nil})
 }

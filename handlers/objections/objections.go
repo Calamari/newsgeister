@@ -1,11 +1,11 @@
-// Package objections takes the one objection to a report's decision
-// (Art. 20 DSA), from the signed link in the decision's email: the
-// reporter's or the author's, for ObjectionWindow after the decision.
+// Package objections takes objections to a report's decision (Art. 20
+// DSA), from the signed link in the decision's email: the reporter and the
+// author may each object once to each decision, for ObjectionWindow after
+// the first one.
 package objections
 
 import (
 	"net/http"
-	"time"
 
 	"go.laravel.com/inertia"
 	"go.laravel.com/validation"
@@ -13,6 +13,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/internal/domain"
+	"app/internal/store"
 	"app/legal"
 	"app/moderation"
 	"app/services"
@@ -51,12 +52,22 @@ func Show(r *web.Request) *web.Response {
 	if who == moderation.PartyAuthor {
 		statement = p.Statement
 	}
-	var objected *time.Time
-	if p.ObjectedAt != nil {
-		objected = p.ObjectedAt
+	objections, err := services.From(r).Store.Objections(r, id, who)
+	if err != nil {
+		return web.Fail(err)
 	}
-
-	return inertia.Render("Reports/Objection", inertia.Props{
+	// The party's objection to this decision, and the outcome of one to
+	// an earlier decision (a reversal made this one).
+	var current *store.Objection
+	previous := ""
+	for _, o := range objections {
+		if o.Decision == p.Decision {
+			current = &o
+		} else if o.Outcome != "" {
+			previous = o.Outcome
+		}
+	}
+	props := inertia.Props{
 		"action":     r.URL.RequestURI(),
 		"party":      who,
 		"decision":   p.Status,
@@ -65,12 +76,20 @@ func Show(r *web.Request) *web.Response {
 		"location":   p.Location,
 		"kind":       p.Target,
 		"decidedAt":  p.HandledAt,
-		"objectedAt": objected,
-		"outcome":    p.Outcome,
-	})
+		"objectedAt": nil,
+		"outcome":    "",
+		"previous":   previous,
+		// The author may object only while their content is hidden.
+		"canObject": current == nil && (who == moderation.PartyReporter || p.Status == store.ReportHidden),
+	}
+	if current != nil {
+		props["objectedAt"], props["outcome"] = current.At, current.Outcome
+	}
+
+	return inertia.Render("Reports/Objection", props)
 }
 
-// Store records the objection; there is one per decision, whoever objects.
+// Store records the party's objection to the current decision.
 func Store(r *web.Request) *web.Response {
 	id, who, ok := party(r)
 	if !ok {
@@ -86,7 +105,8 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if !done {
-		return web.Invalid("text", legal.Pick(r, "This decision was objected to already.", "Gegen diese Entscheidung wurde bereits widersprochen."))
+		return web.Invalid("text", legal.Pick(r, "You objected to this decision already, or there is nothing to object to.",
+			"Du hast dieser Entscheidung schon widersprochen, oder es gibt nichts zu widersprechen."))
 	}
 	inertia.Flash(r, "toast", legal.Pick(r, "Thanks. A person will look at the decision again.",
 		"Danke. Ein Mensch prüft die Entscheidung erneut."))

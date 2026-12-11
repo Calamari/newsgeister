@@ -348,10 +348,12 @@ comments(id, recommendation_id, user_id, body, hidden_at, created_at)
 reports(id, reporter_id, recommendation_id, comment_id, target[note|comment|page], location, snapshot, author_id,
         reason, explanation, reporter_name, reporter_email (encrypted), good_faith, status[open|hidden|dismissed],
         basis[law|terms], ground, statement, automated, handled_by, handled_at, author_notified_at,
-        reporter_notified_at, objection, objected_at,
-        objection_outcome[upheld|reversed], objection_decided_by, objection_decided_at, created_at)
+        reporter_notified_at, decision (1 for the first, +1 per reversal), created_at)
       -- recommendation_id and comment_id are set null when those go; snapshot keeps the text; the reporter's
-      -- name and address are dropped once they were told the decision; deleted 365 days after the last decision
+      -- name and address are dropped once they were told the decision; deleted 365 days after the last decision;
+      -- a decision applies to every report of the same note or comment
+report_objections(id, report_id, party[reporter|author], decision, text, created_at,
+                  outcome[upheld|reversed|superseded], decided_at, decided_by)  -- one per party per decision
 report_events(id, report_id, kind, actor_id, note, created_at)                -- each report's history
 data_exports(id, user_id, status, path, size, error, created_at, ready_at, expires_at)  -- "Download my data", 7 days
 account_tombstones(id, deleted_at, receipts_retained_until)                  -- all that is left of a deleted account
@@ -370,7 +372,7 @@ billing_payments(id, user_id, provider, provider_payment_id, provider_subscripti
       -- Mollie's state as last read back; users.plan_paid_through follows it. These tables keep a user from
       -- being deleted until billing.CloseAccount ran (on delete restrict)
 billing_receipt_numbers(id = 1, last)                                          -- the gap-free receipt counter
-billing_receipts(id, number unique, user_id → set null, email, amounts, vat, period, paid_at, mail_queued_at)
+billing_receipts(id, number unique, user_id → set null, email (null once the account is deleted), amounts, vat, period, paid_at, mail_queued_at)
       -- kept for the books; the EU totals are summed from them; mail_queued_at is the mail outbox
 billing_duplicates(id, user_id, provider, kind[payment|subscription|method|closed], provider_object_id,
                    kept_object_id, refund …)                         -- refunds and endings the app made
@@ -419,7 +421,7 @@ ai_calls(id, task, provider, model, input_tokens, output_tokens, cost, latency_m
 - **PDF**: Typst or headless Chromium in a worker.
 - **Observability**: structured logs, error tracking, source health dashboard, `ai_calls` cost dashboard per task and model. `/admin` warns about what needs an admin (a stuck queue, failed jobs and digests, failing sources, open reports, refused refunds) and links each admin page; `/admin/jobs` shows the queues, running and failed jobs (Retry, Forget, never the payload) and the scheduler's last runs (`schedule_runs`, from `schedule.TaskFinished`). How-to: `docs/how-to/admin.md`.
 - **GDPR and the legal pages** (phase 8a): Impressum, privacy policy and terms as versioned Markdown in German and English, with the operator's data only from `LEGAL_*` (production refuses to start without it) and every retention period quoted from `internal/domain/retention.go` (`docs/how-to/legal.md`). Consent at every sign-up (`users.terms_version`), a non-blocking banner for new terms. "Download my data" streams a ZIP of JSON files on the `privacy` queue, linked by a signed email for 7 days, once a day. "Delete my account" runs right away on the `privacy` queue: `billing.CloseAccount`, sign-out everywhere, one transaction that deletes or anonymises every row (reports filed stay without the reporter, reports about the person keep their snapshot, receipts stay for the books on an `account_tombstones` row), then a confirmation to the old address; every cascade it reaches has an index. `privacy:prune` deletes what is past its retention daily (`docs/how-to/accounts.md`).
-- **Notice and action** (DSA Art. 16, 17 and 20): anyone can report a page with the notice form; reporters get a receipt and the decision, authors a statement of reasons, and each decision takes one objection that an admin decides again (`docs/how-to/moderation.md`).
+- **Notice and action** (DSA Art. 16, 17 and 20): anyone can report a page with the notice form; reporters get a receipt and the decision, authors a statement of reasons, and the reporter and the author may each object once to each decision, which an admin decides again (`docs/how-to/moderation.md`).
 - **Limits**: every route, job and command that sends mail or calls a model is limited per person, IP and, for mail, per recipient address (a keyed hash); every model call also stops at a daily spend cap (`AI_DAILY_BUDGET_USD`) (`docs/how-to/limits.md`).
 - **What we fetch and show** (ADR 0009): text and data mining reservations are honoured (no full text, no model calls); every view shows at most the title, our summary, a 200-character excerpt and the link.
 - **Browser security**: a nonce-based CSP, HSTS and the other headers, self-hosted fonts, no request to another host (`docs/how-to/security.md`).

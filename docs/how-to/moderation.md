@@ -30,29 +30,31 @@ All go out on the `mail` queue, in German or English: the reporter's in the lang
 
 1. **Receipt**: to the reporter, if they gave an address (or have an account).
 2. **Decision**: to the reporter: what we decided and why, with a link to object.
-3. **Statement of reasons**: to the author when their note or comment is hidden: the text concerned, the decision, the basis (law, with the provision, or the terms, with the section), the facts the admin wrote, that no automated means detected or decided it, and the ways to object (our objection link, an out-of-court dispute settlement body under Art. 21, the courts).
-4. **Objection outcome**: to whoever objected: upheld or reversed, with the admin's note.
+3. **Statement of reasons**: to the author when their note or comment is hidden: the text concerned, the decision, the basis (law, with the provision, or the terms, with the section), the facts the admin wrote, that no automated means detected or decided it, and the ways to object (our objection link, an out-of-court dispute settlement body under Art. 21, the courts). It goes once per decision, on the report the admin decided.
+4. **Objection outcome**: to whoever objected (with an account): upheld or reversed. After a reversal it says what the content's state is now and, where the objector may object to the new decision, carries the link for it.
 
-A reporter's name and address are deleted from the report once they have been told the decision (`reporter_notified_at`). Each email footer has the legal links.
+**Mail to an address someone typed in carries nothing they wrote.** The notice form takes any address, so its receipt and decision could go to someone who never asked: those mails name the reason (one of our four) and our decision, never the location, the explanation or the name. Mail to an account's address names the page by its path on NewsGeister (`APP_URL` plus the path; no query string, no fragment), or "a note" / "a comment".
+
+A reporter's name and address are deleted from the report once they have been told the decision (`reporter_notified_at`), and from a report still open after 365 days. Each email footer has the legal links.
 
 ## Deciding (`/admin/reports`)
 
 - Tabs: **Open**, **Hidden**, **Dismissed**, **Objected** (an objection waiting).
-- Each open report shows its **deadline state**: our own target is a decision within 7 days (`moderation.DecideWithin`); the DSA asks for "timely" without a number. Older reports are marked overdue.
+- Each open report shows its **deadline state**: our own target is a decision within 7 days (`moderation.DecideWithin`); the DSA asks for "timely" without a number. Older reports are marked overdue, and the `/admin` warning about open reports says how many are past it.
 - **Hide…** (for pages: **Act on it…**) asks for the basis (law or terms), a ground from a fixed list (`moderation.Grounds`) and the facts in the admin's words; these become the statement of reasons. A hidden note or comment shows "Removed by NewsGeister" to everyone. A page notice records the decision; what to do about the page (a story's source, a public recommendation) is done by hand.
 - **Dismiss** keeps the content and tells the reporter.
-- Reports about the same text are decided together.
+- **A decision is the content's, not the report's.** Deciding one report of a note or comment applies the same decision to every report of it, open or decided (`store.DecideReport`, `decideContent`): each report whose status differs gets it as a new decision, its parties are told as of a first decision, and objections still waiting on those reports are marked `superseded`. Reports that already say the same keep their decision. So a note reported three times is either hidden for all three reports or shown for all three, and the note is hidden exactly when its reports say "hidden". The report card says how many other reports a decision applies to. (We chose this over grouping reports under one content record: it needs no new table, and each notice still gets its own decision email.) A page notice (target `page`) has no content to match and is decided alone.
 - The **history** (`report_events`: received, decided, objected, objection decided, with the admin's handle) is under each report.
 
 ## Objections
 
 - Each decision email carries a signed link (`/reports/{report}/objection/{party}`), for the reporter or the author, valid for 183 days (`moderation.ObjectionWindow`, Art. 20 (1): at least six months).
-- **One objection per decision**: the first one counts; the form then says an objection is already in.
-- An admin decides it on the Objected tab: **Uphold** keeps the decision; **Reverse** turns it around. Reversing a hide shows the text again; reversing a dismissal hides it and needs a basis, ground and facts like any hide, so the author gets a statement of reasons. The outcome and the admin's note are recorded and emailed to the objector.
+- **Each party may object once to each decision** (`report_objections`, unique per report, party and decision number): the reporter's objection doesn't take away the author's, and the author can object only while their content is hidden (there is nothing to object to otherwise). The form says when an objection to this decision is already in.
+- An admin decides each objection on the Objected tab: **Uphold** keeps the decision; **Reverse** turns it around for the content, as a new decision on every report of it (decision number + 1). Reversing a hide shows the text again; reversing a dismissal hides it and needs a basis, ground and facts like any hide, so the author gets a statement of reasons with a new objection link. The outcome and the admin's note are recorded and emailed to the objector; everyone else is told the new decision as of a first one. **A new decision can be objected to again**, by either party, within the window of its own link.
 
 ## Retention
 
-Reports and their history are kept for 365 days after the last decision (`domain.RetainReports`), then deleted by the daily purge (`privacy:prune`). When an account is deleted, reports it filed stay without the reporter; reports about its content stay with the snapshot (`docs/how-to/accounts.md`).
+Reports with their history and objections are kept for 365 days after the last decision on them or on an objection, and never while an objection waits (`domain.RetainReports`), then deleted by the daily purge (`privacy:prune`). A report still open after 365 days loses the reporter's name and address. The person's data export has the reports they filed (with their objections) and the reports about their own content with our decisions (`reports_about_you.json`: the reported text, the reason, the decision with its basis, ground and facts, their objections; never who reported or what the reporter wrote). When an account is deleted, reports it filed stay without the reporter; reports about its content stay with the snapshot (`docs/how-to/accounts.md`).
 
 ## Visibility
 

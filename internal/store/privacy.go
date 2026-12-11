@@ -421,10 +421,19 @@ func (s *Store) PruneClosedBillingCustomers(ctx context.Context, before time.Tim
 	return int64(len(ids)), nil
 }
 
-// PruneReports deletes reports whose last decision (or, undecided, whose
-// filing) was before before; their history goes with them.
+// PruneReports deletes decided reports whose last decision (on the report
+// or on an objection to it) was before before, while no objection waits;
+// their history and objections go with them. Reports still open after
+// that long keep the report but lose the reporter's name and address.
 func (s *Store) PruneReports(ctx context.Context, before time.Time) (int64, error) {
-	return s.exec(ctx, `delete from reports where status <> 'open'
-		and coalesce(objection_decided_at, handled_at, created_at) < $1
-		and (objected_at is null or objection_decided_at is not null)`, before.UTC())
+	n, err := s.exec(ctx, `delete from reports rp where rp.status <> 'open'
+		and greatest(rp.handled_at, (select max(o.decided_at) from report_objections o where o.report_id = rp.id)) < $1
+		and not exists (select from report_objections o where o.report_id = rp.id and o.decided_at is null)`, before.UTC())
+	if err != nil {
+		return n, err
+	}
+	m, err := s.exec(ctx, `update reports set reporter_name = null, reporter_email = null
+		where status = 'open' and created_at < $1 and (reporter_name is not null or reporter_email is not null)`, before.UTC())
+
+	return n + m, err
 }

@@ -97,7 +97,7 @@ func Update(r *web.Request) *web.Response {
 		if ids, err = st.DecideReport(ctx, id, user.ID, d); err != nil || len(ids) == 0 {
 			return err
 		}
-		return moderation.Decided(ctx, ids)
+		return moderation.Decided(ctx, ids, "")
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -117,6 +117,8 @@ func Update(r *web.Request) *web.Response {
 // dismissal hides the text, so it needs the basis, the ground and the facts
 // as a first decision to hide does.
 type ObjectionDecision struct {
+	// Party is whose objection is decided; empty for the oldest waiting.
+	Party     string `json:"party"`
 	Outcome   string `json:"outcome"`
 	Note      string `json:"note"`
 	Basis     string `json:"basis"`
@@ -126,6 +128,7 @@ type ObjectionDecision struct {
 
 func (f *ObjectionDecision) Rules() validation.Rules {
 	return validation.For(f,
+		rule.Field(&f.Party, rule.When(f.Party != "", rule.In(moderation.PartyReporter, moderation.PartyAuthor))),
 		rule.Field(&f.Outcome, rule.Required, rule.In(store.ObjectionUpheld, store.ObjectionReversed)),
 		rule.Field(&f.Note, rule.Max(1000)),
 		rule.Field(&f.Basis, rule.When(f.Basis != "", rule.In("law", "terms"))),
@@ -134,7 +137,8 @@ func (f *ObjectionDecision) Rules() validation.Rules {
 }
 
 // UpdateObjection decides an objection: the decision stands (upheld) or
-// is turned around (reversed); the objector is told.
+// is turned around (reversed) for the content; the objector is told, and
+// after a reversal everyone else as of a new decision.
 func UpdateObjection(r *web.Request) *web.Response {
 	id, err := r.PathInt("report")
 	if err != nil {
@@ -164,22 +168,17 @@ func UpdateObjection(r *web.Request) *web.Response {
 	}
 	var done bool
 	err = db.Transaction(r, func(ctx context.Context) error {
-		var err error
-		if done, err = st.DecideObjection(ctx, id, user.ID, form.Outcome, form.Note, d); err != nil || !done {
+		decided, ok, err := st.DecideObjection(ctx, id, user.ID, form.Party, form.Outcome, form.Note, d)
+		if done = ok; err != nil || !ok {
 			return err
 		}
-		party, err := objector(ctx, id)
-		if err != nil {
+		if err := moderation.ObjectionDecided(ctx, id, decided.Party, form.Outcome); err != nil {
 			return err
 		}
-		if err := moderation.ObjectionDecided(ctx, id, party); err != nil {
-			return err
-		}
-		// Reversed into hiding: the author gets a statement of reasons now.
-		if form.Outcome == store.ObjectionReversed {
-			return moderation.StatementOfReasons(ctx, id)
-		}
-		return nil
+		// A reversal is a new decision for every report of the content:
+		// their parties are told as of a first decision, but the objector,
+		// whom ObjectionDecided told.
+		return moderation.Decided(ctx, decided.Decided, decided.Party)
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -191,13 +190,4 @@ func UpdateObjection(r *web.Request) *web.Response {
 	}
 
 	return web.Back()
-}
-
-// objector is who objected, from the report's history.
-func objector(ctx context.Context, id int64) (string, error) {
-	var kind string
-	err := db.From(ctx).QueryRowContext(ctx, `select kind from report_events where report_id = $1 and kind like 'objected:%'
-		order by id desc limit 1`, id).Scan(&kind)
-
-	return strings.TrimPrefix(kind, "objected:"), err
 }

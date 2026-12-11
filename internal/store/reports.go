@@ -1,9 +1,11 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -103,16 +105,35 @@ type AdminReport struct {
 	GoodFaith        bool      `json:"goodFaith"`
 	// Named is whether the reporter gave a name or an address (they are
 	// not shown).
-	Named              bool          `json:"named"`
-	Basis              string        `json:"basis"`
-	Ground             string        `json:"ground"`
-	Statement          string        `json:"statement"`
-	HandledAt          *time.Time    `json:"handledAt"`
-	Objection          string        `json:"objection"`
-	ObjectedAt         *time.Time    `json:"objectedAt"`
-	ObjectionOutcome   string        `json:"objectionOutcome"`
-	ObjectionDecidedAt *time.Time    `json:"objectionDecidedAt"`
-	Events             []ReportEvent `json:"events"`
+	Named     bool       `json:"named"`
+	Basis     string     `json:"basis"`
+	Ground    string     `json:"ground"`
+	Statement string     `json:"statement"`
+	HandledAt *time.Time `json:"handledAt"`
+	// Decision numbers the report's decisions: 1 for the first, one more
+	// for each reversal (0 while open).
+	Decision int `json:"decision"`
+	// Others counts the other reports of the same note or comment, which
+	// a decision on this one applies to as well.
+	Others     int           `json:"others"`
+	Objections []Objection   `json:"objections"`
+	Events     []ReportEvent `json:"events"`
+}
+
+// Objection is one party's objection to one decision on a report (Art.
+// 20 DSA): the reporter and the author may each object once to each
+// decision.
+type Objection struct {
+	ID       int64     `json:"id"`
+	Party    string    `json:"party"`
+	Decision int       `json:"decision"`
+	Text     string    `json:"text"`
+	At       time.Time `json:"at"`
+	// Outcome is ObjectionUpheld, ObjectionReversed, ObjectionSuperseded
+	// (a later decision on the content replaced the one objected to), or
+	// "" while it waits.
+	Outcome   string     `json:"outcome"`
+	DecidedAt *time.Time `json:"decidedAt"`
 }
 
 // ReportEvent is one step in a report's history.
@@ -132,7 +153,8 @@ const ReportsObjected = "objected"
 func (s *Store) Reports(ctx context.Context, status string, limit int) ([]AdminReport, error) {
 	where, order := `rp.status = $1`, `rp.created_at desc, rp.id desc`
 	if status == ReportsObjected {
-		where, order = `rp.objected_at is not null and rp.objection_decided_at is null and $1 <> ''`, `rp.objected_at, rp.id`
+		waiting := `(select min(o.created_at) from report_objections o where o.report_id = rp.id and o.decided_at is null)`
+		where, order = waiting+` is not null and $1 <> ''`, waiting+`, rp.id`
 	}
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		select rp.id, coalesce(rp.recommendation_id, 0), rp.comment_id, rp.target,
@@ -141,8 +163,12 @@ func (s *Store) Reports(ctx context.Context, status string, limit int) ([]AdminR
 			case when rp.target = 'comment' then c.id is null when rp.target = 'note' then r.id is null else false end,
 			coalesce(i.title, ''), rp.created_at, rp.reporter_id is null, rp.location, rp.explanation, rp.good_faith,
 			rp.reporter_name is not null or rp.reporter_email is not null, coalesce(rp.basis, ''), coalesce(rp.ground, ''),
-			coalesce(rp.statement, ''), rp.handled_at, coalesce(rp.objection, ''), rp.objected_at,
-			coalesce(rp.objection_outcome, ''), rp.objection_decided_at,
+			coalesce(rp.statement, ''), rp.handled_at, rp.decision,
+			(select count(*) from reports o where o.id <> rp.id and `+sameContent("o", "rp")+`),
+			(select coalesce(json_agg(json_build_object('id', o.id, 'party', o.party, 'decision', o.decision, 'text', o.text,
+				'at', to_char(o.created_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), 'outcome', coalesce(o.outcome, ''),
+				'decidedAt', to_char(o.decided_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"')) order by o.id), '[]')
+				from report_objections o where o.report_id = rp.id),
 			(select coalesce(json_agg(json_build_object('kind', e.kind, 'admin', coalesce(ad.handle::text, ''),
 				'note', coalesce(e.note, ''), 'at', to_char(e.created_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"')) order by e.id), '[]')
 				from report_events e left join users ad on ad.id = e.actor_id where e.report_id = rp.id)
@@ -160,16 +186,18 @@ func (s *Store) Reports(ctx context.Context, status string, limit int) ([]AdminR
 	reports := []AdminReport{}
 	for rows.Next() {
 		var r AdminReport
-		var handled, objected, objectionDecided sql.NullTime
-		var events []byte
+		var handled sql.NullTime
+		var objections, events []byte
 		if err := rows.Scan(&r.ID, &r.RecommendationID, &r.CommentID, &r.Kind, &r.Author, &r.Text, &r.Reason, &r.Status,
 			&r.Removed, &r.Deleted, &r.ItemTitle, &r.CreatedAt, &r.SignedOut, &r.Location, &r.Explanation, &r.GoodFaith,
-			&r.Named, &r.Basis, &r.Ground, &r.Statement, &handled, &r.Objection, &objected, &r.ObjectionOutcome,
-			&objectionDecided, &events); err != nil {
+			&r.Named, &r.Basis, &r.Ground, &r.Statement, &handled, &r.Decision, &r.Others, &objections, &events); err != nil {
 			return nil, err
 		}
 		r.CreatedAt = r.CreatedAt.UTC()
-		r.HandledAt, r.ObjectedAt, r.ObjectionDecidedAt = nullTime(handled), nullTime(objected), nullTime(objectionDecided)
+		r.HandledAt = nullTime(handled)
+		if err := json.Unmarshal(objections, &r.Objections); err != nil {
+			return nil, err
+		}
 		if err := json.Unmarshal(events, &r.Events); err != nil {
 			return nil, err
 		}
@@ -182,7 +210,7 @@ func (s *Store) Reports(ctx context.Context, status string, limit int) ([]AdminR
 // CountReports counts reports by status, and the objections waiting.
 func (s *Store) CountReports(ctx context.Context) (map[string]int, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `select status, count(*) from reports group by status
-		union all select 'objected', count(*) from reports where objected_at is not null and objection_decided_at is null`)
+		union all select 'objected', count(distinct report_id) from report_objections where decided_at is null`)
 	if err != nil {
 		return nil, err
 	}
@@ -210,62 +238,123 @@ type Decision struct {
 	Statement string
 }
 
-// DecideReport hides the reported note or comment or leaves it, and
-// closes every open report of the same text with the same decision. A
-// deleted comment or recommendation has nothing left to hide; its reports
-// close. It returns the IDs of the reports it closed (empty when someone
-// decided first).
+// sameContent is the SQL condition that report a is about the same note
+// or comment as report b. A notice about a page only (target "page") has
+// no content to match.
+func sameContent(a, b string) string {
+	return a + `.target = ` + b + `.target and ` + b + `.target <> 'page' and case ` + b + `.target
+		when 'comment' then ` + a + `.comment_id = ` + b + `.comment_id
+		else ` + a + `.recommendation_id = ` + b + `.recommendation_id end`
+}
+
+// DecideReport decides an open report: it hides the reported note or
+// comment or leaves it. The decision is the content's: it applies to
+// every report of the same note or comment, open or decided, whose
+// status differs (decideContent). It returns the IDs of the reports it
+// decided, this one first (empty when someone decided first).
 func (s *Store) DecideReport(ctx context.Context, id, adminID int64, d Decision) ([]int64, error) {
-	var recommendationID, commentID *int64
-	var target, status string
-	err := s.db(ctx).QueryRowContext(ctx, `select recommendation_id, comment_id, target, status from reports where id = $1 for update`, id).
-		Scan(&recommendationID, &commentID, &target, &status)
+	var status string
+	err := s.db(ctx).QueryRowContext(ctx, `select status from reports where id = $1 for update`, id).Scan(&status)
 	if isNoRows(err) || (err == nil && status != ReportOpen) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	now := s.now(ctx)
 	status = ReportDismissed
 	if d.Hide {
 		status = ReportHidden
-		if err := s.hideReported(ctx, target, recommendationID, commentID, now); err != nil {
-			return nil, err
-		}
 	}
-	// The same text: the same comment, or the same recommendation's note.
-	// What is gone can't be matched, so only this report closes.
-	rows, err := s.db(ctx).QueryContext(ctx, `
-		update reports set status = $2, handled_by = $3, handled_at = $4, basis = $8, ground = $9, statement = $10, automated = false
-		where id = $1 or (status = 'open' and target = $5 and target <> 'page' and case $5
-			when 'comment' then comment_id = $6
-			else recommendation_id = $7 end)
-		returning id`,
-		id, status, adminID, now, target, commentID, recommendationID, text(d.Basis), text(d.Ground), text(d.Statement))
+
+	return s.decideContent(ctx, id, adminID, status, d)
+}
+
+// decideContent gives report id and every report of the same note or
+// comment whose status isn't status yet that status: the content is
+// hidden or shown again to match, each such report's decision number goes
+// up (a new decision, which its parties may object to again), and
+// objections still waiting on those reports are superseded. Reports of
+// the same content that already have status keep their decision. A
+// deleted comment or recommendation has nothing left to hide or show;
+// what is gone can't be matched, so only report id is decided then. It
+// returns the IDs decided, id first.
+func (s *Store) decideContent(ctx context.Context, id, adminID int64, status string, d Decision) ([]int64, error) {
+	var recommendationID, commentID *int64
+	var target string
+	if err := s.db(ctx).QueryRowContext(ctx, `select recommendation_id, comment_id, target from reports where id = $1`, id).
+		Scan(&recommendationID, &commentID, &target); err != nil {
+		return nil, err
+	}
+	now := s.now(ctx)
+	var err error
+	if status == ReportHidden {
+		err = s.hideReported(ctx, target, recommendationID, commentID, now)
+	} else {
+		err = s.showReported(ctx, target, recommendationID, commentID)
+	}
 	if err != nil {
 		return nil, err
 	}
-	var ids []int64
-	for rows.Next() {
-		var rid int64
-		if err := rows.Scan(&rid); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, rid)
+	var basis, ground, statement any
+	if status == ReportHidden {
+		basis, ground, statement = text(d.Basis), text(d.Ground), text(d.Statement)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		update reports rp set status = $2, handled_by = $3, handled_at = $4, basis = $5, ground = $6, statement = $7,
+			automated = false, decision = rp.decision + 1
+		from reports this
+		where this.id = $1 and rp.status <> $2 and (rp.id = this.id or (`+sameContent("rp", "this")+`))
+		returning rp.id`, id, status, adminID, now, basis, ground, statement)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := scanInt64s(rows)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(ids, func(a, b int64) int {
+		switch {
+		case a == id:
+			return -1
+		case b == id:
+			return 1
+		}
+		return cmp.Compare(a, b)
+	})
+	if _, err := s.exec(ctx, `update report_objections set outcome = 'superseded', decided_at = $2, decided_by = $3
+		where decided_at is null and report_id = any($1)`, ids, now, adminID); err != nil {
 		return nil, err
 	}
 	for _, rid := range ids {
-		if err := s.AddReportEvent(ctx, rid, "decided:"+status, adminID, d.Ground); err != nil {
+		if err := s.AddReportEvent(ctx, rid, "decided:"+status, adminID, text2(d.Ground, status == ReportHidden)); err != nil {
 			return nil, err
 		}
 	}
 
 	return ids, nil
+}
+
+// text2 is s when ok, else "".
+func text2(s string, ok bool) string {
+	if !ok {
+		return ""
+	}
+
+	return s
+}
+
+func scanInt64s(rows *sql.Rows) ([]int64, error) {
+	defer rows.Close()
+	out := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+
+	return out, rows.Err()
 }
 
 func (s *Store) hideReported(ctx context.Context, target string, recommendationID, commentID *int64, now time.Time) error {
@@ -305,8 +394,7 @@ type ReportParty struct {
 	Ground       string
 	Statement    string
 	HandledAt    *time.Time
-	ObjectedAt   *time.Time
-	Outcome      string
+	Decision     int
 	ReporterID   int64
 	ReporterTo   string // the reporter's account email, if signed in
 	ReporterEnc  string // the address a signed-out reporter gave, encrypted
@@ -319,22 +407,22 @@ type ReportParty struct {
 // ReportParties returns what the notifications of a report need.
 func (s *Store) ReportParties(ctx context.Context, id int64) (ReportParty, bool, error) {
 	var p ReportParty
-	var handled, objected sql.NullTime
+	var handled sql.NullTime
 	var reporterID, authorID sql.NullInt64
 	err := s.db(ctx).QueryRowContext(ctx, `
 		select rp.id, rp.target, rp.status, rp.reason, rp.location, rp.snapshot, coalesce(rp.basis, ''), coalesce(rp.ground, ''),
-			coalesce(rp.statement, ''), rp.handled_at, rp.objected_at, coalesce(rp.objection_outcome, ''),
+			coalesce(rp.statement, ''), rp.handled_at, rp.decision,
 			rp.reporter_id, coalesce(ru.email, ''), coalesce(rp.reporter_email, ''), rp.author_id, coalesce(au.email, ''),
 			coalesce(au.settings ->> 'summary_language', ''),
 			coalesce((select e.note from report_events e where e.report_id = rp.id and e.kind = 'received' order by e.id limit 1), '')
 		from reports rp left join users ru on ru.id = rp.reporter_id left join users au on au.id = rp.author_id
 		where rp.id = $1`, id).Scan(&p.ID, &p.Target, &p.Status, &p.Reason, &p.Location, &p.Snapshot, &p.Basis, &p.Ground,
-		&p.Statement, &handled, &objected, &p.Outcome, &reporterID, &p.ReporterTo, &p.ReporterEnc, &authorID, &p.AuthorTo,
+		&p.Statement, &handled, &p.Decision, &reporterID, &p.ReporterTo, &p.ReporterEnc, &authorID, &p.AuthorTo,
 		&p.AuthorLang, &p.ReporterLang)
 	if isNoRows(err) {
 		return p, false, nil
 	}
-	p.HandledAt, p.ObjectedAt = nullTime(handled), nullTime(objected)
+	p.HandledAt = nullTime(handled)
 	p.ReporterID, p.AuthorID = reporterID.Int64, authorID.Int64
 
 	return p, err == nil, err
@@ -356,11 +444,14 @@ func (s *Store) MarkAuthorNotified(ctx context.Context, id int64) error {
 	return err
 }
 
-// Object records the one objection to a report's decision; false when
-// the report isn't decided or has an objection already.
+// Object records the party's objection to the report's current
+// decision; false when the report isn't decided, the party objected to
+// this decision already, or (the author) the content isn't hidden, so
+// there is nothing of theirs to object to.
 func (s *Store) Object(ctx context.Context, id int64, party, text string) (bool, error) {
-	n, err := s.exec(ctx, `update reports set objection = $2, objected_at = $3
-		where id = $1 and status <> 'open' and objected_at is null`, id, text, s.now(ctx))
+	n, err := s.exec(ctx, `insert into report_objections (report_id, party, decision, text, created_at)
+		select id, $2, decision, $3, $4 from reports where id = $1 and status <> 'open' and ($2 <> 'author' or status = 'hidden')
+		on conflict (report_id, party, decision) do nothing`, id, party, text, s.now(ctx))
 	if err != nil || n == 0 {
 		return false, err
 	}
@@ -368,56 +459,79 @@ func (s *Store) Object(ctx context.Context, id int64, party, text string) (bool,
 	return true, s.AddReportEvent(ctx, id, "objected:"+party, 0, "")
 }
 
+// Objections returns the party's objections to the report's decisions,
+// oldest first.
+func (s *Store) Objections(ctx context.Context, id int64, party string) ([]Objection, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `select id, party, decision, text, created_at, coalesce(outcome, ''), decided_at
+		from report_objections where report_id = $1 and party = $2 order by decision, id`, id, party)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Objection{}
+	for rows.Next() {
+		var o Objection
+		var decided sql.NullTime
+		if err := rows.Scan(&o.ID, &o.Party, &o.Decision, &o.Text, &o.At, &o.Outcome, &decided); err != nil {
+			return nil, err
+		}
+		o.At, o.DecidedAt = o.At.UTC(), nullTime(decided)
+		out = append(out, o)
+	}
+
+	return out, rows.Err()
+}
+
 // Objection outcomes.
 const (
 	ObjectionUpheld   = "upheld"
 	ObjectionReversed = "reversed"
+	// ObjectionSuperseded: a later decision on the content (a reversal
+	// on another objection or report) replaced the decision objected to.
+	ObjectionSuperseded = "superseded"
 )
 
-// DecideObjection records an admin's decision on an objection: upheld
-// keeps the decision, reversed turns it around (a hidden text shows again,
-// a dismissed one is hidden). False when there is no objection waiting.
-//
-// Reversing a dismissal hides the text with d's basis, ground and facts,
-// for the statement of reasons.
-func (s *Store) DecideObjection(ctx context.Context, id, adminID int64, outcome, note string, d Decision) (bool, error) {
-	var recommendationID, commentID *int64
-	var target, status string
-	err := s.db(ctx).QueryRowContext(ctx, `select recommendation_id, comment_id, target, status from reports
-		where id = $1 and objected_at is not null and objection_decided_at is null for update`, id).
-		Scan(&recommendationID, &commentID, &target, &status)
+// ObjectionDecision is what deciding an objection did.
+type ObjectionDecision struct {
+	// Party objected.
+	Party string
+	// Decided are the reports given a new decision by a reversal, the
+	// objection's first; empty when upheld.
+	Decided []int64
+}
+
+// DecideObjection records an admin's decision on the oldest objection
+// waiting on the report, or on the party's when party isn't "": upheld
+// keeps the decision; reversed turns it around for the content, as a new
+// decision on every report of it (decideContent): a hidden text shows
+// again, a dismissed one is hidden with d's basis, ground and facts, for
+// the statement of reasons. ok is false when no objection waits.
+func (s *Store) DecideObjection(ctx context.Context, id, adminID int64, party, outcome, note string, d Decision) (ObjectionDecision, bool, error) {
+	var out ObjectionDecision
+	var objectionID int64
+	var status string
+	err := s.db(ctx).QueryRowContext(ctx, `select o.id, o.party, rp.status from report_objections o join reports rp on rp.id = o.report_id
+		where o.report_id = $1 and o.decided_at is null and ($2 = '' or o.party = $2)
+		order by o.created_at, o.id limit 1 for update`, id, party).Scan(&objectionID, &out.Party, &status)
 	if isNoRows(err) {
-		return false, nil
+		return out, false, nil
 	}
 	if err != nil {
-		return false, err
+		return out, false, err
 	}
-	now := s.now(ctx)
+	if _, err := s.exec(ctx, `update report_objections set outcome = $2, decided_at = $3, decided_by = $4 where id = $1`,
+		objectionID, outcome, s.now(ctx), adminID); err != nil {
+		return out, false, err
+	}
 	if outcome == ObjectionReversed {
 		next := ReportHidden
 		if status == ReportHidden {
 			next = ReportDismissed
-			err = s.showReported(ctx, target, recommendationID, commentID)
-		} else {
-			err = s.hideReported(ctx, target, recommendationID, commentID, now)
 		}
-		if err != nil {
-			return false, err
+		if out.Decided, err = s.decideContent(ctx, id, adminID, next, d); err != nil {
+			return out, false, err
 		}
-		if next == ReportHidden {
-			_, err = s.exec(ctx, `update reports set status = $2, basis = $3, ground = $4, statement = $5 where id = $1`,
-				id, next, text(d.Basis), text(d.Ground), text(d.Statement))
-		} else {
-			_, err = s.exec(ctx, `update reports set status = $2 where id = $1`, id, next)
-		}
-		if err != nil {
-			return false, err
-		}
-	}
-	if _, err := s.exec(ctx, `update reports set objection_outcome = $2, objection_decided_at = $3, objection_decided_by = $4
-		where id = $1`, id, outcome, now, adminID); err != nil {
-		return false, err
 	}
 
-	return true, s.AddReportEvent(ctx, id, "objection:"+outcome, adminID, note)
+	return out, true, s.AddReportEvent(ctx, id, "objection:"+outcome, adminID, note)
 }

@@ -6,12 +6,19 @@
 //   - the author of content that is hidden gets a statement of reasons:
 //     what was done, on which basis, the facts, that no automated means
 //     decided, and the ways to object;
-//   - one objection per decision (Art. 20, done although Art. 19 exempts
-//     small enterprises: it is one form and one admin decision), whose
-//     outcome is recorded and sent to the objector.
+//   - the reporter and the author may each object once to each decision
+//     (Art. 20, done although Art. 19 exempts small enterprises: it is
+//     one form and one admin decision); the outcome is recorded and sent
+//     to the objector, and a reversal is a new decision, which can be
+//     objected to again;
+//   - a decision is the content's: it applies to every report of the
+//     same note or comment (store.DecideReport).
 //
 // A reporter's address is used for the confirmation and the decision
-// only, then dropped from the report.
+// only, then dropped from the report. Mail to an address the reporter
+// typed in (not an account's, so never confirmed) carries nothing the
+// reporter wrote: not the location, not the explanation; mail to an
+// account carries the page's path on NewsGeister, nothing else of it.
 package moderation
 
 import (
@@ -19,9 +26,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 
+	"go.laravel.com/config"
 	"go.laravel.com/crypt"
 	"go.laravel.com/mail"
 	"go.laravel.com/urls"
@@ -97,40 +106,43 @@ func Received(ctx context.Context, reportID int64, lang string) error {
 		return nil
 	}
 	t := texts(lang)
+	lines := []string{
+		t("We received your report and will look at it. We tell you our decision by email.",
+			"Wir haben deine Meldung erhalten und sehen sie uns an. Unsere Entscheidung teilen wir dir per E-Mail mit."),
+		fmt.Sprintf(t("Your report: %s", "Deine Meldung: %s"), p.Reason),
+	}
 	m := notices.Email{
 		Language: lang,
 		Subject:  t("We received your report", "Wir haben deine Meldung erhalten"),
 		Heading:  t("Thanks for your report", "Danke für deine Meldung"),
-		Lines: []string{
-			t("We received your report and will look at it. We tell you our decision by email.",
-				"Wir haben deine Meldung erhalten und sehen sie uns an. Unsere Entscheidung teilen wir dir per E-Mail mit."),
-			fmt.Sprintf(t("Your report: %s", "Deine Meldung: %s"), p.Reason),
-			fmt.Sprintf(t("Where: %s", "Wo: %s"), locationOf(p)),
-		},
+		Lines:    append(lines, where(ctx, p, p.ReporterTo == "", t)...),
 	}
 
 	return mail.To(mail.Addr(to)).OnQueue(MailQueue).Queue(ctx, m)
 }
 
-// Decided notifies everyone of the reports decided together: each
+// Decided notifies everyone of the reports decided together (the first
+// is the one the admin decided, or whose objection was reversed): each
 // reporter gets the decision with the way to object (Art. 16 (5) DSA),
-// and the author of hidden content one statement of reasons (Art. 17).
-func Decided(ctx context.Context, ids []int64) error {
+// and the author of hidden content one statement of reasons (Art. 17),
+// on the first report. skip is the party of the first report that
+// ObjectionDecided tells instead ("" for none).
+func Decided(ctx context.Context, ids []int64, skip string) error {
 	st := services.From(ctx).Store
 	var errs []error
-	authorTold := false
-	for _, id := range ids {
+	for i, id := range ids {
 		p, ok, err := st.ReportParties(ctx, id)
 		if err != nil || !ok {
 			errs = append(errs, err)
 			continue
 		}
-		if p.Status == store.ReportHidden && !authorTold && p.AuthorTo != "" {
+		if i == 0 && p.Status == store.ReportHidden && p.AuthorTo != "" && skip != PartyAuthor {
 			if err := sendStatement(ctx, p); err != nil {
 				errs = append(errs, err)
-			} else {
-				authorTold = true
 			}
+		}
+		if i == 0 && skip == PartyReporter {
+			continue
 		}
 		if err := sendDecision(ctx, p); err != nil {
 			errs = append(errs, err)
@@ -138,18 +150,6 @@ func Decided(ctx context.Context, ids []int64) error {
 	}
 
 	return errors.Join(errs...)
-}
-
-// StatementOfReasons sends the author of content hidden on objection the
-// statement of reasons (the reporter learns the outcome of their objection
-// from ObjectionDecided).
-func StatementOfReasons(ctx context.Context, id int64) error {
-	p, ok, err := services.From(ctx).Store.ReportParties(ctx, id)
-	if err != nil || !ok || p.Status != store.ReportHidden || p.AuthorTo == "" {
-		return err
-	}
-
-	return sendStatement(ctx, p)
 }
 
 func sendDecision(ctx context.Context, p store.ReportParty) error {
@@ -174,12 +174,9 @@ func sendDecision(ctx context.Context, p store.ReportParty) error {
 			Language: lang,
 			Subject:  t("Our decision on your report", "Unsere Entscheidung zu deiner Meldung"),
 			Heading:  t("We decided on your report", "Wir haben über deine Meldung entschieden"),
-			Lines: []string{
-				fmt.Sprintf(t("Your report: %s", "Deine Meldung: %s"), p.Reason),
-				fmt.Sprintf(t("Where: %s", "Wo: %s"), locationOf(p)),
+			Lines: append(append([]string{fmt.Sprintf(t("Your report: %s", "Deine Meldung: %s"), p.Reason)}, where(ctx, p, p.ReporterTo == "", t)...),
 				outcome,
-				t("A person decided this; no automated means were used.", "Ein Mensch hat entschieden; es wurden keine automatisierten Mittel eingesetzt."),
-			},
+				t("A person decided this; no automated means were used.", "Ein Mensch hat entschieden; es wurden keine automatisierten Mittel eingesetzt.")),
 			Button: t("Object to this decision", "Widerspruch einlegen"),
 			URL:    link,
 			After:  redress(t),
@@ -241,8 +238,9 @@ func sendStatement(ctx context.Context, p store.ReportParty) error {
 
 // ObjectionDecided tells the objector the outcome, when they have an
 // account (a signed-out reporter's address is gone by now; the objection
-// page shows the outcome).
-func ObjectionDecided(ctx context.Context, id int64, party string) error {
+// page shows the outcome). After a reversal it offers to object to the
+// new decision, where the party may.
+func ObjectionDecided(ctx context.Context, id int64, party, outcome string) error {
 	p, ok, err := services.From(ctx).Store.ReportParties(ctx, id)
 	if err != nil || !ok {
 		return err
@@ -255,16 +253,28 @@ func ObjectionDecided(ctx context.Context, id int64, party string) error {
 		return nil
 	}
 	t := texts(lang)
-	outcome := t("We looked at the decision again and keep it.", "Wir haben die Entscheidung erneut geprüft und bleiben dabei.")
-	if p.Outcome == store.ObjectionReversed {
-		outcome = t("We looked at the decision again and reversed it.", "Wir haben die Entscheidung erneut geprüft und sie aufgehoben.")
-	}
 	m := notices.Email{
 		Language: lang,
 		Subject:  t("Our decision on your objection", "Unsere Entscheidung zu deinem Widerspruch"),
 		Heading:  t("We decided on your objection", "Wir haben über deinen Widerspruch entschieden"),
-		Lines:    []string{outcome, fmt.Sprintf(t("Where: %s", "Wo: %s"), locationOf(p))},
-		After:    redress(t)[1:],
+		Lines: append([]string{t("We looked at the decision again and keep it.",
+			"Wir haben die Entscheidung erneut geprüft und bleiben dabei.")}, where(ctx, p, false, t)...),
+		After: redress(t)[1:],
+	}
+	if outcome == store.ObjectionReversed {
+		now := t("We left the content as it is.", "Wir lassen den Inhalt stehen.")
+		if p.Status == store.ReportHidden {
+			now = t("We hid the content.", "Wir haben den Inhalt ausgeblendet.")
+		}
+		m.Lines[0] = t("We looked at the decision again and reversed it.", "Wir haben die Entscheidung erneut geprüft und sie aufgehoben.") +
+			" " + now
+		if party == PartyReporter || p.Status == store.ReportHidden {
+			if m.URL, err = objectionLink(ctx, p, party); err != nil {
+				return err
+			}
+			m.Button = t("Object to the new decision", "Der neuen Entscheidung widersprechen")
+			m.After = redress(t)
+		}
 	}
 
 	return mail.To(mail.Addr(to)).OnQueue(MailQueue).Queue(ctx, m)
@@ -299,18 +309,30 @@ func reporterAddress(ctx context.Context, p store.ReportParty) (string, error) {
 	return address, nil
 }
 
-func locationOf(p store.ReportParty) string {
-	if p.Location != "" {
-		return p.Location
+// where is the "Where:" line of a mail about a report. A reporter who
+// typed an address in (not an account's: never confirmed) gets none: the
+// location is text the reporter chose, and the mail could go to anyone.
+// Otherwise it is the page's path on NewsGeister (APP_URL), without query
+// or fragment; for a report from a note's or comment's menu, the kind.
+func where(ctx context.Context, p store.ReportParty, typedIn bool, t func(en, de string) string) []string {
+	if typedIn {
+		return nil
+	}
+	place := map[string]string{"note": t("a note", "eine Notiz"), "comment": t("a comment", "ein Kommentar"),
+		"page": t("a page", "eine Seite")}[p.Target]
+	if u, err := url.Parse(p.Location); err == nil && p.Location != "" && u.Path != "" {
+		if base, err := url.Parse(config.From(ctx).App.URL); err == nil && base.Host != "" {
+			place = (&url.URL{Scheme: base.Scheme, Host: base.Host, Path: u.Path}).String()
+		}
 	}
 
-	return map[string]string{"note": "a note", "comment": "a comment"}[p.Target]
+	return []string{fmt.Sprintf(t("Where: %s", "Wo: %s"), place)}
 }
 
 func redress(t func(en, de string) string) []string {
 	return []string{
-		t("You can object once, within six months, with the button above; a person looks at the decision again.",
-			"Du kannst einmal innerhalb von sechs Monaten über den Button oben widersprechen; ein Mensch prüft die Entscheidung dann erneut."),
+		t("You can object to this decision once, within six months, with the button above; a person looks at it again.",
+			"Du kannst dieser Entscheidung einmal innerhalb von sechs Monaten über den Button oben widersprechen; ein Mensch prüft sie dann erneut."),
 		t("You can also turn to a certified out-of-court dispute settlement body (Art. 21 DSA) or to the courts.",
 			"Du kannst dich auch an eine zertifizierte außergerichtliche Streitbeilegungsstelle wenden (Art. 21 DSA) oder an die Gerichte."),
 	}

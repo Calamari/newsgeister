@@ -161,7 +161,18 @@ var Sections = []Section{
 		About:   "Reports you filed: what kind of content, your reason and explanation, and what became of it.",
 		AboutDE: "Von dir eingereichte Meldungen: welche Art Inhalt, dein Grund und deine Erläuterung, und was daraus wurde.",
 		Query: `select row_to_json(t) from (select r.target, r.reason, r.location, r.explanation, r.status, r.created_at,
-			r.handled_at from reports r where r.reporter_id = $1 order by r.created_at, r.id) t`},
+			r.handled_at, (select coalesce(json_agg(json_build_object('decision', o.decision, 'text', o.text,
+				'objected_at', o.created_at, 'outcome', o.outcome, 'decided_at', o.decided_at) order by o.id), '[]')
+				from report_objections o where o.report_id = r.id and o.party = 'reporter') as your_objections
+			from reports r where r.reporter_id = $1 order by r.created_at, r.id) t`},
+	{File: "reports_about_you.json",
+		About:   "Reports about your notes and comments, and our decisions on them: the reported text, the kind of report, the decision with its basis, ground and facts, and your objections. Who reported, and what they wrote, is left out.",
+		AboutDE: "Meldungen zu deinen Notizen und Kommentaren und unsere Entscheidungen dazu: der gemeldete Text, die Art der Meldung, die Entscheidung mit Grundlage, Grund und Sachverhalt, und deine Widersprüche. Wer gemeldet hat und was diese Person schrieb, ist nicht enthalten.",
+		Query: `select row_to_json(t) from (select r.target, r.snapshot as reported_text, r.reason, r.status, r.created_at,
+			r.handled_at, r.basis, r.ground, r.statement, (select coalesce(json_agg(json_build_object('decision', o.decision,
+				'text', o.text, 'objected_at', o.created_at, 'outcome', o.outcome, 'decided_at', o.decided_at) order by o.id), '[]')
+				from report_objections o where o.report_id = r.id and o.party = 'author') as your_objections
+			from reports r where r.author_id = $1 order by r.created_at, r.id) t`},
 	{File: "invites.json",
 		About:   "Invites you made: invite links, and invites by email (whose address NewsGeister never stored), when they expire and whether someone accepted (by handle).",
 		AboutDE: "Deine Einladungen: Einladungslinks und Einladungen per E-Mail (deren Adresse NewsGeister nie gespeichert hat), wann sie ablaufen und ob jemand angenommen hat (Handle).",

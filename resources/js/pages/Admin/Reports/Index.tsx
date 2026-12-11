@@ -37,11 +37,22 @@ interface Report {
     ground: string;
     statement: string;
     handledAt: string | null;
-    objection: string;
-    objectedAt: string | null;
-    objectionOutcome: string;
-    objectionDecidedAt: string | null;
+    /** 1 for the first decision, one more for each reversal; 0 while open. */
+    decision: number;
+    /** Other reports of the same note or comment: a decision applies to them too. */
+    others: number;
+    objections: Objection[];
     events: ReportEvent[];
+}
+
+interface Objection {
+    id: number;
+    party: 'reporter' | 'author';
+    decision: number;
+    text: string;
+    at: string;
+    outcome: '' | 'upheld' | 'reversed' | 'superseded';
+    decidedAt: string | null;
 }
 
 interface Props {
@@ -62,6 +73,13 @@ const events: Record<string, string> = {
     'objected:author': 'The author objected',
     'objection:upheld': 'Objection decided: decision upheld',
     'objection:reversed': 'Objection decided: decision reversed',
+};
+
+const outcomes: Record<Objection['outcome'], string> = {
+    '': '',
+    upheld: 'upheld',
+    reversed: 'reversed',
+    superseded: 'superseded by a later decision',
 };
 
 /** Hours left until the app's own decision target, negative when past. */
@@ -174,8 +192,8 @@ export default function Index({ status, reports, counts, grounds, decideWithinHo
     const [reversing, setReversing] = useState<number | null>(null);
     const dismiss = (id: number) =>
         router.patch(`/admin/reports/${id}`, { action: 'dismiss' }, { preserveScroll: true });
-    const decideObjection = (id: number, outcome: 'upheld' | 'reversed') =>
-        router.patch(`/admin/reports/${id}/objection`, { outcome }, { preserveScroll: true });
+    const decideObjection = (id: number, party: Objection['party'], outcome: 'upheld' | 'reversed') =>
+        router.patch(`/admin/reports/${id}/objection`, { party, outcome }, { preserveScroll: true });
 
     return (
         <AdminShell title="Reports">
@@ -227,36 +245,43 @@ export default function Index({ status, reports, counts, grounds, decideWithinHo
                                     {r.basis === 'law' ? 'Law' : 'Terms'}: {r.ground}. {r.statement}
                                 </p>
                             )}
-                            {r.objectedAt && (
-                                <div className="app-stack app-stack--tight">
+                            {r.others > 0 && (
+                                <p className="meta ng-muted">
+                                    {`${r.others} other ${r.others === 1 ? 'report' : 'reports'} of this ${r.kind}: a decision here applies to ${r.others === 1 ? 'it' : 'them'} too.`}
+                                </p>
+                            )}
+                            {r.objections.map((o) => (
+                                <div key={o.id} className="app-stack app-stack--tight">
                                     <p className="meta">
-                                        Objection {new Date(r.objectedAt).toLocaleString('en-GB')}
-                                        {r.objectionOutcome ? ` · ${r.objectionOutcome}` : ''}{' '}
-                                        {!r.objectionOutcome && (
-                                            <Deadline from={r.objectedAt} within={decideWithinHours} />
-                                        )}
+                                        {o.party === 'author' ? 'The author objected' : 'The reporter objected'} to
+                                        decision {o.decision} · {new Date(o.at).toLocaleString('en-GB')}
+                                        {o.outcome ? ` · ${outcomes[o.outcome]}` : ''}{' '}
+                                        {!o.outcome && <Deadline from={o.at} within={decideWithinHours} />}
                                     </p>
-                                    <p className="body app-usertext ng-soft">“{r.objection}”</p>
-                                    {!r.objectionOutcome &&
-                                        (reversing === r.id ? (
+                                    <p className="body app-usertext ng-soft">“{o.text}”</p>
+                                    {!o.outcome &&
+                                        (reversing === o.id ? (
                                             <HideForm
                                                 report={r}
                                                 grounds={grounds}
                                                 url={`/admin/reports/${r.id}/objection`}
-                                                payload={{ outcome: 'reversed' }}
+                                                payload={{ party: o.party, outcome: 'reversed' }}
                                                 onCancel={() => setReversing(null)}
                                             />
                                         ) : (
                                             <div className="app-buttons">
-                                                <Button size="sm" onClick={() => decideObjection(r.id, 'upheld')}>
+                                                <Button
+                                                    size="sm"
+                                                    onClick={() => decideObjection(r.id, o.party, 'upheld')}
+                                                >
                                                     Keep the decision
                                                 </Button>
                                                 <Button
                                                     size="sm"
                                                     onClick={() =>
                                                         r.status === 'hidden'
-                                                            ? decideObjection(r.id, 'reversed')
-                                                            : setReversing(r.id)
+                                                            ? decideObjection(r.id, o.party, 'reversed')
+                                                            : setReversing(o.id)
                                                     }
                                                 >
                                                     {r.status === 'hidden'
@@ -266,7 +291,7 @@ export default function Index({ status, reports, counts, grounds, decideWithinHo
                                             </div>
                                         ))}
                                 </div>
-                            )}
+                            ))}
                             {r.status === 'open' &&
                                 (hiding === r.id ? (
                                     <HideForm
