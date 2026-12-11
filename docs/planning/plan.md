@@ -91,7 +91,7 @@ Goal: friends, recommendations and invites, with the privacy model enforced by t
 
 Goal: the paid plan exists and its features work.
 
-- [ ] Stripe Checkout, customer portal, webhooks → `users.plan`; entitlements in one place.
+- [ ] Mollie first payment and subscription, our own plan pages and receipts, webhook → `users.plan`; entitlements in one place (changed from Stripe by the product owner, 2026-12-11).
 - [ ] Paid features: recipients-only recommendations, combined friends' feed, even grid and compact list layouts.
 - [ ] Settings: plan box, recommendation default visibility.
 

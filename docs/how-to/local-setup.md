@@ -62,8 +62,8 @@ All four are thin entries into the same Laravel Go app (`cmd/`), so they read th
 
 | Queue | Jobs | Why it has its own |
 | --- | --- | --- |
-| `mail` | verification, reset and email-change links | a sign-up must not wait behind ingest |
-| `billing` | `billing.sync` after each Stripe webhook event, the hourly `billing.check` | a person who just paid waits on Settings for their plan |
+| `mail` | verification, reset and email-change links, billing receipts | a sign-up must not wait behind ingest |
+| `billing` | `billing.SyncPayment` after each Mollie webhook call, `billing.SyncCustomer`, the email sync, the hourly `billing.CheckSubscriptions` | a person who just paid waits on Settings for their plan |
 | `discovery` | "Add a source": discovery and the preview items' fetch | the person waits on the page |
 | `reading` | taste update after a vote | the next visit should already use it |
 | `agent` | the language model agent's replies | the person waits on the Agent page, which polls |

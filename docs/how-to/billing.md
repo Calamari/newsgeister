@@ -1,119 +1,241 @@
 # Plans and billing
 
-NewsGeister has two plans, Free and Paid (`docs/architecture.md` §2). What each includes is decided in one place, `internal/domain.Plan.Entitlements`; the app asks `User.Entitlements(ctx)` and never reads `users.plan` elsewhere. Paid is a Stripe subscription, monthly or yearly. The plan only changes when Stripe says so, through its webhook; nothing the browser sends can change it.
+NewsGeister has two plans, Free and Paid (`docs/architecture.md` §2). One place decides what each plan includes: `internal/domain.Plan.Entitlements`. The app asks `User.Entitlements(ctx)` and never reads `users.plan` anywhere else.
 
-Without Stripe keys billing is off: the Upgrade buttons say "Coming soon", nobody can subscribe, and `users:plan` (below) is the way to try the paid features.
+Paid is a **Mollie** subscription, monthly or yearly. The plan only changes when a payment fetched from Mollie says so. Nothing the browser sends can change it. The design and its reasons are in ADR 0008.
+
+Without a Mollie key, billing is off:
+- the Upgrade buttons say "Coming soon";
+- nobody can subscribe;
+- `users:plan` (below) is the way to try the paid features.
+
+**Mollie test mode only, until the product owner runs the live checklist below. Never put a `live_` key into a development or test environment; the app refuses one there.**
 
 ## How it works
 
-1. **Upgrade** in Settings (or on the Friends page) posts to `/billing/checkout`. The server makes one Stripe customer per person (stored in `billing_customers`, with the person's id in the customer's metadata) and a Checkout session in subscription mode for that customer, with `client_reference_id` set to the person's id, Stripe Tax, billing address and tax ID collection. The browser goes to Stripe.
-2. After paying, Stripe sends the person back to `Settings?checkout=done#plan`, which says "Finishing your upgrade…" and reloads the plan box every two seconds until the plan is paid (after 30 seconds it says Stripe is slow and keeps asking, every 10 seconds). Cancelling the Checkout returns to `?checkout=cancelled` ("nothing was charged").
-3. Stripe posts events to `/stripe/webhook`. The app checks the signature (`STRIPE_WEBHOOK_SECRET`, 5 minutes' tolerance), notes the event id in `stripe_events` and answers 200 at once; the work is a job (`billing.sync`) on the `billing` queue.
-4. The job reads **all of the customer's subscriptions from Stripe** (it doesn't trust the event's copy), stores them in `billing_subscriptions` and sets `users.plan`. Since every event leads to reading Stripe's current state, events that arrive twice, late or out of order end in the same, latest state. Each person's Stripe reads and writes take a lock in Postgres, so the last write is always from the last read.
-5. The person is found only through `billing_customers`, which only the signed-in person's own Checkout start writes. An event can't reach anyone else; a `client_reference_id` that doesn't match the customer's person is logged and ignored.
-6. Every hour (`billing.check`, `make scheduler`) the app reads Stripe again for paid subscriptions more than an hour past their period end (a lost renewal or cancellation event), processes events whose job was lost (received more than 15 minutes ago and not processed, up to 3 days back) and deletes processed events after 30 days.
+1. **Upgrade** (in Settings, or on the Friends page) posts to `/billing/checkout`. The server:
+   - makes the person's Mollie customer, or reuses it, outside any transaction and under an idempotency key, and stores it at once in `billing_customers`;
+   - creates a **first payment** (`sequenceType=first`) for the first period's price, with `metadata.user_id`, the purpose (`upgrade`) and the interval;
+   - sets a redirect to `Settings?payment=return#plan` and the webhook `…/billing/webhook`;
+   - sends the browser to Mollie's hosted checkout.
 
-**Manage billing** opens the Stripe customer portal (payment method, invoices, switching between monthly and yearly). **Cancel subscription** opens our own page with one button, "Cancel at the end of the period"; Paid stays until then, and "Keep my subscription" in Settings takes it back until that day.
+   The upgrade is refused while a subscription is live or a first payment is being processed. An open first payment for the same plan is reused; any other open one is cancelled first.
+2. **Back from the checkout**, paid or not (the redirect doesn't say), Settings queues a sync. While it waits, it says "Finishing your upgrade…" and reloads the plan box every two seconds.
+   - If the checkout was cancelled, failed or expired, Settings says "Nothing was charged" and offers Upgrade again.
+   - After two minutes without news it stops asking and says "This takes longer than usual. Refresh in a moment, or contact us."
+3. **Mollie posts `id=tr_…` to `/billing/webhook`** on every status change of a payment, a refund or a chargeback.
+   - The route checks the id's shape, queues `billing.SyncPayment` on the `billing` queue and answers 200, also for ids it doesn't know (Mollie expects that).
+   - The route is outside CSRF and the session, and is throttled to 600 calls a minute.
+   - A repeated call while its job is still waiting adds no second job.
+4. **The job fetches the payment from Mollie with our key.** It then finds the person through `billing_customers` (the payment's customer), and only through it. The payment's `metadata.user_id` is cross-checked; a mismatch is logged.
+   - **There is no signature on Mollie's webhooks. The fetch is the security:** a forged id finds nothing, and someone else's payment id only syncs that other customer's own person, from Mollie's own data.
+5. **The sync** reads the customer's subscriptions, payments and mandates from Mollie, outside any transaction and lock. It writes them under an optimistic version (`sync_version`); if someone else wrote in between, it reads again. Then it makes at most one change at Mollie per round and reads again:
+   - **A paid upgrade first payment without a subscription:** create the subscription on its mandate, for the same amount, starting one interval after the payment, with a webhook URL. The idempotency key is `subscription:<payment id>`, so repeated or concurrent calls make exactly one.
+   - **A paid first payment while a subscription is live** (two checkouts paid at once): refund it in full, log an error and record it for `/admin/people`. A second live subscription is cancelled at once.
+   - **A paid payment-method check (0.01 EUR):** refund it in full.
+   - **A new valid mandate from the newest first payment:** it replaces the subscription's mandate.
+   - **Past due beyond the grace:** cancel the subscription at Mollie.
+6. **The plan follows the payments** (`internal/billing.StandingOf`):
+   - The paid payments chain into periods. The first starts when it was paid; a renewal or make-up payment continues the period before it.
+   - `paid_until` is the end of the last paid period.
+   - The plan is Paid while `paid_until` is in the future. With a live subscription, it also stays Paid while the renewal is on its way, or for the grace after a failed payment or a chargeback.
+   - The result is stored in `billing_customers` (`paid_until`, `past_due_since`, `grace_ends`, `plan_paid_through`) and `users.plan`.
+7. **Every hour** (`billing.CheckSubscriptions`, `make scheduler`) the app:
+   - syncs the people whose paid-through date or grace has passed;
+   - processes webhook calls whose job was lost;
+   - re-reads 1/24 of all customers, so each is read once a day;
+   - expires hand-set plans whose `--until` day has passed;
+   - deletes processed webhook rows after 30 days.
 
-## Status → plan
+   A person whose sync keeps failing backs off, and the others go on.
 
-| Stripe status | Plan | Settings shows |
-| --- | --- | --- |
-| `active`, `trialing` | Paid | Billed monthly/yearly, the price, the next period's start |
-| `active` with `cancel_at_period_end` (or `cancel_at`) | Paid until that day | "Cancelled. You keep Paid until …" and "Keep my subscription" |
-| `past_due` | Paid | A notice: the last payment failed, update the payment method under Manage billing |
-| `unpaid` | Free | A notice: payments failed, Paid comes back with the next payment |
-| `incomplete` | Free | A notice: the first payment hasn't gone through |
-| `canceled`, `incomplete_expired` | Free | Upgrade again |
-| `paused` | Free | Upgrade (handled like an ended subscription) |
+### What each action does
 
-With several subscriptions (should not happen: Checkout is refused while one is live) the person is Paid if any of them gives Paid. A person with no subscription at all keeps whatever `users.plan` says (set with `users:plan`).
+| Action | Where | What happens at Mollie | Plan |
+| --- | --- | --- | --- |
+| Upgrade | Settings, Friends | First payment, then a subscription on its mandate, starting one interval later | Paid once the first payment is paid |
+| Cancel | Settings → "Cancel subscription" (our page, one button) | The subscription is deleted at once; nothing more is charged | Paid until `paid_until`, then Free |
+| Keep my subscription | Settings, after cancelling, until `paid_until` | A new subscription on the same mandate, starting at `paid_until`, at the old amount; nothing is charged now | Stays Paid |
+| Switch to yearly / monthly | Settings | The subscription is cancelled; a new one on the same mandate starts at `paid_until`, at the current configured price | Stays Paid; the new interval is charged from `paid_until` |
+| Change payment method | Settings | A first payment of 0.01 EUR at the checkout, refunded in full as soon as it is paid; its mandate then replaces the subscription's | Unchanged |
+| Update payment method (past due) | The notice in Settings | A first payment for the open period at the subscription's amount: it pays the period and gives the new mandate | Paid again, no gap |
 
-## Back on Free
+**Settings shows:**
+- the price and the interval;
+- the status;
+- "Paid until …" and the next payment date;
+- the payment method ("Visa ••4242", "SEPA DE…1234");
+- the actions above;
+- the past-due or paused notice;
+- the receipts.
 
-- Recommendations sent earlier to some people only keep their audience. New ones are public, and the recommend dialog says so again to someone whose default was "only these people".
-- The friends' combined feed becomes the preview card with an Upgrade button.
-- The stream goes back to Mosaic tiles. The chosen style is kept and comes back with Paid.
-- The default for new recommendations (Settings → Recommendations) is kept but not used.
-- The agent's daily cap is the free one from the next message.
+### Failed payments, chargebacks and refunds
+
+- **A failed renewal** (status `failed`, or a SEPA debit returned) makes the subscription past due. Settings shows "Payment failed" with **Update payment method**, and the plan stays Paid for the grace (`BILLING_GRACE`, 7 days from the failure). If nothing is paid by then, the app cancels the subscription at Mollie and the plan drops to Free.
+  - Mollie itself retries a failed SEPA debit, and may cancel the subscription after repeated failures or on some bank return codes.
+  - A later successful retry ends the past due by itself.
+  - If the person paid the period with Update payment method and Mollie's retry then succeeds too, the second payment extends the paid period instead of being refunded.
+- **A renewal that never comes** (no payment by `paid_until` + the grace) is treated the same way.
+- **A chargeback** follows the same path as a failure: past due from the chargeback, grace, then Free.
+  - A chargeback of the very first payment, with no subscription running yet beyond it, means Free at once.
+- **Refunds:**
+  - Refunds the app issues for duplicates and for the 0.01 EUR check don't touch the paid period.
+  - A refund of the only payment of a period, made in the Mollie dashboard, removes that period: Free at once, unless a live subscription's grace runs.
+  - Receipts of refunded or charged-back payments stay as they were. Credit notes are a follow-up.
+
+## Prices and VAT
+
+- **Prices** come from `BILLING_PRICE_MONTHLY` and `BILLING_PRICE_YEARLY`. They are decimal EUR amounts such as `4.90`, gross (VAT included), the same in every country, and at least 1.00. **A change applies to new subscriptions only:** a running subscription keeps the amount it was made with, and so does Keep. Switch interval uses the current price. Raising the price for existing subscribers would need a notice to them and new subscriptions; that isn't built.
+- **VAT** is worked out per payment from the gross price and stored in `billing_payments`:
+  - **The country**, with the first evidence available: the billing address Mollie has, the card's country, the IBAN's country, Mollie's detected country, else DE. Which one was used is stored as `vat_evidence`.
+  - **The rate**, from `internal/billing/vat_rates.json`: EU standard rates, DE 19% the default. `BILLING_VAT_RATES_FILE` replaces the table. A country outside the table is charged the default rate.
+  - **The tax:** gross × rate / (100% + rate), rounded half up. The net is gross minus tax.
+  - **Examples:** for 1.11 EUR, DE gives 0.18 tax and 0.93 net; AT gives 0.19 tax and 0.92 net.
+- **Questions for the tax adviser** (before going live):
+  1. Small-business status (§ 19 UStG) or regular VAT? If small business, the receipts must not show VAT, and the table needs a 0% setting.
+  2. OSS registration for sales to consumers in other EU countries, and from when. The 10,000 EUR threshold applies.
+  3. Is the evidence order above (billing address, card country, IBAN country, detected country) enough as the two pieces of non-contradictory evidence? Do we need to ask the person for their country?
+  4. Non-EU buyers are charged DE VAT today. Is that right, or should they be charged none?
+  5. B2B: no reverse charge and no VAT ID collection today. This is a follow-up if businesses buy.
+  6. Whether our receipts suffice as invoices (§ 14 UStG; small amounts up to 250 EUR under § 33 UStDV), and what credit notes need after a refund.
+
+## Receipts
+
+Mollie's Sales Invoices API isn't tied to payments or subscriptions, so the app writes its own receipts.
+
+- Each paid payment that counts (not the 0.01 EUR check) gets the next number from a single counter row, so the numbers have no gaps, even when payments are processed at once. The number is `BILLING_RECEIPT_PREFIX` + 6 digits, e.g. `NG-000042`.
+- The receipt is stored in `billing_receipts`. It stays when the account is closed; the user id is then set to null.
+- It is emailed in German and English on the `mail` queue, with:
+  - the amount, net, VAT rate and VAT;
+  - the country;
+  - the period;
+  - the seller's details (`BILLING_BUSINESS_*`).
+- Settings lists the receipts under "Receipts".
+- **The legal wording of the receipt mail is a placeholder** until the tax adviser confirms it (questions above) and phase 8 brings the legal texts.
 
 ## Environment
 
 | Variable | What |
 | --- | --- |
-| `STRIPE_KEY` | The publishable key. Not used by the server today (Checkout is a redirect); keep it for a later embedded form. |
-| `STRIPE_SECRET` | The secret key (`sk_test_…`/`sk_live_…`) or a restricted key (`rk_…`). Outside production only test keys are accepted. |
-| `STRIPE_WEBHOOK_SECRET` | The signing secret of the webhook endpoint (`whsec_…`). |
-| `STRIPE_PRICE_MONTHLY`, `STRIPE_PRICE_YEARLY` | The ids of the two recurring Prices (`price_…`). |
-| `STRIPE_PRICE_TTL` | How long the amounts read from Stripe are fresh (`1h`); after that they are served for up to a day while being read again in the background. |
-| `STRIPE_TERMS_CONSENT` | `true` asks for the terms of service in Checkout (needs a terms URL in the Stripe dashboard, below). |
-| `STRIPE_TIMEOUT` | Timeout of each Stripe API call (`20s`). |
-| `STRIPE_API_BASE` | Another address for the Stripe API, for the local fake (`make stripe-fake`). Refused in production. |
-| `AGENT_DAILY_MESSAGES_FREE`, `AGENT_DAILY_MESSAGES_PAID` | The agent's daily caps per plan (20, 100). `AGENT_DAILY_MESSAGES` is the old name of the free cap and still works. |
+| `MOLLIE_API_KEY` | The website profile's API key: `test_…` or `live_…`. Outside production only `test_` keys are accepted. |
+| `BILLING_PRICE_MONTHLY`, `BILLING_PRICE_YEARLY` | Gross EUR prices like `4.90`, at least 1.00. Placeholders in development (`1.11`, `11.11`). |
+| `BILLING_WEBHOOK_BASE_URL` | Where Mollie sends its webhook calls (`<base>/billing/webhook`). Empty: `APP_URL`. Mollie can't reach localhost (below). |
+| `BILLING_GRACE` | How long Paid lasts after a failed payment or a chargeback: `7d` (or a Go duration). |
+| `BILLING_BUSINESS_NAME`, `BILLING_BUSINESS_ADDRESS` | The seller on the receipts; required in production. The defaults are placeholders. |
+| `BILLING_BUSINESS_VAT_ID`, `BILLING_BUSINESS_EMAIL` | Optional lines on the receipts. |
+| `BILLING_RECEIPT_PREFIX` | The receipt numbers' prefix (`NG-`). |
+| `BILLING_VAT_RATES_FILE` | Another VAT table (JSON like `internal/billing/vat_rates.json`). |
+| `MOLLIE_TIMEOUT` | Timeout of each Mollie call in the background (`20s`, three tries). |
+| `MOLLIE_INTERACTIVE_TIMEOUT` | Timeout of each Mollie call while a person waits (`10s`, two tries). |
+| `MOLLIE_API_BASE` | Another API address, **only for the local fake** with a `test_` key. Refused in production, and with a live key everywhere. |
+| `AGENT_DAILY_MESSAGES_FREE`, `AGENT_DAILY_MESSAGES_PAID` | The agent's daily caps per plan (20, 100). |
 
-Billing is on when `STRIPE_SECRET`, `STRIPE_WEBHOOK_SECRET` and both prices are set. Some but not all of them is a mistake: the app logs a warning and keeps billing off, and in production refuses to start. Production also refuses `STRIPE_API_BASE`.
+Billing is on when `MOLLIE_API_KEY` and both prices are set.
+- Setting only some of them is a mistake. The app logs a warning and keeps billing off; in production it refuses to start.
+- Production also refuses a missing seller name or address, and any `MOLLIE_API_BASE`.
 
-## Stripe setup (test mode first, then live)
+The CI "Binaries start" step runs without any of these, so billing is off there.
 
-Do this once in test mode, try it, then again in live mode with the live keys. Test and live have separate products, prices, webhook endpoints and portal settings.
+## Mollie dashboard setup (test mode first)
 
-1. **Product and prices.** Products → Add product, "NewsGeister Paid". Add two recurring prices in EUR: monthly and yearly, with tax behaviour **inclusive** (the price shown is what people pay, as is usual for consumers in the EU). The amounts are the product owner's decision; the app shows whatever the Price says. Copy the two `price_…` ids into `STRIPE_PRICE_MONTHLY` and `STRIPE_PRICE_YEARLY`.
-2. **Stripe Tax.** Settings → Tax: turn on Stripe Tax, add the origin address and the registrations (Germany, and the EU OSS registration once sales abroad pass the threshold). Set the product's tax code to "Software as a service – electronically supplied services". Checkout sets `automatic_tax`, collects the billing address and offers a VAT ID field for businesses.
-3. **Webhook endpoint.** Developers → Webhooks → Add endpoint: `https://<your host>/stripe/webhook`, with these events:
-   - `checkout.session.completed`
-   - `customer.subscription.created`
-   - `customer.subscription.updated`
-   - `customer.subscription.deleted`
-   - `invoice.paid`
-   - `invoice.payment_failed`
-
-   Copy its signing secret into `STRIPE_WEBHOOK_SECRET`. Other events are answered 200 and ignored.
-4. **Customer portal.** Settings → Billing → Customer portal: allow updating the payment method and billing address, showing invoices, and switching between the two prices (add both to the product catalogue of the portal). Turn **off** cancellation in the portal (cancelling is on our own page, so it always ends at the period end and is easy to find), or allow it only "at the end of the billing period". Set the return link to `https://<your host>/settings`.
-5. **Terms and the immediate start.** Settings → Public details: add the terms of service URL, which Checkout needs for `STRIPE_TERMS_CONSENT=true` (set it to `false` until there is one). The line above the pay button ("Your subscription starts right away …", `billing.SubmitMessage`) is a placeholder; the wording for the consent to the service starting at once, and the loss of the withdrawal right that goes with it, needs a lawyer's text.
-6. **Emails.** Settings → Customer emails: turn on receipts for successful payments and the emails for failed payments, so people are told by Stripe.
-7. **Keys.** Developers → API keys: copy the secret key (or make a restricted key with write access to Customers, Checkout Sessions, Customer portal and Subscriptions, and read access to Prices) into `STRIPE_SECRET`, the publishable key into `STRIPE_KEY`.
-8. Run a worker that works the `billing` queue (`make worker` does) and the scheduler.
+1. **Account and website profile.** Sign up at mollie.com and finish the onboarding: company details, bank account and identity. Add a website profile for the app's domain. Test mode works before the onboarding is done; live payments need it finished.
+2. **Payment methods.** In the profile, turn on the methods people should use.
+   - Recurring payments work with **cards** and **SEPA Direct Debit**.
+   - The first payment can also be iDEAL, Bancontact, EPS, giropay successors and the like; these give a SEPA mandate for the renewals.
+   - Turn on SEPA Direct Debit too, or renewals after a non-card first payment can't be charged.
+   - Credit cards need Mollie's approval for recurring use; check the profile's status.
+3. **API key.** Developers → API keys: copy the **test** key (`test_…`) into `MOLLIE_API_KEY`. Keep the live key for the live checklist.
+4. **Webhooks.** There is nothing to register: the app sends the webhook URL with each payment and subscription. Make sure `APP_URL` (or `BILLING_WEBHOOK_BASE_URL`) is the public HTTPS address.
+5. **Emails.** Mollie can email the customer on some events. Our own receipts are the ones that count; leave Mollie's off or on, as the product owner prefers.
+6. Run a worker for the `billing` and `mail` queues (`make worker` does) and the scheduler.
 
 ## Trying it locally
 
-**With Stripe test keys and the Stripe CLI** (the real flow):
+**With a Mollie test key** (the real API in test mode):
+- Mollie can't call `localhost`, so expose the app through a tunnel, for example `cloudflared tunnel --url http://localhost:8000` or `ngrok http 8000`. Set `BILLING_WEBHOOK_BASE_URL` to the tunnel's HTTPS address.
+- Without a tunnel, the return to Settings still syncs the payment, so the upgrade works. Later changes (renewals, failures, chargebacks) then only show after the hourly check or the next return.
+- Mollie's test checkout lets you pick each outcome (paid, failed, canceled, expired, and for cards also chargeback later in the dashboard).
+- Subscriptions in test mode don't renew by themselves before their start date. Use the dashboard's test tools where they exist, or the fake.
+
+**Without a key, with the fake Mollie** (`internal/billing/molliefake`, the one the tests use):
 
 ```shell
-stripe login
-stripe listen --forward-to localhost:8000/stripe/webhook \
-  --events checkout.session.completed,customer.subscription.created,customer.subscription.updated,customer.subscription.deleted,invoice.paid,invoice.payment_failed
+make mollie-fake    # prints the lines for .env; APP_ENV=local
 ```
 
-Put the `whsec_…` it prints into `STRIPE_WEBHOOK_SECRET`, the test secret key and the two test price ids into `.env`, restart `make dev`, and upgrade in Settings with the card `4242 4242 4242 4242` (any future date, any CVC). Other test cards: `4000 0000 0000 0341` (attaches, then fails: past due on the next invoice), `4000 0025 0000 3155` (asks for 3-D Secure). To try the end of a period, use a [test clock](https://docs.stripe.com/billing/testing/test-clocks) on a test customer, or `stripe trigger` for single events.
+Put the printed lines into `.env` and restart the web server and the worker.
+- **Upgrade** goes to the fake's checkout page, which says nothing is charged. Its buttons pay with a German card, an Austrian card or a Dutch iDEAL/SEPA account, fail the payment, or cancel it.
+- The fake calls the app's webhook with only the payment's id, as Mollie does.
+- `/admin/people` links each customer to the fake's dashboard page. There you can renew the subscription (paid), fail the renewal, or charge back a payment.
+- The prices are made up (1.11 EUR a month, 11.11 EUR a year).
+- The fake keeps everything in memory. After a restart, the app's rows point at customers the fake doesn't know: run `make migrate-fresh` or delete the `billing_*` rows.
 
-**Without keys, with the fake Stripe** (`internal/billing/stripefake`, the one the tests use):
+## Live-run checklist (product owner, before charging anyone)
 
-```shell
-make stripe-fake    # prints the lines for .env; APP_ENV=local
-```
-
-Put the printed lines into `.env`, restart the web server and the worker. Upgrade goes to a page of the fake that says "Nothing is charged"; its button "pays" and posts the signed events to the app. "Manage billing" opens the fake's portal, where you can fail the next payment, give up retrying, cancel at the period end or jump to the period end. Its prices are made up (€1.11 a month, €11.11 a year). It keeps everything in memory, so restart it and you start over (the app's rows then point at customers the fake doesn't know; `make migrate-fresh` or delete the `billing_*` rows).
+1. **Prices:** the final gross prices are decided and set in production's `BILLING_PRICE_MONTHLY` and `BILLING_PRICE_YEARLY`.
+2. **Tax adviser:** the questions in "Prices and VAT" are answered. The VAT table and the receipt wording are adjusted (receipt mail: `billing/receipts.go`).
+3. **Seller details:** `BILLING_BUSINESS_NAME`, `_ADDRESS`, `_VAT_ID` and `_EMAIL` are set to the real details.
+4. **Mollie:** onboarding is finished; cards (with recurring approval) and SEPA Direct Debit are active on the profile.
+5. **Production config:** `MOLLIE_API_KEY=live_…`, no `MOLLIE_API_BASE`, `APP_URL` is the public HTTPS address, and the worker (`billing`, `mail`) and the scheduler run.
+6. **A real card test payment:** upgrade with a real card at the monthly price. Then check:
+   - the plan is Paid;
+   - Settings shows "Paid until" one month ahead and "Visa ••1234" (or similar);
+   - the receipt mail arrives with the right VAT;
+   - the Mollie dashboard shows the customer, the mandate and one subscription starting in a month.
+7. **A real SEPA test payment:** upgrade a second account with a bank method (iDEAL, or a first payment that gives a SEPA mandate). Then check the same points, with "SEPA DE…1234".
+8. **Change payment method** on one of them: 0.01 EUR is charged and refunded at once, and the subscription shows the new mandate in the dashboard.
+9. **Switch** one to yearly: the dashboard shows the monthly subscription cancelled and a yearly one starting at the old paid-until date.
+10. **Cancel and Keep** one: cancelling deletes the subscription in the dashboard and Settings says "You keep Paid until …"; Keep makes a new subscription starting on that date.
+11. **Refund** both test payments in the dashboard. Both accounts drop to Free at once (only payment of its period), and `/admin/people` shows it.
 
 ## `users:plan`
 
 ```shell
-go run . users:plan lea paid
-go run . users:plan lea free
+go run . users:plan lea paid                  # until taken back
+go run . users:plan lea paid --until 2027-03-31
+go run . users:plan lea free                  # takes a hand-set plan back
 ```
 
-Puts an account on a plan without Stripe, for testing and for gifts. It refuses an account with a live Stripe subscription ("has a Stripe subscription, which sets their plan"), unless `--force`: then the change lasts until Stripe next reports on the subscription (an event or the hourly check). To end a paid subscription, cancel it in Stripe.
+- Sets a plan by hand (`users.plan_override`), for testing and for gifts. While it is set, it wins over Mollie.
+- `free` takes it back; the plan is then whatever the Mollie payments give.
+- An account with a live Mollie subscription needs `--force` for a hand-set paid plan, since it pays already.
+- To end a paid subscription, cancel it in Settings or in the Mollie dashboard.
 
 ## Admin
 
-`/admin/people` lists every account with its plan, the newest subscription (status, monthly or yearly, period end, cancelled) and a link to the customer in the Stripe dashboard (the test dashboard with a test key), with the number of paid people. Filter by handle prefix or paid only.
+`/admin/people` lists every account with:
+- its plan (and whether it was set by hand, until when);
+- the subscription's status and interval;
+- "Paid until";
+- a failed payment;
+- refunded duplicates;
+- a link to the customer in the Mollie dashboard.
+
+It also shows the number of paid people. You can filter by handle prefix or paid only. The list pages by id, with no page cap.
 
 ## Closing an account
 
-`billing.CloseAccount` cancels live subscriptions at once and deletes the billing rows; `billing_customers` and `billing_subscriptions` keep a user from being deleted until it ran (`on delete restrict`). Account deletion (a later phase) must call it first. Invoices stay in Stripe, which keeps them for the tax retention period.
+`billing.CloseAccount`:
+- reads the live state from Mollie;
+- cancels every live subscription and every open first payment there;
+- then deletes the billing rows.
+
+`billing_customers`, `billing_subscriptions` and `billing_payments` keep a user from being deleted until it has run (`on delete restrict`). Account deletion (a later phase) must call it first. Receipts stay (their user id becomes null), and Mollie keeps its own records.
+
+## An email change
+
+When a person confirms a new email address, a job on the `billing` queue updates the email of their Mollie customer.
 
 ## Tests and benchmarks
 
-`go test ./internal/billing/... ./internal/domain ./tests/feature -run 'Billing|Checkout|Webhook|Subscribe|Plan|Entitlements'` runs the billing tests against the fake Stripe (an `httptest` server and events signed with a test secret); nothing reaches the internet.
+The billing tests run against the fake Mollie (an `httptest` server); nothing reaches the internet:
+
+```shell
+go test ./internal/billing/... ./internal/domain ./tests/feature -run 'Billing|Checkout|Upgrade|Webhook|Subscri|Receipt|Payment|Charge|Cancel|Switch|Mollie|Plan|Entitlements'
+go test -race ./internal/billing/... ./billing/...
+```
+
+To run the benchmarks:
 
 ```shell
 docker compose exec postgres createdb -U postgres newsgeister_billing_bench
@@ -122,4 +244,8 @@ BILLING_BENCH_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5436/newsgeist
 docker compose exec postgres dropdb -U postgres newsgeister_billing_bench
 ```
 
-measures the webhook's answer and Settings with the price cached (p95 targets below 50 ms). `TestPresentationStreamBenchmark` measures `GET /stream` in each presentation style on the stream benchmark's database (`docs/how-to/stream.md`).
+They measure:
+- the webhook's answer;
+- Settings for a payer and for a free person.
+
+Both have a p95 target below 50 ms. `TestPresentationStreamBenchmark` measures `GET /stream` in each presentation style on the stream benchmark's database (`docs/how-to/stream.md`).

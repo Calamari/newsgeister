@@ -30,7 +30,7 @@ UI concepts: [`designs/`](designs/) (stream, sources, add a source, friends, sta
 
 Entitlements are checked in one place (`internal/domain.Plan.Entitlements`, read through `User.Entitlements(ctx)`), so plan contents can change without touching features.
 
-Paid is a Stripe subscription, monthly or yearly, at prices set in Stripe; the app shows the amounts of the two Price objects. Stripe Checkout starts it, the customer portal manages payment methods and invoices, and cancelling is on our own page (one button, at the end of the period). The plan changes only through Stripe's webhook, which reads the subscription back from Stripe (ADR 0008, `docs/how-to/billing.md`). Back on Free, earlier recipients-only recommendations keep their audience, the stream returns to Mosaic (the chosen style is kept), and the friends' feed becomes its preview. Without Stripe keys billing is off and `users:plan` sets plans.
+Paid is a Mollie subscription, monthly or yearly, at gross EUR prices from the configuration (`BILLING_PRICE_MONTHLY`, `BILLING_PRICE_YEARLY`, VAT included, the same everywhere). The upgrade is a first payment at Mollie's hosted checkout; once it is paid, the app makes the subscription on the mandate it gave. Cancel, Keep, switching between monthly and yearly and changing the payment method are our own pages in Settings, and so are the receipts (our own, numbered without gaps, VAT per payment). The plan is derived from the payments as Mollie reports them: Paid until the end of the last paid period, plus a 7-day grace after a failed payment or a chargeback while the subscription runs. Mollie's webhook carries only an id; the app fetches the payment with its own key (ADR 0008, `docs/how-to/billing.md`). Back on Free, earlier recipients-only recommendations keep their audience, the stream returns to Mosaic (the chosen style is kept), and the friends' feed becomes its preview. Without a Mollie key billing is off and `users:plan` sets plans.
 
 ## 3. The principle that keeps it affordable
 
@@ -55,13 +55,13 @@ Agent rules that name a *semantic category* ("turn down funding announcements") 
 - **PostgreSQL** with **pgvector** for data, job queue and embeddings (ADR 0002).
 - **Object storage** (S3-compatible) for raw HTML, images, PDFs.
 - **Model providers** behind our own gateway: an LLM (summaries, Agent), **Laya** (self-hosted decision model, runs as its own container), an embedding model (ADR 0003, ADR 0007).
-- **Stripe** for billing, an email provider for digests and invites.
+- **Mollie** for payments (billing logic is ours), an email provider for digests, invites and receipts.
 
 ```
                     ┌──────────────────────── cmd/web (Laravel Go) ───────────────────────┐
   Browser ─────────▶│ routing, Inertia + React pages, auth, social login, policies,         │
   (Inertia/React)   │ Stream, Sources, Friends, Stats, Agent, Settings, /@handle/recommends │
-                    │ admin: source health, eval curation · Stripe webhooks · Reverb        │
+                    │ admin: source health, eval curation · Mollie webhook · Reverb         │
                     └───────────────┬──────────────────────────────────────────────────────┘
                                     │  (shared internal/ packages, one Go module)
               ┌─────────────────────┴─────────────────────┐
@@ -77,7 +77,7 @@ Agent rules that name a *semantic category* ("turn down funding announcements") 
                     Object storage (S3-compatible)                           │ PDFs, stats rollups               │
                     raw HTML (short retention), images, PDFs ◀───────────────┴───────────────────────────────────┘
 
-  Laya container (decisions, HTTP) · External: LLM, embeddings via internal/ai · Stripe · email provider
+  Laya container (decisions, HTTP) · External: LLM, embeddings via internal/ai · Mollie · email provider
 ```
 
 The fetcher is its own binary from day one so it can later run on other machines and IPs without a rewrite.
@@ -90,7 +90,7 @@ cmd/
   worker/       queue consumers + workflows
   fetcher/      crawler loop
   eval/         eval runner (CLI)
-  stripefake/   a fake Stripe for trying billing locally (not built into bin/)
+  molliefake/   a fake Mollie for trying billing locally (not built into bin/)
 internal/       ── no Laravel Go imports below this line ──
   domain/       Source, Item, Signals, Label, Rule, User, Connection, Recommendation, Plan …
   ingest/       discovery, fetching, extraction, dedup
@@ -101,7 +101,7 @@ internal/       ── no Laravel Go imports below this line ──
   policy/       visibility: who may see what of whom
   evals/        eval set storage, metrics, runs
   store/        Postgres repositories (adapters for the interfaces their consumers define, e.g. ingest.Store)
-  billing/      the Stripe calls the app makes (stripe-go), webhook signatures; stripefake/ for tests
+  billing/      Provider interface, a thin Mollie client, StandingOf (payments → paid-through), VAT; molliefake/ for tests
 main.go, bootstrap/, routes/, handlers/, jobs/, commands/, models/, …
                 Laravel Go glue at the module root, as the framework expects
                 (the Go module is named `app`; there is no app/ directory)
@@ -284,7 +284,7 @@ the sender sees "sent" either way, and nothing on their side differs (no account
 
 ```
 users(id, handle citext unique, email, email_hmac, password, provider, provider_id, is_admin, plan,
-      settings jsonb, …)
+      plan_override, plan_override_until, settings jsonb, …)
 handle_reservations(handle citext, user_id, reserved_until)                    -- old handles, 90 days
 user_tastes(user_id, vector vector(1024), votes, updated_at)                    -- the taste vector
 connections(from_user_id, to_user_id, kind, status[pending|accepted|declined|blocked],
@@ -347,12 +347,20 @@ reports(id, reporter_id, recommendation_id, comment_id, target[note|comment], sn
         reason, status[open|hidden|dismissed], handled_by, handled_at, created_at)
       -- recommendation_id and comment_id are set null when those go; snapshot keeps the text
 
-billing_customers(user_id pk, stripe_customer_id unique, created_at)          -- one Stripe customer per person, made at Checkout
-billing_subscriptions(id, user_id, stripe_subscription_id unique, stripe_customer_id, status, price_id,
-                      interval, current_period_end, cancel_at_period_end, cancel_at, created_at, updated_at)
-      -- Stripe's state as last read back; users.plan follows it. Both tables keep a user from
+billing_customers(user_id pk, provider, provider_customer_id, dashboard_url, paid_until, past_due_since,
+                  grace_ends, plan_paid_through, payment_method, sync_version, synced_at, …)
+      -- one Mollie customer per person, made at the first upgrade; the standing as last derived
+billing_subscriptions(id, user_id, provider, provider_subscription_id, provider_customer_id, status, interval,
+                      amount_cents, currency, mandate_id, start_date, next_payment_date, canceled_at, …)
+billing_payments(id, user_id, provider, provider_payment_id, provider_subscription_id, sequence_type, purpose,
+                 status, amount_cents, refunded_cents, charged_back_cents, method, mandate_id, paid_at,
+                 period_start, period_end, vat_country, vat_evidence, vat_rate_basis_points, net_cents, tax_cents, …)
+      -- Mollie's state as last read back; users.plan follows it. These tables keep a user from
       -- being deleted until billing.CloseAccount ran (on delete restrict)
-stripe_events(id pk, type, stripe_customer_id, received_at, processed_at)    -- webhook ids, 30 days
+billing_receipt_numbers(id = 1, last)                                          -- the gap-free receipt counter
+billing_receipts(id, number unique, user_id → set null, email, amounts, vat, period, paid_at)  -- kept for the books
+billing_duplicates(id, user_id, provider, kind[payment|subscription], provider_object_id, kept_object_id, refund …)
+billing_events(provider, id, kind, deliveries, processed, received_at, processed_at)  -- webhook calls, 30 days
 events(user_id, item_id, kind[impression|open|vote|save|unsave|recommend], at, meta)  -- partitioned by month
 stats_daily(user_id, day, source_id, arrived, shown, opened, liked, disliked, signal sums …)  -- rollups for Stats
 stats_rollups(id, rolled_until, events_until)                                  -- how far the rollup got
@@ -374,7 +382,7 @@ ai_calls(id, task, provider, model, input_tokens, output_tokens, cost, latency_m
 
 - **Hosting**: any Linux server or Laravel Cloud. Fetchers are stateless and can run anywhere that reaches Postgres.
 - **Redis**: only when a measured need appears.
-- **Billing**: `stripe-go`, Stripe Checkout, the customer portal and Stripe Tax; the webhook queues a job on the `billing` queue that reads the customer's subscriptions back from Stripe and sets `users.plan`; an hourly check catches lost events (ADR 0008).
+- **Billing**: Mollie through our own thin client (`internal/billing`); `POST /billing/webhook` (id only, no signature, throttled) queues a job on the `billing` queue that fetches the payment, then the customer's subscriptions, payments and mandates from Mollie, and sets `users.plan`; no Mollie call runs inside a transaction. An hourly check syncs people whose paid period or grace ended, processes calls whose job was lost and re-reads every customer once a day. Receipts go out on the `mail` queue. `make mollie-fake` serves a fake Mollie for local runs (ADR 0008).
 - **Email**: Laravel Go notifications; morning digest as a workflow per user, timed to their timezone. Laravel Go v0.3 has no SMTP mailer (only Resend, SES, log, failover), so local dev uses the `log` mailer; production picks Resend or SES.
 - **Scheduler**: Laravel Go's task scheduler (`schedule:work`) for periodic jobs (rollups, cleanup of expired invites). Crawling stays on `sources.next_fetch_at` (ADR 0002).
 - **PDF**: Typst or headless Chromium in a worker.
