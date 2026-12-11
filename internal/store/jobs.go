@@ -44,8 +44,11 @@ type QueueCounts struct {
 // reservation older than lease has lapsed, as the database driver sees
 // it.
 //
-// It reads no payload: the totals come from jobs_queue_id_index, the
-// running jobs from jobs_reserved_index and the delayed ones from
+// It reads no payload, and leaves a worker's updates of a job HOT (no
+// B-tree index holds reserved_at): the totals come from
+// jobs_queue_id_index; the running jobs from jobs_reserved_brin, a BRIN
+// index on reserved_at, which points at the few pages where a worker
+// renewed a reservation within the lease; the delayed jobs from
 // jobs_delayed_index (a job due later was dispatched with a delay or
 // released with a backoff: its available_at is after its created_at, and
 // no worker holds it). Waiting is the rest. The oldest waiting job is the
@@ -55,18 +58,21 @@ func (s *Store) QueueCounts(ctx context.Context, now time.Time, lease time.Durat
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		with totals as (
 			select queue, count(*) as n from jobs group by queue
-		), reserved as (
-			select queue, count(*) filter (where reserved_at > $2) as running
-			from jobs where reserved_at is not null group by queue
+		), running as (
+			select queue, count(*) as n from jobs where reserved_at > $2 group by queue
 		), delayed as (
 			select queue, count(*) as n from jobs where available_at > created_at and available_at > $1 group by queue
 		), j as (
-			select t.queue, coalesce(r.running, 0) as running, coalesce(d.n, 0) as delayed,
-				t.n - coalesce(r.running, 0) - coalesce(d.n, 0) as waiting,
+			select t.queue, coalesce(r.n, 0) as running, coalesce(d.n, 0) as delayed,
+				t.n - coalesce(r.n, 0) - coalesce(d.n, 0) as waiting,
+				-- The range on queue makes the order (queue, id), which only
+				-- jobs_queue_id_index gives: with queue = the planner may
+				-- walk jobs_pkey instead, through every queue's jobs.
 				(select o.available_at from jobs o
-					where o.queue = t.queue and ((o.reserved_at is null and o.available_at <= $1) or o.reserved_at <= $2)
-					order by o.id limit 1) as oldest
-			from totals t left join reserved r on r.queue = t.queue left join delayed d on d.queue = t.queue
+					where o.queue >= t.queue and o.queue <= t.queue
+						and ((o.reserved_at is null and o.available_at <= $1) or o.reserved_at <= $2)
+					order by o.queue, o.id limit 1) as oldest
+			from totals t left join running r on r.queue = t.queue left join delayed d on d.queue = t.queue
 		), f as (
 			select queue, count(*) as failed, count(*) filter (where failed_at >= $3) as failed24h
 			from failed_jobs group by queue
