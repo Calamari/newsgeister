@@ -95,8 +95,8 @@ and leave `digest` out of the other workers' `--queue` lists, so no other worker
 
 ## Trying it locally
 
-- **Preview:** `make digest-preview handle=mara [language=de]` sends the person's digest now through the `log` mailer, recording nothing. Signed in, `/dev/mail/digest` shows the same as a page (`?format=text`, `?language=de`); local only.
-- **A real send:** turn it on in Settings, then make it due: `update digest_settings set next_digest_at = now() at time zone 'utc' where user_id = …`. With `make scheduler` and `make worker` running, the worker's log shows the mail within a minute.
+- **Preview:** `make digest-preview handle=mara [language=de]` sends the person's digest now, recording nothing: to Mailpit (http://127.0.0.1:8125) when the app sends there, otherwise to the `log` mailer, never to a real inbox. Signed in, `/dev/mail/digest` shows the same as a page (`?format=text`, `?language=de`); local only.
+- **A real send:** turn it on in Settings, then make it due: `update digest_settings set next_digest_at = now() at time zone 'utc' where user_id = …`. With `make scheduler` and `make worker` running, the mail is in Mailpit within a minute (in the worker's log with `MAIL_MAILER=log`).
 - **A fake clock:** `go run . digest:run --at=2027-03-28T05:30:30Z` runs the scheduler once at that time and sends what it queued in the same process. It and `digest:preview` run only with `APP_ENV=local` or `testing`; anywhere else, staging included, they are refused (the scheduler sends the digests there). Example, the Berlin switch to summer time: set `next_digest_at = '2027-03-27 06:30'`, `next_digest_day = '2027-03-27'` for a person at 07:30 Europe/Berlin, run `--at=2027-03-27T06:30:30Z`; `next_digest_at` moves to `2027-03-28 05:30` (07:30 CEST). The stories come from the real database, so a future date usually gives `skipped nothing_new`.
 - **Tests:** `go test ./tests/feature -run Digest` (mail goes to a fake), `go test ./internal/digest`.
 

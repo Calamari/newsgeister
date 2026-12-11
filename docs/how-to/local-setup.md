@@ -18,7 +18,7 @@ make seed      # the seed news feeds
 make dev       # web on http://127.0.0.1:8000, queue worker, Vite; reloads on changes
 ```
 
-To collect articles, run `make fetcher` (or `make fetch-once`) next to it; see `docs/how-to/ingest.md`. `make dev` runs one worker for account mail, billing, discovery and ingest: run `make scoring` next to it for signals, embeddings and summaries (`docs/how-to/scoring.md`, keys `VOYAGE_API_KEY` and `NEWSGEISTER_ANTHROPIC_API_KEY` or `ANTHROPIC_API_KEY`). The admin pages are at http://127.0.0.1:8000/admin/sources. They are for signed-in admins: sign up at http://127.0.0.1:8000/register, open the verification link that the queue worker writes to its log (`log` mailer), then run `laravel users:make-admin <handle>` (see `docs/how-to/accounts.md`).
+To collect articles, run `make fetcher` (or `make fetch-once`) next to it; see `docs/how-to/ingest.md`. `make dev` runs one worker for account mail, billing, discovery and ingest: run `make scoring` next to it for signals, embeddings and summaries (`docs/how-to/scoring.md`, keys `VOYAGE_API_KEY` and `NEWSGEISTER_ANTHROPIC_API_KEY` or `ANTHROPIC_API_KEY`). The admin pages are at http://127.0.0.1:8000/admin/sources. They are for signed-in admins: sign up at http://127.0.0.1:8000/register, open the verification email in Mailpit at http://127.0.0.1:8125, then run `laravel users:make-admin <handle>` (see `docs/how-to/accounts.md`).
 
 `make help` lists every target. `make stop` stops the app processes started through make (`dev`, `web`, `worker`, `fetcher`, `scoring`) and then the containers.
 
@@ -31,8 +31,8 @@ Host ports are set in `.env` (`FORWARD_*_PORT`) and avoid the usual defaults. If
 | Postgres 17 + pgvector | 5436 | `DATABASE_URL`, user/password `postgres`, database `newsgeister`. `make psql` opens a shell. |
 | MinIO S3 API | 9100 | `AWS_ENDPOINT`, bucket `newsgeister` (created by `minio-setup`) |
 | MinIO console | 9101 | http://127.0.0.1:9101, user `newsgeister` / `newsgeister-secret` |
-| Mailpit SMTP | 1125 | Not used yet: Laravel Go has no SMTP mailer, mail goes to the log (`MAIL_MAILER=log`) |
-| Mailpit UI | 8125 | http://127.0.0.1:8125 |
+| Mailpit SMTP | 1125 | Receives every email the app sends (`MAIL_MAILER=smtp`, `MAIL_HOST=127.0.0.1`, `MAIL_PORT=1125`, `MAIL_ENCRYPTION=none` in `.env.example`) and delivers nothing onward |
+| Mailpit UI | 8125 | http://127.0.0.1:8125: the emails with their headers; `/api/v1/messages` for scripts (`docs/how-to/mail.md`) |
 | Laya | 8706 | `LAYA_URL`; decision model for the signals (`docs/how-to/scoring.md`); started by `make laya` only |
 
 `make logs` follows the container logs. Data lives in the `newsgeister_postgres`, `newsgeister_minio` and `newsgeister_laya_models` volumes; `docker compose down -v` deletes them.

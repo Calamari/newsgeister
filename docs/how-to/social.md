@@ -84,7 +84,7 @@ Required in production and must differ from `APP_KEY` (the app refuses to start 
 
 ### In development
 
-`MAIL_MAILER=log` writes invite emails, with their headers and recipient, to the worker's log. That's the one place a plain address appears, and only in development; production sends through Resend.
+Invite emails go to Mailpit (http://127.0.0.1:8125, `docs/how-to/mail.md`), where their headers (`List-Unsubscribe`, `List-Unsubscribe-Post`) show. With `MAIL_MAILER=log` the worker's log has them, with the recipient: the one place a plain address appears, and only in development.
 
 ## Limits
 
