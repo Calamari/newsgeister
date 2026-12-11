@@ -342,3 +342,11 @@ The Stripe build's review (1 blocker, 2 majors, 8 minors) shaped the Mollie desi
 - **The `MethodChange` comment** said Mollie required a 0.01 EUR amount; Mollie takes a zero amount for card and PayPal first payments, which is what the app does now.
 - **"Production refuses misconfigured billing"** missed a test key in production; it is refused now, and the CI checks it.
 - **The benchmarks were in-process** (the test client, no HTTP server, no session) but read as if over HTTP. They are now labelled, and the HTTP numbers are measured separately with `httpbench` against the binaries.
+
+### Accepted by the coordinator after the fix round
+
+- **Closing an account refunds only payments without a receipt** (money that bought no service). A period already paid and receipted isn't refunded pro rata. This is the common practice and the default until the product owner decides otherwise; it is listed under "What the product owner should look at".
+- **Mollie-side cancellations and mandate revocations reach Settings within a day** (daily sweep), because Mollie sends no webhook for them. Accepted: the plan itself is derived from the paid-through date, so nobody gets features they didn't pay for.
+- **Switching to SEPA from Settings with nothing owed** isn't possible (a SEPA mandate needs a first payment). Accepted; SEPA is offered at the next payment.
+- **Nothing ran against the real Mollie.** The "Turn on billing" checklist in `docs/how-to/billing.md` is the first real test, including the €0 method change.
+- **Stream p95 tail at the default `GOGC`.** Same as on main; phase 8.
