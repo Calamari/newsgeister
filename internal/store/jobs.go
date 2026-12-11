@@ -1,8 +1,15 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -163,36 +170,167 @@ func (s *Store) FailedJobs(ctx context.Context, queue string, before int64, limi
 	return jobs, rows.Err()
 }
 
-// FailedJobIDs lists the job IDs of a queue's failed jobs, oldest first,
-// for "Retry all".
-func (s *Store) FailedJobIDs(ctx context.Context, queue string, limit int) ([]string, error) {
-	rows, err := s.db(ctx).QueryContext(ctx, `select job_id from failed_jobs where queue = $1 order by id limit $2`, queue, limit)
+// LastFailedJob is the highest failed_jobs row id of a queue, 0 when it
+// has none. "Retry all" retries up to the row that was last when it
+// started: a retried job that fails again comes back under a higher id,
+// and must wait for the next press.
+func (s *Store) LastFailedJob(ctx context.Context, queue string) (int64, error) {
+	var last int64
+	err := s.db(ctx).QueryRowContext(ctx, `select coalesce(max(id), 0) from failed_jobs where queue = $1`, queue).Scan(&last)
+
+	return last, err
+}
+
+// FailedJobRef is a failed job's row id and job ID.
+type FailedJobRef struct {
+	ID    int64
+	JobID string
+}
+
+// FailedJobsBetween lists a queue's failed jobs with a row id after after
+// and up to upTo, oldest first: one page of "Retry all", which passes the
+// last id of the page before as after, so no row is read twice.
+func (s *Store) FailedJobsBetween(ctx context.Context, queue string, after, upTo int64, limit int) ([]FailedJobRef, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select id, job_id from failed_jobs
+		where queue = $1 and id > $2 and id <= $3
+		order by id limit $4`,
+		queue, after, upTo, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	ids := []string{}
+	refs := []FailedJobRef{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var r FailedJobRef
+		if err := rows.Scan(&r.ID, &r.JobID); err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
+		refs = append(refs, r)
 	}
 
-	return ids, rows.Err()
+	return refs, rows.Err()
 }
 
-// RestoreFailedJob puts a failed job back into failed_jobs after a retry
-// that took it out couldn't push it onto its queue.
-func (s *Store) RestoreFailedJob(ctx context.Context, jobID, connection, queue string, payload []byte, message string, failedAt time.Time) error {
-	_, err := s.exec(ctx, `
-		insert into failed_jobs (job_id, connection, queue, payload, error, failed_at) values ($1, $2, $3, $4, $5, $6)
-		on conflict (job_id) do nothing`,
-		jobID, connection, queue, string(payload), message, failedAt.UTC())
+// ErrOtherConnection is a failed job of a queue connection other than
+// the jobs table: RetryFailedJob can't put it back.
+var ErrOtherConnection = errors.New("store: the failed job belongs to another queue connection than the jobs table")
 
-	return err
+// RetriedJob is a failed job that RetryFailedJob put back.
+type RetriedJob struct {
+	JobID string
+	Name  string
+	Queue string
+}
+
+// RetryFailedJob moves the failed job back into the jobs table, due now,
+// with a fresh dispatch time and no attempts, as the queue's own retry
+// does. found is false, with no error, when there is no such failed job
+// (anymore).
+//
+// The move is one statement: the failed_jobs row is deleted and the jobs
+// row inserted together or not at all, so a job is never lost between
+// the two, nor pushed twice when two admins press Retry at once (the
+// second delete finds no row). connection is the name of the queue
+// connection that uses the jobs table; a job of another connection is
+// ErrOtherConnection.
+func (s *Store) RetryFailedJob(ctx context.Context, jobID, connection string, now time.Time) (job RetriedJob, found bool, err error) {
+	var conn, payload string
+	err = s.db(ctx).QueryRowContext(ctx,
+		`select connection, queue, payload from failed_jobs where job_id = $1`, jobID).Scan(&conn, &job.Queue, &payload)
+	if isNoRows(err) {
+		return job, false, nil
+	}
+	if err != nil {
+		return job, false, err
+	}
+	if conn != connection {
+		return job, false, fmt.Errorf("%w: %s", ErrOtherConnection, conn)
+	}
+	job.JobID = jobID
+	redispatched, name, err := Redispatch(payload, now)
+	if err != nil {
+		return job, false, err
+	}
+	job.Name = name
+
+	// The payload must still be the one read: a job that ran and failed
+	// again in between is a new failure, for the next press.
+	err = s.db(ctx).QueryRowContext(ctx, `
+		with taken as (
+			delete from failed_jobs where job_id = $1 and payload = $2 returning queue
+		)
+		insert into jobs (queue, payload, attempts, available_at, created_at)
+		select queue, $3, 0, $4, $4 from taken
+		returning queue`,
+		jobID, payload, redispatched, now.UTC()).Scan(&job.Queue)
+	if isNoRows(err) {
+		return job, false, nil
+	}
+
+	return job, err == nil, err
+}
+
+// Redispatch sets the dispatch time of a queued job's payload to now and
+// returns the job's name. Everything else stays as it was, in its order:
+// the payload's own keys first, so that jobName still finds "job" before
+// the job's data.
+func Redispatch(payload string, now time.Time) (string, string, error) {
+	dec := jsontext.NewDecoder(strings.NewReader(payload))
+	var out bytes.Buffer
+	enc := jsontext.NewEncoder(&out)
+	invalid := func(err error) (string, string, error) {
+		return "", "", fmt.Errorf("store: the failed job's payload isn't a queued job: %w", err)
+	}
+	if tok, err := dec.ReadToken(); err != nil || tok.Kind() != '{' {
+		return invalid(errors.Join(err, errors.New("not an object")))
+	}
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return invalid(err)
+	}
+	name, dispatched := "", false
+	for dec.PeekKind() != '}' {
+		token, err := dec.ReadToken()
+		if err != nil {
+			return invalid(err)
+		}
+		key := token.String()
+		value, err := dec.ReadValue()
+		if err != nil {
+			return invalid(err)
+		}
+		switch key {
+		case "dispatched_at":
+			value, dispatched = jsontext.Value(strconv.FormatInt(now.Unix(), 10)), true
+		case "job":
+			if value.Kind() == '"' {
+				var s string
+				if err := json.Unmarshal(value, &s); err == nil {
+					name = s
+				}
+			}
+		}
+		if err := enc.WriteToken(jsontext.String(key)); err != nil {
+			return invalid(err)
+		}
+		if err := enc.WriteValue(value); err != nil {
+			return invalid(err)
+		}
+	}
+	if !dispatched {
+		if err := errors.Join(enc.WriteToken(jsontext.String("dispatched_at")), enc.WriteToken(jsontext.Int(now.Unix()))); err != nil {
+			return invalid(err)
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return invalid(err)
+	}
+	if err := enc.WriteToken(jsontext.EndObject); err != nil {
+		return invalid(err)
+	}
+
+	return strings.TrimSuffix(out.String(), "\n"), name, nil
 }
 
 // ScheduleRun is the last run of a scheduled task.

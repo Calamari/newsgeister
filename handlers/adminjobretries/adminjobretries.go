@@ -27,7 +27,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Back()
 	}
 	slog.InfoContext(r, "An admin retried a failed job.",
-		"admin", models.CurrentUser(r).Handle, "job_id", string(job.ID), "job", job.Name(), "queue", job.Queue)
+		"admin", models.CurrentUser(r).Handle, "job_id", job.JobID, "job", job.Name, "queue", job.Queue)
 	inertia.Flash(r, "toast", "Retried: the job is back on the "+job.Queue+" queue.")
 
 	return web.Back()

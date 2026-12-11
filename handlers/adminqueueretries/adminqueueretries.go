@@ -1,6 +1,7 @@
 // Package adminqueueretries lets an admin retry every failed job of one
-// queue, oldest first. A request retries for at most budget; what is left
-// then is retried by pressing again (the page says how many remain).
+// queue, oldest first: those that were failed when the admin pressed, each
+// once. A request retries for at most budget; what is left then is
+// retried by pressing again (the page says so).
 package adminqueueretries
 
 import (
@@ -34,48 +35,64 @@ func Store(r *web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)
 	}
 	st := services.From(r).Store
+	// Only the failed jobs there are now: a retried job that fails again
+	// while this runs comes back under a higher id, for the next press.
+	upTo, err := st.LastFailedJob(r, name)
+	if err != nil {
+		return web.Fail(err)
+	}
 	start := time.Now()
 	retried := 0
 	var failure error
-	more := true
-	for more && time.Since(start) < budget {
-		ids, err := st.FailedJobIDs(r, name, batch)
+	var after int64
+	more := upTo > 0
+	for more && failure == nil {
+		refs, err := st.FailedJobsBetween(r, name, after, upTo, batch)
 		if err != nil {
-			return web.Fail(err)
+			failure = err
+			break
 		}
-		more = len(ids) == batch
-		for _, id := range ids {
-			if time.Since(start) >= budget {
-				more = true
+		more = len(refs) == batch
+		for _, ref := range refs {
+			// The admin left (or the budget ran out): stop before the
+			// next retry; each retry is whole or not done at all.
+			if r.Err() != nil || time.Since(start) >= budget {
+				more, failure = true, r.Err()
 				break
 			}
-			_, ok, err := admin.RetryFailedJob(r, queue.JobID(id))
+			_, ok, err := admin.RetryFailedJob(r, queue.JobID(ref.JobID))
 			if err != nil {
 				failure = err
-				more = false
 				break
 			}
+			after = ref.ID
 			if ok {
 				retried++
 			}
+		}
+		if failure != nil || (more && time.Since(start) >= budget) {
+			break
 		}
 	}
 	slog.InfoContext(r, "An admin retried the failed jobs of a queue.",
 		"admin", models.CurrentUser(r).Handle, "queue", name, "retried", retried, "error", failure)
 	if failure != nil {
+		if r.Err() != nil {
+			return web.Fail(failure)
+		}
 		inertia.Flash(r, "toast", fmt.Sprintf("Retried %d of the %s queue’s failed jobs, then one couldn’t be retried: %s",
 			retried, name, admin.ErrorLine(failure.Error())))
 		return web.Back()
 	}
 
-	left, err := st.FailedJobIDs(r, name, 1)
+	left, err := st.FailedJobsBetween(r, name, after, upTo, 1)
 	if err != nil {
 		return web.Fail(err)
 	}
 	switch {
 	case retried == 0 && len(left) == 0:
 		inertia.Flash(r, "toast", "The "+name+" queue has no failed jobs.")
-	case len(left) > 0 && more:
+	case len(left) > 0:
 		inertia.Flash(r, "toast", fmt.Sprintf("Retried %d of the %s queue’s failed jobs; some are left. Press “Retry all” again for the rest.", retried, name))
 	default:
 		inertia.Flash(r, "toast", fmt.Sprintf("Retried %d failed jobs of the %s queue.", retried, name))

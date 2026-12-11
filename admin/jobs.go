@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"go.laravel.com/date"
 	"go.laravel.com/queue"
 	"go.laravel.com/web"
 
@@ -60,32 +61,34 @@ func Queues(ctx context.Context, now time.Time) ([]Queue, error) {
 // ErrNoFailedJobs is returned when the app keeps no failed jobs.
 var ErrNoFailedJobs = errors.New("admin: the queue keeps no failed jobs (QUEUE_FAILED_DRIVER)")
 
-// RetryFailedJob pushes the failed job back onto its queue and removes it
-// from failed_jobs. retried is false, with no error, when there is no such
-// failed job (anymore): another admin retried or forgot it first.
+// jobsConnection is the queue connection that keeps its jobs in the jobs
+// table (QUEUE_CONNECTION=database); failed jobs of other connections
+// can't be retried from the admin.
+const jobsConnection = "database"
+
+// retryTimeout bounds one retry, which no longer follows the request.
+const retryTimeout = 5 * time.Second
+
+// RetryFailedJob puts the failed job back onto its queue with a fresh
+// dispatch time and removes it from failed_jobs. retried is false, with
+// no error, when there is no such failed job (anymore): another admin
+// retried or forgot it first.
 //
-// The row is deleted before the push, so of two admins pressing Retry at
-// once only one pushes the job; if the push fails the row is put back.
-func RetryFailedJob(ctx context.Context, id queue.JobID) (job queue.FailedJob, retried bool, err error) {
-	q := queue.From(ctx)
-	failed := q.Failed()
-	if failed == nil {
+// It doesn't use the queue's own Retry, which pushes the job and then
+// forgets the failed job by its job ID in a second step: a request that
+// ends between the two leaves the job in both places, and if a worker ran
+// the pushed job and it failed again meanwhile, the forget deletes that
+// new failure instead. Here the delete and the insert are one statement
+// (store.RetryFailedJob), on a context that the end of the request
+// doesn't cancel, so a closed tab can't stop a retry halfway.
+func RetryFailedJob(ctx context.Context, id queue.JobID) (job store.RetriedJob, retried bool, err error) {
+	if queue.From(ctx).Failed() == nil {
 		return job, false, ErrNoFailedJobs
 	}
-	job, found, err := failed.Find(ctx, id)
-	if err != nil || !found {
-		return job, false, err
-	}
-	claimed, err := failed.Forget(ctx, id)
-	if err != nil || !claimed {
-		return job, false, err
-	}
-	if err := q.Retry(ctx, job); err != nil {
-		restore := services.From(ctx).Store.RestoreFailedJob(ctx, string(job.ID), job.Connection, job.Queue, job.Payload, job.Error, job.FailedAt)
-		return job, false, errors.Join(err, restore)
-	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), retryTimeout)
+	defer cancel()
 
-	return job, true, nil
+	return services.From(ctx).Store.RetryFailedJob(ctx, string(id), jobsConnection, date.Now(ctx))
 }
 
 // ForgetFailedJob deletes the failed job; found is false when it is gone
