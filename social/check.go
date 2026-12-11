@@ -17,7 +17,26 @@ type checksKey struct{}
 
 type checks struct {
 	asked   atomic.Int32
+	others  atomic.Int32
 	refused atomic.Bool
+}
+
+// Checks is what one request behind Checked asked the policy: how often,
+// and how often about someone else's things (Allow, not AllowOwn).
+type Checks struct {
+	Asked       int
+	AboutOthers int
+}
+
+var observer atomic.Pointer[func(route string, c Checks)]
+
+// ObserveChecks calls fn with what each request behind Checked asked, until
+// stop is called. The route coverage test uses it to tell a route that
+// renders other people's things but asked only about the viewer's own.
+func ObserveChecks(fn func(route string, c Checks)) (stop func()) {
+	observer.Store(&fn)
+
+	return func() { observer.Store(nil) }
 }
 
 // Checked guards the social routes: a request that answers successfully
@@ -29,6 +48,9 @@ type Checked struct{}
 func (Checked) Handle(r *web.Request, next web.Next) *web.Response {
 	c := &checks{}
 	res := next(r.WithContext(context.WithValue(r.Context(), checksKey{}, c)))
+	if fn := observer.Load(); fn != nil {
+		(*fn)(r.Route().Name, Checks{Asked: int(c.asked.Load()), AboutOthers: int(c.others.Load())})
+	}
 	if res.Status >= http.StatusBadRequest || c.asked.Load() > 0 || c.refused.Load() {
 		return res
 	}
@@ -37,9 +59,23 @@ func (Checked) Handle(r *web.Request, next web.Next) *web.Response {
 	return web.Abort(http.StatusInternalServerError)
 }
 
-// Allow records that the policy was asked and passes its answer on:
-// handlers write social.Allow(r, policy.SeeRecommendation(...)).
+// Allow records that the policy was asked about something of someone
+// else's and passes its answer on: handlers write
+// social.Allow(r, policy.SeeRecommendation(...)).
 func Allow(ctx context.Context, allowed bool) bool {
+	if c, ok := ctx.Value(checksKey{}).(*checks); ok {
+		c.asked.Add(1)
+		c.others.Add(1)
+	}
+
+	return allowed
+}
+
+// AllowOwn records that the policy was asked about the viewer's own things
+// only (policy.OwnSocial, policy.Search) and passes its answer on. A route
+// that shows other people's things must also ask about each of them with
+// Allow.
+func AllowOwn(ctx context.Context, allowed bool) bool {
 	if c, ok := ctx.Value(checksKey{}).(*checks); ok {
 		c.asked.Add(1)
 	}

@@ -82,7 +82,7 @@ func Recommend(r *web.Request, user *models.User, rec Recommendation) (Recommend
 	st := svc.Store
 	// A recommendation is the person's own act; who it may reach is asked
 	// below, per friend and per story.
-	if !Allow(r, policy.OwnSocial(policy.Relation{Viewer: user.ID, Owner: user.ID})) {
+	if !AllowOwn(r, policy.OwnSocial(policy.Relation{Viewer: user.ID, Owner: user.ID})) {
 		return Recommended{}, ErrNotFound
 	}
 

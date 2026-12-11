@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	laravel "go.laravel.com"
@@ -59,7 +60,7 @@ func checkedRequests(t *testing.T, client *laraveltest.Client) map[string]func()
 	}
 
 	return map[string]func() *webtest.Response{
-		"friends":               func() *webtest.Response { return asMara.Get("/friends") },
+		"friends":               func() *webtest.Response { return asJonas.Get("/friends") },
 		"friends.search":        func() *webtest.Response { return asMara.GetJSON("/friends/search?q=jo") },
 		"friend-requests.store": func() *webtest.Response { return asLea.PostJSON("/friend-requests", map[string]any{"handle": "jonas"}) },
 		"friend-requests.update": func() *webtest.Response {
@@ -96,8 +97,38 @@ var checkedOrder = []string{
 	"friends.destroy", "blocks.store", "blocks.destroy",
 }
 
+// ownOnly are the social routes that show and change only the viewer's own
+// things, so asking the policy about those (social.AllowOwn) is enough.
+// Every other social route shows or changes something of someone else's
+// and must ask about it (social.Allow): asking only policy.OwnSocial(self)
+// while rendering other people's things fails the test.
+var ownOnly = []string{"invite-links.store", "invite-links.destroy"}
+
+// askedAboutOthers reports what is wrong with a route's checks, if anything.
+func askedAboutOthers(route string, c social.Checks) string {
+	if c.Asked == 0 {
+		return "asked the policy nothing"
+	}
+	if c.AboutOthers == 0 && !slices.Contains(ownOnly, route) {
+		return "asked only about the viewer's own things (social.AllowOwn), never about anyone else's (social.Allow)"
+	}
+
+	return ""
+}
+
 func TestEverySocialRouteAsksThePolicy(t *testing.T) {
 	client := tests.New(t)
+	// What each request asked: the first observed is the request's own
+	// (redirects that follow come after; the public page runs from the
+	// fallback, without a route name, so requests are told apart by order).
+	var mu sync.Mutex
+	var observed []social.Checks
+	stop := social.ObserveChecks(func(_ string, c social.Checks) {
+		mu.Lock()
+		defer mu.Unlock()
+		observed = append(observed, c)
+	})
+	defer stop()
 	var routes []listedRoute
 	out := client.Command("route:list --json -v").AssertSuccessful().Stdout
 	if err := json.Unmarshal([]byte(out), &routes); err != nil {
@@ -128,9 +159,20 @@ func TestEverySocialRouteAsksThePolicy(t *testing.T) {
 	}
 
 	for _, name := range checkedOrder {
+		mu.Lock()
+		observed = nil
+		mu.Unlock()
 		res := requests[name]()
 		if res.Status >= 400 {
 			t.Errorf("%s answered %d: %v", name, res.Status, res.Cause)
+		}
+		mu.Lock()
+		seen := observed
+		mu.Unlock()
+		if len(seen) == 0 {
+			t.Errorf("%s: no request observed behind social.Checked", name)
+		} else if problem := askedAboutOthers(name, seen[0]); problem != "" {
+			t.Errorf("%s %s", name, problem)
 		}
 	}
 }
@@ -142,7 +184,8 @@ func TestASocialRouteThatDoesNotAskThePolicyFails(t *testing.T) {
 			route.Middleware(social.Checked{}).Group(func(route *routing.Router) {
 				route.Get("/test/unchecked", uncheckedHandler)
 				route.Get("/test/refused", refusedHandler)
-				route.Get("/test/asked", askedHandler)
+				route.Get("/test/asked", askedHandler).Name("test.asked")
+				route.Get("/test/own-only", ownOnlyHandler).Name("test.own-only")
 			})
 			web(route, cfg)
 		}
@@ -151,7 +194,27 @@ func TestASocialRouteThatDoesNotAskThePolicyFails(t *testing.T) {
 
 	client.Get("/test/unchecked").AssertInternalServerError()
 	client.Get("/test/refused").AssertNotFound()
+
+	// A route that renders other people's things but asked only about the
+	// viewer's own fails the coverage test; one that asked about them
+	// passes.
+	observed := map[string]social.Checks{}
+	stop := social.ObserveChecks(func(route string, c social.Checks) { observed[route] = c })
+	defer stop()
 	client.Get("/test/asked").AssertOK()
+	client.Get("/test/own-only").AssertOK()
+	if problem := askedAboutOthers("test.own-only", observed["test.own-only"]); problem == "" {
+		t.Errorf("a route that asked only policy.OwnSocial(self) passes the coverage check: %+v", observed["test.own-only"])
+	}
+	if problem := askedAboutOthers("test.asked", observed["test.asked"]); problem != "" {
+		t.Errorf("a route that asked about someone else's things fails the coverage check: %s", problem)
+	}
+}
+
+func ownOnlyHandler(r *web.Request) *web.Response {
+	social.AllowOwn(r, true)
+
+	return web.Text("everyone's things")
 }
 
 func uncheckedHandler(*web.Request) *web.Response { return web.Text("everything") }

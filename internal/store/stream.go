@@ -16,6 +16,7 @@ import (
 
 	"app/internal/domain"
 	"app/internal/ingest"
+	"app/internal/policy"
 	"app/internal/rank"
 	"app/internal/rules"
 )
@@ -608,29 +609,63 @@ func webImage(raw string) string {
 	return u.String()
 }
 
-// visibleItem is the condition under which person $1 may see item i: it
-// comes from one of their subscriptions (paused ones too), they saved it, it
-// is a preview of a feed one of their own discoveries found, or they reach
-// it through a recommendation they may see (policy.OpenItem). Nothing else
-// about the item opens up with the recommendation.
-var visibleItem = `(
+// ownItem is the condition under which item i is one of person $1's own:
+// it comes from one of their subscriptions (paused ones too), they saved
+// it, or it is a preview of a feed one of their own discoveries found.
+// Besides those, an item opens through a recommendation (itemsOpenedByRecommendation).
+var ownItem = `(
 	exists (select from subscriptions sub where sub.user_id = $1 and sub.source_id = i.source_id)
 	or exists (select from saves sv where sv.user_id = $1 and sv.item_id = i.id)
 	or exists (select from source_discoveries d where d.user_id = $1
-		and d.options @> jsonb_build_array(jsonb_build_object('sourceId', i.source_id)))
-	or exists (select from recommendations r where r.item_id = i.id and ` + mayReadRecommendation("$1") + `))`
+		and d.options @> jsonb_build_array(jsonb_build_object('sourceId', i.source_id))))`
 
-// ItemURL returns the article address of an item the person may see, if it
-// is a web link.
+// itemsOpenedByRecommendation keeps the ids of items the person may open
+// through a recommendation: SQL reads a few recommendations of each item
+// that mayReadRecommendation lets through, and the policy decides on each
+// in Go (policy.CanOpenRecommendedItem). Nothing else about the item opens
+// up with the recommendation.
+func (s *Store) itemsOpenedByRecommendation(ctx context.Context, userID int64, ids []int64) (map[int64]bool, error) {
+	opened := map[int64]bool{}
+	if userID == 0 || len(ids) == 0 {
+		return opened, nil
+	}
+	rows, err := s.recommendations(ctx, userID, 0, `
+		select `+recommendationColumns+`, `+factColumns+`
+		from unnest($2::bigint[]) as wanted (id)
+		cross join lateral (
+			select r.* from recommendations r where r.item_id = wanted.id and `+mayReadRecommendation("$1")+` limit 5
+		) r
+		join users u on u.id = r.from_user_id`, userID, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if policy.CanOpenRecommendedItem(row.Relation, row.Policy()) {
+			opened[row.ItemID] = true
+		}
+	}
+
+	return opened, nil
+}
+
+// ItemURL returns the article address of an item the person may see
+// (VisibleItems), if it is a web link.
 func (s *Store) ItemURL(ctx context.Context, userID, id int64) (string, bool, error) {
 	var raw string
-	err := s.db(ctx).QueryRowContext(ctx, `select coalesce(i.canonical_url, i.url) from items i where i.id = $2 and `+visibleItem,
-		userID, id).Scan(&raw)
+	var own bool
+	err := s.db(ctx).QueryRowContext(ctx, `select coalesce(i.canonical_url, i.url), `+ownItem+` from items i where i.id = $2`,
+		userID, id).Scan(&raw, &own)
 	if isNoRows(err) {
 		return "", false, nil
 	}
 	if err != nil {
 		return "", false, err
+	}
+	if !own {
+		opened, err := s.itemsOpenedByRecommendation(ctx, userID, []int64{id})
+		if err != nil || !opened[id] {
+			return "", false, err
+		}
 	}
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
@@ -640,13 +675,11 @@ func (s *Store) ItemURL(ctx context.Context, userID, id int64) (string, bool, er
 	return u.String(), true, nil
 }
 
-// ItemVisible reports whether the person may see the item (visibleItem).
+// ItemVisible reports whether the person may see the item (VisibleItems).
 func (s *Store) ItemVisible(ctx context.Context, userID, id int64) (bool, error) {
-	var visible bool
-	err := s.db(ctx).QueryRowContext(ctx, `select exists (select from items i where i.id = $2 and `+visibleItem+`)`,
-		userID, id).Scan(&visible)
+	visible, err := s.VisibleItems(ctx, userID, []int64{id})
 
-	return visible, err
+	return len(visible) == 1, err
 }
 
 // SetVote records the person's like (1) or dislike (-1) of an item, or
@@ -760,23 +793,46 @@ func (s *Store) Taste(ctx context.Context, userID int64) ([]float32, error) {
 	return vector.Slice(), err
 }
 
-// VisibleItems keeps the ids of items the person may see, in id order.
+// VisibleItems keeps the ids of items the person may see, in id order:
+// their own (ownItem), and those they may open through a recommendation
+// (itemsOpenedByRecommendation). Seeing an item lets them open, vote on,
+// save and ask the agent about it.
 func (s *Store) VisibleItems(ctx context.Context, userID int64, ids []int64) ([]int64, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		select i.id from items i where i.id = any($2::bigint[]) and `+visibleItem+` order by i.id`, userID, ids)
+		select i.id, `+ownItem+` from items i where i.id = any($2::bigint[]) order by i.id`, userID, ids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	visible := []int64{}
+	var all, others []int64
+	own := map[int64]bool{}
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var mine bool
+		if err := rows.Scan(&id, &mine); err != nil {
 			return nil, err
 		}
-		visible = append(visible, id)
+		all = append(all, id)
+		if mine {
+			own[id] = true
+		} else {
+			others = append(others, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	opened, err := s.itemsOpenedByRecommendation(ctx, userID, others)
+	if err != nil {
+		return nil, err
+	}
+	visible := []int64{}
+	for _, id := range all {
+		if own[id] || opened[id] {
+			visible = append(visible, id)
+		}
 	}
 
-	return visible, rows.Err()
+	return visible, nil
 }

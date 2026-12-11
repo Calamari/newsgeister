@@ -33,7 +33,8 @@ func Create(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	if !social.Allow(r, visible && policy.OwnSocial(policy.Relation{Viewer: user.ID, Owner: user.ID})) {
+	// The story may be visible through someone's recommendation.
+	if !social.AllowOwn(r, policy.OwnSocial(policy.Relation{Viewer: user.ID, Owner: user.ID})) || !social.Allow(r, visible) {
 		return web.Abort(http.StatusNotFound)
 	}
 	titles, err := st.ItemTitles(r, []int64{id})

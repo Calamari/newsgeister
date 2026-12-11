@@ -45,7 +45,7 @@ func Show(r *web.Request) *web.Response {
 	}
 	switch {
 	case ok && rel.Self():
-		social.Allow(r, policy.OwnSocial(rel))
+		social.AllowOwn(r, policy.OwnSocial(rel))
 		props["state"] = StateOwn
 	case social.Allow(r, ok && policy.UseInvite(rel)):
 		if err := openInvite(r, invite, user, props); err != nil {

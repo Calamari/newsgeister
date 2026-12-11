@@ -25,7 +25,7 @@ import (
 func Store(r *web.Request) *web.Response {
 	user := models.CurrentUser(r)
 	svc := services.From(r)
-	if !social.Allow(r, policy.OwnSocial(policy.Relation{Viewer: user.ID, Owner: user.ID})) {
+	if !social.AllowOwn(r, policy.OwnSocial(policy.Relation{Viewer: user.ID, Owner: user.ID})) {
 		return web.Abort(http.StatusNotFound)
 	}
 	var url string
@@ -64,7 +64,7 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)
 	}
 	user := models.CurrentUser(r)
-	if !social.Allow(r, policy.OwnSocial(policy.Relation{Viewer: user.ID, Owner: user.ID})) {
+	if !social.AllowOwn(r, policy.OwnSocial(policy.Relation{Viewer: user.ID, Owner: user.ID})) {
 		return web.Abort(http.StatusNotFound)
 	}
 	revoked, err := services.From(r).Store.RevokeInviteLink(r, user.ID, id)

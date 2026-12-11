@@ -31,7 +31,7 @@ func Index(r *web.Request) *web.Response {
 	}
 	prefix := domain.NormalizeHandle(strings.TrimSpace(query.Q))
 	user := models.CurrentUser(r)
-	if !social.Allow(r, policy.Search(user.ID)) {
+	if !social.AllowOwn(r, policy.Search(user.ID)) {
 		return web.Abort(http.StatusNotFound)
 	}
 	found := []store.SearchResult{}

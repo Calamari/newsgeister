@@ -78,14 +78,14 @@ func TestPublicRecommendations(t *testing.T) {
 		return policy.SeeRecommendation(relation(v), recommendation(v, true))
 	})
 
+	// Across a block the page opens as it does signed out: a 404 would
+	// tell about the block.
 	check(t, "open the public page", want{
 		anonymous: true, stranger: true, friend: true, recipient: true, owner: true,
 		blocked: true, blocking: true, former: true,
 	}, func(v viewer) bool {
 		return policy.SeePublicPage(relation(v))
 	})
-
-	// Signed-out visitors and strangers see title, source, date, link, note
 	check(t, "on the public page, see a public recommendation", want{
 		anonymous: true, stranger: true, friend: true, recipient: true, owner: true,
 		blocked: true, blocking: true, former: true,
@@ -116,6 +116,8 @@ func TestPublicRecommendations(t *testing.T) {
 	}, func(v viewer) bool {
 		return policy.ReportNote(policy.PublicView(relation(v)), recommendation(v, true))
 	})
+
+	// Signed-out visitors and strangers see title, source, date, link, note
 	// and signals; the summary is for friends (and recipients, the owner).
 	check(t, "see the summary of a public recommendation", want{
 		anonymous: false, stranger: false, friend: true, recipient: true, owner: true,
@@ -246,13 +248,13 @@ func TestAnItemReachedThroughARecommendationOpensForWhoeverMaySeeIt(t *testing.T
 		anonymous: false, stranger: true, friend: true, recipient: true, owner: true,
 		blocked: false, blocking: false, former: true,
 	}, func(v viewer) bool {
-		return policy.OpenItem(relation(v), recommendation(v, true))
+		return policy.CanOpenRecommendedItem(relation(v), recommendation(v, true))
 	})
 	check(t, "open the item of a recipients-only recommendation", want{
 		anonymous: false, stranger: false, friend: false, recipient: true, owner: true,
 		blocked: false, blocking: false, former: true,
 	}, func(v viewer) bool {
-		return policy.OpenItem(relation(v), recommendation(v, false))
+		return policy.CanOpenRecommendedItem(relation(v), recommendation(v, false))
 	})
 }
 
@@ -356,6 +358,14 @@ func TestInvites(t *testing.T) {
 		blocked: false, blocking: false, former: true,
 	}, func(v viewer) bool {
 		return policy.UseInvite(relation(v))
+	})
+	// An email invite from the viewer to the address of the owner's account
+	// (the store's DeliverByEmail decides the rest, never a friendship).
+	check(t, "deliver an email invite to the owner's account", want{
+		anonymous: false, stranger: true, friend: true, recipient: true, owner: false,
+		blocked: false, blocking: false, former: true,
+	}, func(v viewer) bool {
+		return policy.DeliverByEmail(relation(v))
 	})
 }
 

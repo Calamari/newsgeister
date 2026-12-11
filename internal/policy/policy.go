@@ -165,11 +165,15 @@ func SeePrivate(r Relation, _ Private) bool {
 	return r.Self()
 }
 
-// OpenItem decides whether the viewer may open, in the app, the item of a
-// recommendation they reach it through, even without a subscription to its
-// source: whoever may see the recommendation, signed in. Signed out, the
-// public page links to the original article instead.
-func OpenItem(r Relation, rec Recommendation) bool {
+// CanOpenRecommendedItem decides whether the viewer may open, in the app,
+// the item of a recommendation they reach it through, even without a
+// subscription to its source: whoever may see the recommendation, signed
+// in. Opening includes what the app lets anyone do with an item they see:
+// vote on it, save it, ask the agent about it, recommend it on. A stranger
+// may do all that with the item of a public recommendation; it touches
+// only their own stream. Signed out, the public page links to the original
+// article instead.
+func CanOpenRecommendedItem(r Relation, rec Recommendation) bool {
 	return !r.Anonymous() && SeeRecommendation(r, rec)
 }
 
