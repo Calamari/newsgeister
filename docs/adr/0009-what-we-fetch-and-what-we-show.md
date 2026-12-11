@@ -40,8 +40,8 @@ The rules that matter:
   - **The file.** Before an article page is fetched, the origin's `/.well-known/tdmrep.json` is read like any page: same user agent, robots.txt, the host's turn. It is cached per origin for 24 hours, as robots.txt is. Matching works like this:
     - Rules match the URL's path as a prefix; `*` is a wildcard and a final `$` anchors the end, as in robots.txt.
     - The first matching rule wins.
-    - A missing, forbidden or unreadable file declares nothing.
-    - A server error declares nothing for 10 minutes.
+    - A missing (404), forbidden or unparseable file declares nothing.
+    - **A server error, a timeout or a network error leaves the reservation unknown** (`ingest.ErrTDMUnknown`): nothing of the page is fetched or stored and no model reads it; the item waits and is tried again with the item job's backoff (30 s, 2 min, 10 min; failed after the fourth error). The unknown state is kept for 2 minutes per origin, so the site isn't asked again for each of its items meanwhile.
   - **A reservation in the file is final for us.** We don't fetch the page to look for a meta tag that might lift it. This is stricter than TDMRep, which lets the page's own metadata supersede the file.
   - **The header and the meta tag.** Otherwise the page is fetched, and its `tdm-reservation` header and then its meta tags (in `<head>`) supersede what the file said:
     - `1` reserves;

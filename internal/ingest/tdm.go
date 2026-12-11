@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -212,6 +213,17 @@ func (f tdmFile) match(u *url.URL) TDM {
 
 const maxTDMFileBytes = 256 << 10
 
+// ErrTDMUnknown is returned while an origin's tdmrep.json can't be read for
+// a reason that may pass: a server error, a timeout, a network error. Until
+// the file is known, nothing of the origin's pages may be stored or read by
+// a model, so the item waits and is tried again (ProcessItem's backoff).
+var ErrTDMUnknown = errors.New("the site's tdmrep.json can't be read now, so whether it reserves text and data mining is unknown")
+
+// tdmUnknownFor is how long an origin's file stays unknown after a failed
+// read before it is fetched again: the other items of the origin wait
+// without asking the site meanwhile.
+const tdmUnknownFor = 2 * time.Minute
+
 // tdmCache keeps each origin's tdmrep.json in memory, as robots.txt.
 type tdmCache struct {
 	ttl time.Duration
@@ -221,7 +233,9 @@ type tdmCache struct {
 }
 
 type tdmEntry struct {
-	file    tdmFile
+	file tdmFile
+	// err is why the file is unknown (ErrTDMUnknown).
+	err     error
 	expires time.Time
 }
 
@@ -229,19 +243,19 @@ func newTDMCache(ttl time.Duration) *tdmCache {
 	return &tdmCache{ttl: ttl, entries: map[string]tdmEntry{}}
 }
 
-func (c *tdmCache) get(origin string) (tdmFile, bool) {
+func (c *tdmCache) get(origin string) (tdmFile, error, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	entry, ok := c.entries[origin]
 	if !ok || time.Now().After(entry.expires) {
-		return tdmFile{}, false
+		return tdmFile{}, nil, false
 	}
 
-	return entry.file, true
+	return entry.file, entry.err, true
 }
 
-func (c *tdmCache) put(origin string, file tdmFile, ttl time.Duration) {
+func (c *tdmCache) put(origin string, file tdmFile, err error, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -253,29 +267,34 @@ func (c *tdmCache) put(origin string, file tdmFile, ttl time.Duration) {
 			}
 		}
 	}
-	c.entries[origin] = tdmEntry{file: file, expires: now.Add(min(ttl, c.ttl))}
+	c.entries[origin] = tdmEntry{file: file, err: err, expires: now.Add(min(ttl, c.ttl))}
 }
 
 // TDMFile returns the reservation that rawURL's origin declares in its
 // /.well-known/tdmrep.json, fetched like any page (user agent, robots.txt,
 // the host's turn) and kept for RobotsTTL. A missing, forbidden or
-// unreadable file declares nothing; so does one that answers with a server
-// error, for a few minutes. A busy host or a network error is returned, for
-// the caller to try again.
+// unparseable file declares nothing. A server error, a timeout or a
+// network error leave it unknown: ErrTDMUnknown is returned, and kept for
+// tdmUnknownFor, for the caller to try again later. A busy host (our own
+// politeness) is returned as it is.
 func (c *Client) TDMFile(ctx context.Context, rawURL string, maxWait time.Duration) (TDM, error) {
 	u, err := webTarget(rawURL)
 	if err != nil {
 		return TDM{}, err
 	}
 	origin := u.Scheme + "://" + u.Host
-	file, ok := c.tdm.get(origin)
+	file, err, ok := c.tdm.get(origin)
 	if !ok {
 		var ttl time.Duration
 		file, ttl, err = c.fetchTDMFile(ctx, origin, maxWait)
-		if err != nil {
-			return TDM{}, err
+		if errors.Is(err, ErrTDMUnknown) {
+			c.tdm.put(origin, tdmFile{}, err, ttl)
+		} else if err == nil {
+			c.tdm.put(origin, file, nil, ttl)
 		}
-		c.tdm.put(origin, file, ttl)
+	}
+	if err != nil {
+		return TDM{}, err
 	}
 
 	return file.match(u), nil
@@ -285,15 +304,16 @@ func (c *Client) fetchTDMFile(ctx context.Context, origin string, maxWait time.D
 	header := http.Header{}
 	header.Set("Accept", "application/json")
 	res, err := c.Get(ctx, origin+"/.well-known/tdmrep.json", header, maxWait)
-	var status *HTTPError
+	var busy *BusyError
 	switch {
-	case errors.As(err, &status) && status.StatusCode >= 500:
-		return tdmFile{}, robotsRetryAfter, nil
+	case errors.As(err, &busy):
+		return tdmFile{}, 0, err
 	case err != nil && IsPermanent(err):
 		// Not there, not allowed (robots.txt) or not usable: no rules.
 		return tdmFile{}, c.cfg.RobotsTTL, nil
 	case err != nil:
-		return tdmFile{}, 0, err
+		// A server error, a timeout, the network: not known yet.
+		return tdmFile{}, tdmUnknownFor, fmt.Errorf("%w: %w", ErrTDMUnknown, err)
 	}
 	if res.StatusCode == http.StatusNotModified || len(res.Body) > maxTDMFileBytes {
 		return tdmFile{}, c.cfg.RobotsTTL, nil

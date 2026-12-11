@@ -28,7 +28,7 @@ The worker takes `queue:work` options, e.g. `go run ./cmd/worker --concurrency=8
 - Without usable feed content, a page without article text becomes `skipped` (with the reason in `error`); the admin counts it as "No text", not as a failure. A page that couldn't be fetched stays `failed`.
 - Duplicates: same canonical URL in the same source, or a simhash at most 3 bits from an item of the last 7 days that passed dedup. Texts under 50 words are never compared.
 - Feed entries older than 7 days (`INGEST_MAX_ENTRY_AGE`) are skipped, so a new source doesn't pull its whole archive.
-- Text and data mining reservations (TDMRep, ADR 0009). Before an article page is fetched, the origin's `/.well-known/tdmrep.json` is read and cached for a day, with the same user agent, robots.txt and host turns as any request. The page's `tdm-reservation` header and then its `<meta name="tdm-reservation">` supersede the file. A reservation in the file is final: the page isn't fetched. A reserved item:
+- Text and data mining reservations (TDMRep, ADR 0009). Before an article page is fetched, the origin's `/.well-known/tdmrep.json` is read and cached for a day, with the same user agent, robots.txt and host turns as any request. The page's `tdm-reservation` header and then its `<meta name="tdm-reservation">` supersede the file. A reservation in the file is final: the page isn't fetched. A file that answers with a server error or times out leaves the reservation unknown: the item waits and is retried like a network error, without storing anything or calling a model. A reserved item:
   - keeps its title, its link and its feed entry cut to 200 characters;
   - gets `items.tdm_reserved = true`;
   - has no raw HTML and no `item_contents` row;

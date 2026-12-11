@@ -175,3 +175,39 @@ func TestATDMFileRobotsDisallowsIsNotRead(t *testing.T) {
 		t.Errorf("without the file, the header and the meta tag still reserve: %+v", items)
 	}
 }
+
+// A tdmrep.json that answers with a server error leaves the reservation
+// unknown: no article text is stored and no model reads it; the item
+// waits to be tried again.
+func TestAnUnknownTDMFileKeepsTheArticleWaiting(t *testing.T) {
+	client := tests.New(t, laraveltest.Queue("database"))
+	long := strings.Repeat("The council met again and talked for a long time about the night buses. ", 12)
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/robots.txt":
+			fmt.Fprint(w, "User-agent: *\nAllow: /\n")
+		case "/.well-known/tdmrep.json":
+			w.WriteHeader(http.StatusBadGateway)
+		case "/feed.xml":
+			w.Header().Set("Content-Type", "application/rss+xml")
+			fmt.Fprintf(w, `<?xml version="1.0"?><rss version="2.0"><channel><title>Flaky Gazette</title><link>%[1]s</link>
+<item><title>Story one</title><link>%[1]s/articles/one</link><guid>%[1]s/articles/one</guid><pubDate>%[2]s</pubDate>
+<description>%[3]s</description></item></channel></rss>`, server.URL, time.Now().Add(-time.Hour).UTC().Format(time.RFC1123Z), long)
+		default:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, article("Night buses", busStory))
+		}
+	}))
+	t.Cleanup(server.Close)
+	addSource(t, client, server.URL+"/feed.xml")
+
+	client.Command("fetcher:run --once").AssertSuccessful()
+	client.Command("queue:work --queue=default,enrich,summaries,labels --stop-when-empty").AssertSuccessful()
+	client.AssertDatabaseCount("failed_jobs", 0)
+	it := tdmItems(t, client)["one"]
+	if it.State != "discovered" || it.Content || it.Scored || it.Reserved {
+		t.Errorf("with the reservation unknown: %+v, want discovered, without text or scores", it)
+	}
+	client.AssertDatabaseHas("items", db.Values{"id": it.ID, "fetched_at": nil})
+}
