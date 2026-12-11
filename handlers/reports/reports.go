@@ -89,6 +89,9 @@ func Store(r *web.Request) *web.Response {
 	if _, err := st.CreateReport(r, viewer, row.ID, commentID, reason); err != nil {
 		return web.Fail(err)
 	}
+	if r.ExpectsJSON() {
+		return web.NoContent()
+	}
 	inertia.Flash(r, "toast", "Thanks. We'll look at it.")
 
 	return web.Back()

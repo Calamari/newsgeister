@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"go.laravel.com/date"
 	"go.laravel.com/inertia"
 	"go.laravel.com/rate"
 	"go.laravel.com/validation"
@@ -61,8 +62,14 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if _, err := svc.Store.CreateComment(r, id, user.ID, body); err != nil {
+	commentID, err := svc.Store.CreateComment(r, id, user.ID, body)
+	if err != nil {
 		return web.Fail(err)
+	}
+	if r.ExpectsJSON() {
+		return web.JSON(map[string]any{"comment": social.Comment{
+			ID: commentID, Who: user.Handle, Body: body, At: date.Now(r), CanDelete: true,
+		}})
 	}
 
 	return web.Back()
@@ -95,6 +102,9 @@ func Destroy(r *web.Request) *web.Response {
 	}
 	if err := st.DeleteComment(r, id); err != nil {
 		return web.Fail(err)
+	}
+	if r.ExpectsJSON() {
+		return web.NoContent()
 	}
 	inertia.Flash(r, "toast", "Comment deleted.")
 

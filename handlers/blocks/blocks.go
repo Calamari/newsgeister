@@ -5,6 +5,7 @@ package blocks
 
 import (
 	"context"
+	"net/url"
 	"net/http"
 
 	"go.laravel.com/inertia"
@@ -12,6 +13,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/internal/domain"
 	"app/internal/store"
 	"app/models"
 	"app/social"
@@ -47,6 +49,10 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	inertia.Flash(r, "toast", "Blocked. You won't see each other on NewsGeister; unblock in Settings.")
+	// Their page is gone for you now: blocking from it lands on Friends.
+	if referer, err := url.Parse(r.Referer()); err == nil && referer.Path == "/@"+domain.NormalizeHandle(form.Handle)+"/recommends" {
+		return web.RedirectRoute("friends")
+	}
 
 	return web.Back()
 }

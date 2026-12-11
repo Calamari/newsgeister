@@ -93,6 +93,13 @@ func Index(r *web.Request) *web.Response {
 			return part.cards, err
 		}).MatchOn("id"),
 		"inboxPage": inboxPage,
+		// The shared count, again after the inbox was marked read.
+		"friendsUnread": func(ctx context.Context) (int, error) {
+			if _, err := loadInbox(); err != nil {
+				return 0, err
+			}
+			return st.UnreadCount(ctx, user.ID)
+		},
 		"inboxMore": func(context.Context) (bool, error) {
 			part, err := loadInbox()
 			return part.more, err
