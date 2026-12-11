@@ -64,13 +64,26 @@ type SetPlan struct {
 }
 
 func (*SetPlan) Name() string { return "users:plan" }
+
+// berlin is the business's time zone: a hand-set plan --until a day lasts
+// through that day there.
+var berlin = mustBerlin()
+
+func mustBerlin() *time.Location {
+	loc, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		panic(err)
+	}
+
+	return loc
+}
 func (*SetPlan) Description() string {
 	return "Put an account on the paid plan by hand, or take that back"
 }
 
 func (s *SetPlan) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&s.force, "force", false, "Set the paid plan by hand even though the account has a Mollie subscription")
-	flags.StringVar(&s.until, "until", "", "With paid: the day (YYYY-MM-DD, UTC) the hand-set plan ends; it lasts until taken back otherwise")
+	flags.StringVar(&s.until, "until", "", "With paid: the last day (YYYY-MM-DD) of the hand-set plan, which ends at that day's end in Berlin; it lasts until taken back otherwise")
 }
 
 func (*SetPlan) Arguments() []laravel.Argument {
@@ -91,14 +104,17 @@ func (s *SetPlan) Run(ctx context.Context, c *console.Console) error {
 		if plan != domain.PlanPaid {
 			return errors.New("--until goes with paid")
 		}
-		day, err := time.Parse(time.DateOnly, s.until)
+		day, err := time.ParseInLocation(time.DateOnly, s.until, berlin)
 		if err != nil {
 			return fmt.Errorf("--until %q is not a day like 2027-01-31", s.until)
 		}
-		if !day.After(date.Now(ctx)) {
+		// The plan lasts through that day in Berlin: it ends at midnight
+		// after it.
+		end := day.AddDate(0, 0, 1).UTC()
+		if !end.After(date.Now(ctx)) {
 			return fmt.Errorf("--until %s has passed", s.until)
 		}
-		until = &day
+		until = &end
 	}
 	st := services.From(ctx).Store
 	id, err := db.Table("users").WhereEq("handle", handle).Value[int64](ctx, "id")
@@ -126,7 +142,7 @@ func (s *SetPlan) Run(ctx context.Context, c *console.Console) error {
 		c.Warnf("@%s stays on the paid plan through their Mollie subscription and the period they paid for; cancel the subscription to end it at the period's end.", handle)
 	}
 	if until != nil {
-		c.Successf("@%s is on the %s plan now, set by hand until %s.", handle, now, until.Format(time.DateOnly))
+		c.Successf("@%s is on the %s plan now, set by hand through %s (until its end in Berlin).", handle, now, s.until)
 	} else if plan == domain.PlanPaid {
 		c.Successf("@%s is on the %s plan now, set by hand until taken back (users:plan %s free).", handle, now, handle)
 	} else {
