@@ -62,6 +62,10 @@ type Prices struct {
 	Yearly  *billing.Price `json:"yearly"`
 }
 
+// PriceReadTimeout bounds reading both prices from Stripe, retries
+// included, so a slow Stripe doesn't hold Settings up.
+const PriceReadTimeout = 5 * time.Second
+
 // ReadPrices returns the prices, from the cache: fresh for PriceTTL, then
 // served for up to a day while being read again in the background. A
 // failed first read gives no prices, never made-up ones.
@@ -71,7 +75,14 @@ func ReadPrices(ctx context.Context) Prices {
 		return Prices{}
 	}
 	key := "billing:prices:" + cfg.PriceMonthly + ":" + cfg.PriceYearly
+	// After a failed read, Settings shows no price for a minute instead of
+	// waiting for Stripe on every request.
+	if failed, _, _ := cache.Get[bool](ctx, key+":failed"); failed {
+		return Prices{}
+	}
 	prices, err := cache.Flexible(ctx, key, cfg.PriceTTL, max(cfg.PriceTTL, 24*time.Hour), func(ctx context.Context) (Prices, error) {
+		ctx, cancel := context.WithTimeout(ctx, PriceReadTimeout)
+		defer cancel()
 		monthly, err := cfg.Stripe.Price(ctx, cfg.PriceMonthly)
 		if err != nil {
 			return Prices{}, fmt.Errorf("monthly price: %w", err)
@@ -84,6 +95,9 @@ func ReadPrices(ctx context.Context) Prices {
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "Reading the plan's prices from Stripe failed.", "error", err)
+		if err := cache.Put(ctx, key+":failed", true, time.Minute); err != nil {
+			slog.ErrorContext(ctx, "Noting the failed price read failed.", "error", err)
+		}
 		return Prices{}
 	}
 

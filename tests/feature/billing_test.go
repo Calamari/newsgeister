@@ -48,6 +48,7 @@ func fakeStripe(t *testing.T) (*stripefake.Fake, laraveltest.Option) {
 		"STRIPE_PRICE_MONTHLY":  "price_month",
 		"STRIPE_PRICE_YEARLY":   "price_year",
 		"STRIPE_API_BASE":       server.URL,
+		"STRIPE_TERMS_CONSENT":  "true",
 	})
 }
 
@@ -558,6 +559,15 @@ func TestNoPriceIsShownWhenStripeCantBeRead(t *testing.T) {
 		AssertProp("billing.enabled", true).
 		AssertProp("billing.prices.monthly", nil).
 		AssertProp("billing.prices.yearly", nil)
+	// For a minute after the failure, Stripe isn't asked again; then it is.
+	reads := f.Requests("GET /v1/prices/price_month")
+	f.FailNext(0)
+	client.ActingAs(&mara).Get("/settings").AssertOK().AssertProp("billing.prices.monthly", nil)
+	if f.Requests("GET /v1/prices/price_month") != reads {
+		t.Error("Settings asked Stripe again right after a failed read")
+	}
+	client.Travel(time.Minute + time.Second)
+	client.ActingAs(&mara).Get("/settings").AssertOK().AssertProp("billing.prices.monthly.amount", 111)
 }
 
 // TestNobodyChangesTheirPlanFromTheBrowser sends a forged plan with every

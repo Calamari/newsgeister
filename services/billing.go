@@ -47,7 +47,7 @@ func newBilling(env *config.Env, app config.App) Billing {
 		PriceMonthly:  env.String("STRIPE_PRICE_MONTHLY", ""),
 		PriceYearly:   env.String("STRIPE_PRICE_YEARLY", ""),
 		PriceTTL:      env.Value("STRIPE_PRICE_TTL", time.Hour, time.ParseDuration),
-		TermsConsent:  env.Bool("STRIPE_TERMS_CONSENT", true),
+		TermsConsent:  env.Bool("STRIPE_TERMS_CONSENT", false),
 		Test:          isTestKey(secret),
 	}
 	if missing := missingBilling(env); len(missing) > 0 {
