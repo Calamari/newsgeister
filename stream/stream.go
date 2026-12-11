@@ -215,6 +215,22 @@ func Rank(ctx context.Context, user *models.User, visit time.Time, shown []int64
 // brings what set's rules read; unfiltered keeps the stories the Settings
 // filters drop, for simulations.
 func Candidates(ctx context.Context, user *models.User, since, until time.Time, set *rules.Set, unfiltered bool) ([]rank.Candidate, error) {
+	return candidates(ctx, user, store.CandidateQuery{Since: since, Until: until, Rules: set, Unfiltered: unfiltered})
+}
+
+// NewCandidates are the stream candidates of Candidates that became ready
+// after readyAfter: what the morning digest picks from.
+func NewCandidates(ctx context.Context, user *models.User, since, until, readyAfter time.Time, set *rules.Set) ([]rank.Candidate, error) {
+	return candidates(ctx, user, store.CandidateQuery{Since: since, Until: until, Rules: set, ReadyAfter: readyAfter})
+}
+
+// Order puts ranked stories in the stream's order, block by block with
+// the source mix, and keeps the first limit: the stream's top stories.
+func Order(stories []rank.Story, limit int) []rank.Story {
+	return rank.Mix([][]rank.Story{stories}, BlockSize, PerSource, limit)
+}
+
+func candidates(ctx context.Context, user *models.User, q store.CandidateQuery) ([]rank.Candidate, error) {
 	svc := services.From(ctx)
 	settings := user.StreamSettings()
 
@@ -222,13 +238,10 @@ func Candidates(ctx context.Context, user *models.User, since, until time.Time, 
 	var affinitiesErr error
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		affinities, affinitiesErr = svc.Store.SourceAffinities(db.Concurrent(ctx), user.ID, until.Add(-AffinityWindow))
+		affinities, affinitiesErr = svc.Store.SourceAffinities(db.Concurrent(ctx), user.ID, q.Until.Add(-AffinityWindow))
 	})
-	candidates, err := svc.Store.StreamCandidates(db.Concurrent(ctx), user.ID, store.CandidateQuery{
-		Since: since, Until: until,
-		Limits: rank.LimitsOf(settings), Weights: rank.DefaultWeights, TasteModel: svc.Stream.TasteModel,
-		Rules: set, Unfiltered: unfiltered,
-	})
+	q.Limits, q.Weights, q.TasteModel = rank.LimitsOf(settings), rank.DefaultWeights, svc.Stream.TasteModel
+	candidates, err := svc.Store.StreamCandidates(db.Concurrent(ctx), user.ID, q)
 	wg.Wait()
 	if err := errors.Join(err, affinitiesErr); err != nil {
 		return nil, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"time"
 
 	"app/internal/digest"
@@ -144,14 +145,26 @@ func (s *Store) LockDueDigests(ctx context.Context, now time.Time, limit int) ([
 	return due, rows.Err()
 }
 
-// MoveDigest sets the person's next digest (nil: none).
-func (s *Store) MoveDigest(ctx context.Context, userID int64, at *time.Time, day digest.Day) error {
-	var d any
-	if at != nil {
-		d = day.String()
+// DigestMove is a person's next digest, after the scheduler queued one.
+type DigestMove struct {
+	UserID int64
+	At     time.Time
+	Day    digest.Day
+}
+
+// MoveDigests sets the next digest of each person.
+func (s *Store) MoveDigests(ctx context.Context, moves []DigestMove) error {
+	if len(moves) == 0 {
+		return nil
 	}
-	_, err := s.exec(ctx, `update digest_settings set next_digest_at = $2, next_digest_day = $3::date, updated_at = $4 where user_id = $1`,
-		userID, utcOrNil(at), d, s.now(ctx))
+	users, ats, days := make([]int64, len(moves)), make([]time.Time, len(moves)), make([]string, len(moves))
+	for i, m := range moves {
+		users[i], ats[i], days[i] = m.UserID, m.At.UTC(), m.Day.String()
+	}
+	_, err := s.exec(ctx, `
+		update digest_settings d set next_digest_at = m.at, next_digest_day = m.day::date, updated_at = $4
+		from unnest($1::bigint[], $2::timestamp[], $3::text[]) as m(user_id, at, day)
+		where d.user_id = m.user_id`, users, ats, days, s.now(ctx))
 
 	return err
 }
@@ -188,15 +201,47 @@ type DigestSend struct {
 	UpdatedAt   time.Time
 }
 
-// QueueDigest records the person's digest of day as queued; false when the
-// day has one already (a second scheduler, an earlier run).
-func (s *Store) QueueDigest(ctx context.Context, userID int64, day digest.Day, due time.Time) (bool, error) {
-	n, err := s.exec(ctx, `
+// QueueDigests records the digests as queued (each due's UserID, Day and
+// At) and returns those that were new: a day that has one already (a
+// second scheduler, an earlier run) is left as it is.
+func (s *Store) QueueDigests(ctx context.Context, due []DueDigest) ([]DueDigest, error) {
+	if len(due) == 0 {
+		return nil, nil
+	}
+	users, days, ats := make([]int64, len(due)), make([]string, len(due)), make([]time.Time, len(due))
+	for i, d := range due {
+		users[i], days[i], ats[i] = d.UserID, d.Day.String(), d.At.UTC()
+	}
+	rows, err := s.db(ctx).QueryContext(ctx, `
 		insert into digest_sends (user_id, local_date, due_at, status, created_at, updated_at)
-		values ($1, $2::date, $3, 'queued', $4, $4)
-		on conflict (user_id, local_date) do nothing`, userID, day.String(), due.UTC(), s.now(ctx))
+		select q.user_id, q.day::date, q.at, 'queued', $4, $4
+		from unnest($1::bigint[], $2::text[], $3::timestamp[]) as q(user_id, day, at)
+		on conflict (user_id, local_date) do nothing
+		returning user_id, local_date::text`, users, days, ats, s.now(ctx).UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	queued := map[[2]string]bool{}
+	for rows.Next() {
+		var user int64
+		var day string
+		if err := rows.Scan(&user, &day); err != nil {
+			return nil, err
+		}
+		queued[[2]string{fmt.Sprint(user), day}] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var fresh []DueDigest
+	for _, d := range due {
+		if queued[[2]string{fmt.Sprint(d.UserID), d.Day.String()}] {
+			fresh = append(fresh, d)
+		}
+	}
 
-	return n == 1, err
+	return fresh, nil
 }
 
 const digestSendColumns = `id, user_id, local_date::text, due_at, status, coalesce(reason, ''), attempts, covers_until, sent_at,
@@ -398,4 +443,23 @@ func (s *Store) DigestSuppressed(ctx context.Context, userID int64, reason strin
 		where user_id = $1`, userID, reason, now.UTC())
 
 	return err
+}
+
+// ArticleURL is the address of the item's article, for a link the app
+// signed; ok is false without an item or a web address.
+func (s *Store) ArticleURL(ctx context.Context, id int64) (string, bool, error) {
+	var raw string
+	err := s.db(ctx).QueryRowContext(ctx, `select coalesce(canonical_url, url) from items where id = $1`, id).Scan(&raw)
+	if isNoRows(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return "", false, nil
+	}
+
+	return u.String(), true, nil
 }
