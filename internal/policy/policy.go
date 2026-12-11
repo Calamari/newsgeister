@@ -227,3 +227,23 @@ func ReportNote(r Relation, rec Recommendation) bool {
 func ReportComment(r Relation, rec Recommendation) bool {
 	return ReadComments(r, rec)
 }
+
+// UseInvite decides whether the viewer may use an invite of the owner (the
+// inviter): anyone signed out, to sign up; signed in, not their own invite
+// and not across a block (which then reads as an expired invite).
+func UseInvite(r Relation) bool {
+	return !r.Self() && !r.Hidden()
+}
+
+// OwnSocial decides whether the viewer may open a social screen that is the
+// owner's own: the Friends page with their inbox, requests, invite links
+// and blocked list. Only the owner.
+func OwnSocial(r Relation) bool {
+	return r.Self()
+}
+
+// Search decides whether the viewer may search handles at all: signed in
+// only, so the search can't list who has an account to anyone.
+func Search(viewer int64) bool {
+	return viewer != 0
+}

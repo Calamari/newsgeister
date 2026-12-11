@@ -65,6 +65,13 @@ func (u User) MailAddress() mail.Address {
 	return mail.Address{Name: "@" + u.Handle, Email: u.Email}
 }
 
+// CurrentPlan is the person's plan; features ask it, not the column.
+func (u User) CurrentPlan() domain.Plan {
+	plan, _ := domain.ParsePlan(u.Plan)
+
+	return plan
+}
+
 // StreamSettings are the person's settings with defaults filled in.
 func (u User) StreamSettings() domain.Settings {
 	return u.Settings.V.Resolved()

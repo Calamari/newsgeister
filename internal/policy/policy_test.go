@@ -319,3 +319,27 @@ func TestReports(t *testing.T) {
 		return policy.ReportComment(relation(v), recommendation(v, true))
 	})
 }
+
+func TestInvites(t *testing.T) {
+	check(t, "use the owner's invite link", want{
+		anonymous: true, stranger: true, friend: true, recipient: true, owner: false,
+		blocked: false, blocking: false, former: true,
+	}, func(v viewer) bool {
+		return policy.UseInvite(relation(v))
+	})
+}
+
+func TestOwnSocialScreensAndTheSearch(t *testing.T) {
+	check(t, "open the owner's Friends page, requests, invite links and blocks", want{
+		anonymous: false, stranger: false, friend: false, recipient: false, owner: true,
+		blocked: false, blocking: false, former: false,
+	}, func(v viewer) bool {
+		return policy.OwnSocial(relation(v))
+	})
+	check(t, "search handles", want{
+		anonymous: false, stranger: true, friend: true, recipient: true, owner: true,
+		blocked: true, blocking: true, former: true,
+	}, func(v viewer) bool {
+		return policy.Search(relation(v).Viewer)
+	})
+}
