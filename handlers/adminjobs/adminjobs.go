@@ -14,7 +14,6 @@ import (
 	"context"
 	"regexp"
 	"strconv"
-	"time"
 
 	"go.laravel.com/date"
 	"go.laravel.com/inertia"
@@ -74,8 +73,6 @@ func Index(r *web.Request) *web.Response {
 	st := services.From(r).Store
 
 	return inertia.Render("Admin/Jobs/Index", inertia.Props{
-		// now is the server's clock, which the page counts from.
-		"now":    func(ctx context.Context) (time.Time, error) { return date.Now(ctx).UTC(), nil },
 		"queue":  filter,
 		"before": before,
 		"queues": func(ctx context.Context) ([]admin.Queue, error) {

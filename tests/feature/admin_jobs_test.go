@@ -255,6 +255,38 @@ func TestAnAdminRetriesEveryFailedJobOfAQueue(t *testing.T) {
 	admin.Post("/admin/jobs/queues/"+url.PathEscape("no queue")+"/retries", nil).AssertNotFound()
 }
 
+// A retried job leaves the failed jobs; when it fails again it comes back
+// under a new, higher id, on the first page: the next page still starts
+// where the first ended, and no job shows twice.
+func TestFailedJobsPageByIDAcrossARetry(t *testing.T) {
+	client := tests.New(t, laraveltest.Queue("database"))
+	ctx := client.Context()
+	start := time.Now().Add(-time.Hour)
+	ids := make([]string, 60)
+	for i := range ids {
+		ids[i] = insertFailedJob(t, ctx, "default", "jobs.Ping", "boom", start.Add(time.Duration(i)*time.Second))
+	}
+	admin := asAdmin(client).From("/admin/jobs")
+	first := admin.Get("/admin/jobs")
+	first.AssertProp("failed.jobs.0.jobId", ids[59]).AssertProp("failed.jobs.49.jobId", ids[10])
+	next := first.Prop[float64]("failed.next")
+
+	// The oldest, on the second page, is retried and fails again.
+	admin.Post("/admin/jobs/failed/"+ids[0]+"/retries", nil).AssertFlash("toast", "Retried: the job is back on the default queue.")
+	_, err := db.Exec(ctx, `with moved as (delete from jobs returning queue, payload)
+		insert into failed_jobs (job_id, connection, queue, payload, error, failed_at)
+		select (payload::jsonb->>'id')::uuid, 'database', queue, payload, 'boom again', now() from moved`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	admin.Get("/admin/jobs").AssertProp("failed.jobs.0.jobId", ids[0]).AssertProp("failed.jobs.1.jobId", ids[59])
+	second := admin.Get(fmt.Sprintf("/admin/jobs?before=%d", int64(next)))
+	second.AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("failed.jobs", 9).Equals("failed.jobs.0.jobId", ids[9]).Equals("failed.jobs.8.jobId", ids[1]).Equals("failed.next", 0.0).Etc()
+	})
+}
+
 func TestTheSchedulerRecordsEachTasksLastRun(t *testing.T) {
 	client := tests.New(t)
 	// At 10:01 only the every-minute task is due.
@@ -328,6 +360,7 @@ func TestOverviewWarningsComeAndGoWithTheirCondition(t *testing.T) {
 	noWarnings()
 	insertFailedJob(t, ctx, "default", "items.enrich", "boom", now.Add(-time.Hour))
 	warns("failed-jobs", "1 job failed in the last 24 hours.")
+	admin.Get("/admin").AssertProp("warnings.0.href", "/admin/jobs").AssertProp("warnings.0.label", "Open the jobs")
 	exec("delete from failed_jobs")
 	noWarnings()
 
@@ -360,12 +393,37 @@ func TestOverviewWarningsComeAndGoWithTheirCondition(t *testing.T) {
 	exec("update billing_duplicates set created_at = $1", now.Add(-8*24*time.Hour).UTC())
 	noWarnings()
 
-	// A digest that failed today (UTC).
+	// A digest that failed in the last 24 hours; one before doesn't count.
 	exec(`insert into digest_sends (user_id, local_date, due_at, status, created_at, updated_at)
-		values ($1, $2::date, $2, 'failed', $2, $2)`, mara.ID, now.UTC())
-	warns("digests", "1 digest failed to send today (UTC). The reasons are in digest_sends.error and the logs.")
+		values ($1, $2::date, $2, 'failed', $2, $2)`, mara.ID, now.Add(-25*time.Hour).UTC())
+	noWarnings()
+	exec("update digest_sends set updated_at = $1", now.Add(-23*time.Hour).UTC())
+	warns("digests", "1 digest failed to send in the last 24 hours. The reasons are in digest_sends.error and the logs.")
 	exec("update digest_sends set status = 'sent'")
 	noWarnings()
+}
+
+// The cost tile sums 30 days of model calls; the sum is kept a minute.
+func TestTheCostTileIsAMinuteLateAtMost(t *testing.T) {
+	client := tests.New(t)
+	client.TravelTo(time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC))
+	call := func(at time.Time, cost float64) {
+		t.Helper()
+		_, err := db.Exec(client.Context(), `insert into ai_calls (task, model, provider, input_tokens, output_tokens, cost, latency_ms, at)
+			values ('score', 'm', 'anthropic', 1, 1, $1, 1, $2)`, cost, at.UTC())
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	call(time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC), 1.5)
+	call(time.Date(2026, 11, 11, 23, 59, 0, 0, time.UTC), 100) // before the window
+	admin := asAdmin(client)
+	admin.Get("/admin").AssertProp("counts.cost", 1.5)
+
+	call(time.Date(2026, 12, 11, 9, 59, 0, 0, time.UTC), 0.25)
+	admin.Get("/admin").AssertProp("counts.cost", 1.5)
+	client.TravelTo(time.Date(2026, 12, 11, 10, 1, 1, 0, time.UTC))
+	admin.Get("/admin").AssertProp("counts.cost", 1.75)
 }
 
 func TestTheOverviewHasATilePerAdminPage(t *testing.T) {

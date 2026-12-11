@@ -18,7 +18,7 @@ interface Counts {
     unpriced: number;
     failedRefunds: number;
     duplicateSubscriptions: number;
-    digestsFailedToday: number;
+    digestsFailed24h: number;
 }
 
 /** Something that needs an admin now; it goes away when its condition does. */
@@ -27,6 +27,8 @@ interface Warning {
     text: string;
     /** The admin page to see it on; empty when there is none. */
     href: string;
+    /** The link's text, which says where it goes. */
+    label: string;
 }
 
 interface Props {
@@ -50,7 +52,7 @@ export default function Overview({ counts, jobs, costDays, warnings }: Props) {
             <PageHeader title="Overview" subtitle="What needs you, then each admin page at a glance" />
             {warnings.length > 0 ? (
                 warnings.map((w) => (
-                    <Notice key={w.key} status="warn" link={w.href ? { href: w.href, label: 'Open' } : undefined}>
+                    <Notice key={w.key} status="warn" link={w.href ? { href: w.href, label: w.label } : undefined}>
                         {w.text}
                     </Notice>
                 ))

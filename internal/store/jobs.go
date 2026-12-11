@@ -404,7 +404,8 @@ type AdminCounts struct {
 	Paid           int64 `json:"paid"`
 	EvalEntries    int64 `json:"evalEntries"`
 	// Cost is what model calls cost since costSince (the costs page's
-	// window), in dollars; Unpriced counts calls without a known price.
+	// window), in dollars (the overview fills it from AICost); Unpriced
+	// counts calls without a known price.
 	Cost     float64 `json:"cost"`
 	Unpriced int64   `json:"unpriced"`
 	// FailedRefunds are duplicate payments whose refund Mollie refused (the
@@ -412,14 +413,14 @@ type AdminCounts struct {
 	// subscriptions of one person flagged (and ended) in the last 7 days.
 	FailedRefunds          int64 `json:"failedRefunds"`
 	DuplicateSubscriptions int64 `json:"duplicateSubscriptions"`
-	// DigestsFailedToday failed since midnight UTC.
-	DigestsFailedToday int64 `json:"digestsFailedToday"`
+	// DigestsFailed24h failed in the last 24 hours.
+	DigestsFailed24h int64 `json:"digestsFailed24h"`
 }
 
-// AdminCounts counts what the overview shows, in one round trip.
+// AdminCounts counts what the overview shows, but the cost, in one round
+// trip.
 func (s *Store) AdminCounts(ctx context.Context, now, costSince time.Time) (AdminCounts, error) {
 	now = now.UTC()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	var c AdminCounts
 	err := s.db(ctx).QueryRowContext(ctx, `
 		select
@@ -430,14 +431,23 @@ func (s *Store) AdminCounts(ctx context.Context, now, costSince time.Time) (Admi
 			(select count(*) from users),
 			(select count(*) from users u where `+planNow("$1")+` = 'paid'),
 			(select count(*) from eval_entries),
-			(select coalesce(sum(cost), 0)::float8 from ai_calls where at >= $2), -- from ai_calls_at_index alone
 			(select count(*) from ai_calls where at >= $2 and cost is null and error is null),
 			(select count(*) from billing_duplicates where refund_error is not null),
 			(select count(*) from billing_duplicates where kind = 'subscription' and created_at >= $3),
 			(select count(*) from digest_sends where status = 'failed' and updated_at >= $4)`,
-		now, costSince, now.Add(-7*24*time.Hour), today).
+		now, costSince.UTC(), now.Add(-7*24*time.Hour), now.Add(-24*time.Hour)).
 		Scan(&c.Sources, &c.FailingSources, &c.ActiveLabels, &c.OpenReports, &c.People, &c.Paid, &c.EvalEntries,
-			&c.Cost, &c.Unpriced, &c.FailedRefunds, &c.DuplicateSubscriptions, &c.DigestsFailedToday)
+			&c.Unpriced, &c.FailedRefunds, &c.DuplicateSubscriptions, &c.DigestsFailed24h)
 
 	return c, err
+}
+
+// AICost is what model calls cost since since, in dollars: a sum over
+// every call of the window (some 10,000 a day), from ai_calls_at_index
+// alone. The overview caches it for a minute.
+func (s *Store) AICost(ctx context.Context, since time.Time) (float64, error) {
+	var cost float64
+	err := s.db(ctx).QueryRowContext(ctx, `select coalesce(sum(cost), 0)::float8 from ai_calls where at >= $1`, since.UTC()).Scan(&cost)
+
+	return cost, err
 }

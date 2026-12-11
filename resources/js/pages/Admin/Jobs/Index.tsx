@@ -60,7 +60,6 @@ interface Task {
 }
 
 interface Props {
-    now: string;
     /** The queue whose failed jobs are shown; empty for all. */
     queue: string;
     /** The row id the failed jobs start below; 0 for the newest. */
@@ -134,7 +133,7 @@ const scheduleColumns = [
  */
 export default function Index({ queue, before, queues, running, failed, schedule }: Props) {
     const [confirm, setConfirm] = useState<Confirm | null>(null);
-    usePoll(5000, { only: ['now', 'queues', 'running', 'failed', 'schedule'] }, { background: 'pause', mode: 'rest' });
+    usePoll(5000, { only: ['queues', 'running', 'failed', 'schedule'] }, { background: 'pause', mode: 'rest' });
 
     const page = (change: { queue?: string; before?: number }) => {
         const merged = { queue, before: 0, ...change };
