@@ -1,6 +1,9 @@
 package domain
 
-import "slices"
+import (
+	"slices"
+	"time"
+)
 
 // Plan is a person's plan (architecture §2). What a plan includes is said
 // in one place, Entitlements: features ask for an entitlement, never for
@@ -22,6 +25,23 @@ func ParsePlan(name string) (Plan, bool) {
 	}
 
 	return PlanFree, false
+}
+
+// PlanAt is a person's plan at now, worked out when it is read: paid while
+// a plan set by hand (override "paid") hasn't reached its end, or while the
+// payments pay for it (paidThrough, which includes the grace after a
+// failed payment while a subscription runs), else free. It needs nothing
+// but the stored dates, so the plan ends on time when the payment provider
+// can't be asked or billing is switched off.
+func PlanAt(now time.Time, override string, overrideUntil, paidThrough *time.Time) Plan {
+	if override == string(PlanPaid) && (overrideUntil == nil || overrideUntil.After(now)) {
+		return PlanPaid
+	}
+	if paidThrough != nil && paidThrough.After(now) {
+		return PlanPaid
+	}
+
+	return PlanFree
 }
 
 // Presentation is how the stream lays out its stories. Every style shows

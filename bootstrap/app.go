@@ -89,7 +89,7 @@ func share(r *web.Request) (inertia.Props, error) {
 	var user *sharedUser
 	unread := 0
 	if u := models.CurrentUser(r); u != nil {
-		user = &sharedUser{ID: u.ID, Handle: u.Handle, IsAdmin: u.IsAdmin, Paid: u.CurrentPlan() == domain.PlanPaid}
+		user = &sharedUser{ID: u.ID, Handle: u.Handle, IsAdmin: u.IsAdmin, Paid: u.CurrentPlan(r) == domain.PlanPaid}
 		canUpgrade, err := billing.CanUpgrade(r, u)
 		if err != nil {
 			return nil, err

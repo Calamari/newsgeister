@@ -66,7 +66,7 @@ func socialSeed(ctx context.Context) error {
 		people[handle] = user
 	}
 	mara, jonas, lea, spammy := people["mara"], people["jonas"], people["lea"], people["spammy"]
-	if _, err := db.Exec(ctx, `update users set plan = 'paid' where id = $1`, lea.ID); err != nil {
+	if _, err := db.Exec(ctx, `update users set plan = 'paid', plan_override = 'paid' where id = $1`, lea.ID); err != nil {
 		return err
 	}
 

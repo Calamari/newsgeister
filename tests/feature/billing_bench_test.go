@@ -23,10 +23,10 @@ import (
 // and a subscription (2,400 paid), 36,000 payments, and 300,000 processed
 // webhook calls.
 var billingBenchSeed = []string{
-	`insert into users (handle, email, password, email_verified_at, plan, created_at, updated_at)
+	`insert into users (handle, email, password, email_verified_at, plan, plan_paid_through, created_at, updated_at)
 		select case g when 1 then 'payer' when 2 then 'free' else 'person_' || g end,
 			'p' || g || '@example.com', 'x', now(), case when g = 1 or (g > 2 and g <= 2400) then 'paid' else 'free' end,
-			now(), now()
+			case when g = 1 or (g > 2 and g <= 2400) then now() + interval '27 days' end, now(), now()
 		from generate_series(1, 10000) g`,
 	`insert into billing_customers (user_id, provider, provider_customer_id, dashboard_url, paid_until, plan_paid_through,
 			payment_method, created_at)
@@ -190,10 +190,10 @@ func TestPresentationStreamBenchmark(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		exec(t, context.WithoutCancel(ctx), `update users set plan = $2, settings = $3::jsonb where id = $1`, userID, plan, settings)
+		exec(t, context.WithoutCancel(ctx), `update users set plan = $2, plan_override = null, settings = $3::jsonb where id = $1`, userID, plan, settings)
 	})
 	exec(t, ctx, `delete from rules where user_id = $1`, userID)
-	exec(t, ctx, `update users set plan = 'paid' where id = $1`, userID)
+	exec(t, ctx, `update users set plan = 'paid', plan_override = 'paid' where id = $1`, userID)
 
 	styles := []domain.Presentation{domain.PresentationMosaic, domain.PresentationGrid, domain.PresentationList}
 	times := map[domain.Presentation][]time.Duration{}

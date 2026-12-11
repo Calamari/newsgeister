@@ -144,7 +144,7 @@ func ViewFor(ctx context.Context, user *models.User) (View, error) {
 	}
 	v.Pending = state.Pending && !state.Live
 	v.LastCheckout = state.LastCheckout
-	v.CanUpgrade = user.CurrentPlan() != domain.PlanPaid && !state.Live && !state.Pending
+	v.CanUpgrade = user.CurrentPlan(ctx) != domain.PlanPaid && !state.Live && !state.Pending
 	v.Prices = ReadPrices(ctx)
 
 	return v, nil
@@ -166,7 +166,7 @@ func receiptView(ctx context.Context, r store.Receipt) ReceiptView {
 // View.CanUpgrade). With billing off they show "Coming soon" to everyone
 // on the free plan.
 func CanUpgrade(ctx context.Context, user *models.User) (bool, error) {
-	if user.CurrentPlan() == domain.PlanPaid {
+	if user.CurrentPlan(ctx) == domain.PlanPaid {
 		return false, nil
 	}
 	svc := services.From(ctx)
@@ -189,7 +189,7 @@ func CheckoutReturned(ctx context.Context, user *models.User) error {
 	if _, ok, err := svc.Store.BillingCustomer(ctx, user.ID); err != nil || !ok {
 		return err
 	}
-	if user.CurrentPlan() != domain.PlanPaid {
+	if user.CurrentPlan(ctx) != domain.PlanPaid {
 		if err := svc.Store.NoteCheckoutReturn(ctx, user.ID); err != nil {
 			return err
 		}

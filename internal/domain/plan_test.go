@@ -3,6 +3,7 @@ package domain_test
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"app/internal/domain"
 )
@@ -74,5 +75,28 @@ func TestPresentationFallsBackToMosaicAndKeepsTheChoice(t *testing.T) {
 	}
 	if s := (domain.Settings{}).Resolved(); s.Presentation != domain.PresentationMosaic {
 		t.Errorf("no choice reads as mosaic, got %s", s.Presentation)
+	}
+}
+
+func TestThePlanIsWorkedOutFromTheDatesWhenRead(t *testing.T) {
+	now := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
+	before, after := now.Add(-time.Second), now.Add(time.Second)
+	for name, c := range map[string]struct {
+		override            string
+		overrideUntil, paid *time.Time
+		want                domain.Plan
+	}{
+		"nothing":                        {want: domain.PlanFree},
+		"paid through later":             {paid: &after, want: domain.PlanPaid},
+		"paid through passed":            {paid: &before, want: domain.PlanFree},
+		"paid through exactly now":       {paid: &now, want: domain.PlanFree},
+		"set by hand for good":           {override: "paid", want: domain.PlanPaid},
+		"set by hand until later":        {override: "paid", overrideUntil: &after, want: domain.PlanPaid},
+		"set by hand until passed":       {override: "paid", overrideUntil: &before, want: domain.PlanFree},
+		"hand-set ended, still paid for": {override: "paid", overrideUntil: &before, paid: &after, want: domain.PlanPaid},
+	} {
+		if got := domain.PlanAt(now, c.override, c.overrideUntil, c.paid); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
 	}
 }

@@ -140,7 +140,7 @@ func customerOf(t *testing.T, client *laraveltest.Client, userID int64) string {
 func planOf(t *testing.T, client *laraveltest.Client, id int64) domain.Plan {
 	t.Helper()
 
-	return reload(t, client, id).CurrentPlan()
+	return reload(t, client, id).CurrentPlan(client.Context())
 }
 
 func reload(t *testing.T, client *laraveltest.Client, id int64) models.User {
@@ -604,7 +604,7 @@ func TestAChargebackIsPastDueAndANewMethodWithinTheGracePaysIt(t *testing.T) {
 	flush(t, client, f)
 	mara = reload(t, client, mara.ID)
 	client.ActingAs(&mara).Get("/settings").AssertProp("billing.subscription.pastDue", true)
-	if mara.CurrentPlan() != domain.PlanPaid {
+	if mara.CurrentPlan(client.Context()) != domain.PlanPaid {
 		t.Fatal("a chargeback ended the plan before the grace")
 	}
 	// "Update payment method" takes the open period, at the subscription's
@@ -1008,7 +1008,7 @@ func TestTheRecommendDialogSaysAgainThatNewOnesArePublic(t *testing.T) {
 	form := settingsForm(lea)
 	form["recommendPublic"] = false
 	client.ActingAs(&lea).PutJSON("/settings", form).AssertRedirect("/settings")
-	exec(t, client.Context(), `update users set plan = 'free' where id = $1`, lea.ID)
+	exec(t, client.Context(), `update users set plan = 'free', plan_override = null where id = $1`, lea.ID)
 	lea = reload(t, client, lea.ID)
 	// "Again" is for people who really paid before, not for a setting.
 	dialog := client.ActingAs(&lea).GetJSON("/items/" + strconvID(story) + "/recommendation").AssertOK().JSON[map[string]any]()
@@ -1075,7 +1075,7 @@ func TestSubscribeUsePaidFeaturesCancelAndDropBackToFree(t *testing.T) {
 	work()
 	lea = reload(t, client, lea.ID)
 	reader = client.ActingAs(&lea)
-	if lea.CurrentPlan() != domain.PlanPaid {
+	if lea.CurrentPlan(client.Context()) != domain.PlanPaid {
 		t.Fatal("not paid after the webhook")
 	}
 
@@ -1122,7 +1122,7 @@ func TestSubscribeUsePaidFeaturesCancelAndDropBackToFree(t *testing.T) {
 	work()
 	lea = reload(t, client, lea.ID)
 	reader = client.ActingAs(&lea)
-	if lea.CurrentPlan() != domain.PlanFree {
+	if lea.CurrentPlan(client.Context()) != domain.PlanFree {
 		t.Fatal("still paid after the period ended")
 	}
 	// The earlier recipients-only recommendation keeps its audience; a new
@@ -1166,10 +1166,10 @@ func TestPaidPeopleGetTheHigherAgentCapFromTheNextMessage(t *testing.T) {
 	send(lea).AssertRedirectContains("/agent?conversation=")
 	send(lea).AssertRedirectContains("/agent?conversation=")
 	// Dropping back to free: the free cap applies from the next message.
-	exec(t, client.Context(), `update users set plan = 'free' where id = $1`, lea.ID)
+	exec(t, client.Context(), `update users set plan = 'free', plan_override = null where id = $1`, lea.ID)
 	lea = reload(t, client, lea.ID)
 	send(lea).AssertInvalid("text")
-	exec(t, client.Context(), `update users set plan = 'paid' where id = $1`, lea.ID)
+	exec(t, client.Context(), `update users set plan = 'paid', plan_override = 'paid' where id = $1`, lea.ID)
 	lea = reload(t, client, lea.ID)
 	send(lea).AssertRedirectContains("/agent?conversation=")
 	send(lea).AssertInvalid("text")

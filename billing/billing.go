@@ -292,7 +292,7 @@ func StartUpgrade(ctx context.Context, user *models.User, interval string) (stri
 	if !svc.Billing.Enabled {
 		return "", ErrOff
 	}
-	if user.CurrentPlan() == domain.PlanPaid {
+	if user.CurrentPlan(ctx) == domain.PlanPaid {
 		return "", ErrPaid
 	}
 	client := svc.Billing.Interactive

@@ -21,7 +21,8 @@ func person(t *testing.T, client *laraveltest.Client, handle string, states ...f
 	return client.Create(factories.User, states...)
 }
 
-func paid(u *models.User) { u.Plan = "paid" }
+// paid puts the person on the paid plan by hand (users:plan).
+func paid(u *models.User) { u.Plan, u.PlanOverride = "paid", new("paid") }
 
 // befriend makes the two friends directly.
 func befriend(t *testing.T, client *laraveltest.Client, a, b models.User) {

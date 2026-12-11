@@ -39,15 +39,76 @@ func (s *Store) AddBillingCustomer(ctx context.Context, userID int64, provider s
 }
 
 // BillingCustomerUser returns the person a provider's customer belongs to.
-func (s *Store) BillingCustomerUser(ctx context.Context, provider, customerID string) (int64, bool, error) {
-	var id int64
-	err := s.db(ctx).QueryRowContext(ctx, `
-		select user_id from billing_customers where provider = $1 and provider_customer_id = $2`, provider, customerID).Scan(&id)
+// closed is true for the customer of a closed account (a tombstone: no
+// person any more); ok is false for a customer the app didn't make.
+func (s *Store) BillingCustomerUser(ctx context.Context, provider, customerID string) (userID int64, closed, ok bool, err error) {
+	var id sql.NullInt64
+	var closedAt sql.NullTime
+	err = s.db(ctx).QueryRowContext(ctx, `
+		select user_id, closed_at from billing_customers where provider = $1 and provider_customer_id = $2`, provider, customerID).
+		Scan(&id, &closedAt)
 	if isNoRows(err) {
-		return 0, false, nil
+		return 0, false, false, nil
 	}
 
-	return id, err == nil, err
+	return id.Int64, closedAt.Valid, err == nil, err
+}
+
+// CloseBillingCustomer turns the person's customer into a tombstone for
+// closing the account: closed_at is set and every billing row lets go of
+// the person (user_id cleared), so the account can be deleted while the
+// customer, its payments and the receipts stay for the books. A payment
+// that still arrives for the customer is refunded (billing.CloseAccount).
+// It returns the customer; ok is false without one. In a transaction.
+func (s *Store) CloseBillingCustomer(ctx context.Context, userID int64) (customerID string, ok bool, err error) {
+	now := s.now(ctx)
+	err = s.db(ctx).QueryRowContext(ctx, `
+		update billing_customers set closed_at = $2, user_id = null, sync_version = sync_version + 1
+		where user_id = $1 returning provider_customer_id`, userID, now).Scan(&customerID)
+	if isNoRows(err) {
+		return "", false, s.closePlan(ctx, userID)
+	}
+	if err != nil {
+		return "", false, err
+	}
+	for _, table := range []string{"billing_payments", "billing_subscriptions", "billing_duplicates"} {
+		if _, err := s.exec(ctx, `update `+table+` set user_id = null where user_id = $1`, userID); err != nil {
+			return "", false, err
+		}
+	}
+
+	return customerID, true, s.closePlan(ctx, userID)
+}
+
+func (s *Store) closePlan(ctx context.Context, userID int64) error {
+	if _, err := s.exec(ctx, `update users set plan_paid_through = null where id = $1`, userID); err != nil {
+		return err
+	}
+	_, _, err := s.RefreshPlan(ctx, userID)
+
+	return err
+}
+
+// ReceiptedPayments returns which of the payments have a receipt: they paid
+// for a period the person had.
+func (s *Store) ReceiptedPayments(ctx context.Context, provider string, ids []string) (map[string]bool, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select provider_payment_id from billing_receipts where provider = $1 and provider_payment_id = any($2)`,
+		provider, labelsArg(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+
+	return out, rows.Err()
 }
 
 // BillingSyncStart is what a sync needs before it reads the provider: the
@@ -55,13 +116,17 @@ func (s *Store) BillingCustomerUser(ctx context.Context, provider, customerID st
 type BillingSyncStart struct {
 	CustomerID string
 	Version    int64
+	// Intent is the person's intent version when the sync started: a
+	// cancellation since raises it.
+	Intent int64
 }
 
 // StartBillingSync returns the person's customer and the version of their
 // stored billing; ok is false for a person without a customer.
 func (s *Store) StartBillingSync(ctx context.Context, userID int64) (start BillingSyncStart, ok bool, err error) {
-	err = s.db(ctx).QueryRowContext(ctx, `select provider_customer_id, sync_version from billing_customers where user_id = $1`, userID).
-		Scan(&start.CustomerID, &start.Version)
+	err = s.db(ctx).QueryRowContext(ctx, `
+		select provider_customer_id, sync_version, intent_version from billing_customers where user_id = $1`, userID).
+		Scan(&start.CustomerID, &start.Version, &start.Intent)
 	if isNoRows(err) {
 		return start, false, nil
 	}
@@ -100,7 +165,10 @@ type BillingSync struct {
 	// sync's time for a new chargeback.
 	Payments      []billing.Payment
 	PaymentMethod string
-	Tax           billing.Tax
+	// MandateInvalid: the live subscription's payment method no longer
+	// works (the bank revoked the mandate).
+	MandateInvalid bool
+	Tax            billing.Tax
 }
 
 // Receipt is a receipt of a paid payment.
@@ -136,9 +204,11 @@ func (s *Store) FinishBillingSync(ctx context.Context, userID int64, start Billi
 	st := sync.Standing
 	n, err := s.exec(ctx, `
 		update billing_customers set sync_version = sync_version + 1, synced_at = $3, sync_failures = 0, sync_retry_at = null,
-			paid_until = $4, past_due_since = $5, grace_ends = $6, plan_paid_through = $7, payment_method = $8
+			paid_until = $4, past_due_since = $5, grace_ends = $6, plan_paid_through = $7, payment_method = $8,
+			mandate_invalid = $9
 		where user_id = $1 and sync_version = $2`, userID, start.Version, now,
-		utc(st.PaidUntil), utc(st.PastDueSince), utc(st.GraceEnds), utc(st.PaidThrough), text(sync.PaymentMethod))
+		utc(st.PaidUntil), utc(st.PastDueSince), utc(st.GraceEnds), utc(st.PaidThrough), text(sync.PaymentMethod),
+		sync.MandateInvalid)
 	if err != nil || n == 0 {
 		return false, false, "", nil, err
 	}
@@ -215,6 +285,9 @@ func (s *Store) FinishBillingSync(ctx context.Context, userID int64, start Billi
 				receipts = append(receipts, receipt)
 			}
 		}
+	}
+	if _, err := s.exec(ctx, `update users set plan_paid_through = $2 where id = $1`, userID, utc(st.PaidThrough)); err != nil {
+		return false, false, "", nil, err
 	}
 	changed, plan, err = s.RefreshPlan(ctx, userID)
 
@@ -470,19 +543,22 @@ func (s *Store) BillingAccountOf(ctx context.Context, userID int64) (a BillingAc
 	return a, err == nil, err
 }
 
-// RefreshPlan sets the person's plan from what decides it: a paid plan set
-// by hand (plan_override, until its date), else what they paid for (paid
-// while plan_paid_through, which the last sync worked out, is ahead), else
-// free. changed is false when the plan already was plan.
+// planNow is the plan as domain.PlanAt works it out, in SQL, for the users
+// row u at the time now (a placeholder): what lists and counts use, so they
+// agree with the pages whether or not users.plan (a cache) is up to date.
+func planNow(now string) string {
+	return `case when (u.plan_override = 'paid' and (u.plan_override_until is null or u.plan_override_until > ` + now + `))
+		or u.plan_paid_through > ` + now + ` then 'paid' else 'free' end`
+}
+
+// RefreshPlan sets the cached plan (users.plan) to what the dates give: a
+// paid plan set by hand (plan_override, until its date), else what the
+// payments pay for (plan_paid_through), else free. changed is false when
+// the cache already said so.
 func (s *Store) RefreshPlan(ctx context.Context, userID int64) (changed bool, plan domain.Plan, err error) {
 	now := s.now(ctx)
 	var p string
-	err = s.db(ctx).QueryRowContext(ctx, `
-		select case
-			when plan_override = 'paid' and (plan_override_until is null or plan_override_until > $2) then 'paid'
-			when exists (select from billing_customers where user_id = $1 and plan_paid_through > $2) then 'paid'
-			else 'free' end
-		from users where id = $1`, userID, now).Scan(&p)
+	err = s.db(ctx).QueryRowContext(ctx, `select `+planNow("$2")+` from users u where id = $1`, userID, now).Scan(&p)
 	if err != nil {
 		return false, "", err
 	}
@@ -490,6 +566,21 @@ func (s *Store) RefreshPlan(ctx context.Context, userID int64) (changed bool, pl
 	n, err := s.exec(ctx, `update users set plan = $2, updated_at = $3 where id = $1 and plan is distinct from $2`, userID, p, now)
 
 	return n > 0, plan, err
+}
+
+// RefreshPlans brings every cached plan up to date with the clock, asking
+// nobody: the hourly check runs it whether or not billing is on. It returns
+// the people whose cached plan changed.
+func (s *Store) RefreshPlans(ctx context.Context) ([]int64, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		update users u set plan = `+planNow("$1")+`, updated_at = $1
+		where u.plan is distinct from `+planNow("$1")+`
+		returning id`, s.now(ctx))
+	if err != nil {
+		return nil, err
+	}
+
+	return scanIDs(rows)
 }
 
 // SetPlanOverride puts the person on the paid plan by hand, until until
@@ -559,8 +650,8 @@ func (s *Store) WasPaid(ctx context.Context, userID int64) (bool, error) {
 	return paid, err
 }
 
-// DueBillingCustomers returns the people the hourly check syncs first: on
-// the paid plan (not by hand) after what they paid for ran out (the
+// DueBillingCustomers returns the people the hourly check syncs first: what
+// they paid for ran out in the last week and they weren't synced since (the
 // renewal's webhook may have been lost), or past the grace with a
 // subscription that still charges (it must be cancelled). The longest due
 // come first; people whose sync keeps failing are left alone until their
@@ -569,7 +660,8 @@ func (s *Store) DueBillingCustomers(ctx context.Context, now time.Time, limit in
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		select c.user_id from billing_customers c join users u on u.id = c.user_id
 		where (c.sync_retry_at is null or c.sync_retry_at <= $1)
-			and ((u.plan = 'paid' and u.plan_override is null and (c.plan_paid_through is null or c.plan_paid_through <= $1))
+			and ((c.plan_paid_through <= $1 and c.plan_paid_through > $1 - interval '7 days'
+					and (c.synced_at is null or c.synced_at < c.plan_paid_through))
 				or (c.grace_ends <= $1 and exists (select from billing_subscriptions s
 					where s.user_id = c.user_id and s.status in ('pending', 'active', 'suspended'))))
 		order by least(c.plan_paid_through, c.grace_ends) nulls first, c.user_id
@@ -783,7 +875,7 @@ type BillingPerson struct {
 // subscription that matters.
 func (s *Store) BillingPeople(ctx context.Context, prefix string, paidOnly bool, after int64, limit int) ([]BillingPerson, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		select u.id, u.handle::text, u.plan, u.plan_override is not null, u.plan_override_until,
+		select u.id, u.handle::text, `+planNow("$5")+`, u.plan_override is not null, u.plan_override_until,
 			coalesce(c.provider_customer_id, ''), coalesce(c.dashboard_url, ''), coalesce(bs.status, ''),
 			coalesce(bs.interval, ''), c.paid_until, c.past_due_since,
 			coalesce(d.n, 0), coalesce(d.failed, false), u.created_at
@@ -797,9 +889,9 @@ func (s *Store) BillingPeople(ctx context.Context, prefix string, paidOnly bool,
 		left join lateral (
 			select count(*) as n, bool_or(refund_error is not null) as failed from billing_duplicates where user_id = u.id
 		) d on true
-		where ($1 = '' or u.handle::text like $1 || '%') and (not $2 or u.plan = 'paid') and ($3 = 0 or u.id < $3)
+		where ($1 = '' or u.handle::text like $1 || '%') and (not $2 or `+planNow("$5")+` = 'paid') and ($3 = 0 or u.id < $3)
 		order by u.id desc limit $4`,
-		strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(prefix), paidOnly, after, limit)
+		strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(prefix), paidOnly, after, limit, s.now(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -823,7 +915,7 @@ func (s *Store) BillingPeople(ctx context.Context, prefix string, paidOnly bool,
 // CountPlans counts the people on the paid plan and in all.
 func (s *Store) CountPlans(ctx context.Context) (paid, all int64, err error) {
 	err = s.db(ctx).QueryRowContext(ctx, `
-		select (select count(*) from users where plan = 'paid'), (select count(*) from users)`).Scan(&paid, &all)
+		select count(*) filter (where `+planNow("$1")+` = 'paid'), count(*) from users u`, s.now(ctx)).Scan(&paid, &all)
 
 	return paid, all, err
 }

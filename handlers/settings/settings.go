@@ -91,7 +91,7 @@ func Show(r *web.Request) *web.Response {
 			Presentation:      string(s.Presentation),
 		},
 		"languages": domain.SummaryLanguages,
-		"plan":      user.CurrentPlan(),
+		"plan":      user.CurrentPlan(r),
 		// What each plan includes, for the plan box and the locked options.
 		"entitlements": map[string]any{
 			"recipientsOnly": entitled.RecipientsOnly,

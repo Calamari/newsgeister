@@ -110,7 +110,7 @@ func (j SyncPayment) Handle(ctx context.Context) error {
 	case p.CustomerID == "":
 		slog.WarnContext(ctx, "A webhook call named a payment without a customer; it was ignored.", "payment", j.PaymentID)
 	default:
-		userID, ok, err := svc.Store.BillingCustomerUser(ctx, provider.Name(), p.CustomerID)
+		userID, _, ok, err := svc.Store.BillingCustomerUser(ctx, provider.Name(), p.CustomerID)
 		if err != nil {
 			return err
 		}
@@ -235,6 +235,15 @@ func (CheckSubscriptions) Handle(ctx context.Context) error {
 		errs = append(errs, err)
 	} else if len(expired) > 0 {
 		slog.InfoContext(ctx, "Hand-set paid plans ended.", "users", expired)
+	}
+	// The plan is worked out from its dates whenever it is read; the cached
+	// users.plan is brought up to date here, asking nobody, so a person whose
+	// paid period ended drops to Free on time even while Mollie fails or
+	// billing is off.
+	if changed, err := svc.Store.RefreshPlans(ctx); err != nil {
+		errs = append(errs, err)
+	} else if len(changed) > 0 {
+		slog.InfoContext(ctx, "Plans changed with their dates.", "users", len(changed))
 	}
 	if !svc.Billing.Enabled {
 		return errors.Join(errs...)
