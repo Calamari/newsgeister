@@ -31,7 +31,11 @@ Check in this order:
 
 ## The app stops at startup with `config: MAIL_…`
 
-The mailer `MAIL_MAILER` names (or one that `MAIL_FAILOVER` lists) has settings that can't work. `MAIL_HOST is empty`: set the SMTP server. `MAIL_ENCRYPTION is none` (production) or `MAIL_HOST is 127.0.0.1` / `Mailpit's port`: production sends only over `tls` or `starttls` to the provider's server, never to Mailpit. `MAIL_EUSEND_KEY is a test key`: production needs an `eu_live_…` key. See `docs/how-to/mail.md`.
+The mailer `MAIL_MAILER` names (or one that `MAIL_FAILOVER` lists) has settings that can't work. `MAIL_HOST is empty`: set the SMTP server. `MAIL_ENCRYPTION is none` (production) or `MAIL_HOST is 127.0.0.1` / `which resolves to 127.0.0.1` / `Mailpit's port`: production sends only over `tls` or `starttls` to the provider's server, never to Mailpit or anything else on this machine. `MAIL_HOST doesn't resolve now` is only a warning: the app starts, and the mailer tries the name when it sends. `MAIL_EUSEND_KEY is a test key`: production needs an `eu_live_…` key. See `docs/how-to/mail.md`.
+
+## The log says `eusend refused an email for now`
+
+eusend took no email because of the account, not the email: `SERVICE_PAUSED` (eusend paused sending for everyone; wait), `SENDING_SUSPENDED` or `ACCOUNT_RESTRICTED` (write to support@eusend.dev), `WORKSPACE_INACTIVE` (choose a plan in eusend's billing settings), `DAILY_LIMIT_EXCEEDED` (until midnight UTC) or `MONTHLY_LIMIT_EXCEEDED`. The email is tried again; once its tries are used up it shows on `/admin/jobs` under failed jobs, and Retry sends it once the account is fine. The codes are in `docs/how-to/mail.md`.
 
 ## The verification or reset link never arrives
 
@@ -71,7 +75,7 @@ The worker isn't running (`make worker`), or many items share one host: per host
 
 ## `/admin` answers 404
 
-`/admin` and every page and action under it is only there for signed-in admins; everyone else gets a 404 (guests are sent to sign in first). Make your account an admin with `laravel users:make-admin <handle>`.
+`/admin` and every page and action under it is only there for signed-in admins; everyone else gets a 404 (guests are sent to sign in first, as on every admin page). Make your account an admin with `laravel users:make-admin <handle>`.
 
 ## `/admin` warns that a queue's oldest job has waited too long
 
@@ -79,7 +83,7 @@ No worker takes that queue, or too few for the backlog. Check that `make worker`
 
 ## `/admin` warns that jobs failed
 
-Open `/admin/jobs`: the failed jobs list shows each job's name, queue and the first line of its error (addresses replaced by `[address]`; the full error is in `failed_jobs.error` and the worker's log). Fix the cause first (a key, a provider down, Mailpit not running), then **Retry** the job or **Retry all** on its queue; **Forget** a job that should not run again. `queue: … has run past its RetryFor` means the job kept failing for longer than it may retry: Retry gives it a new dispatch time, so it gets the full window again.
+Open `/admin/jobs`: the failed jobs list shows each job's name, queue and the first line of its error (addresses replaced by `[address]`, URL query strings cut to `?…`, keys and tokens replaced by `[secret]`; the full error is in `failed_jobs.error` and the worker's log). Fix the cause first (a key, a provider down, Mailpit not running), then **Retry** the job or **Retry all** on its queue; **Forget** a job that should not run again. `queue: … has run past its RetryFor` means the job kept failing for longer than it may retry: Retry gives it a new dispatch time, so it gets the full window again.
 
 ## A running job on `/admin/jobs` is marked, or says "past its timeout"
 
