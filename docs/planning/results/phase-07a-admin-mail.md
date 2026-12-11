@@ -258,3 +258,11 @@ Runs of one variant spread by about ±7 % on this machine (1,267 to 1,943 for be
 | Partial reload | 54.7 / 66.4 | 99.9 / **120.6** | 22.9 / 29.1 | 42.4 / 50.5 |
 
 Two changes made the difference: the oldest waiting job is looked up through `jobs_queue_id_index` (the planner had walked `jobs_pkey` through every queue's jobs, and after churn through 30,000 delayed ones), and the cost tile is cached. Without any index for the running jobs (tried, to leave the worker untouched) `/admin/jobs` reached a p95 of 95 to 97 ms after churn, too close to the target.
+
+### Accepted by the coordinator after the fix round
+
+- **Worker throughput is −2.3 % (median) / −4.1 % (mean) against before 7a**, inside this machine's ±7 % run-to-run spread. WAL per job matches the `started_at` trigger alone, so the BRIN index adds nothing measurable. Accepted; phase 8b's load check measures the worker under realistic load again.
+- **The BRIN index on `reserved_at` keeps HOT updates only on PostgreSQL 16 or later.** Dev and CI run 17; phase 8b's deployment pins 17.
+- **`CREATE INDEX CONCURRENTLY` can't run inside our migrations** (the migrate lock holds a transaction open). Every index build in a migration therefore blocks writes on its table. Fine before launch; after launch, large indexes need a manual step, which phase 8b documents in the deploy guide.
+- **eusend is built from its docs, not tested against the live API.** Named recipients, refusal codes and how long idempotency keys are kept need one real send with a live key, together with the real test inboxes in phase 8b.
+- **The wait limit per queue** (`queues/queues.go`) is a guess; revisit after a few weeks of real traffic.
