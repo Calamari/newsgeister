@@ -93,12 +93,20 @@ func (s *Store) Inbox(ctx context.Context, me int64, limit, offset int) ([]Recom
 		order by rr.created_at desc, rr.recommendation_id desc limit $2 offset $3`, me, limit, offset)
 }
 
-// UnreadCount is how many recommendations in my inbox I haven't opened.
+// UnreadCap is where UnreadCount stops counting: the app shows "99+" from
+// there, and a huge unread inbox costs no more than a small one.
+const UnreadCap = 100
+
+// UnreadCount is how many recommendations in my inbox I haven't opened, up
+// to UnreadCap.
 func (s *Store) UnreadCount(ctx context.Context, me int64) (int, error) {
 	var n int
 	err := s.db(ctx).QueryRowContext(ctx, `
-		select count(*) from recommendation_recipients rr join recommendations r on r.id = rr.recommendation_id
-		where rr.user_id = $1 and rr.read_at is null and not `+eitherBlocked("$1", "r.from_user_id"), me).Scan(&n)
+		select count(*) from (
+			select from recommendation_recipients rr join recommendations r on r.id = rr.recommendation_id
+			where rr.user_id = $1 and rr.read_at is null and not `+eitherBlocked("$1", "r.from_user_id")+`
+			limit $2
+		) unread`, me, UnreadCap).Scan(&n)
 
 	return n, err
 }

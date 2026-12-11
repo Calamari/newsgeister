@@ -50,9 +50,10 @@ export function UserShell({ title, area, children }: Props) {
     const handle = props.auth.user?.handle ?? '';
     const unread = typeof props.friendsUnread === 'number' ? props.friendsUnread : 0;
     // The Friends entry carries the count of recommendations sent to you
-    // that you haven't seen yet.
+    // that you haven't seen yet; the server stops counting at 100.
+    const count = unread > 99 ? '99+' : String(unread);
     const nav = items.map((item) =>
-        item.key === 'friends' && unread > 0 ? { ...item, label: `${item.label} · ${unread}` } : item,
+        item.key === 'friends' && unread > 0 ? { ...item, label: `${item.label} · ${count}` } : item,
     );
     const [menuOpen, setMenuOpen] = useState(false);
     const navRef = useRef<HTMLDivElement>(null);
