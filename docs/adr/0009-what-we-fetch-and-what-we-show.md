@@ -76,7 +76,7 @@ Everywhere the app shows an article, it shows its title, our own summary (one or
 | Morning digest | title, summary or 200-character excerpt, link (the same tiles) |
 | Recommendation emails | title and link |
 | Source previews when adding a source | title and 200-character excerpt (`store.PreviewItems`) |
-| The agent's answers | a passage that repeats more than 200 characters of the article it read verbatim (whitespace aside) is cut to 200 and "…" (`domain.LimitQuotes`) |
+| The agent's answers | at most 200 characters of an article it read, verbatim (whitespace aside), in all of an answer: passages are kept in order until 200 are used up, the rest is cut and marked "…", so quoting in pieces doesn't get around it; runs shorter than 24 characters are not counted (`domain.LimitQuotes`) |
 | Publisher pictures | none: tiles draw generated art (phase 8a, also for privacy) |
 
 **Why 200 characters.** It is about one or two sentences: enough to recognise the story, too little to replace reading it. It is a product decision, not a threshold from the law. The law ("very short extracts") gives no number. We kept it to a constant so that a lawyer's answer changes one line.
