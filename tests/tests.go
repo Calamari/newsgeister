@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	laravel "go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
@@ -54,6 +55,20 @@ func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 	}, with...)
 
 	return laraveltest.New(t, bootstrap.Options(), with...)
+}
+
+// NewWith is New on options changed from bootstrap.Options, for a test
+// that registers a service of its own (a mail transport that fails).
+func NewWith(t testing.TB, change func(*laravel.Options), with ...laraveltest.Option) *laraveltest.Client {
+	options := bootstrap.Options()
+	change(&options)
+	with = append([]laraveltest.Option{
+		laraveltest.Env(env),
+		laraveltest.RefreshDatabase,
+		laraveltest.FakeDisk("local"),
+	}, with...)
+
+	return laraveltest.New(t, options, with...)
 }
 
 // NewCommitting is New without the test transaction, for tests of processes
