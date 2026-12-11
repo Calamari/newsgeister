@@ -17,6 +17,10 @@ type Settings struct {
 	// SummaryLength is SummaryWhatOnly; SummaryWhatAndWhy comes once there
 	// are "why" summaries (phase 3 review, D7).
 	SummaryLength string `json:"summary_length,omitzero"`
+	// RecommendPrivate makes "Only these people" the default of the
+	// recommend dialog on the paid plan; on the free plan recommendations
+	// are always public.
+	RecommendPrivate bool `json:"recommend_private,omitzero"`
 }
 
 const (

@@ -609,13 +609,16 @@ func webImage(raw string) string {
 }
 
 // visibleItem is the condition under which person $1 may see item i: it
-// comes from one of their subscriptions (paused ones too), they saved it, or
-// it is a preview of a feed one of their own discoveries found.
-const visibleItem = `(
+// comes from one of their subscriptions (paused ones too), they saved it, it
+// is a preview of a feed one of their own discoveries found, or they reach
+// it through a recommendation they may see (policy.OpenItem). Nothing else
+// about the item opens up with the recommendation.
+var visibleItem = `(
 	exists (select from subscriptions sub where sub.user_id = $1 and sub.source_id = i.source_id)
 	or exists (select from saves sv where sv.user_id = $1 and sv.item_id = i.id)
 	or exists (select from source_discoveries d where d.user_id = $1
-		and d.options @> jsonb_build_array(jsonb_build_object('sourceId', i.source_id))))`
+		and d.options @> jsonb_build_array(jsonb_build_object('sourceId', i.source_id)))
+	or exists (select from recommendations r where r.item_id = i.id and ` + mayReadRecommendation("$1") + `))`
 
 // ItemURL returns the article address of an item the person may see, if it
 // is a web link.
