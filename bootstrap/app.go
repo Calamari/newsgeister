@@ -2,7 +2,6 @@ package bootstrap
 
 import (
 	"errors"
-	"slices"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/auth"
@@ -12,22 +11,19 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
 
-	"app/agent"
 	"app/billing"
 	"app/commands"
 	"app/database/migrations"
 	"app/database/schema"
 	"app/database/seeders"
-	"app/digest"
 	"app/internal/domain"
-	"app/jobs"
 	"app/listeners"
 	"app/mailers"
 	"app/models"
+	"app/queues"
 	"app/resources"
 	"app/routes"
 	"app/services"
-	"app/social"
 )
 
 func Options() laravel.Options {
@@ -60,7 +56,7 @@ func Options() laravel.Options {
 		Commands:  commands.All,
 		Schedule:  commands.Schedule,
 		Listeners: listeners.All,
-		Jobs:      slices.Concat(jobs.All, agent.Jobs, social.Jobs, billing.Jobs, digest.Jobs),
+		Jobs:      queues.Jobs,
 
 		Services:  laravel.BuildServices(services.New),
 		Configure: mailers.Configure,

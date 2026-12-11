@@ -42,4 +42,5 @@ var All = []db.Migration{
 	{Name: "2026_12_22_000000_create_digest_tables", Run: createDigestTables},
 	{Name: "2026_12_23_000000_add_digest_review_fixes", Run: addDigestReviewFixes},
 	{Name: "2026_12_23_000001_add_items_ready_index", Run: addItemsReadyIndex},
+	{Name: "2026_12_24_000000_add_admin_jobs", Run: addAdminJobs},
 }
