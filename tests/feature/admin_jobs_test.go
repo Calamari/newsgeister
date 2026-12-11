@@ -131,6 +131,36 @@ func TestTheJobsPanelCountsEachQueue(t *testing.T) {
 		AssertProp("failed.jobs.0.queue", "odd")
 }
 
+// A worker writes reserved_at when it takes a job and every 15 seconds
+// after. In a B-tree index (as a column, an included column or in a
+// predicate) it would make each of those writes a non-HOT update, which
+// cost the worker about a seventh of its throughput; a BRIN index doesn't.
+func TestNoBTreeIndexOnJobsHoldsReservedAt(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	rows, err := db.From(ctx).QueryContext(ctx, `
+		select c.relname from pg_index i
+			join pg_class c on c.oid = i.indexrelid
+			join pg_am a on a.oid = c.relam
+		where i.indrelid = 'jobs'::regclass and a.amname <> 'brin'
+			and pg_get_indexdef(i.indexrelid) ~ 'reserved_at'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		t.Errorf("index %s holds jobs.reserved_at: a worker's renewals are no longer HOT updates", name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTheOldestWaitingJobIsMeasuredFromWhenItBecameDue(t *testing.T) {
 	client := tests.New(t)
 	now := time.Now()
