@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>{{.Heading}}</title>
+<style>
+:root { color-scheme: light dark; supported-color-schemes: light dark; }
+body { margin: 0; padding: 0; -webkit-text-size-adjust: 100%; }
+a.ng-title:hover { text-decoration: underline !important; }
+@media (max-width: 480px) { .ng-pad { padding-left: 16px !important; padding-right: 16px !important; } .ng-col { display: block !important; width: 100% !important; padding: 0 0 8px 0 !important; } }
+{{.Dark}}
+</style>
+</head>
+<body class="ng-page" style="{{.S.Page}}">
+<div style="{{.S.Preheader}}">{{.Preheader}}</div>
+<table role="presentation" class="ng-page" width="100%" cellpadding="0" cellspacing="0" border="0" style="{{.S.Page}}">
+<tr><td align="center" style="padding:24px 8px;">
+{{mso `<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"><tr><td>`}}
+<table role="presentation" class="ng-card" width="100%" cellpadding="0" cellspacing="0" border="0" style="{{.S.Container}}{{.S.Card}}">
+<tr><td class="ng-pad" style="padding:24px 28px 8px 28px;">
+<p class="ng-title" style="{{.S.Wordmark}}">newsgeister</p>
+<p class="ng-meta" style="{{.S.Date}}">{{.Date}}</p>
+</td></tr>
+<tr><td class="ng-pad" style="padding:16px 28px 8px 28px;">
+<h1 class="ng-title" style="{{.S.Heading}}">{{.Heading}}</h1>
+<p class="ng-body" style="{{.S.Intro}}">{{.Intro}}</p>
+</td></tr>
+{{range .Stories}}
+<tr><td class="ng-pad" style="padding:16px 28px 0 28px;"><div class="ng-rule" style="{{$.S.Rule}}">&nbsp;</div></td></tr>
+<tr><td class="ng-pad" style="padding:16px 28px 0 28px;">
+<a class="ng-title" href="{{.URL}}" style="{{$.S.StoryTitle}}">{{.Title}}</a>
+<p class="ng-meta" style="{{$.S.StoryMeta}}">{{.Source}} · {{.Time}}</p>
+{{if .What}}<p class="ng-body" style="{{$.S.What}}">{{.What}}</p>{{end}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0 0 0;">
+<tr>
+{{range .Signals}}<td class="ng-col" width="33%" valign="top" style="padding:0 12px 0 0;">
+<div class="ng-meta" style="{{$.S.Signal}}">{{.Label}} {{.Text}}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+{{if .Scored}}<td class="{{.Class}}" width="{{.Width}}%" style="{{.Fill}}">&nbsp;</td>{{end}}{{if .Rest}}<td class="ng-track" width="{{.Rest}}%" style="{{$.S.Track}}">&nbsp;</td>{{end}}
+</tr></table>
+</td>{{end}}
+</tr>
+</table>
+{{if .Why}}<p class="ng-meta" style="{{$.S.Why}}"><span class="ng-link" style="{{$.S.WhyLabel}}">{{$.WhyLabel}}</span> {{.Why}}</p>{{end}}
+</td></tr>
+{{end}}
+{{with .Recs}}
+<tr><td class="ng-pad" style="padding:24px 28px 0 28px;"><div class="ng-rule" style="{{$.S.Rule}}">&nbsp;</div></td></tr>
+<tr><td class="ng-pad" style="padding:16px 28px 0 28px;">
+<p class="ng-title" style="{{$.S.Section}}">{{.Heading}}</p>
+<p class="ng-body" style="{{$.S.Line}}">{{.Count}}</p>
+{{range .Items}}<p class="ng-body" style="{{$.S.Line}}">@{{.From}}: {{.Title}}</p>{{end}}
+{{if .More}}<p class="ng-meta" style="{{$.S.StoryMeta}}">{{.More}}</p>{{end}}
+<p style="margin:16px 0 0 0;"><a class="ng-button" href="{{.URL}}" style="{{$.S.Button}}">{{.Link}}</a></p>
+</td></tr>
+{{end}}
+<tr><td class="ng-pad" style="padding:24px 28px 0 28px;"><div class="ng-rule" style="{{.S.Rule}}">&nbsp;</div></td></tr>
+<tr><td class="ng-pad" style="padding:16px 28px 24px 28px;">
+<p class="ng-meta" style="{{.S.Footer}}">{{.Reason}}</p>
+<p class="ng-meta" style="{{.S.Footer}}"><a class="ng-meta" href="{{.Settings}}" style="{{.S.FooterLink}}">{{.Change}}</a> · <a class="ng-meta" href="{{.UnsubURL}}" style="{{.S.FooterLink}}">{{.Unsub}}</a></p>
+</td></tr>
+</table>
+{{mso `</td></tr></table>`}}
+</td></tr>
+</table>
+</body>
+</html>
