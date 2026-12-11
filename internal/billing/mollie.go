@@ -76,8 +76,6 @@ func (m *Mollie) Interactive() *Mollie {
 
 func (m *Mollie) Name() string { return "mollie" }
 
-func (m *Mollie) Test() bool { return strings.HasPrefix(m.key, "test_") }
-
 // APIError is an error answer of the API.
 type APIError struct {
 	Status int    `json:"status"`

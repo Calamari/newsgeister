@@ -1262,6 +1262,8 @@ func TestBillingSettingsAreCheckedAtStartup(t *testing.T) {
 		"live key with a custom base": {map[string]string{"MOLLIE_API_KEY": "live_x", "MOLLIE_API_BASE": "http://x"}, true, "MOLLIE_API_BASE is set with a live key"},
 		"custom base in production":   {map[string]string{"MOLLIE_API_KEY": "test_x", "MOLLIE_API_BASE": "http://x"}, true, "production talks to Mollie itself"},
 		"halfway in production":       {map[string]string{"MOLLIE_API_KEY": "live_x"}, true, "set up halfway"},
+		"a test key in production": {map[string]string{"MOLLIE_API_KEY": "test_x", "BILLING_BUSINESS_NAME": "x",
+			"BILLING_BUSINESS_ADDRESS": "y", "BILLING_BUSINESS_TAX_NUMBER": "1"}, true, "not a live key"},
 		"no seller in production": {map[string]string{"MOLLIE_API_KEY": "live_x", "BILLING_PRICE_MONTHLY": "4.90",
 			"BILLING_PRICE_YEARLY": "49.00"}, true, "BILLING_BUSINESS_NAME"},
 		"no tax number in production": {map[string]string{"MOLLIE_API_KEY": "live_x", "BILLING_BUSINESS_NAME": "x",

@@ -25,8 +25,6 @@ type Billing struct {
 	// billing is off.
 	Provider    billing.Provider
 	Interactive billing.Provider
-	// Test is true for a test-mode key.
-	Test bool
 	// PriceMonthly and PriceYearly are the plan's gross prices in EUR
 	// (4.00 and 40.00 unless set). A new price applies to new
 	// subscriptions only.
@@ -90,7 +88,6 @@ const DefaultGrace = 7 * 24 * time.Hour
 func newBilling(env *config.Env, app config.App) Billing {
 	key := env.String("MOLLIE_API_KEY", "")
 	b := Billing{
-		Test:        strings.HasPrefix(key, "test_"),
 		WebhookBase: strings.TrimSuffix(env.String("BILLING_WEBHOOK_BASE_URL", ""), "/"),
 		Grace:       env.Value("BILLING_GRACE", DefaultGrace, parseDays),
 		Tax:         billing.Tax{Mode: env.Value("BILLING_TAX_MODE", billing.TaxSmallBusiness, billing.ParseTaxMode), Rates: billing.DefaultVATRates()},
@@ -116,7 +113,7 @@ func newBilling(env *config.Env, app config.App) Billing {
 		return b
 	}
 	apiBase := ""
-	if app.Env != config.Production && b.Test {
+	if app.Env != config.Production && strings.HasPrefix(key, "test_") {
 		apiBase = env.String("MOLLIE_API_BASE", "")
 	}
 	b.Enabled = true
@@ -195,7 +192,9 @@ func missingNames(env *config.Env, names []string) []string {
 // with MOLLIE_API_BASE (which sends the calls elsewhere), an unknown tax
 // mode, and a price that isn't one. In production: billing set up halfway
 // (a key without the seller's name, address and tax number or VAT ID for
-// the receipts) and MOLLIE_API_BASE at all. Outside production: a live key, so
+// the receipts), MOLLIE_API_BASE at all, and a key that isn't a live key (a
+// test key would hand out the paid plan for test-mode payments, which
+// anyone can "pay" on Mollie's test checkout). Outside production: a live key, so
 // that trying things out can never charge anyone. The errors name the
 // variables, never their values.
 func CheckBilling(env *config.Env, app config.App) error {
@@ -210,6 +209,9 @@ func CheckBilling(env *config.Env, app config.App) error {
 		errs = append(errs, errors.New("config: MOLLIE_API_BASE is set with a live key; a live key only ever talks to Mollie itself"))
 	}
 	if app.Env == config.Production {
+		if key != "" && !live {
+			errs = append(errs, errors.New("config: MOLLIE_API_KEY is not a live key (live_…); production only takes payments that are real"))
+		}
 		if key != "" {
 			missing := missingNames(env, businessNames)
 			if env.String("BILLING_BUSINESS_TAX_NUMBER", "") == "" && env.String("BILLING_BUSINESS_VAT_ID", "") == "" {

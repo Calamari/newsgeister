@@ -16,8 +16,6 @@ import (
 type Provider interface {
 	// Name is the provider's name as the tables keep it ("mollie").
 	Name() string
-	// Test reports whether the key is a test-mode key.
-	Test() bool
 
 	CreateCustomer(ctx context.Context, c NewCustomer) (Customer, error)
 	UpdateCustomerEmail(ctx context.Context, customerID, email string) error
