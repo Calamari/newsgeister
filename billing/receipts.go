@@ -37,7 +37,7 @@ const (
 // the tax adviser confirms it (docs/how-to/billing.md).
 type ReceiptMail struct {
 	Number            string
-	Date              string
+	Date              time.Time
 	BusinessName      string
 	BusinessAddress   string
 	BusinessTaxNumber string
@@ -49,8 +49,8 @@ type ReceiptMail struct {
 	Tax               string
 	Rate              string
 	Country           string
-	PeriodStart       string
-	PeriodEnd         string
+	PeriodStart       time.Time
+	PeriodEnd         time.Time
 	Yearly            bool
 }
 
@@ -99,12 +99,13 @@ Thank you for your payment.
 %[2]s
 
 Receipt number: %[1]s
-Date: %[3]s
-Service: %[8]s, %[5]s to %[6]s
+Date: %[10]s
+Service: %[8]s, %[11]s to %[12]s
 %[9]s
 
 [Placeholder: the legal wording of this receipt is checked by the tax adviser before launch.]
-`, m.Number, seller, m.Date, planDE, m.PeriodStart, m.PeriodEnd, taxDE, planEN, taxEN)
+`, m.Number, seller, DateDE(m.Date), planDE, DateDE(m.PeriodStart), DateDE(m.PeriodEnd), taxDE, planEN, taxEN,
+		Date(m.Date), Date(m.PeriodStart), Date(m.PeriodEnd))
 
 	return mail.Message{Subject: "NewsGeister: Quittung / receipt " + m.Number, Text: b.String()}
 }
@@ -114,11 +115,11 @@ func ReceiptMailOf(ctx context.Context, r store.Receipt) ReceiptMail {
 	business := services.From(ctx).Billing.Business
 
 	return ReceiptMail{
-		Number: ReceiptNumber(ctx, r.Number), Date: Date(r.PaidAt),
+		Number: ReceiptNumber(ctx, r.Number), Date: r.PaidAt,
 		BusinessName: business.Name, BusinessAddress: business.Address, BusinessTaxNumber: business.TaxNumber,
 		BusinessVATID: business.VATID, BusinessEmail: business.Email, SmallBusiness: r.TaxMode == billing.TaxSmallBusiness,
 		Gross: r.Amount.String(), Net: r.Net.String(), Tax: r.Tax.String(), Rate: billing.FormatRate(r.RateBasisPoints),
-		Country: r.Country, PeriodStart: Date(r.PeriodStart), PeriodEnd: Date(r.PeriodEnd),
+		Country: r.Country, PeriodStart: r.PeriodStart, PeriodEnd: r.PeriodEnd,
 		Yearly: r.Interval == string(billing.Yearly),
 	}
 }
@@ -139,4 +140,9 @@ func sendReceipts(ctx context.Context, receipts []store.Receipt) error {
 // UTC like the rest of the app's dates on the server.
 func Date(t time.Time) string {
 	return t.UTC().Format("2 January 2006")
+}
+
+// DateDE writes a day for the German part of a receipt: "12.01.2027".
+func DateDE(t time.Time) string {
+	return t.UTC().Format("02.01.2006")
 }
