@@ -62,12 +62,12 @@ func Index(r *web.Request) *web.Response {
 
 	// The inbox is read once for both of its props; opening the page opens
 	// what it shows, so the unread count drops.
-	loadInbox := sync.OnceValues(func() (inboxPart, error) {
+	loadInbox := sync.OnceValues(func() (listPart, error) {
 		rows, err := st.Inbox(r, user.ID, inboxSize+1, (inboxPage-1)*inboxSize)
 		if err != nil {
-			return inboxPart{}, err
+			return listPart{}, err
 		}
-		part := inboxPart{more: len(rows) > inboxSize}
+		part := listPart{more: len(rows) > inboxSize}
 		rows = rows[:min(len(rows), inboxSize)]
 		if part.cards, err = social.Cards(r, user, rows, social.ListInbox); err != nil {
 			return part, err
@@ -80,6 +80,21 @@ func Index(r *web.Request) *web.Response {
 		}
 
 		return part, st.MarkRead(r, user.ID, unread)
+	})
+
+	// The combined feed (paid), also read once for both of its props.
+	loadFeed := sync.OnceValues(func() (listPart, error) {
+		if !social.Allow(r, policy.SeeCombinedFeed(self, user.CurrentPlan())) {
+			return listPart{cards: []social.Card{}}, nil
+		}
+		rows, err := st.FriendsFeed(r, user.ID, feedSize+1, (feedPage-1)*feedSize)
+		if err != nil {
+			return listPart{}, err
+		}
+		part := listPart{more: len(rows) > feedSize}
+		part.cards, err = social.Cards(r, user, rows[:min(len(rows), feedSize)], social.ListFeed)
+
+		return part, err
 	})
 
 	return inertia.Render("Friends/Index", inertia.Props{
@@ -104,23 +119,14 @@ func Index(r *web.Request) *web.Response {
 			part, err := loadInbox()
 			return part.more, err
 		},
-		"feed": inertia.Merge(func(ctx context.Context) ([]social.Card, error) {
-			if !social.Allow(ctx, policy.SeeCombinedFeed(self, user.CurrentPlan())) {
-				return []social.Card{}, nil
-			}
-			rows, err := st.FriendsFeed(ctx, user.ID, feedSize+1, (feedPage-1)*feedSize)
-			if err != nil {
-				return nil, err
-			}
-			return social.Cards(ctx, user, rows[:min(len(rows), feedSize)], social.ListFeed)
+		"feed": inertia.Merge(func(context.Context) ([]social.Card, error) {
+			part, err := loadFeed()
+			return part.cards, err
 		}).MatchOn("id"),
 		"feedPage": feedPage,
-		"feedMore": func(ctx context.Context) (bool, error) {
-			if !paid {
-				return false, nil
-			}
-			rows, err := st.FriendsFeed(ctx, user.ID, 1, feedPage*feedSize)
-			return len(rows) > 0, err
+		"feedMore": func(context.Context) (bool, error) {
+			part, err := loadFeed()
+			return part.more, err
 		},
 		"requests": func(ctx context.Context) (map[string][]store.Person, error) {
 			incoming, err := st.IncomingRequests(ctx, user.ID, 50)
@@ -140,7 +146,8 @@ func Index(r *web.Request) *web.Response {
 	})
 }
 
-type inboxPart struct {
+// listPart is a page of cards and whether more follow.
+type listPart struct {
 	cards []social.Card
 	more  bool
 }
