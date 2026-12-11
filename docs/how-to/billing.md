@@ -274,6 +274,7 @@ docker compose exec postgres dropdb -U postgres newsgeister_billing_bench
 They measure:
 
 - the webhook's answer;
-- Settings for a payer and for a free person.
+- Settings for a payer and for a free person;
+- `/admin/people` with 10,000 people, everyone and paid only.
 
-Both have a p95 target below 50 ms. `TestPresentationStreamBenchmark` measures `GET /stream` in each presentation style on the stream benchmark's database (`docs/how-to/stream.md`).
+The webhook and Settings have a p95 target below 50 ms, `/admin/people` below 100 ms. `TestPresentationStreamBenchmark` measures `GET /stream` in each presentation style on the stream benchmark's database (`docs/how-to/stream.md`).

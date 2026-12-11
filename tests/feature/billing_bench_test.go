@@ -54,7 +54,7 @@ var billingBenchSeed = []string{
 
 // TestBillingBenchmark measures the webhook's HTTP answer (the call noted,
 // the job queued in the database queue) and Settings, both with p95
-// targets below 50 ms, with the database queue and cache as in
+// targets below 50 ms, and /admin/people (below 100 ms), with the database queue and cache as in
 // production. It needs an empty database of its own, which it fills once:
 //
 //	BILLING_BENCH_DATABASE_URL=postgres://…/newsgeister_billing_bench go test ./tests/feature -run BillingBenchmark -v
@@ -139,6 +139,34 @@ func TestBillingBenchmark(t *testing.T) {
 	if f.RequestsLike("") != 0 {
 		t.Error("Settings asked Mollie")
 	}
+
+	// /admin/people: the counts, this year's totals and the first page.
+	exec(t, ctx, `update users set is_admin = true where handle = 'free'`)
+	t.Cleanup(func() { exec(t, context.WithoutCancel(ctx), `update users set is_admin = false where handle = 'free'`) })
+	admin, err := model.Find[models.User](ctx, freeID(t, ctx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminClient := client.ActingAs(&admin)
+	for _, path := range []string{"/admin/people", "/admin/people?paid=true"} {
+		adminClient.Get(path).AssertOK()
+		if p95 := timed(t, "GET "+path, 100, func() int {
+			adminClient.Get(path).AssertOK()
+			return 1
+		}); p95 > 100*time.Millisecond {
+			t.Errorf("GET %s p95 %s is above 100 ms", path, p95)
+		}
+	}
+}
+
+func freeID(t *testing.T, ctx context.Context) int64 {
+	t.Helper()
+	var id int64
+	if err := db.From(ctx).QueryRowContext(ctx, "select id from users where handle = 'free'").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+
+	return id
 }
 
 // TestPresentationStreamBenchmark measures GET /stream in each presentation
