@@ -19,7 +19,7 @@ import (
 	"app/internal/ai/enrich"
 	"app/internal/rank"
 	"app/internal/rules"
-	"app/internal/store"
+	"app/jobs"
 	"app/models"
 	"app/services"
 	"app/stream"
@@ -268,7 +268,7 @@ func TestStatsBenchmark(t *testing.T) {
 	r.Close()
 	yesterday := date.Now(ctx).UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)
 	timed(t, fmt.Sprintf("rollup of one day, %d people", len(everyone)), 10, func() int {
-		n, err := st.RollUpStats(ctx, everyone, yesterday, yesterday.AddDate(0, 0, 1))
+		n, err := st.RollUpStats(ctx, everyone, yesterday, yesterday.AddDate(0, 0, 1), services.From(ctx).Stream.Window)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -276,7 +276,7 @@ func TestStatsBenchmark(t *testing.T) {
 	})
 	today := yesterday.AddDate(0, 0, 1)
 	timed(t, "live stats of today, heavy reader", 40, func() int {
-		live, err := st.LiveStats(ctx, userID, today, date.Now(ctx))
+		live, err := st.LiveStats(ctx, userID, today, date.Now(ctx), services.From(ctx).Stream.Window)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -293,26 +293,14 @@ func TestStatsBenchmark(t *testing.T) {
 	}
 }
 
-// rollUpEverything rolls up every day for everyone, a week at a time, as
-// the job's first run does.
+// rollUpEverything runs the rollup job's first run: every day for
+// everyone, in pieces of people and days.
 func rollUpEverything(ctx context.Context) error {
-	st := services.From(ctx).Store
-	users, first, err := st.StatsUsers(ctx)
-	if err != nil {
+	if _, err := db.Exec(ctx, `delete from stats_rollups`); err != nil {
 		return err
 	}
-	today := date.Now(ctx).UTC().Truncate(24 * time.Hour)
-	for from := first.Truncate(24 * time.Hour); from.Before(today); from = from.AddDate(0, 0, 7) {
-		to := from.AddDate(0, 0, 7)
-		if to.After(today) {
-			to = today
-		}
-		if _, err := st.RollUpStats(ctx, users, from, to); err != nil {
-			return err
-		}
-	}
 
-	return st.SetStatsRollupState(ctx, store.StatsRollup{RolledUntil: today, EventsUntil: date.Now(ctx)})
+	return (jobs.RollUpStats{}).Handle(ctx)
 }
 
 // statsSeed: 50 sources with 30 stories a day each for a year (547,500

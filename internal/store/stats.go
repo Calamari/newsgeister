@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"time"
 
 	"app/internal/domain"
@@ -64,15 +65,25 @@ func scanStats(rows rowScanner, r *StatsRow, extra ...any) error {
 		&r.Read.Scored, &r.Read.FactsN, &r.Read.FactsSum, &r.Read.HypeN, &r.Read.HypeSum, &r.Read.AIN, &r.Read.AISum)...)
 }
 
+// StatsFreeze is how long a day's stats can still change: the rollup
+// rolls up the last StatsFreeze of days again for the people who read,
+// voted or changed their subscriptions, and counts the reading and votes
+// of a day's stories up to StatsFreeze after it. Older days are frozen.
+const StatsFreeze = 8 * 24 * time.Hour
+
+// statsLookback is how long before the first of the days the queries look
+// for a cluster's first item and the reading of its stories: stories of a
+// cluster come out within two days of each other.
+const statsLookback = 3 * 24 * time.Hour
+
 // statsQuery computes stats rows of the people $1 for the stories that
-// arrived from $2 to $3. A story arrives for a person when it is published
-// on one of their sources, or when they subscribe, if that is later (the
-// stream shows the last week of a new source); a story of several of their
-// sources arrives once, with its first item. Shown and opened count any
-// item of the story; votes are the latest on any of its items.
-//
-// Stories of a cluster come out within two days of each other, so looking
-// three days before $2 finds a cluster's first item.
+// arrived from $2 to $3, following the stream: a story arrives for a
+// person when it is published on a source they follow and haven't paused
+// (a ready item, as the stream's candidates), or when they subscribe, if
+// that is later, for the stories of the stream window ($5) before; a
+// story of several of their sources arrives once, with its first item.
+// Shown and opened count any item of the story, read up to StatsFreeze
+// after the last day ($6); votes are the latest on any of its items.
 const statsQuery = `
 	with arrivals as (
 		select distinct on (s.user_id, coalesce(i.cluster_id, i.id))
@@ -80,24 +91,27 @@ const statsQuery = `
 			greatest(coalesce(i.published_at, i.created_at), s.created_at) as at
 		from subscriptions s
 		join items i on i.source_id = s.source_id
-		where s.user_id = any($1::bigint[]) and i.state = 'ready'
+		where s.user_id = any($1::bigint[]) and not s.paused and i.state = 'ready'
 			and coalesce(i.published_at, i.created_at) < $3::timestamp
-			and coalesce(i.published_at, i.created_at) >= $2::timestamp - interval '10 days'
+			and coalesce(i.published_at, i.created_at) >= $2::timestamp - $7::interval - $5::interval
 			and coalesce(i.published_at, i.created_at) >= case
-				when s.created_at >= $2::timestamp - interval '3 days' then s.created_at - interval '7 days'
-				else $2::timestamp - interval '3 days' end
+				when s.created_at >= $2::timestamp - $7::interval then s.created_at - $5::interval
+				else greatest(s.created_at - $5::interval, $2::timestamp - $7::interval) end
 		order by s.user_id, coalesce(i.cluster_id, i.id), 5, i.id
 	), seen as (
 		select ev.user_id, coalesce(i.cluster_id, i.id) as cluster_id,
 			bool_or(ev.kind = 'impression') as shown, bool_or(ev.kind = 'open') as opened
 		from events ev join items i on i.id = ev.item_id
-		where ev.user_id = any($1::bigint[]) and ev.kind in ('impression', 'open') and ev.at >= $2::timestamp - interval '3 days'
+		where ev.user_id = any($1::bigint[]) and ev.kind in ('impression', 'open')
+			and ev.at >= $2::timestamp - $7::interval - $5::interval and ev.at < $3::timestamp + $6::interval
 		group by 1, 2
 	), voted as (
-		select distinct on (v.user_id, i.cluster_id) v.user_id, i.cluster_id, v.value
-		from votes v cross join lateral (select coalesce(cluster_id, id) as cluster_id from items where id = v.item_id) i
+		select distinct on (v.user_id, coalesce(i.cluster_id, i.id))
+			v.user_id, coalesce(i.cluster_id, i.id) as cluster_id, v.value
+		from votes v join items i on i.id = v.item_id
 		where v.user_id = any($1::bigint[])
-		order by v.user_id, i.cluster_id, v.updated_at desc
+			and v.updated_at >= $2::timestamp - $7::interval - $5::interval and v.updated_at < $3::timestamp + $6::interval
+		order by v.user_id, coalesce(i.cluster_id, i.id), v.updated_at desc, v.item_id desc
 	), facts as (
 		select a.user_id, a.at::date as day, a.source_id,
 			coalesce(sn.shown, false) as shown, coalesce(sn.opened, false) as opened, vo.value as vote,
@@ -120,9 +134,19 @@ const statsQuery = `
 		count(ai) filter (where opened), coalesce(sum(ai) filter (where opened), 0)
 	from facts group by user_id, day, source_id`
 
+// statsArgs are the arguments of statsQuery after the people and days.
+func statsArgs(window time.Duration) []any {
+	return []any{domain.AIConfidenceMin, interval(window), interval(StatsFreeze), interval(statsLookback)}
+}
+
+func interval(d time.Duration) string {
+	return fmt.Sprintf("%d seconds", int64(d/time.Second))
+}
+
 // RollUpStats recomputes the stats rows of the people for the days from
-// from to to (UTC dates, to excluded). Running it again gives the same rows.
-func (s *Store) RollUpStats(ctx context.Context, users []int64, from, to time.Time) (int64, error) {
+// from to to (UTC dates, to excluded), with the stream window window.
+// Running it again gives the same rows.
+func (s *Store) RollUpStats(ctx context.Context, users []int64, from, to time.Time, window time.Duration) (int64, error) {
 	if len(users) == 0 || !from.Before(to) {
 		return 0, nil
 	}
@@ -133,12 +157,12 @@ func (s *Store) RollUpStats(ctx context.Context, users []int64, from, to time.Ti
 	}
 
 	return s.exec(ctx, `insert into stats_daily (user_id, day, source_id, `+statsColumns+`) `+statsQuery,
-		users, from, to, domain.AIConfidenceMin)
+		append([]any{users, from, to}, statsArgs(window)...)...)
 }
 
 // LiveStats computes the person's stats rows from from to to as the
 // rollup would, for days it hasn't rolled up yet (today).
-func (s *Store) LiveStats(ctx context.Context, userID int64, from, to time.Time) ([]StatsRow, error) {
+func (s *Store) LiveStats(ctx context.Context, userID int64, from, to time.Time, window time.Duration) ([]StatsRow, error) {
 	list := []StatsRow{}
 	err := s.scanMany(ctx, func(rows rowScanner) error {
 		var r StatsRow
@@ -149,7 +173,7 @@ func (s *Store) LiveStats(ctx context.Context, userID int64, from, to time.Time)
 		list = append(list, r)
 
 		return nil
-	}, statsQuery, customPlan, []int64{userID}, from.UTC(), to.UTC(), domain.AIConfidenceMin)
+	}, statsQuery, append([]any{customPlan, []int64{userID}, from.UTC(), to.UTC()}, statsArgs(window)...)...)
 
 	return list, err
 }

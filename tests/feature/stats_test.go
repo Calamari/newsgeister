@@ -74,9 +74,16 @@ func TestStatsCountWhatArrivedWasShownReadAndVoted(t *testing.T) {
 	s2 := addStory(t, client, fixtureStory{Source: loop, Title: "Funding", Facts: 40, Hype: 70, AI: 60, Age: 2 * day})
 	s3 := addStory(t, client, fixtureStory{Source: bote, Title: "Council", Facts: 60, Hype: 20, AI: 10, Age: 5 * day})
 	s4 := addStory(t, client, fixtureStory{Source: loop, Title: "Today", Facts: 70, Hype: 50, AI: 30, Age: time.Minute})
-	// Published before the subscription: it arrived when the person
-	// subscribed, ten days ago.
-	addStory(t, client, fixtureStory{Source: bote, Title: "Backlog", Facts: 50, Hype: 30, AI: 20, Age: 13 * day})
+	// Published before the subscription, within the stream window (3
+	// days): it arrived when the person subscribed, ten days ago. One
+	// published before the window never reached the stream.
+	addStory(t, client, fixtureStory{Source: bote, Title: "Backlog", Facts: 50, Hype: 30, AI: 20, Age: 12 * day})
+	addStory(t, client, fixtureStory{Source: bote, Title: "Too old", Facts: 50, Hype: 30, AI: 20, Age: 14 * day})
+	// A paused source sends nothing to the stream, so nothing arrives.
+	paused := streamSource(t, client, "Paused")
+	follow(t, client, reader.ID, paused, "filter")
+	exec(t, ctx, `update subscriptions set paused = true, created_at = now() - interval '10 days' where source_id = $1`, paused)
+	addStory(t, client, fixtureStory{Source: paused, Title: "Not in the stream", Facts: 50, Hype: 30, AI: 20, Age: 3 * day})
 
 	for _, id := range []int64{s1copy, s2, s3, s4} {
 		record(t, ctx, reader.ID, id, store.EventImpression)

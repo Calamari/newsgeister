@@ -11,14 +11,19 @@ import (
 	"app/services"
 )
 
-// statsRecheck is how many days back a person's stats are rolled up again
-// after they read or voted: stories are read within days of arriving.
-const statsRecheck = 8 * 24 * time.Hour
+// statsUsersPerRun is how many people one statement rolls up, and
+// statsDaysPerRun how many days: the first rollup of a large installation
+// goes in pieces of a bounded size.
+const (
+	statsUsersPerRun = 200
+	statsDaysPerRun  = 7
+)
 
 // RollUpStats fills stats_daily up to yesterday, incrementally: days not
-// rolled up yet for everyone, and the last days again for the people who
-// read, voted or subscribed since the last run. Today is computed live by
-// the Stats page. Running it again changes nothing.
+// rolled up yet for everyone, and the last days (store.StatsFreeze) again
+// for the people who read, voted or changed their subscriptions since the
+// last run; older days are frozen. Today is computed live by the Stats
+// page. Running it again changes nothing.
 type RollUpStats struct{}
 
 func (RollUpStats) JobName() string { return "stats.rollup" }
@@ -43,25 +48,33 @@ func (RollUpStats) Handle(ctx context.Context) error {
 	if rolled.IsZero() {
 		rolled = first.Truncate(24 * time.Hour)
 	}
+	window := svc.Stream.Window
 	var rows int64
-	for from := rolled; from.Before(today); from = from.AddDate(0, 0, 7) {
-		n, err := svc.Store.RollUpStats(ctx, everyone, from, minTime(from.AddDate(0, 0, 7), today))
-		if err != nil {
-			return err
+	rollUp := func(users []int64, from, to time.Time) error {
+		for start := 0; start < len(users); start += statsUsersPerRun {
+			part := users[start:min(start+statsUsersPerRun, len(users))]
+			for day := from; day.Before(to); day = day.AddDate(0, 0, statsDaysPerRun) {
+				n, err := svc.Store.RollUpStats(ctx, part, day, minTime(day.AddDate(0, 0, statsDaysPerRun), to), window)
+				if err != nil {
+					return err
+				}
+				rows += n
+			}
 		}
-		rows += n
-	}
 
+		return nil
+	}
+	if err := rollUp(everyone, rolled, today); err != nil {
+		return err
+	}
 	if !state.EventsUntil.IsZero() {
 		active, err := svc.Store.ActiveStatsUsers(ctx, state.EventsUntil, now)
 		if err != nil {
 			return err
 		}
-		n, err := svc.Store.RollUpStats(ctx, active, maxTime(today.Add(-statsRecheck), first), minTime(rolled, today))
-		if err != nil {
+		if err := rollUp(active, maxTime(today.Add(-store.StatsFreeze), first), minTime(rolled, today)); err != nil {
 			return err
 		}
-		rows += n
 	}
 	slog.InfoContext(ctx, "Stats rolled up.", "until", today.Format(time.DateOnly), "rows", rows)
 

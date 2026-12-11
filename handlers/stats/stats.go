@@ -206,7 +206,7 @@ func periodRows(r *web.Request, st *store.Store, userID int64, from, today, now 
 	if rolledUntil.After(from) {
 		liveFrom = rolledUntil
 	}
-	live, err := st.LiveStats(r, userID, liveFrom, now.Add(time.Second))
+	live, err := st.LiveStats(r, userID, liveFrom, now.Add(time.Second), services.From(r).Stream.Window)
 	if err != nil {
 		return nil, err
 	}
