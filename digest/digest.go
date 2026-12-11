@@ -125,17 +125,29 @@ func Save(ctx context.Context, userID int64, c Choice) error {
 	})
 }
 
+// Answered is what Answer saved.
+type Answered struct {
+	// Saved is false when the person had answered before or saved
+	// Settings: they keep what they have.
+	Saved bool
+	// Timezone is the one the digest runs in; Guessed says it is UTC
+	// because the browser sent no timezone we know.
+	Timezone string
+	Guessed  bool
+}
+
 // Answer records the person's answer to the stream's one-time offer: on
 // at the default time in their browser's timezone (UTC when it sent none
 // we know), or off. A person who answered before, or saved Settings,
 // keeps what they have.
-func Answer(ctx context.Context, userID int64, turnOn bool, timezone string) error {
+func Answer(ctx context.Context, userID int64, turnOn bool, timezone string) (Answered, error) {
+	answered := Answered{Timezone: timezone}
 	if _, err := core.LoadTimezone(timezone); err != nil {
-		timezone = "UTC"
+		answered.Timezone, answered.Guessed = "UTC", true
 	}
 	st := services.From(ctx).Store
 
-	return db.Transaction(ctx, func(ctx context.Context) error {
+	err := db.Transaction(ctx, func(ctx context.Context) error {
 		if err := st.LockDigest(ctx, userID); err != nil {
 			return err
 		}
@@ -143,11 +155,17 @@ func Answer(ctx context.Context, userID int64, turnOn bool, timezone string) err
 		if err != nil || asked {
 			return err
 		}
-		c := DefaultChoice(timezone)
+		c := DefaultChoice(answered.Timezone)
 		c.Enabled = turnOn
+		answered.Saved = true
 
 		return Save(ctx, userID, c)
 	})
+	if err != nil {
+		return Answered{}, err
+	}
+
+	return answered, nil
 }
 
 // SuppressFor turns the person's digest off because their address can't

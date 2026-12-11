@@ -1033,6 +1033,9 @@ export default function Components() {
                     <Sample name="Notice" column>
                         <Notice>Queued: the fetcher picks this source up in its next round.</Notice>
                         <Notice status="warn">Last error: HTTP 403 Forbidden</Notice>
+                        <Notice link={{ href: '/settings#digest', label: 'Change it in Settings' }}>
+                            The morning digest is on, at 07:00 Europe/Berlin time.
+                        </Notice>
                     </Sample>
                     <Sample name="NoticeBox" column>
                         <NoticeBox status="agent" title="Finishing your upgrade…">

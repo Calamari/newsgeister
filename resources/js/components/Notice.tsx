@@ -1,18 +1,45 @@
 import { Card, StatusBadge } from '@ds';
+import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
+
+export interface NoticeLink {
+    href: string;
+    label: string;
+}
 
 interface Props {
     status?: 'ok' | 'warn';
     children?: ReactNode;
+    /** Where to change what just happened ("Change it in Settings"). */
+    link?: NoticeLink;
 }
 
 /** A one-line message about what just happened or what is wrong, in a small `Card` with a `StatusBadge`. */
-export function Notice({ status = 'ok', children }: Props) {
+export function Notice({ status = 'ok', children, link }: Props) {
     return (
         <Card padding="sm" role={status === 'warn' ? 'alert' : 'status'}>
-            <StatusBadge status={status}>{children}</StatusBadge>
+            {link ? (
+                <div className="app-buttons">
+                    <StatusBadge status={status}>{children}</StatusBadge>
+                    <Link className="app-link app-underline meta" href={link.href}>
+                        {link.label}
+                    </Link>
+                </div>
+            ) : (
+                <StatusBadge status={status}>{children}</StatusBadge>
+            )}
         </Card>
     );
+}
+
+/** The flash's toastLink, when the server sent one. */
+export function toastLink(value: unknown): NoticeLink | undefined {
+    if (typeof value !== 'object' || value === null) {
+        return undefined;
+    }
+    const { href, label } = value as Record<string, unknown>;
+
+    return typeof href === 'string' && typeof label === 'string' ? { href, label } : undefined;
 }
 
 interface NoticeBoxProps {

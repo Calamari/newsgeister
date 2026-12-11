@@ -1,16 +1,21 @@
 // Package digestoffers answers the stream's one-time card "Get your top
 // stories every morning?": Turn on starts the digest at 07:00 in the
-// browser's timezone, No thanks records the answer, and the card is gone
+// browser's timezone (UTC when it sent none we know) and says which, with
+// a link to Settings; No thanks records the answer, and the card is gone
 // for good either way.
 package digestoffers
 
 import (
+	"fmt"
+	"strings"
+
 	"go.laravel.com/inertia"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
 	"app/digest"
+	core "app/internal/digest"
 	"app/models"
 )
 
@@ -29,12 +34,26 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	user := models.CurrentUser(r)
-	if err := digest.Answer(r, user.ID, form.TurnOn && user.Entitlements(r).MorningDigest, form.Timezone); err != nil {
+	on := form.TurnOn && user.Entitlements(r).MorningDigest
+	answered, err := digest.Answer(r, user.ID, on, form.Timezone)
+	if err != nil {
 		return web.Fail(err)
 	}
-	if form.TurnOn {
-		inertia.Flash(r, "toast", "The morning digest is on. Change the time in Settings.")
+	if on && answered.Saved {
+		inertia.Flash(r, "toast", turnedOn(answered))
+		inertia.Flash(r, "toastLink", map[string]string{"href": "/settings#digest", "label": "Change it in Settings"})
 	}
 
 	return web.RedirectRoute("home")
+}
+
+// turnedOn is the toast after Turn on: the time and the timezone, and that
+// it is UTC because the browser didn't say.
+func turnedOn(a digest.Answered) string {
+	at := fmt.Sprintf("%02d:%02d", core.DefaultMinute/60, core.DefaultMinute%60)
+	if a.Guessed {
+		return "The morning digest is on, at " + at + " UTC: your browser didn't tell us your timezone."
+	}
+
+	return "The morning digest is on, at " + at + " " + strings.ReplaceAll(a.Timezone, "_", " ") + " time."
 }
