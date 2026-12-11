@@ -95,6 +95,9 @@ type Entitlements struct {
 	AgentMessagesPerDay int
 	// Ads: whether the person sees ads (no plan shows any yet).
 	Ads bool
+	// MorningDigest is the morning email with the person's top stories,
+	// which they turn on in Settings.
+	MorningDigest bool
 	// MorningPDF is the Morning PDF, which comes later.
 	MorningPDF bool
 }
@@ -109,6 +112,7 @@ func (p Plan) Entitlements(caps AgentCaps) Entitlements {
 			Presentations:       []Presentation{PresentationMosaic, PresentationGrid, PresentationList},
 			AgentMessagesPerDay: caps.Paid,
 			Ads:                 false,
+			MorningDigest:       true,
 			MorningPDF:          true,
 		}
 	}
@@ -117,7 +121,8 @@ func (p Plan) Entitlements(caps AgentCaps) Entitlements {
 		Presentations:       []Presentation{PresentationMosaic},
 		AgentMessagesPerDay: caps.Free,
 		// Ads come later; until then no plan shows any.
-		Ads: false,
+		Ads:           false,
+		MorningDigest: true,
 	}
 }
 

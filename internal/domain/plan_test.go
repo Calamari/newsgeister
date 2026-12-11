@@ -19,6 +19,7 @@ func TestEntitlements(t *testing.T) {
 			Presentations:       []domain.Presentation{domain.PresentationMosaic},
 			AgentMessagesPerDay: 20,
 			Ads:                 false,
+			MorningDigest:       true,
 			MorningPDF:          false,
 		},
 		domain.PlanPaid: {
@@ -27,6 +28,7 @@ func TestEntitlements(t *testing.T) {
 			Presentations:       []domain.Presentation{domain.PresentationMosaic, domain.PresentationGrid, domain.PresentationList},
 			AgentMessagesPerDay: 100,
 			Ads:                 false,
+			MorningDigest:       true,
 			MorningPDF:          true,
 		},
 	}

@@ -51,6 +51,10 @@ type CandidateQuery struct {
 	// Unfiltered keeps the stories the Settings filters would drop, for a
 	// rule that always shows stories and for simulations.
 	Unfiltered bool
+	// ReadyAfter, when set, keeps only the items that became ready after
+	// it (the morning digest's "new since the last one"); items made ready
+	// before ready_at existed count from their creation.
+	ReadyAfter time.Time
 }
 
 // StreamCandidates are the ready items of the person's active subscriptions
@@ -261,13 +265,14 @@ func (s *Store) StreamCandidates(ctx context.Context, userID int64, q CandidateQ
 			) e on e.item_id = i.id
 			where i.source_id = any($9::bigint[]) and i.state = 'ready'
 				and coalesce(i.published_at, i.created_at) >= $2 and coalesce(i.published_at, i.created_at) <= $7
+				and ($17::timestamp is null or coalesce(i.ready_at, i.created_at) > $17)
 			offset 0
 		) c
 		where $13 or source_id = any($15::bigint[]) or (coalesce(facts >= $3, true) and (coalesce(ai <= $4, true) or ai_trust < $5)
 			and (source_id <> all($11::bigint[]) or coalesce(similarity >= $6, false)))`,
 		customPlan, userID, q.Since.UTC(), q.Limits.FactsMin, q.Limits.AIMax, domain.AIConfidenceMin, q.Weights.StrongSimilarity,
 		q.Until.UTC(), q.TasteModel, sources, content, strongOnly, ruleLabels, q.Unfiltered || alwaysAny,
-		needsContent, alwaysSources, wordSources)
+		needsContent, alwaysSources, wordSources, readyAfter(q.ReadyAfter))
 	if err != nil {
 		return nil, err
 	}
@@ -278,6 +283,14 @@ func (s *Store) StreamCandidates(ctx context.Context, userID int64, q CandidateQ
 	}
 
 	return candidates, nil
+}
+
+func readyAfter(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+
+	return t.UTC()
 }
 
 // uncheckedLabels lists, joined by spaces, which of the n rule labels in
@@ -472,6 +485,8 @@ func (s *Store) SourceAffinities(ctx context.Context, userID int64, since time.T
 // ReadClusters are the stories the person has read, by cluster (an item's
 // own id when it has none): one of the cluster's items was opened since
 // since, or seen in the stream (an impression) between since and before.
+// A story that was only in a morning digest isn't read: its impression
+// counts as shown in Stats, not as read.
 // before is the start of the current visit, so what this visit shows stays
 // unread until the next.
 func (s *Store) ReadClusters(ctx context.Context, userID int64, since, before time.Time) (map[int64]bool, error) {
@@ -479,7 +494,8 @@ func (s *Store) ReadClusters(ctx context.Context, userID int64, since, before ti
 		select distinct (select coalesce(i.cluster_id, i.id) from items i where i.id = ev.item_id)
 		from (
 			select distinct item_id from events
-			where user_id = $1 and at >= $2 and (kind = 'open' or (kind = 'impression' and at < $3))
+			where user_id = $1 and at >= $2
+				and (kind = 'open' or (kind = 'impression' and at < $3 and meta ->> 'from' is distinct from 'digest'))
 		) ev`,
 		userID, since.UTC(), before.UTC())
 	if err != nil {
