@@ -11,4 +11,6 @@ var All = []laravel.Command{
 	&ScoringBackfill{},
 	&MakeAdmin{},
 	&SetPlan{},
+	&PreviewDigest{},
+	&RunDigests{},
 }

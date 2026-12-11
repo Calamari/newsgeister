@@ -452,8 +452,9 @@ func (w words) of(s string) string {
 }
 
 // Affinity is a person's leaning towards a source from the sum of their
-// votes on its stories and the number of its stories they opened: a few
-// likes or many opens approach 1, dislikes -1.
-func Affinity(votes, opens int) float64 {
-	return math.Tanh(0.4*float64(votes) + 0.1*float64(opens))
+// votes on its stories and the number of its stories they opened (weighted:
+// an open from a digest's link counts half): a few likes or many opens
+// approach 1, dislikes -1.
+func Affinity(votes int, opens float64) float64 {
+	return math.Tanh(0.4*float64(votes) + 0.1*opens)
 }

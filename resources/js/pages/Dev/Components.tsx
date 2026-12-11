@@ -45,6 +45,8 @@ import { FactList } from '../../components/FactList';
 import { GuestShell } from '../../components/GuestShell';
 import { HandleField } from '../../components/HandleField';
 import { Dialog } from '../../components/Dialog';
+import { DigestFields, DigestOffer } from '../../components/Digest';
+import type { DigestChoice } from '../../components/Digest';
 import { FriendTile } from '../../components/FriendTile';
 import { HandleAvatar } from '../../components/HandleAvatar';
 import { HandleSearch } from '../../components/HandleSearch';
@@ -412,6 +414,30 @@ function sampleBilling(
                   },
         ...view,
     };
+}
+
+function DigestSample() {
+    const [choice, setChoice] = useState<DigestChoice>({
+        enabled: true,
+        time: '07:00',
+        weekdaysOnly: false,
+        stories: 7,
+        timezone: 'Europe/Berlin',
+    });
+    const times: string[] = [];
+    for (let minute = 300; minute <= 660; minute += 30) {
+        times.push(`${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`);
+    }
+
+    return (
+        <DigestFields
+            value={choice}
+            onChange={setChoice}
+            times={times}
+            next="tomorrow at 07:00"
+            savedTimezone="Europe/Berlin"
+        />
+    );
 }
 
 function Sample({ name, column, children }: { name: string; column?: boolean; children: ReactNode }) {
@@ -998,9 +1024,18 @@ export default function Components() {
                             ]}
                         />
                     </Sample>
+                    <Sample name="DigestOffer (Digest)" column>
+                        <DigestOffer onAnswer={() => undefined} />
+                    </Sample>
+                    <Sample name="DigestFields (Digest)" column>
+                        <DigestSample />
+                    </Sample>
                     <Sample name="Notice" column>
                         <Notice>Queued: the fetcher picks this source up in its next round.</Notice>
                         <Notice status="warn">Last error: HTTP 403 Forbidden</Notice>
+                        <Notice link={{ href: '/settings#digest', label: 'Change it in Settings' }}>
+                            The morning digest is on, at 07:00 Europe/Berlin time.
+                        </Notice>
                     </Sample>
                     <Sample name="NoticeBox" column>
                         <NoticeBox status="agent" title="Finishing your upgrade…">

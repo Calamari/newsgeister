@@ -239,7 +239,7 @@ func (s *Store) MarkUnique(ctx context.Context, id int64) error {
 // MarkReady makes the item ready, with its match words.
 func (s *Store) MarkReady(ctx context.Context, id int64) error {
 	_, err := s.exec(ctx, `
-		update items set state = 'ready', cluster_id = coalesce(cluster_id, id), error = null, updated_at = $2
+		update items set state = 'ready', cluster_id = coalesce(cluster_id, id), error = null, updated_at = $2, ready_at = $2
 		where id = $1 and state in ('extracted', 'enriched')`,
 		id, s.now(ctx))
 	if err != nil {

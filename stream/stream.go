@@ -189,25 +189,35 @@ func Rank(ctx context.Context, user *models.User, visit time.Time, shown []int64
 		candidates = slices.DeleteFunc(candidates, func(c rank.Candidate) bool { return skip[c.ClusterID] })
 	}
 	stories := rank.Rank(candidates, limits, w, set, visit)
-	unread := make([]rank.Story, 0, len(stories))
+	ordered, unread := Order(stories, read, MaxStories)
+	ranking := Ranking{Total: len(stories), Unread: unread, Entries: []Entry{}}
+	for _, s := range ordered {
+		ranking.Entries = append(ranking.Entries, Entry{ID: s.ItemID, Cluster: s.ClusterID, Why: rank.Why(s, w), Read: read[s.ClusterID]})
+	}
+
+	return ranking, nil
+}
+
+// Order puts ranked stories in the stream's order and keeps the first
+// limit: the unread ones (by cluster, not in read) before those read or
+// seen in an earlier visit, block by block with the source mix. unread
+// counts the unread stories of all of them.
+//
+// Mix keeps both parts in score order as far as the source mix allows, so
+// a block's best story comes first and gets its biggest tile; only the
+// block where they meet puts the unread ones first.
+func Order(stories []rank.Story, read map[int64]bool, limit int) (ordered []rank.Story, unread int) {
+	fresh := make([]rank.Story, 0, len(stories))
 	var seen []rank.Story
 	for _, s := range stories {
 		if read[s.ClusterID] {
 			seen = append(seen, s)
 		} else {
-			unread = append(unread, s)
+			fresh = append(fresh, s)
 		}
 	}
-	ranking := Ranking{Total: len(stories), Unread: len(unread), Entries: []Entry{}}
 
-	// Mix keeps both parts in score order as far as the source mix allows,
-	// so a block's best story comes first and gets its biggest tile; only
-	// the block where they meet puts the unread ones first.
-	for _, s := range rank.Mix([][]rank.Story{unread, seen}, BlockSize, PerSource, MaxStories) {
-		ranking.Entries = append(ranking.Entries, Entry{ID: s.ItemID, Cluster: s.ClusterID, Why: rank.Why(s, w), Read: read[s.ClusterID]})
-	}
-
-	return ranking, nil
+	return rank.Mix([][]rank.Story{fresh, seen}, BlockSize, PerSource, limit), len(fresh)
 }
 
 // Candidates are the person's stream candidates published between since
@@ -215,6 +225,18 @@ func Rank(ctx context.Context, user *models.User, visit time.Time, shown []int64
 // brings what set's rules read; unfiltered keeps the stories the Settings
 // filters drop, for simulations.
 func Candidates(ctx context.Context, user *models.User, since, until time.Time, set *rules.Set, unfiltered bool) ([]rank.Candidate, error) {
+	return candidates(ctx, user, store.CandidateQuery{Since: since, Until: until, Rules: set, Unfiltered: unfiltered})
+}
+
+// NewCandidates are the stream candidates of Candidates in the clusters
+// with an item that became ready after readyAfter: what the morning digest
+// picks from. The clusters come with all their items, so ranking them
+// picks the story the stream shows for each.
+func NewCandidates(ctx context.Context, user *models.User, since, until, readyAfter time.Time, set *rules.Set) ([]rank.Candidate, error) {
+	return candidates(ctx, user, store.CandidateQuery{Since: since, Until: until, Rules: set, ReadyAfter: readyAfter})
+}
+
+func candidates(ctx context.Context, user *models.User, q store.CandidateQuery) ([]rank.Candidate, error) {
 	svc := services.From(ctx)
 	settings := user.StreamSettings()
 
@@ -222,13 +244,10 @@ func Candidates(ctx context.Context, user *models.User, since, until time.Time, 
 	var affinitiesErr error
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		affinities, affinitiesErr = svc.Store.SourceAffinities(db.Concurrent(ctx), user.ID, until.Add(-AffinityWindow))
+		affinities, affinitiesErr = svc.Store.SourceAffinities(db.Concurrent(ctx), user.ID, q.Until.Add(-AffinityWindow))
 	})
-	candidates, err := svc.Store.StreamCandidates(db.Concurrent(ctx), user.ID, store.CandidateQuery{
-		Since: since, Until: until,
-		Limits: rank.LimitsOf(settings), Weights: rank.DefaultWeights, TasteModel: svc.Stream.TasteModel,
-		Rules: set, Unfiltered: unfiltered,
-	})
+	q.Limits, q.Weights, q.TasteModel = rank.LimitsOf(settings), rank.DefaultWeights, svc.Stream.TasteModel
+	candidates, err := svc.Store.StreamCandidates(db.Concurrent(ctx), user.ID, q)
 	wg.Wait()
 	if err := errors.Join(err, affinitiesErr); err != nil {
 		return nil, err

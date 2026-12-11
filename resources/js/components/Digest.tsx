@@ -1,0 +1,188 @@
+import { Button, Card, Checkbox, SegmentedControl, SelectField } from '@ds';
+import { router } from '@inertiajs/react';
+import { useMemo, useState } from 'react';
+
+import { CardHeading } from './Layout';
+
+/** The browser's IANA timezone, such as Europe/Berlin; empty when it has none. */
+export function browserTimezone(): string {
+    try {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone ?? '';
+    } catch {
+        return '';
+    }
+}
+
+/** Every IANA timezone the browser knows, with `current` in the list even when it doesn't. */
+export function timezones(current: string): string[] {
+    let all: string[] = [];
+    try {
+        all = Intl.supportedValuesOf('timeZone');
+    } catch {
+        all = ['UTC'];
+    }
+    if (!all.includes('UTC')) {
+        all = ['UTC', ...all];
+    }
+    if (current && !all.includes(current)) {
+        all = [current, ...all];
+    }
+
+    return all;
+}
+
+interface OfferProps {
+    /** Called instead of answering the server, on the component page. */
+    onAnswer?: (turnOn: boolean) => void;
+}
+
+/**
+ * The stream's one-time card that offers the morning digest. "Turn on"
+ * starts it at 07:00 in the browser's timezone, "No thanks" says no; either
+ * answer puts the card away for good.
+ */
+export function DigestOffer({ onAnswer }: OfferProps) {
+    const [sending, setSending] = useState(false);
+    const answer = (turnOn: boolean) => {
+        if (onAnswer) {
+            onAnswer(turnOn);
+            return;
+        }
+        router.post(
+            '/digest/offer',
+            { turnOn, timezone: browserTimezone() },
+            { preserveScroll: true, onStart: () => setSending(true), onFinish: () => setSending(false) },
+        );
+    };
+
+    return (
+        <Card padding="sm">
+            <div className="app-stack app-stack--tight">
+                <CardHeading>Get your top stories every morning?</CardHeading>
+                <p className="body ng-soft">
+                    One email at 07:00 with the best new stories from your sources, in the order of your stream. You can
+                    change the time or turn it off in Settings.
+                </p>
+                <div className="app-buttons">
+                    <Button variant="primary" onClick={() => answer(true)} disabled={sending}>
+                        Turn on
+                    </Button>
+                    <Button onClick={() => answer(false)} disabled={sending}>
+                        No thanks
+                    </Button>
+                </div>
+            </div>
+        </Card>
+    );
+}
+
+export interface DigestChoice {
+    enabled: boolean;
+    time: string;
+    weekdaysOnly: boolean;
+    stories: number;
+    timezone: string;
+}
+
+interface FieldsProps {
+    value: DigestChoice;
+    onChange: (value: DigestChoice) => void;
+    /** The times on offer, 05:00 to 11:00. */
+    times: string[];
+    /** When the next one comes ("tomorrow at 07:00"), as the server last saved it; empty while off. */
+    next: string;
+    /** The timezone stored on the server; empty before the person answered. */
+    savedTimezone: string;
+    /** Why the app turned it off (a bounce, a complaint), empty if it didn't. */
+    suppressed?: string;
+    errors?: Partial<Record<'enabled' | 'time' | 'stories' | 'timezone', string>>;
+}
+
+const storyCounts = ['5', '7', '10'];
+
+/**
+ * The "Morning digest" fields of Settings: on or off, the time, every day
+ * or weekdays only, how many stories and the timezone (the browser's until
+ * one is saved). It says when the next one comes as last saved.
+ */
+export function DigestFields({ value, onChange, times, next, savedTimezone, suppressed, errors = {} }: FieldsProps) {
+    const zones = useMemo(() => timezones(value.timezone), [value.timezone]);
+    const browser = browserTimezone();
+    const set = (patch: Partial<DigestChoice>) => onChange({ ...value, ...patch });
+
+    return (
+        <div className="app-stack">
+            <Checkbox
+                label="Send me the morning digest"
+                description="An email with your top new stories, in the order of your stream. No tracking pixel."
+                checked={value.enabled}
+                onChange={(event) => set({ enabled: event.target.checked })}
+            />
+            {errors.enabled && <p className="app-error meta">{errors.enabled}</p>}
+            {suppressed && !value.enabled && (
+                <p className="meta ng-muted">
+                    We turned it off because your address didn't take it ({suppressed}). Turn it on to try again.
+                </p>
+            )}
+            <div className="app-fields">
+                <SelectField
+                    label="Time"
+                    options={times.map((time) => ({ value: time, label: time }))}
+                    value={value.time}
+                    disabled={!value.enabled}
+                    onChange={(event) => set({ time: event.target.value })}
+                />
+                {errors.time && <p className="app-error meta">{errors.time}</p>}
+                <SelectField
+                    label="Timezone"
+                    options={zones.map((zone) => ({ value: zone, label: zone.replaceAll('_', ' ') }))}
+                    value={value.timezone}
+                    disabled={!value.enabled}
+                    onChange={(event) => set({ timezone: event.target.value })}
+                />
+                {errors.timezone && <p className="app-error meta">{errors.timezone}</p>}
+                {browser && value.timezone !== browser && (
+                    <p className="meta ng-muted">
+                        This device is in {browser.replaceAll('_', ' ')}.{' '}
+                        <button
+                            type="button"
+                            className="app-textbutton meta app-underline"
+                            onClick={() => set({ timezone: browser })}
+                        >
+                            Use it
+                        </button>
+                    </p>
+                )}
+            </div>
+            <fieldset className="app-stack app-stack--tight app-switchable" disabled={!value.enabled}>
+                <p className="label">Days</p>
+                <SegmentedControl
+                    label="Days"
+                    value={value.weekdaysOnly ? 'weekdays' : 'daily'}
+                    onChange={(days) => set({ weekdaysOnly: days === 'weekdays' })}
+                    options={[
+                        { value: 'daily', label: 'Every day' },
+                        { value: 'weekdays', label: 'Weekdays only' },
+                    ]}
+                />
+            </fieldset>
+            <fieldset className="app-stack app-stack--tight app-switchable" disabled={!value.enabled}>
+                <p className="label">Stories</p>
+                <SegmentedControl
+                    label="Stories"
+                    value={String(value.stories)}
+                    onChange={(count) => set({ stories: Number(count) })}
+                    options={storyCounts.map((count) => ({ value: count, label: count }))}
+                />
+                {errors.stories && <p className="app-error meta">{errors.stories}</p>}
+            </fieldset>
+            <p className="meta ng-muted">
+                {next && savedTimezone
+                    ? `Next one: ${next}, ${savedTimezone.replaceAll('_', ' ')}.`
+                    : value.enabled
+                      ? 'Save your changes to set the next one.'
+                      : 'Off. Nothing is sent.'}
+            </p>
+        </div>
+    );
+}

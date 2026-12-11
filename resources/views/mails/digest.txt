@@ -1,0 +1,28 @@
+{{.Heading}} · {{.Date}}
+
+{{.Intro}}
+{{range .Stories}}
+----------------------------------------
+{{.Title}}
+{{.Source}} · {{.Time}}
+{{if .What}}
+{{.What}}
+{{end}}
+{{.SignalText}}
+{{if .Why}}{{$.WhyLabel}} {{.Why}}
+{{end}}
+{{.URL}}
+{{end}}
+{{with .Recs}}
+----------------------------------------
+{{.Heading}}
+{{.Count}}
+{{range .Items}}@{{.From}}: {{.Title}}
+{{end}}{{if .More}}{{.More}}
+{{end}}
+{{.Link}}: {{.URL}}
+{{end}}
+----------------------------------------
+{{.Reason}}
+{{.Change}}: {{.Settings}}
+{{.Unsub}}: {{.UnsubURL}}

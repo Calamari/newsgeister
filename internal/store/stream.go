@@ -51,6 +51,12 @@ type CandidateQuery struct {
 	// Unfiltered keeps the stories the Settings filters would drop, for a
 	// rule that always shows stories and for simulations.
 	Unfiltered bool
+	// ReadyAfter, when set, keeps only the clusters with an item that
+	// became ready after it (the morning digest's "new since the last
+	// one"), with all their items in the window, so the ranking picks each
+	// cluster's story as the stream does. Items made ready before ready_at
+	// existed count from their creation.
+	ReadyAfter time.Time
 }
 
 // StreamCandidates are the ready items of the person's active subscriptions
@@ -261,13 +267,17 @@ func (s *Store) StreamCandidates(ctx context.Context, userID int64, q CandidateQ
 			) e on e.item_id = i.id
 			where i.source_id = any($9::bigint[]) and i.state = 'ready'
 				and coalesce(i.published_at, i.created_at) >= $2 and coalesce(i.published_at, i.created_at) <= $7
+				and ($17::timestamp is null or coalesce(i.cluster_id, i.id) in (
+					select coalesce(n.cluster_id, n.id) from items n
+					where n.source_id = any($9::bigint[]) and n.state = 'ready' and coalesce(n.ready_at, n.created_at) > $17
+						and coalesce(n.published_at, n.created_at) >= $2 and coalesce(n.published_at, n.created_at) <= $7))
 			offset 0
 		) c
 		where $13 or source_id = any($15::bigint[]) or (coalesce(facts >= $3, true) and (coalesce(ai <= $4, true) or ai_trust < $5)
 			and (source_id <> all($11::bigint[]) or coalesce(similarity >= $6, false)))`,
 		customPlan, userID, q.Since.UTC(), q.Limits.FactsMin, q.Limits.AIMax, domain.AIConfidenceMin, q.Weights.StrongSimilarity,
 		q.Until.UTC(), q.TasteModel, sources, content, strongOnly, ruleLabels, q.Unfiltered || alwaysAny,
-		needsContent, alwaysSources, wordSources)
+		needsContent, alwaysSources, wordSources, readyAfter(q.ReadyAfter))
 	if err != nil {
 		return nil, err
 	}
@@ -278,6 +288,14 @@ func (s *Store) StreamCandidates(ctx context.Context, userID int64, q CandidateQ
 	}
 
 	return candidates, nil
+}
+
+func readyAfter(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+
+	return t.UTC()
 }
 
 // uncheckedLabels lists, joined by spaces, which of the n rule labels in
@@ -431,7 +449,8 @@ func (s *Store) activeSubscriptions(ctx context.Context, userID int64) (map[int6
 }
 
 // SourceAffinity is the person's leaning towards one of their sources from
-// their votes and opens, -1 to 1, and how many of its stories they opened.
+// their votes and opens, -1 to 1, and how many of its stories they opened
+// (an open from a digest's link counting half, rounded down).
 type SourceAffinity struct {
 	Affinity float64
 	Opens    int
@@ -444,9 +463,15 @@ func (s *Store) SourceAffinities(ctx context.Context, userID int64, since time.T
 		with votes as (
 			select i.source_id, sum(v.value)::int as total from votes v join items i on i.id = v.item_id
 			where v.user_id = $1 and v.updated_at >= $2 group by i.source_id
+		), opened as (
+			-- Each story counts once, as its strongest open: a full one from
+			-- the app, half of one from a digest's link (a link in an email
+			-- says less about a source than choosing it in the stream).
+			select item_id, max(case when meta ->> 'from' = 'digest' then 0.5 else 1 end) as weight
+			from events where user_id = $1 and kind = 'open' and at >= $2 group by item_id
 		), opens as (
-			select i.source_id, count(distinct ev.item_id)::int as total from events ev join items i on i.id = ev.item_id
-			where ev.user_id = $1 and ev.kind = 'open' and ev.at >= $2 group by i.source_id
+			select i.source_id, sum(o.weight)::float8 as total from opened o join items i on i.id = o.item_id
+			group by i.source_id
 		)
 		select coalesce(v.source_id, o.source_id), coalesce(v.total, 0), coalesce(o.total, 0)
 		from votes v full join opens o on o.source_id = v.source_id`,
@@ -459,11 +484,12 @@ func (s *Store) SourceAffinities(ctx context.Context, userID int64, since time.T
 	affinities := map[int64]SourceAffinity{}
 	for rows.Next() {
 		var source int64
-		var votes, opens int
+		var votes int
+		var opens float64
 		if err := rows.Scan(&source, &votes, &opens); err != nil {
 			return nil, err
 		}
-		affinities[source] = SourceAffinity{Affinity: rank.Affinity(votes, opens), Opens: opens}
+		affinities[source] = SourceAffinity{Affinity: rank.Affinity(votes, opens), Opens: int(opens)}
 	}
 
 	return affinities, rows.Err()
@@ -472,6 +498,8 @@ func (s *Store) SourceAffinities(ctx context.Context, userID int64, since time.T
 // ReadClusters are the stories the person has read, by cluster (an item's
 // own id when it has none): one of the cluster's items was opened since
 // since, or seen in the stream (an impression) between since and before.
+// A story that was only in a morning digest isn't read: its impression
+// counts as shown in Stats, not as read.
 // before is the start of the current visit, so what this visit shows stays
 // unread until the next.
 func (s *Store) ReadClusters(ctx context.Context, userID int64, since, before time.Time) (map[int64]bool, error) {
@@ -479,7 +507,8 @@ func (s *Store) ReadClusters(ctx context.Context, userID int64, since, before ti
 		select distinct (select coalesce(i.cluster_id, i.id) from items i where i.id = ev.item_id)
 		from (
 			select distinct item_id from events
-			where user_id = $1 and at >= $2 and (kind = 'open' or (kind = 'impression' and at < $3))
+			where user_id = $1 and at >= $2
+				and (kind = 'open' or (kind = 'impression' and at < $3 and meta ->> 'from' is distinct from 'digest'))
 		) ev`,
 		userID, since.UTC(), before.UTC())
 	if err != nil {

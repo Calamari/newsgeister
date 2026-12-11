@@ -30,6 +30,10 @@ import (
 	"app/handlers/checkouts"
 	"app/handlers/comments"
 	"app/handlers/devcomponents"
+	"app/handlers/devmail"
+	"app/handlers/digestlinks"
+	"app/handlers/digestoffers"
+	"app/handlers/digestunsubscribes"
 	"app/handlers/emailchanges"
 	"app/handlers/emailverifications"
 	"app/handlers/events"
@@ -102,6 +106,23 @@ func Web(route *routing.Router, cfg *config.Config) {
 		Without(middleware.ValidateCSRFToken{}).
 		Middleware(middleware.ThrottlePerMinute(30).WithBucket("opt-outs"))
 
+	// The morning digest's links work signed in or out: a story link is
+	// signed for one person and story and records their open; the
+	// unsubscribe code is signed per person. The unsubscribe POST is RFC
+	// 8058 one-click from a mail client, without a CSRF token.
+	//
+	// A story link always redirects: over its limit (120 a minute per
+	// client, in the handler) it only stops recording. The unsubscribe is
+	// limited per code in the handler (10 a minute), since one-click POSTs
+	// of many people come from a mail provider's few servers; the limit
+	// per client here is only against floods.
+	route.Get("/d/{token}", digestlinks.Show).Name("digest.links.show")
+	route.Get("/digest/unsubscribe/{code}", digestunsubscribes.Show).Name("digest.unsubscribes.show").
+		Middleware(middleware.ThrottlePerMinute(600).WithBucket("digest-unsubscribes"))
+	route.Post("/digest/unsubscribe/{code}", digestunsubscribes.Store).Name("digest.unsubscribes.store").
+		Without(middleware.ValidateCSRFToken{}).
+		Middleware(middleware.ThrottlePerMinute(600).WithBucket("digest-unsubscribes"))
+
 	route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(route *routing.Router) {
 		route.Get("/login", sessions.Create).Name("login")
 		route.Post("/login", sessions.Store).Middleware(middleware.ThrottlePerMinute(20).WithBucket("login"))
@@ -135,6 +156,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 		route.Middleware(auth.RequireVerifiedEmail{}).Group(func(route *routing.Router) {
 			route.Get("/stream", stream.Index).Name("home")
+			route.Post("/digest/offer", digestoffers.Store).Name("digest.offer.store").
+				Middleware(middleware.ThrottlePerMinute(10).WithBucket("digest-offer"))
 			route.Get("/saved", saved.Index).Name("saved.index")
 			route.Get("/items/{item}/open", itemopens.Show).Name("items.open")
 			route.Put("/items/{item}/vote", votes.Update).Name("items.vote.update").
@@ -237,6 +260,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 	if cfg.App.Env == config.Local {
 		route.Get("/dev/components", devcomponents.Index).Name("dev.components.index")
+		route.Get("/dev/mail/digest", devmail.Digest).Name("dev.mail.digest").
+			Middleware(auth.Authenticate{}, auth.RequireVerifiedEmail{})
 	}
 
 	// /@handle/recommends lives here: a route parameter fills a whole

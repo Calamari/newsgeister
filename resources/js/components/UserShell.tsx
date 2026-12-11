@@ -4,7 +4,7 @@ import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
 
-import { Notice } from './Notice';
+import { Notice, toastLink } from './Notice';
 
 export type Area = 'stream' | 'sources' | 'friends' | 'stats' | 'agent' | 'settings';
 
@@ -131,7 +131,9 @@ export function UserShell({ title, area, children }: Props) {
                         />
                     </div>
                     <main className="ng-shell__main app-stack">
-                        {typeof flash.toast === 'string' && <Notice>{flash.toast}</Notice>}
+                        {typeof flash.toast === 'string' && (
+                            <Notice link={toastLink(flash.toastLink)}>{flash.toast}</Notice>
+                        )}
                         {children}
                     </main>
                 </div>

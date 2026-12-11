@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	laravel "go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
@@ -56,11 +57,33 @@ func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 	return laraveltest.New(t, bootstrap.Options(), with...)
 }
 
+// NewWith is New on options changed from bootstrap.Options, for a test
+// that registers a service of its own (a mail transport that fails).
+func NewWith(t testing.TB, change func(*laravel.Options), with ...laraveltest.Option) *laraveltest.Client {
+	options := bootstrap.Options()
+	change(&options)
+	with = append([]laraveltest.Option{
+		laraveltest.Env(env),
+		laraveltest.RefreshDatabase,
+		laraveltest.FakeDisk("local"),
+	}, with...)
+
+	return laraveltest.New(t, options, with...)
+}
+
 // NewCommitting is New without the test transaction, for tests of processes
 // that run at the same time and must see each other's commits. It uses a
 // database of its own beside the app's (created and migrated when needed)
 // and empties the ingest tables first, so these tests can't run in parallel.
 func NewCommitting(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
+	t.Helper()
+
+	return NewCommittingWith(t, func(*laravel.Options) {}, with...)
+}
+
+// NewCommittingWith is NewCommitting on options changed from
+// bootstrap.Options (a mail transport of the test's own).
+func NewCommittingWith(t testing.TB, change func(*laravel.Options), with ...laraveltest.Option) *laraveltest.Client {
 	t.Helper()
 
 	base := config.ReadTestingEnv(config.Root()).String("DATABASE_URL", "")
@@ -75,7 +98,9 @@ func NewCommitting(t testing.TB, with ...laraveltest.Option) *laraveltest.Client
 	vars := maps.Clone(env)
 	vars["DATABASE_URL"] = u.String()
 	with = append([]laraveltest.Option{laraveltest.Env(vars), laraveltest.FakeDisk("local")}, with...)
-	client := laraveltest.New(t, bootstrap.Options(), with...)
+	options := bootstrap.Options()
+	change(&options)
+	client := laraveltest.New(t, options, with...)
 
 	client.Command("migrate --force").AssertSuccessful()
 	_, err = db.Exec(client.Context(),
@@ -91,10 +116,20 @@ func NewCommitting(t testing.TB, with ...laraveltest.Option) *laraveltest.Client
 // test transaction, for benchmarks with data of their own.
 func NewOn(t testing.TB, databaseURL string, with ...laraveltest.Option) *laraveltest.Client {
 	t.Helper()
+
+	return NewOnWith(t, databaseURL, func(*laravel.Options) {}, with...)
+}
+
+// NewOnWith is NewOn on options changed from bootstrap.Options (a mail
+// transport of the benchmark's own).
+func NewOnWith(t testing.TB, databaseURL string, change func(*laravel.Options), with ...laraveltest.Option) *laraveltest.Client {
+	t.Helper()
+	options := bootstrap.Options()
+	change(&options)
 	vars := maps.Clone(env)
 	vars["DATABASE_URL"] = databaseURL
 	with = append([]laraveltest.Option{laraveltest.Env(vars), laraveltest.FakeDisk("local")}, with...)
-	client := laraveltest.New(t, bootstrap.Options(), with...)
+	client := laraveltest.New(t, options, with...)
 	client.Command("migrate --force").AssertSuccessful()
 
 	return client

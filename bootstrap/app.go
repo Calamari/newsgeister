@@ -18,6 +18,7 @@ import (
 	"app/database/migrations"
 	"app/database/schema"
 	"app/database/seeders"
+	"app/digest"
 	"app/internal/domain"
 	"app/jobs"
 	"app/listeners"
@@ -58,7 +59,7 @@ func Options() laravel.Options {
 		Commands:  commands.All,
 		Schedule:  commands.Schedule,
 		Listeners: listeners.All,
-		Jobs:      slices.Concat(jobs.All, agent.Jobs, social.Jobs, billing.Jobs),
+		Jobs:      slices.Concat(jobs.All, agent.Jobs, social.Jobs, billing.Jobs, digest.Jobs),
 
 		Services: laravel.BuildServices(services.New),
 		Register: func(app *laravel.Registrar) error {
