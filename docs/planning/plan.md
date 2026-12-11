@@ -103,7 +103,7 @@ Goal: the paid plan exists and its features work.
 
 Goal: the morning email with the top stories.
 
-- [ ] Morning digest workflow per user and timezone; email template; on/off and time in Settings.
+- [ ] Morning digest per user and timezone (a scheduler task and one job per digest rather than a workflow, see `docs/how-to/digest.md`); email template; on/off and time in Settings.
 
 **Done when** the digest arrives at the chosen time in the user's timezone, with the same ranking as the stream.
 
@@ -118,7 +118,7 @@ Goal: the morning email with the top stories.
   - deployment choices, including `GOGC` for the stream's p95 tail;
   - self-hosted Lexend font;
   - a legal look at § 44b UrhG and at what we show of stored content;
-  - the email provider (Resend or SES) with bounce and complaint webhooks, and real invites and digests sent to test inboxes;
+  - the email provider (Resend or SES) with bounce and complaint webhooks, which call `digest.SuppressFor` for the morning digest, and real invites and digests sent to test inboxes;
   - account deletion calling `billing.CloseAccount`, and the indexes for the cascades;
   - the reports flow checked against the notice-and-action rules;
   - the design-system follow-ups (collapsed phone nav in AppShell, side tiles in Mosaic).

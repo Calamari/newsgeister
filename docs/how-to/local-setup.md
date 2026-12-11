@@ -52,7 +52,7 @@ All four are thin entries into the same Laravel Go app (`cmd/`), so they read th
 | Run | What it does |
 | --- | --- |
 | `make web` / `go run ./cmd/web` | Serves the app (no reload; run `npm run build` first, or use `make dev`) |
-| `make worker` / `go run ./cmd/worker` | Queue worker (`queue:work`). Without `--queue` it works every queue, in this order: `mail`, `billing`, `discovery`, `reading`, `agent`, `default` (ingest), `enrich-preview`, `enrich`, `summaries`, `labels`, `shadow`. `make worker` and `make dev` also run the agent worker next to it (`go run ./cmd/worker agent`, which is `laravel agent:work`): it works only the `agent` queue and looks for a job every 0.25 s (`--sleep=250ms`), so a reply doesn't wait seconds for a worker to look. Accepts the `queue:work` options, e.g. `--concurrency=4`, `--queue=default,enrich`, `--stop-when-empty` |
+| `make worker` / `go run ./cmd/worker` | Queue worker (`queue:work`). Without `--queue` it works every queue, in this order: `mail`, `billing`, `digest`, `discovery`, `reading`, `agent`, `default` (ingest), `enrich-preview`, `enrich`, `summaries`, `labels`, `shadow`. `make worker` and `make dev` also run the agent worker next to it (`go run ./cmd/worker agent`, which is `laravel agent:work`): it works only the `agent` queue and looks for a job every 0.25 s (`--sleep=250ms`), so a reply doesn't wait seconds for a worker to look. Accepts the `queue:work` options, e.g. `--concurrency=4`, `--queue=default,enrich`, `--stop-when-empty` |
 | `make fetcher` / `go run ./cmd/fetcher` | Feed fetcher loop; `make fetch-once` (`--once`) polls every due feed once and exits |
 | `make scoring` | Two more workers for scoring alone: `enrich-preview,enrich` (signals, embeddings, clusters) and `summaries,shadow`; needs `make laya`. Useful when a backlog of scoring would keep the one worker busy |
 | `make score-backfill` | Queues scoring for items without it (`SINCE=7d`, `SCORER=name`); `go run . scoring:backfill --failed` re-runs failed enrichments |
@@ -64,6 +64,7 @@ All four are thin entries into the same Laravel Go app (`cmd/`), so they read th
 | --- | --- | --- |
 | `mail` | verification, reset and email-change links, billing receipts | a sign-up must not wait behind ingest |
 | `billing` | `billing.SyncPayment` after each Mollie webhook call, `billing.SyncCustomer`, the email sync, the hourly `billing.CheckSubscriptions` | a person who just paid waits on Settings for their plan |
+| `digest` | `digest.send`, one morning digest each, and the daily `digest.Prune` | mornings bring a burst of them at the popular times; they must not wait behind ingest (`docs/how-to/digest.md`) |
 | `discovery` | "Add a source": discovery and the preview items' fetch | the person waits on the page |
 | `reading` | taste update after a vote | the next visit should already use it |
 | `agent` | the language model agent's replies | the person waits on the Agent page, which polls |
@@ -77,7 +78,7 @@ A worker takes its queues strictly in the order given, so a long scoring backlog
 In production run at least two kinds of worker:
 
 1. `worker agent --sleep=250ms --concurrency=4` (`laravel agent:work`): the agent's replies, checked for every 0.25 s. The person waits on the Agent page for each one, and a worker that sleeps the usual seconds between empty checks adds them to every reply.
-2. `worker --queue=mail,billing,discovery,reading,agent,default,enrich-preview --concurrency=4`: everything else a person waits for, and ingest; it lists `agent` as a backstop.
+2. `worker --queue=mail,billing,digest,discovery,reading,agent,default,enrich-preview --concurrency=4`: everything else a person waits for, the morning digests, and ingest; it lists `agent` as a backstop. With many digest readers, give `digest` a worker of its own as well (`worker --queue=digest --concurrency=8`, `docs/how-to/digest.md`).
 3. `worker --queue=enrich-preview,enrich,summaries,labels,shadow` with the concurrency the scoring model allows (Laya: 1 per instance).
 
 Every queue must be in some worker's list: a queue nobody works just fills up.

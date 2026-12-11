@@ -369,6 +369,16 @@ billing_events(provider, id, kind, deliveries, processed, received_at, processed
       -- webhook calls, 30 days; queued_at: a job is waiting; unknown_until: Mollie didn't know the id
 events(user_id, item_id, kind[impression|open|vote|save|unsave|recommend], at, meta)  -- partitioned by month
 stats_daily(user_id, day, source_id, arrived, shown, opened, liked, disliked, signal sums …)  -- rollups for Stats
+digest_settings(user_id, enabled, minute, weekdays_only, stories, timezone, next_digest_at,
+                next_digest_day, suppressed_reason, suppressed_at, …)
+      -- the morning digest, opt-in; next_digest_at is the next due moment in UTC, worked out
+      -- from the local time and timezone (internal/digest); a partial index serves the due query
+digest_sends(id, user_id, local_date, due_at, status[queued|sent|skipped|failed],
+             reason[nothing_new|late|off|no_address|mailer], stories, recommendations, attempts,
+             covers_until, error, sent_at, …)
+      -- unique (user_id, local_date): one digest per local day; covers_until is where the next
+      -- digest's candidates start; kept 90 days
+      -- items.ready_at is when an item became ready, so "new since the last digest" is exact
 stats_rollups(id, rolled_until, events_until)                                  -- how far the rollup got
 
 eval_entries(id, item_id, title, source_title, url, language, content_snapshot, expected jsonb,
@@ -389,8 +399,8 @@ ai_calls(id, task, provider, model, input_tokens, output_tokens, cost, latency_m
 - **Hosting**: any Linux server or Laravel Cloud. Fetchers are stateless and can run anywhere that reaches Postgres.
 - **Redis**: only when a measured need appears.
 - **Billing**: Mollie through our own thin client (`internal/billing`); `POST /billing/webhook` (id only, no signature, throttled) queues a job on the `billing` queue that fetches the payment, then the customer's subscriptions, payments and mandates from Mollie, and stores the paid-through date; no Mollie call runs inside a transaction. An hourly check syncs people whose paid period or grace ended, processes calls whose job was lost and re-reads every customer once a day. Receipts go out on the `mail` queue. `make mollie-fake` serves a fake Mollie for local runs (ADR 0008).
-- **Email**: Laravel Go notifications; morning digest as a workflow per user, timed to their timezone. Laravel Go v0.3 has no SMTP mailer (only Resend, SES, log, failover), so local dev uses the `log` mailer; production picks Resend or SES.
-- **Scheduler**: Laravel Go's task scheduler (`schedule:work`) for periodic jobs (rollups, cleanup of expired invites). Crawling stays on `sources.next_fetch_at` (ADR 0002).
+- **Email**: Laravel Go mail. The morning digest is a scheduler task plus one job per person, not a workflow: every minute `digest:queue-due` claims the people whose `next_digest_at` has come (batches of 500, `FOR UPDATE SKIP LOCKED`), inserts a `queued` row in `digest_sends` (unique per person and local day), moves `next_digest_at` to the next local morning (DST-correct, `internal/digest`) and pushes a `digest.send` job on the `digest` queue after the commit. The job builds the digest outside a transaction, then sends while holding the row, so a second job or scheduler sends nothing twice. More than 3 hours late: skipped. Mailer errors are retried within those 3 hours, then recorded. Story links (`/d/{token}`) and the one-click unsubscribe are signed with keys derived from `EMAIL_HMAC_KEY`. How-to: `docs/how-to/digest.md`. Laravel Go v0.3 has no SMTP mailer (only Resend, SES, log, failover), so local dev uses the `log` mailer; production picks Resend or SES.
+- **Scheduler**: Laravel Go's task scheduler (`schedule:work`) for periodic jobs (rollups, cleanup of expired invites, the morning digests every minute). Crawling stays on `sources.next_fetch_at` (ADR 0002).
 - **PDF**: Typst or headless Chromium in a worker.
 - **Observability**: structured logs, error tracking, source health dashboard, `ai_calls` cost dashboard per task and model.
 - **GDPR**: data export and account deletion (Settings), consent and privacy notice, Impressum, deletion of expired invites.
