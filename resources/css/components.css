@@ -572,3 +572,30 @@
         grid-column: 1 / -1;
     }
 }
+
+/*
+ * AdminTile: a StatTile that links to its admin page. AdminTiles lays them
+ * out four to a row, fewer as the screen narrows.
+ */
+.app-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(calc(var(--space-40) * 5), 1fr));
+    gap: var(--space-20);
+}
+.app-tile {
+    display: flex;
+    color: inherit;
+    text-decoration: none;
+    border-radius: var(--radius-xl);
+}
+.app-tile > .ng-stat {
+    flex: 1 1 auto;
+}
+.app-tile:hover > .ng-stat {
+    border-color: var(--accent);
+}
+.app-tile:focus-visible {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    box-shadow: var(--focus-ring);
+}
