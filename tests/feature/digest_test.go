@@ -235,8 +235,6 @@ func shiftStories(t *testing.T, client *laraveltest.Client, at time.Time) {
 			ready_at = $1::timestamp - interval '1 hour'`, at.UTC())
 }
 
-func digestChoiceDefault() digest.Choice { return digest.DefaultChoice("Europe/Berlin") }
-
 // berlinMorning is 07:00 in Berlin on 10 December 2026, a Thursday.
 var berlinMorning = time.Date(2026, 12, 10, 6, 0, 0, 0, time.UTC)
 

@@ -78,6 +78,14 @@ func NewWith(t testing.TB, change func(*laravel.Options), with ...laraveltest.Op
 func NewCommitting(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 	t.Helper()
 
+	return NewCommittingWith(t, func(*laravel.Options) {}, with...)
+}
+
+// NewCommittingWith is NewCommitting on options changed from
+// bootstrap.Options (a mail transport of the test's own).
+func NewCommittingWith(t testing.TB, change func(*laravel.Options), with ...laraveltest.Option) *laraveltest.Client {
+	t.Helper()
+
 	base := config.ReadTestingEnv(config.Root()).String("DATABASE_URL", "")
 	u, err := url.Parse(base)
 	if base == "" || err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
@@ -90,7 +98,9 @@ func NewCommitting(t testing.TB, with ...laraveltest.Option) *laraveltest.Client
 	vars := maps.Clone(env)
 	vars["DATABASE_URL"] = u.String()
 	with = append([]laraveltest.Option{laraveltest.Env(vars), laraveltest.FakeDisk("local")}, with...)
-	client := laraveltest.New(t, bootstrap.Options(), with...)
+	options := bootstrap.Options()
+	change(&options)
+	client := laraveltest.New(t, options, with...)
 
 	client.Command("migrate --force").AssertSuccessful()
 	_, err = db.Exec(client.Context(),
