@@ -80,6 +80,11 @@ func CleanEmails(emails []string) ([]string, error) {
 func Recommend(r *web.Request, user *models.User, rec Recommendation) (Recommended, error) {
 	svc := services.From(r)
 	st := svc.Store
+	// A recommendation is the person's own act; who it may reach is asked
+	// below, per friend and per story.
+	if !Allow(r, policy.OwnSocial(policy.Relation{Viewer: user.ID, Owner: user.ID})) {
+		return Recommended{}, ErrNotFound
+	}
 
 	note, ok := domain.CleanUserText(rec.Note, domain.NoteMaxLength)
 	if !ok {
