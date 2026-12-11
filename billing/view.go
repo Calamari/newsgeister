@@ -65,9 +65,9 @@ type View struct {
 	Subscription *SubscriptionView `json:"subscription"`
 	// Pending: a first payment is being processed.
 	Pending bool `json:"pending"`
-	// LastCheckout is the status at Mollie of the newest checkout for the
-	// plan (open, pending, paid, canceled, expired, failed; "" without
-	// one).
+	// LastCheckout is the status at Mollie of the checkout the person was
+	// last sent to (open, pending, paid, canceled, expired, failed; "open"
+	// until a sync has read it, "" without one).
 	LastCheckout string `json:"lastCheckout"`
 	// CanUpgrade: the Upgrade buttons show. Not while the person is on the
 	// paid plan, has a subscription that still charges, or a payment is

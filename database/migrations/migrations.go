@@ -35,4 +35,5 @@ var All = []db.Migration{
 	{Name: "2026_12_21_000000_create_billing_tables", Run: createBillingTables},
 	{Name: "2026_12_21_000001_add_billing_review_fixes", Run: addBillingReviewFixes},
 	{Name: "2026_12_21_000002_switch_billing_to_mollie", Run: switchBillingToMollie},
+	{Name: "2026_12_21_000003_add_billing_checkout_payment", Run: addBillingCheckoutPayment},
 }

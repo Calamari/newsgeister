@@ -344,7 +344,7 @@ func checkout(ctx context.Context, client billing.Provider, user *models.User, c
 			return "", ErrPaymentPending
 		case p.Status == billing.PaymentOpen:
 			if p.CheckoutURL != "" && p.Metadata == want.Metadata && p.Amount == want.Amount {
-				return p.CheckoutURL, nil
+				return p.CheckoutURL, services.From(ctx).Store.NoteCheckoutStarted(ctx, user.ID, p.ID)
 			}
 			if p.Cancelable {
 				if err := client.CancelPayment(ctx, p.ID); err != nil && !errors.Is(err, billing.ErrNotFound) {
@@ -366,7 +366,7 @@ func checkout(ctx context.Context, client billing.Provider, user *models.User, c
 		return "", fmt.Errorf("billing: Mollie gave payment %s no checkout page", p.ID)
 	}
 
-	return p.CheckoutURL, nil
+	return p.CheckoutURL, services.From(ctx).Store.NoteCheckoutStarted(ctx, user.ID, p.ID)
 }
 
 // storeNow syncs the person in the background when Mollie has something

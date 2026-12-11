@@ -60,7 +60,7 @@ export interface BillingView {
     subscription: Subscription | null;
     /** A first payment is being processed. */
     pending: boolean;
-    /** Mollie's status of the newest checkout for the plan; "" without one. */
+    /** Mollie's status of the checkout the person was last sent to; "open" until read, "" without one. */
     lastCheckout: string;
     /** The Upgrade buttons show. */
     canUpgrade: boolean;

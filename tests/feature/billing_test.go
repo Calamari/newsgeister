@@ -235,6 +235,16 @@ func TestACheckoutLeftUnpaidSaysSoAndOffersUpgradeAgain(t *testing.T) {
 	if planOf(t, client, mara.ID) != domain.PlanFree {
 		t.Fatal("a cancelled checkout changed the plan")
 	}
+
+	// A new checkout: until it is read from Mollie, Settings asks about it,
+	// not about the cancelled one stored before.
+	again := upgrade(t, client, f, mara, billing.Monthly)
+	settings.Get("/settings").AssertOK().AssertProp("billing.lastCheckout", "open")
+	_ = f.Pay(again, molliefake.How{})
+	settings.Get("/settings?payment=return").AssertOK().AssertProp("billing.lastCheckout", "paid")
+	if planOf(t, client, mara.ID) != domain.PlanPaid {
+		t.Fatal("the second checkout, paid, didn't upgrade")
+	}
 }
 
 func TestTheFirstPaymentMakesExactlyOneSubscription(t *testing.T) {

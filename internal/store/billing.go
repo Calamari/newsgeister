@@ -346,32 +346,48 @@ type BillingState struct {
 	// Pending: a first payment is being processed (paid at the checkout a
 	// moment ago, or a SEPA payment on its way).
 	Pending bool
-	// LastCheckout is the status of the newest first payment of an upgrade
-	// or a make-up ("" without one): Settings says "nothing was charged"
-	// after a checkout left unpaid.
+	// LastCheckout is the status of the first payment the person was last
+	// sent to the checkout for ("open" until stored, "" without one):
+	// Settings says "nothing was charged" after a checkout left unpaid.
 	LastCheckout string
 }
 
 // BillingStateOf returns whether the person has a live subscription or a
-// first payment being processed.
+// first payment being processed, and the status of the checkout they were
+// last sent to.
 func (s *Store) BillingStateOf(ctx context.Context, userID int64) (BillingState, error) {
 	var st BillingState
 	err := s.db(ctx).QueryRowContext(ctx, `
+		with c as (
+			select checkout_returned_at, checkout_payment_id from billing_customers where user_id = $1
+		), last as (
+			-- The checkout the person was last sent to: "open" until a sync
+			-- has stored it.
+			select coalesce(
+				(select p.status from billing_payments p, c
+					where p.user_id = $1 and p.provider_payment_id = c.checkout_payment_id),
+				(select 'open' from c where c.checkout_payment_id is not null),
+				'') as status
+		)
 		select
 			exists (select from billing_subscriptions where user_id = $1 and status in ('pending', 'active', 'suspended')),
-			coalesce((select c.checkout_returned_at > $2 from billing_customers c where c.user_id = $1), false)
-				-- Back from a checkout left unpaid: the newest first payment has ended.
-				and coalesce((select p.status not in ('canceled', 'expired', 'failed') from billing_payments p
-					where p.user_id = $1 and p.sequence_type = 'first' and p.purpose in ('upgrade', 'makeup')
-					order by p.provider_created_at desc, p.id desc limit 1), true)
+			-- Back from the checkout a moment ago, unless it ended unpaid.
+			coalesce((select c.checkout_returned_at > $2 from c), false)
+				and (select status not in ('canceled', 'expired', 'failed') from last)
 			or exists (select from billing_payments where user_id = $1 and sequence_type = 'first'
 				and purpose in ('upgrade', 'makeup') and status in ('pending', 'authorized')),
-			coalesce((select p.status from billing_payments p
-				where p.user_id = $1 and p.sequence_type = 'first' and p.purpose in ('upgrade', 'makeup')
-				order by p.provider_created_at desc, p.id desc limit 1), '')`,
+			(select status from last)`,
 		userID, s.now(ctx).Add(-CheckoutPendingFor)).Scan(&st.Live, &st.Pending, &st.LastCheckout)
 
 	return st, err
+}
+
+// NoteCheckoutStarted records the first payment the person is sent to
+// Mollie's checkout for.
+func (s *Store) NoteCheckoutStarted(ctx context.Context, userID int64, paymentID string) error {
+	_, err := s.exec(ctx, `update billing_customers set checkout_payment_id = $2 where user_id = $1`, userID, paymentID)
+
+	return err
 }
 
 // BillingSubscription is a stored subscription.
