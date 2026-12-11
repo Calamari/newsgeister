@@ -155,10 +155,18 @@ function PaidFeatures({ agentCaps }: { agentCaps: PlanBoxProps['agentCaps'] }) {
 }
 
 /** The subscription ended on Mollie's side: the bank declined its payments or revoked the mandate. */
-export function EndedByBankNotice() {
+export function EndedByBankNotice({ paidUntil }: { paidUntil?: string | null }) {
     return (
         <NoticeBox title="Your subscription ended">
-            Your bank declined the payments, so the subscription ended. Upgrade again to continue.
+            Your bank declined the payments, so the subscription ended.{' '}
+            {paidUntil ? (
+                <>
+                    You keep Paid until <span className="body-strong">{formatDay(paidUntil)}</span>, the end of the
+                    period you paid for. Upgrade again then to continue.
+                </>
+            ) : (
+                'Upgrade again to continue.'
+            )}
         </NoticeBox>
     );
 }
@@ -191,7 +199,7 @@ function SubscriptionNotice({ sub, endedByBank }: { sub: Subscription; endedByBa
         );
     }
     if (!sub.live && endedByBank) {
-        return <EndedByBankNotice />;
+        return <EndedByBankNotice paidUntil={sub.paidAhead ? sub.paidUntil : null} />;
     }
 
     return null;

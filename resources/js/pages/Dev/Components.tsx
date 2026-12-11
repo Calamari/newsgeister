@@ -1198,6 +1198,14 @@ export default function Components() {
                             billing={sampleBilling(null, { endedByBank: true })}
                             agentCaps={sampleCaps}
                         />
+                        <PlanBox
+                            plan="paid"
+                            billing={sampleBilling(
+                                { status: 'canceled', live: false, canSwitch: false, canChangeMethod: false },
+                                { endedByBank: true },
+                            )}
+                            agentCaps={sampleCaps}
+                        />
                     </Sample>
                     <Sample name="HandleField" column>
                         <HandleField hint="Type to check whether a handle is free." />

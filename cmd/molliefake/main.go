@@ -27,12 +27,13 @@ import (
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:12112", "address to listen on")
+	cancelable := flag.Bool("cancelable", true, "whether an open payment can be cancelled (Mollie allows it for some methods only); false plays a card checkout that can still be paid after the app gave up on it")
 	flag.Parse()
 
 	fake := molliefake.New()
 	fake.Base = "http://" + *addr
 	fake.AutoFlush = true
-	fake.CancelableOpen = true
+	fake.CancelableOpen = *cancelable
 	fake.RenewEarly = true
 
 	listener, err := net.Listen("tcp", *addr)
