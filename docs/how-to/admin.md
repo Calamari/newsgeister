@@ -44,7 +44,7 @@ It reloads its numbers every 5 seconds while the tab is visible (an Inertia part
 
 ## Benchmark
 
-`TestAdminBenchmark` (`tests/feature/admin_bench_test.go`) seeds 100,000 waiting, 2,000 delayed and 40 running jobs (payloads of 300 bytes to 6 kB), 10,000 failed jobs, 10,000 people, 500 sources, 450,000 model calls and 300,000 digest sends, and measures `/admin`, `/admin/jobs` (also filtered and paged) and the 5-second reload; the targets are p95 below 100 ms.
+`TestAdminBenchmark` (`tests/feature/admin_bench_test.go`) seeds 100,000 waiting, 2,000 delayed and 40 running jobs (payloads of about 400 bytes to 1 kB, every 11th 6 kB), 10,000 failed jobs, 10,000 people, 500 sources, 450,000 model calls and 300,000 digest sends, and measures `/admin`, `/admin/jobs` (also filtered and paged) and the 5-second reload; the targets are p95 below 100 ms.
 
 ```shell
 docker exec newsgeister-postgres-1 psql -U postgres -c "create database newsgeister_admin_bench"

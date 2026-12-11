@@ -15,8 +15,8 @@ import (
 )
 
 // adminBenchSeed is a busy instance: 100,000 waiting jobs over the queues
-// (payloads of 300 bytes to 6 kB, the big ones stored out of line as
-// mail's sealed payloads are), 2,000 delayed and 40 running, and 10,000
+// (payloads of about 400 bytes to 1 kB, every 11th 6 kB like mail's sealed
+// payloads), 2,000 delayed and 40 running, and 10,000
 // failed jobs with multi-line errors; for the overview 10,000 people, 500
 // sources (12 failing), 450,000 model calls over 60 days, 300,000 digest
 // sends over 30 days (some failed today), 800 reports and 600 eval entries.
