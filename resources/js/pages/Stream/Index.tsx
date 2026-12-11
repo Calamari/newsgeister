@@ -4,10 +4,11 @@ import { useEffect, useState } from 'react';
 
 import { CardHeading } from '../../components/Layout';
 import { RecommendDialog } from '../../components/RecommendDialog';
+import { StreamGrid, StreamList } from '../../components/StreamLayouts';
 import { StreamMosaic } from '../../components/StreamTile';
 import { UserShell } from '../../components/UserShell';
 import { useImpressions } from '../../lib/impressions';
-import type { StreamBlock } from '../../types/stream';
+import type { Presentation, StreamBlock } from '../../types/stream';
 
 interface Props {
     blocks: StreamBlock[];
@@ -18,6 +19,8 @@ interface Props {
     /** Whether the person follows any source, paused or not. */
     hasSources: boolean;
     showWhyEverywhere: boolean;
+    /** The style the plan allows: Mosaic, or on Paid the even grid or the compact list. */
+    presentation: Presentation;
 }
 
 const LAYOUTS = 3;
@@ -52,7 +55,17 @@ function Empty({ hasSources }: { hasSources: boolean }) {
     );
 }
 
-export default function Index({ blocks, page, hasMore, total, unread, hasSources, showWhyEverywhere }: Props) {
+export default function Index({
+    blocks,
+    page,
+    hasMore,
+    total,
+    unread,
+    hasSources,
+    showWhyEverywhere,
+    presentation,
+}: Props) {
+    const mosaic = presentation === 'mosaic';
     const [layout, setLayout] = useState(0);
     const [loading, setLoading] = useState(false);
     const [recommending, setRecommending] = useState<number | null>(null);
@@ -82,14 +95,16 @@ export default function Index({ blocks, page, hasMore, total, unread, hasSources
             <PageHeader
                 title="Stream"
                 subtitle={
-                    total > 0 ? `${unread} of ${total} unread · the bigger the tile, the stronger the match` : undefined
+                    total > 0
+                        ? `${unread} of ${total} unread · ${mosaic ? 'the bigger the tile, the stronger the match' : 'best matches first'}`
+                        : undefined
                 }
                 actions={
                     <div className="app-buttons">
                         <Button icon="save" href="/saved">
                             Saved
                         </Button>
-                        {total > 0 && (
+                        {total > 0 && mosaic && (
                             <Button
                                 icon="shuffle"
                                 onClick={shuffle}
@@ -103,6 +118,20 @@ export default function Index({ blocks, page, hasMore, total, unread, hasSources
             />
             {blocks.length === 0 ? (
                 <Empty hasSources={hasSources} />
+            ) : presentation === 'grid' ? (
+                <StreamGrid
+                    stories={blocks.flatMap((block) => block.stories)}
+                    showWhyEverywhere={showWhyEverywhere}
+                    tileRef={observe}
+                    onRecommend={setRecommending}
+                />
+            ) : presentation === 'list' ? (
+                <StreamList
+                    stories={blocks.flatMap((block) => block.stories)}
+                    showWhyEverywhere={showWhyEverywhere}
+                    tileRef={observe}
+                    onRecommend={setRecommending}
+                />
             ) : (
                 blocks.map((block, i) => (
                     <StreamMosaic

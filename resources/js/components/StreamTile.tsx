@@ -74,27 +74,7 @@ export function StreamTile({
     onRecommend,
 }: TileProps) {
     const v = TILE[variant];
-    const [saved, setSaved] = useState(story.saved);
-    const [vote, setVote] = useState(story.vote);
-
-    const toggleSave = () => {
-        const next = !saved;
-        setSaved(next);
-        send(next ? 'PUT' : 'DELETE', `/items/${story.id}/save`).catch(() => setSaved(!next));
-    };
-    const castVote = (value: number) => {
-        const before = vote;
-        const next = vote === value ? 0 : value;
-        setVote(next);
-        send('PUT', `/items/${story.id}/vote`, { value: next }).catch(() => setVote(before));
-    };
-
     const tags = [story.type, ...story.labels].filter(Boolean).slice(0, 3);
-    const meta = [
-        story.source,
-        storyTime(story.publishedAt),
-        story.readingMinutes ? `${story.readingMinutes} min read` : null,
-    ].filter(Boolean);
     const showWhy = story.why !== '' && (v.why || showWhyEverywhere);
 
     return (
@@ -115,10 +95,7 @@ export function StreamTile({
             )}
             <div className="ng-tile__main">
                 <div className="ng-tile__body">
-                    <div className="meta ng-muted">
-                        <span className="ng-tile__source">{meta[0]}</span>
-                        {meta.slice(1).map((part) => ` · ${part}`)}
-                    </div>
+                    <StoryMeta story={story} />
                     <h2 className={`ng-tile__title ${v.title}`}>
                         <a href={`/items/${story.id}/open`}>{story.title}</a>
                     </h2>
@@ -147,38 +124,77 @@ export function StreamTile({
                         </p>
                     )}
                 </div>
-                <div className="ng-tile__actions">
-                    <IconButton
-                        icon="save"
-                        label={saved ? 'Saved: take out of Saved' : 'Save for later'}
-                        pressed={saved}
-                        onClick={toggleSave}
-                    />
-                    <IconButton
-                        icon="like"
-                        label="Like: more like this"
-                        pressed={vote === 1}
-                        onClick={() => castVote(1)}
-                    />
-                    <IconButton
-                        icon="dislike"
-                        label="Dislike: less like this"
-                        pressed={vote === -1}
-                        onClick={() => castVote(-1)}
-                    />
-                    {onRecommend && (
-                        <IconButton icon="send" label="Recommend to friends" onClick={() => onRecommend(story.id)} />
-                    )}
-                    {agent && (
-                        <IconButton
-                            icon="agent"
-                            label="Tell the agent what is wrong with it"
-                            href={`/agent?item=${story.id}`}
-                        />
-                    )}
-                </div>
+                <StoryActions story={story} agent={agent} onRecommend={onRecommend} />
             </div>
         </article>
+    );
+}
+
+/** Source, time and reading time: the line above a story's title. */
+export function StoryMeta({ story }: { story: StreamStory }) {
+    const meta = [
+        story.source,
+        storyTime(story.publishedAt),
+        story.readingMinutes ? `${story.readingMinutes} min read` : null,
+    ].filter(Boolean);
+
+    return (
+        <div className="meta ng-muted">
+            <span className="ng-tile__source">{meta[0]}</span>
+            {meta.slice(1).map((part) => ` · ${part}`)}
+        </div>
+    );
+}
+
+interface ActionsProps {
+    story: StreamStory;
+    agent?: boolean;
+    onRecommend?: (itemId: number) => void;
+}
+
+/** Save, Like, Dislike, Recommend and Tell the agent, which save and vote on the server. */
+export function StoryActions({ story, agent = true, onRecommend }: ActionsProps) {
+    const [saved, setSaved] = useState(story.saved);
+    const [vote, setVote] = useState(story.vote);
+
+    const toggleSave = () => {
+        const next = !saved;
+        setSaved(next);
+        send(next ? 'PUT' : 'DELETE', `/items/${story.id}/save`).catch(() => setSaved(!next));
+    };
+    const castVote = (value: number) => {
+        const before = vote;
+        const next = vote === value ? 0 : value;
+        setVote(next);
+        send('PUT', `/items/${story.id}/vote`, { value: next }).catch(() => setVote(before));
+    };
+
+    return (
+        <div className="ng-tile__actions">
+            <IconButton
+                icon="save"
+                label={saved ? 'Saved: take out of Saved' : 'Save for later'}
+                pressed={saved}
+                onClick={toggleSave}
+            />
+            <IconButton icon="like" label="Like: more like this" pressed={vote === 1} onClick={() => castVote(1)} />
+            <IconButton
+                icon="dislike"
+                label="Dislike: less like this"
+                pressed={vote === -1}
+                onClick={() => castVote(-1)}
+            />
+            {onRecommend && (
+                <IconButton icon="send" label="Recommend to friends" onClick={() => onRecommend(story.id)} />
+            )}
+            {agent && (
+                <IconButton
+                    icon="agent"
+                    label="Tell the agent what is wrong with it"
+                    href={`/agent?item=${story.id}`}
+                />
+            )}
+        </div>
     );
 }
 

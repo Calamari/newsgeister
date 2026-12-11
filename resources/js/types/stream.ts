@@ -31,3 +31,6 @@ export interface StreamBlock {
     page: number;
     stories: StreamStory[];
 }
+
+/** How the stream lays out its stories: Mosaic on every plan, the even grid and the compact list on Paid. */
+export type Presentation = 'mosaic' | 'grid' | 'list';
