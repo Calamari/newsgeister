@@ -18,6 +18,7 @@ import (
 
 	"app/internal/ai"
 	"app/internal/ai/enrich"
+	"app/internal/domain"
 	"app/internal/ingest"
 	"app/internal/store"
 )
@@ -40,6 +41,7 @@ type Services struct {
 	Agent    Agent
 	Labels   Labels
 	Social   Social
+	Billing  Billing
 }
 
 // Social holds the settings of friends, recommendations and invites.
@@ -65,9 +67,10 @@ type Social struct {
 
 // Agent holds the limits of the Agent page.
 type Agent struct {
-	// DailyMessages caps the messages a person sends the language model
-	// agent per day; quick answers don't count.
-	DailyMessages int
+	// Caps are the messages a person may send the language model agent a
+	// day, per plan; quick answers don't count. Features read them through
+	// the person's entitlements (models.User.Entitlements).
+	Caps domain.AgentCaps
 	// Retention is how long conversations are kept after their last
 	// message.
 	Retention time.Duration
@@ -178,8 +181,12 @@ func New(env *config.Env, app *laravel.App) Services {
 		Enricher: enricher,
 		Eval:     Eval{DailySample: env.Int("EVAL_DAILY_SAMPLE", 10)},
 		Agent: Agent{
-			DailyMessages: env.Int("AGENT_DAILY_MESSAGES", 20),
-			Retention:     30 * 24 * time.Hour,
+			Caps: domain.AgentCaps{
+				// AGENT_DAILY_MESSAGES is the older name of the free cap.
+				Free: env.Int("AGENT_DAILY_MESSAGES_FREE", env.Int("AGENT_DAILY_MESSAGES", domain.DefaultAgentCaps.Free)),
+				Paid: env.Int("AGENT_DAILY_MESSAGES_PAID", domain.DefaultAgentCaps.Paid),
+			},
+			Retention: 30 * 24 * time.Hour,
 		},
 		Labels: Labels{
 			MaxActive:       env.Int("LABELS_MAX_ACTIVE", 60),
@@ -223,6 +230,7 @@ func New(env *config.Env, app *laravel.App) Services {
 			CommentsPerDay:          env.Int("COMMENTS_PER_DAY", 200),
 			InvitesPerAddress:       3,
 		},
+		Billing: newBilling(env, app.Config().App),
 		Stream: Stream{
 			Window:        time.Duration(env.Int("STREAM_WINDOW_DAYS", 3)) * 24 * time.Hour,
 			TasteModel:    tasteModel(models.Config),

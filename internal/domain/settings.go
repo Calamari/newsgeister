@@ -21,6 +21,10 @@ type Settings struct {
 	// recommend dialog on the paid plan; on the free plan recommendations
 	// are always public.
 	RecommendPrivate bool `json:"recommend_private,omitzero"`
+	// Presentation is the stream style the person chose. It is kept when
+	// their plan no longer includes it (the stream then uses Mosaic), so it
+	// comes back after an upgrade.
+	Presentation Presentation `json:"presentation,omitzero"`
 }
 
 const (
@@ -65,6 +69,7 @@ func (s Settings) Resolved() Settings {
 		s.SummaryLanguage = d.SummaryLanguage
 	}
 	s.SummaryLength = SummaryWhatOnly
+	s.Presentation, _ = ParsePresentation(string(s.Presentation))
 
 	return s
 }

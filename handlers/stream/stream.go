@@ -52,5 +52,8 @@ func Index(r *web.Request) *web.Response {
 			return services.From(ctx).Store.HasSubscriptions(ctx, user.ID)
 		}),
 		"showWhyEverywhere": !user.StreamSettings().HideWhyOnSmallTiles,
+		// The chosen style when the plan includes it, else Mosaic; the
+		// stories and their order are the same in every style.
+		"presentation": user.Entitlements(r).Presentation(user.StreamSettings().Presentation),
 	})
 }

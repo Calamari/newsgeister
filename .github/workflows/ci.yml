@@ -54,6 +54,18 @@ jobs:
                   bin/eval
                   bin/web queue:ping
                   bin/worker --stop-when-empty
+            - name: Production refuses a Mollie test key
+              env:
+                  EMAIL_HMAC_KEY: ci-only-not-a-secret
+                  MOLLIE_API_KEY: test_ci_not_a_key
+                  BILLING_BUSINESS_NAME: CI
+                  BILLING_BUSINESS_ADDRESS: CI
+                  BILLING_BUSINESS_TAX_NUMBER: '0'
+              run: |
+                  if out=$(bin/web queue:ping 2>&1); then
+                      echo "production started with a Mollie test key"; exit 1
+                  fi
+                  echo "$out" | grep -q 'not a live key'
             - name: go test
               run: go test ./...
 

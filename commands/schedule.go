@@ -5,6 +5,7 @@ import (
 
 	"go.laravel.com/schedule"
 
+	"app/billing"
 	"app/jobs"
 	"app/social"
 )
@@ -19,4 +20,5 @@ func Schedule(ctx context.Context, s *schedule.Schedule) {
 	s.Job(jobs.RollUpStats{}).Hourly().OnOneRunner()
 	s.Job(jobs.PruneConversations{}).DailyAt("03:47").OnOneRunner()
 	s.Job(social.PruneInvites{}).DailyAt("04:53").OnOneRunner()
+	s.Job(billing.CheckSubscriptions{}).HourlyAt(23).OnOneRunner()
 }

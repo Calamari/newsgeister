@@ -2,6 +2,7 @@ import { Button, Card, Chip, PageHeader, SelectField, TextField } from '@ds';
 import { router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
+import { UpgradeChoice } from '../../components/Billing';
 import { FriendTile } from '../../components/FriendTile';
 import { HandleAvatar } from '../../components/HandleAvatar';
 import { HandleSearch } from '../../components/HandleSearch';
@@ -13,10 +14,13 @@ import { TextArea } from '../../components/TextArea';
 import { TextLink } from '../../components/TextLink';
 import { UserShell } from '../../components/UserShell';
 import { request } from '../../lib/http';
+import type { BillingView } from '../../types/billing';
 import type { Friend, InviteLink, Person, RecommendationCard as Rec } from '../../types/social';
 
 interface Props {
     paid: boolean;
+    /** For the teaser's Upgrade button; null on the paid plan. */
+    billing: BillingView | null;
     friends: { list: Friend[]; total: number; page: number; more: boolean };
     inbox: Rec[];
     inboxPage: number;
@@ -143,13 +147,24 @@ export default function Index(props: Props) {
                                 <CardHeading>All your friends' recommendations in one place</CardHeading>
                                 <Chip tone="lock">Paid</Chip>
                             </div>
-                            <p className="body ng-soft">
-                                The paid plan adds the combined feed of everything your friends recommend. On the free
-                                plan you can open each friend's page.
-                            </p>
-                            <p className="meta">
-                                <TextLink href="/settings#plan">See the plans</TextLink>
-                            </p>
+                            <div className="app-stack app-stack--tight">
+                                <p className="body ng-soft">
+                                    The paid plan adds the combined feed of everything your friends recommend. On the
+                                    free plan you can open each friend's page.
+                                </p>
+                                {props.billing && (props.billing.canUpgrade || !props.billing.enabled) && (
+                                    <UpgradeChoice
+                                        enabled={props.billing.enabled}
+                                        prices={props.billing.prices}
+                                        smallBusiness={props.billing.smallBusiness}
+                                        choose={false}
+                                        primary={false}
+                                    />
+                                )}
+                                <p className="meta">
+                                    <TextLink href="/settings#plan">See the plans</TextLink>
+                                </p>
+                            </div>
                         </Card>
                     )}
                     {paid && feedMore && (

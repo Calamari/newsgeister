@@ -12,6 +12,7 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
 
+	"app/billing"
 	"app/internal/domain"
 	"app/internal/policy"
 	"app/internal/store"
@@ -53,7 +54,8 @@ func Index(r *web.Request) *web.Response {
 	if !social.AllowOwn(r, policy.OwnSocial(self)) {
 		return web.Abort(http.StatusNotFound)
 	}
-	paid := user.CurrentPlan().IsPaid()
+	entitled := user.Entitlements(r)
+	paid := entitled.FriendsFeed
 	inboxPage := domain.PageNumber(query.Get("inbox"), lastPage)
 	feedPage := domain.PageNumber(query.Get("feed"), FeedPages)
 	friendsPage := domain.PageNumber(query.Get("friends"), lastPage)
@@ -82,7 +84,7 @@ func Index(r *web.Request) *web.Response {
 
 	// The combined feed (paid), also read once for both of its props.
 	loadFeed := sync.OnceValues(func() (listPart, error) {
-		if !social.AllowOwn(r, policy.SeeCombinedFeed(self, user.CurrentPlan())) {
+		if !social.AllowOwn(r, policy.SeeCombinedFeed(self, entitled)) {
 			return listPart{cards: []social.Card{}}, nil
 		}
 		rows, err := st.FriendsFeed(r, user.ID, feedSize+1, (feedPage-1)*feedSize)
@@ -97,6 +99,15 @@ func Index(r *web.Request) *web.Response {
 
 	return inertia.Render("Friends/Index", inertia.Props{
 		"paid": paid,
+		// For the teaser's Upgrade button on the free plan (hidden while a
+		// subscription is live or a first payment is processed).
+		"billing": func(ctx context.Context) (*billing.View, error) {
+			if paid {
+				return nil, nil
+			}
+			v, err := billing.ViewFor(ctx, user)
+			return &v, err
+		},
 		"friends": func(ctx context.Context) (map[string]any, error) {
 			list, total, err := st.Friends(ctx, user.ID, friendsSize, (friendsPage-1)*friendsSize)
 			more := friendsPage*friendsSize < total && friendsPage < lastPage

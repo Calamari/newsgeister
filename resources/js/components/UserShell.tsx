@@ -48,6 +48,7 @@ function visitInApp(event: MouseEvent<HTMLDivElement>) {
 export function UserShell({ title, area, children }: Props) {
     const { props, flash } = usePage();
     const handle = props.auth.user?.handle ?? '';
+    const canUpgrade = props.auth.user?.canUpgrade ?? false;
     const unread = typeof props.friendsUnread === 'number' ? props.friendsUnread : 0;
     // The Friends entry carries the count of recommendations sent to you
     // that you haven't seen yet; the server stops counting at 100.
@@ -121,9 +122,11 @@ export function UserShell({ title, area, children }: Props) {
                             items={nav}
                             active={area}
                             footer={
-                                <Link className="app-link app-underline" href="/settings#plan">
-                                    Go ad-free
-                                </Link>
+                                !canUpgrade ? undefined : (
+                                    <Link className="app-link app-underline" href="/settings#plan">
+                                        Upgrade
+                                    </Link>
+                                )
                             }
                         />
                     </div>

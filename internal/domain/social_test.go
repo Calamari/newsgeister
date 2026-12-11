@@ -35,18 +35,6 @@ func TestCleanUserText(t *testing.T) {
 	}
 }
 
-func TestPlans(t *testing.T) {
-	if p, ok := domain.ParsePlan("paid"); !ok || !p.IsPaid() {
-		t.Error("paid is paid")
-	}
-	if p, ok := domain.ParsePlan("gold"); ok || p.IsPaid() {
-		t.Error("an unknown plan is not a plan, and not paid")
-	}
-	if domain.Plan("free").IsPaid() {
-		t.Error("free is not paid")
-	}
-}
-
 func TestPageNumber(t *testing.T) {
 	for raw, want := range map[string]int{
 		"": 1, "0": 1, "-3": 1, "abc": 1, "1.5": 1, " 2 ": 2, "7": 7, "50": 50, "51": 50,

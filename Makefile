@@ -5,7 +5,7 @@ BINARIES := web worker fetcher eval
 RUN := scripts/run.sh
 
 .DEFAULT_GOAL := help
-.PHONY: help setup start laya stop logs psql dev web components worker fetcher scheduler fetch-once scoring \
+.PHONY: help setup start laya stop logs psql dev web components mollie-fake worker fetcher scheduler fetch-once scoring \
 	score-backfill eval migrate migrate-fresh db-reset seed seed-social test lint check-internal build
 
 help: ## List the make targets
@@ -44,7 +44,10 @@ components: ## Build assets, start the web server and print the component librar
 	@echo "Component library: $$(grep '^APP_URL=' .env | cut -d= -f2-)/dev/components"
 	$(RUN) web go run ./cmd/web
 
-worker: ## Run the queue worker on every queue (mail, discovery, reading, agent, ingest, scoring) and the agent worker
+mollie-fake: ## Run a fake Mollie for trying billing without a key (docs/how-to/billing.md)
+	go run ./cmd/molliefake
+
+worker: ## Run the queue worker on every queue (mail, billing, discovery, reading, agent, ingest, scoring) and the agent worker
 	go build -o storage/framework/worker ./cmd/worker
 	$(RUN) worker scripts/workers.sh storage/framework/worker
 

@@ -1,7 +1,7 @@
 // Command worker runs the queue worker, which processes queued jobs and
 // workflows. It is `laravel queue:work`: arguments are queue:work options,
 // such as --concurrency=4 or --stop-when-empty. Without --queue it works
-// every queue, in order: account mail, then jobs.Queues (discovery, reading,
+// every queue, in order: account mail, billing (Mollie's webhook calls), then jobs.Queues (discovery, reading,
 // agent, ingest, then scoring). `worker agent` is `laravel agent:work`
 // instead: the agent queue alone, checked every 250 ms.
 package main
@@ -14,6 +14,7 @@ import (
 	laravel "go.laravel.com"
 
 	"app/accounts"
+	"app/billing"
 	"app/bootstrap"
 	"app/jobs"
 )
@@ -26,7 +27,7 @@ func main() {
 	}
 	os.Args = slices.Insert(os.Args, 1, "queue:work")
 	if !slices.ContainsFunc(os.Args, func(arg string) bool { return strings.HasPrefix(arg, "--queue") }) {
-		os.Args = append(os.Args, "--queue="+strings.Join(append([]string{accounts.MailQueue}, jobs.Queues...), ","))
+		os.Args = append(os.Args, "--queue="+strings.Join(append([]string{accounts.MailQueue, billing.Queue}, jobs.Queues...), ","))
 	}
 	laravel.Run(bootstrap.Options())
 }

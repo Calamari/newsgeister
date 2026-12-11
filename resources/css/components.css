@@ -477,3 +477,82 @@
     gap: var(--space-12);
     flex: none;
 }
+
+/* Billing: the list of what Paid includes. */
+.app-features {
+    margin: 0;
+    padding-left: var(--space-20);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+
+/*
+ * The paid presentation styles. Even grid: tall tiles of one size, three to
+ * a row, and one below the design system's 720px breakpoint.
+ */
+.app-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-20);
+}
+
+/* Compact list: rows in one card like the stream tiles' cards. */
+.app-list {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-xl);
+    overflow: hidden;
+}
+.app-list__row {
+    display: grid;
+    grid-template-columns: calc(var(--space-40) * 2) minmax(0, 2fr) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-8) var(--space-16);
+    padding: var(--space-12) var(--space-10) var(--space-12) var(--space-12);
+    border-top: 1px solid var(--line-soft);
+}
+.app-list__row:first-child {
+    border-top: 0;
+}
+.app-list__cover {
+    display: flex;
+    align-self: stretch;
+    min-height: calc(var(--space-28) * 2);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+}
+.app-list__cover .ng-cover--side {
+    width: 100%;
+}
+.app-list__body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+}
+.app-list__body p {
+    margin: 0;
+}
+.app-list__row .ng-tile__actions {
+    padding: 0;
+}
+
+@media (max-width: 720px) {
+    .app-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .app-list__row {
+        grid-template-columns: calc(var(--space-32) * 2) minmax(0, 1fr);
+        align-items: start;
+    }
+    .app-list__cover {
+        align-self: start;
+        aspect-ratio: 1;
+        min-height: 0;
+    }
+    .app-list__signals,
+    .app-list__row .ng-tile__actions {
+        grid-column: 1 / -1;
+    }
+}

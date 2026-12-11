@@ -18,6 +18,7 @@ import (
 	"go.laravel.com/urls"
 	"go.laravel.com/web"
 
+	"app/billing"
 	"app/internal/domain"
 	"app/models"
 	"app/services"
@@ -141,8 +142,12 @@ func ConfirmEmailChange(ctx context.Context, user *models.User, hash string) (bo
 		return false, err
 	}
 	// Invites are matched by the address's keyed hash (architecture §8.4).
-	_, err = db.Exec(ctx, "update users set email_hmac = $1 where id = $2",
-		domain.EmailHMAC(services.From(ctx).Social.EmailKey, user.Email), user.ID)
+	if _, err = db.Exec(ctx, "update users set email_hmac = $1 where id = $2",
+		domain.EmailHMAC(services.From(ctx).Social.EmailKey, user.Email), user.ID); err != nil {
+		return false, err
+	}
+	// Mollie's customer gets the new address too (the app's receipts go to it anyway).
+	err = billing.EmailChanged(ctx, user.ID)
 
 	return err == nil, err
 }
