@@ -24,6 +24,7 @@ import (
 	"app/queues"
 	"app/resources"
 	"app/routes"
+	"app/security"
 	"app/services"
 )
 
@@ -37,6 +38,7 @@ func Options() laravel.Options {
 			Health:   "/up",
 		},
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+			m.Global.Append(security.For(cfg))
 			m.Web.Append(auth.Session[models.User]{})
 			m.Web.Append(legal.Locale{})
 			m.Web.Append(legal.RequireTerms{Accepted: func(r *web.Request) (*string, bool) {
@@ -66,8 +68,11 @@ func Options() laravel.Options {
 		Listeners: listeners.All,
 		Jobs:      queues.Jobs,
 
-		Services:  laravel.BuildServices(services.New),
-		Configure: mailers.Configure,
+		Services: laravel.BuildServices(services.New),
+		Configure: func(cfg *config.Config, env *config.Env) {
+			mailers.Configure(cfg, env)
+			security.Configure(cfg)
+		},
 		Register: func(app *laravel.Registrar) error {
 			return errors.Join(
 				mailers.Register(app),

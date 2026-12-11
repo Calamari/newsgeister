@@ -9,9 +9,12 @@ import (
 	"testing"
 	"time"
 
+	laravel "go.laravel.com"
 	"go.laravel.com/cache"
+	"go.laravel.com/config"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
+	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 	"go.laravel.com/rate"
 
@@ -19,6 +22,7 @@ import (
 	"app/internal/rules"
 	"app/internal/store"
 	"app/models"
+	"app/security"
 	"app/services"
 	"app/stream"
 	"app/tests"
@@ -348,4 +352,64 @@ func TestStreamHTTPBenchmark(t *testing.T) {
 		}
 		return n
 	})
+}
+
+// TestStreamCSPBenchmark times GET /stream (cache miss, no rules) with and
+// without the security headers middleware, on the stream benchmark's
+// database (see TestStreamBenchmark), in alternating rounds so both see
+// the same buffers: phase 8a, no regression from the CSP nonce.
+func TestStreamCSPBenchmark(t *testing.T) {
+	url := os.Getenv("STREAM_BENCH_DATABASE_URL")
+	if url == "" {
+		t.Skip("set STREAM_BENCH_DATABASE_URL to the stream benchmark's database")
+	}
+	with := tests.NewOn(t, url)
+	without := tests.NewOnWith(t, url, func(o *laravel.Options) {
+		middleware := o.Middleware
+		o.Middleware = func(m *laravel.Middleware, cfg *config.Config) {
+			middleware(m, cfg)
+			m.Global.Remove(security.Headers{})
+		}
+	})
+	ctx := with.Context()
+	var userID int64
+	if err := db.From(ctx).QueryRowContext(ctx, "select id from users where handle = 'bench'").Scan(&userID); err != nil {
+		t.Fatal("run TestStreamBenchmark first to seed the database: ", err)
+	}
+	user, err := model.Find[models.User](ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, ctx, `delete from rules where user_id = $1`, userID)
+	readers := map[string]*laraveltest.Client{"with": with.ActingAs(&user), "without": without.ActingAs(&user)}
+	// Each app has its own cache: forget the ranking in the one asked.
+	contexts := map[string]context.Context{"with": with.Context(), "without": without.Context()}
+	readers["with"].Get("/stream").AssertOK().AssertHeaderPresent("Content-Security-Policy")
+	readers["without"].Get("/stream").AssertOK().AssertHeaderMissing("Content-Security-Policy")
+	times := map[string][]time.Duration{}
+	for round := range 200 {
+		for _, name := range []string{"with", "without"} {
+			if round%2 == 1 {
+				name = map[string]string{"with": "without", "without": "with"}[name]
+			}
+			if err := stream.Forget(contexts[name], userID); err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			readers[name].Get("/stream").AssertOK()
+			if round >= 10 {
+				times[name] = append(times[name], time.Since(start))
+			}
+		}
+	}
+	p95 := map[string]time.Duration{}
+	for name, d := range times {
+		slices.Sort(d)
+		p95[name] = d[len(d)*95/100]
+		t.Logf("GET /stream %-8s CSP: n=%d p50 %s p95 %s", name, len(d), d[len(d)/2].Round(100*time.Microsecond), p95[name].Round(100*time.Microsecond))
+	}
+	// Noise between rounds is a few ms; a nonce and six headers cost microseconds.
+	if p95["with"] > p95["without"]+10*time.Millisecond {
+		t.Errorf("GET /stream p95 with CSP %s, without %s", p95["with"], p95["without"])
+	}
 }

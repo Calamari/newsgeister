@@ -1,5 +1,6 @@
 /* The design system (resources/design-system) styles every screen. Our own
    components add their classes in components.css, built from the same tokens. */
+@import '../fonts/lexend/lexend.css';
 @import '../design-system/tokens.css';
 @import '../design-system/components/bundle.css';
 @import './components.css';
