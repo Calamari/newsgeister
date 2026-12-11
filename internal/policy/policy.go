@@ -36,10 +36,11 @@ type Recommendation struct {
 	Recipient bool
 }
 
-// RecommendationPublic is whether a new recommendation is public: always on
-// the free plan; on the paid plan as the person chose.
-func RecommendationPublic(plan domain.Plan, wantPublic bool) bool {
-	return !plan.IsPaid() || wantPublic
+// RecommendationPublic is whether a new recommendation is public: always
+// without the recipients-only entitlement (the free plan); with it, as the
+// person chose.
+func RecommendationPublic(e domain.Entitlements, wantPublic bool) bool {
+	return !e.RecipientsOnly || wantPublic
 }
 
 // SeeRecommendation decides whether the viewer may see a recommendation:
@@ -85,9 +86,10 @@ func InFriendsFeed(r Relation, rec Recommendation) bool {
 }
 
 // SeeCombinedFeed decides whether the viewer may open the combined feed of
-// the owner's friends' recommendations: only the owner, on the paid plan.
-func SeeCombinedFeed(r Relation, plan domain.Plan) bool {
-	return r.Self() && plan.IsPaid()
+// the owner's friends' recommendations: only the owner, and only with the
+// friends' feed entitlement (the paid plan).
+func SeeCombinedFeed(r Relation, e domain.Entitlements) bool {
+	return r.Self() && e.FriendsFeed
 }
 
 // SeePublicPage decides whether the viewer may open the owner's page of

@@ -11,6 +11,7 @@ import (
 	"go.laravel.com/mail"
 
 	"app/internal/domain"
+	"app/services"
 )
 
 // User is a person with an account. Other people only ever see the handle
@@ -65,11 +66,19 @@ func (u User) MailAddress() mail.Address {
 	return mail.Address{Name: "@" + u.Handle, Email: u.Email}
 }
 
-// CurrentPlan is the person's plan; features ask it, not the column.
+// CurrentPlan is the person's plan; it reads the column, which only billing
+// (from the Stripe subscription) and users:plan write. Features ask
+// Entitlements instead.
 func (u User) CurrentPlan() domain.Plan {
 	plan, _ := domain.ParsePlan(u.Plan)
 
 	return plan
+}
+
+// Entitlements are what the person's plan includes, with the configured
+// agent limits.
+func (u User) Entitlements(ctx context.Context) domain.Entitlements {
+	return u.CurrentPlan().Entitlements(services.From(ctx).Agent.Caps)
 }
 
 // StreamSettings are the person's settings with defaults filled in.

@@ -53,7 +53,8 @@ func Index(r *web.Request) *web.Response {
 	if !social.AllowOwn(r, policy.OwnSocial(self)) {
 		return web.Abort(http.StatusNotFound)
 	}
-	paid := user.CurrentPlan().IsPaid()
+	entitled := user.Entitlements(r)
+	paid := entitled.FriendsFeed
 	inboxPage := domain.PageNumber(query.Get("inbox"), lastPage)
 	feedPage := domain.PageNumber(query.Get("feed"), FeedPages)
 	friendsPage := domain.PageNumber(query.Get("friends"), lastPage)
@@ -82,7 +83,7 @@ func Index(r *web.Request) *web.Response {
 
 	// The combined feed (paid), also read once for both of its props.
 	loadFeed := sync.OnceValues(func() (listPart, error) {
-		if !social.AllowOwn(r, policy.SeeCombinedFeed(self, user.CurrentPlan())) {
+		if !social.AllowOwn(r, policy.SeeCombinedFeed(self, entitled)) {
 			return listPart{cards: []social.Card{}}, nil
 		}
 		rows, err := st.FriendsFeed(r, user.ID, feedSize+1, (feedPage-1)*feedSize)

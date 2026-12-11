@@ -158,8 +158,8 @@ func send(ctx context.Context, user *models.User, conversationID int64, itemID *
 	if err != nil {
 		return id, false, err
 	}
-	if sent >= svc.Agent.DailyMessages {
-		return id, false, LimitError{Limit: svc.Agent.DailyMessages}
+	if limit := user.Entitlements(ctx).AgentMessagesPerDay; sent >= limit {
+		return id, false, LimitError{Limit: limit}
 	}
 	if _, err := svc.Store.AddModelMessage(ctx, id, text); err != nil {
 		return id, false, err

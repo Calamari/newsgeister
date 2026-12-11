@@ -46,10 +46,15 @@ func Create(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	entitled := user.Entitlements(r)
+
 	return web.JSON(map[string]any{
-		"title":         titles[id],
-		"friends":       friends,
-		"paid":          user.CurrentPlan().IsPaid(),
+		"title":   titles[id],
+		"friends": friends,
+		"paid":    entitled.RecipientsOnly,
+		// Someone back on the free plan who had "only these people" as
+		// their default is told again that new ones are public.
+		"wasPrivate":    !entitled.RecipientsOnly && user.StreamSettings().RecommendPrivate,
 		"defaultPublic": !user.StreamSettings().RecommendPrivate,
 		"maxEmails":     domain.MaxEmailRecipients,
 		"maxNote":       domain.NoteMaxLength,

@@ -8,6 +8,12 @@ import (
 	"app/internal/policy"
 )
 
+// What the free and the paid plan include, for the rows that depend on it.
+var (
+	free = domain.PlanFree.Entitlements(domain.DefaultAgentCaps)
+	paid = domain.PlanPaid.Entitlements(domain.DefaultAgentCaps)
+)
+
 // The people who may look at something of the owner's (id 1). Each test
 // below is one row of the visibility table (architecture §8.2) or a rule the
 // table implies, with the answer for every kind of viewer.
@@ -129,7 +135,7 @@ func TestPublicRecommendations(t *testing.T) {
 
 func TestRecommendationsToAFriendOnTheFreePlanArePublic(t *testing.T) {
 	// Free: public whatever the person asked for.
-	public := policy.RecommendationPublic(domain.PlanFree, false)
+	public := policy.RecommendationPublic(free, false)
 	if !public {
 		t.Fatal("a free recommendation must be public")
 	}
@@ -150,11 +156,11 @@ func TestRecommendationsToAFriendOnTheFreePlanArePublic(t *testing.T) {
 }
 
 func TestRecipientsOnlyRecommendationsOnThePaidPlan(t *testing.T) {
-	public := policy.RecommendationPublic(domain.PlanPaid, false)
+	public := policy.RecommendationPublic(paid, false)
 	if public {
 		t.Fatal("a paid person chose recipients-only")
 	}
-	if !policy.RecommendationPublic(domain.PlanPaid, true) {
+	if !policy.RecommendationPublic(paid, true) {
 		t.Fatal("a paid person chose public")
 	}
 
@@ -217,13 +223,13 @@ func TestTheCombinedFriendsFeedIsTheOwnersOnPaid(t *testing.T) {
 		anonymous: false, stranger: false, friend: false, recipient: false, owner: true,
 		blocked: false, blocking: false, former: false,
 	}, func(v viewer) bool {
-		return policy.SeeCombinedFeed(relation(v), domain.PlanPaid)
+		return policy.SeeCombinedFeed(relation(v), paid)
 	})
 	check(t, "see the combined feed, free", want{
 		anonymous: false, stranger: false, friend: false, recipient: false, owner: false,
 		blocked: false, blocking: false, former: false,
 	}, func(v viewer) bool {
-		return policy.SeeCombinedFeed(relation(v), domain.PlanFree)
+		return policy.SeeCombinedFeed(relation(v), free)
 	})
 
 	// What is in it: every recommendation of a friend the person may see.

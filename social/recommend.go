@@ -94,7 +94,7 @@ func Recommend(r *web.Request, user *models.User, rec Recommendation) (Recommend
 	if err != nil {
 		return Recommended{}, err
 	}
-	public := policy.RecommendationPublic(user.CurrentPlan(), rec.Public)
+	public := policy.RecommendationPublic(user.Entitlements(r), rec.Public)
 
 	handles := []string{}
 	for _, h := range rec.Friends {
