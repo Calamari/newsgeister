@@ -80,7 +80,7 @@ func TestTheSharedUserNeverCarriesTheEmail(t *testing.T) {
 
 	client.ActingAs(&user).Get("/friends").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Scope("auth.user", func(u *webtest.JSON) {
-			u.Equals("handle", user.Handle).Equals("isAdmin", false).Equals("id", user.ID)
+			u.Equals("handle", user.Handle).Equals("isAdmin", false).Equals("id", user.ID).Equals("paid", false)
 		}).Etc()
 	})
 }

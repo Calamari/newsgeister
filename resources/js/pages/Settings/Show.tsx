@@ -1,14 +1,17 @@
 import { Button, Card, Checkbox, OptionCard, PageHeader, SegmentedControl, SelectField, Slider, TextField } from '@ds';
 import { router, useForm } from '@inertiajs/react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import { HandleField } from '../../components/HandleField';
+import { PlanBox } from '../../components/PlanBox';
 import { HandleAvatar } from '../../components/HandleAvatar';
 import { CardHeading } from '../../components/Layout';
 import { TextLink } from '../../components/TextLink';
 import { UserShell } from '../../components/UserShell';
+import type { BillingView } from '../../types/billing';
 import type { Person } from '../../types/social';
+import type { Presentation } from '../../types/stream';
 
 interface Settings {
     handle: string;
@@ -19,6 +22,8 @@ interface Settings {
     summaryLanguage: string;
     summaryLength: string;
     recommendPublic: boolean;
+    /** The stored choice; empty until one is picked (Mosaic). */
+    presentation: Presentation | '';
 }
 
 interface EmailCheck {
@@ -34,13 +39,50 @@ interface Props {
     settings: Settings;
     languages: { value: string; label: string }[];
     plan: 'free' | 'paid';
+    entitlements: {
+        recipientsOnly: boolean;
+        friendsFeed: boolean;
+        presentations: Presentation[];
+        agentMessages: number;
+    };
+    agentCaps: { free: number; paid: number };
+    /** The style the stream shows: the chosen one if the plan includes it, else Mosaic. */
+    presentation: Presentation;
+    billing: BillingView;
     blocked: Person[];
 }
 
+const presentationStyles: { value: Presentation; title: string; description: string }[] = [
+    { value: 'mosaic', title: 'Mosaic tiles', description: 'Blocks of seven, the best story largest' },
+    { value: 'grid', title: 'Even grid', description: 'Every story the same size' },
+    { value: 'list', title: 'Compact list', description: 'One line and the signals per story' },
+];
+
+const presentationTitle = (value: Presentation) =>
+    presentationStyles.find((style) => style.value === value)?.title ?? 'Mosaic tiles';
+
+/** How long Settings waits for Stripe's message after Checkout before it says it is slow. */
+const FINISH_POLL_MS = 2000;
+const FINISH_SLOW_AFTER = 15;
+
 const providerNames: Record<string, string> = { google: 'Google', github: 'GitHub', microsoft: 'Microsoft' };
 
-export default function Show({ email, pendingEmail, emailCheck, settings, languages, plan, blocked }: Props) {
+export default function Show({
+    email,
+    pendingEmail,
+    emailCheck,
+    settings,
+    languages,
+    plan,
+    entitlements,
+    agentCaps,
+    presentation,
+    billing,
+    blocked,
+}: Props) {
     const form = useForm<Settings>(settings);
+    const chosen: Presentation = form.data.presentation || 'mosaic';
+    const { finishing, slow, cancelled } = useFinishingUpgrade(plan);
 
     function submit(event: FormEvent) {
         event.preventDefault();
@@ -75,30 +117,14 @@ export default function Show({ email, pendingEmail, emailCheck, settings, langua
                         </Card>
                         <Card id="plan">
                             <CardHeading>Plan</CardHeading>
-                            <div className="app-stack">
-                                {plan === 'paid' ? (
-                                    <p className="body ng-soft">
-                                        You are on <span className="body-strong">Paid</span>: no ads, recommendations
-                                        only to the people you choose, and the combined feed of your friends'
-                                        recommendations.
-                                    </p>
-                                ) : (
-                                    <>
-                                        <p className="body ng-soft">
-                                            You are on <span className="body-strong">Free</span>: ads later on, and your
-                                            recommendations are always public.
-                                        </p>
-                                        <p className="body ng-soft">
-                                            Paid adds no ads, recommendations only to the people you choose, the
-                                            combined feed of your friends' recommendations, more presentation styles and
-                                            the Morning PDF.
-                                        </p>
-                                        <div>
-                                            <Button disabled>Upgrade · Coming soon</Button>
-                                        </div>
-                                    </>
-                                )}
-                            </div>
+                            <PlanBox
+                                plan={plan}
+                                billing={billing}
+                                agentCaps={agentCaps}
+                                finishing={finishing}
+                                slow={slow}
+                                cancelled={cancelled}
+                            />
                         </Card>
                         <Card id="recommendations">
                             <CardHeading>Recommendations</CardHeading>
@@ -231,12 +257,42 @@ export default function Show({ email, pendingEmail, emailCheck, settings, langua
                                 />
                             </div>
                         </Card>
-                        <Card>
+                        <Card id="presentation">
                             <CardHeading>Presentation</CardHeading>
-                            <div className="app-options">
-                                <OptionCard name="presentation" title="Mosaic tiles" description="Current" selected />
-                                <OptionCard name="presentation" title="Even grid" locked />
-                                <OptionCard name="presentation" title="Compact list" locked />
+                            <div className="app-stack app-stack--tight">
+                                <div className="app-options">
+                                    {presentationStyles.map((style) => {
+                                        const allowed =
+                                            entitlements.presentations.includes(style.value) ||
+                                            style.value === settings.presentation;
+                                        return (
+                                            <OptionCard
+                                                key={style.value}
+                                                name="presentation"
+                                                title={style.title}
+                                                description={style.description}
+                                                selected={chosen === style.value}
+                                                locked={!allowed}
+                                                onSelect={() => form.setData('presentation', style.value)}
+                                            />
+                                        );
+                                    })}
+                                </div>
+                                {form.errors.presentation && (
+                                    <p className="app-error meta">{form.errors.presentation}</p>
+                                )}
+                                {plan === 'free' ? (
+                                    <p className="meta ng-muted">
+                                        {presentation !== chosen
+                                            ? `Your stream shows Mosaic tiles on Free; ${presentationTitle(chosen)} comes back when you upgrade again. `
+                                            : 'Even grid and Compact list come with the paid plan. '}
+                                        <a className="app-link app-underline" href="#plan">
+                                            Upgrade
+                                        </a>
+                                    </p>
+                                ) : (
+                                    <p className="meta ng-muted">How the stream lays out its stories.</p>
+                                )}
                             </div>
                         </Card>
                     </div>
@@ -246,6 +302,44 @@ export default function Show({ email, pendingEmail, emailCheck, settings, langua
             <EmailForm />
         </UserShell>
     );
+}
+
+/**
+ * Back from Stripe Checkout (?checkout=done) on the free plan: Stripe's
+ * message about the payment is on its way, so the plan box says "Finishing
+ * your upgrade…" and reloads it every two seconds until the plan is paid.
+ * After half a minute it says Stripe is slow and keeps asking, less often.
+ */
+function useFinishingUpgrade(plan: 'free' | 'paid') {
+    const [checkout] = useState(() =>
+        typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('checkout'),
+    );
+    const returned = checkout === 'done';
+    const [tries, setTries] = useState(0);
+    const finishing = returned && plan === 'free';
+
+    useEffect(() => {
+        if (!finishing) {
+            return;
+        }
+        const wait = tries < FINISH_SLOW_AFTER ? FINISH_POLL_MS : FINISH_POLL_MS * 5;
+        const timer = window.setTimeout(() => {
+            router.reload({
+                only: ['plan', 'billing', 'entitlements', 'presentation'],
+                onFinish: () => setTries((n) => n + 1),
+            });
+        }, wait);
+        return () => window.clearTimeout(timer);
+    }, [finishing, tries]);
+
+    useEffect(() => {
+        if (returned && plan === 'paid') {
+            // Done: drop ?checkout=done so a reload doesn't wait again.
+            window.history.replaceState(window.history.state, '', '/settings#plan');
+        }
+    }, [returned, plan]);
+
+    return { finishing, slow: tries >= FINISH_SLOW_AFTER, cancelled: checkout === 'cancelled' && plan === 'free' };
 }
 
 const EMAIL_FORM = 'email-change';

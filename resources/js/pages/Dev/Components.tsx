@@ -32,11 +32,14 @@ import {
     TextField,
 } from '@ds';
 import type { IconName, SignalCompareRow, Story } from '@ds';
+import type { BillingView } from '../../types/billing';
 import { Head } from '@inertiajs/react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { AdminShell } from '../../components/AdminShell';
+import { UpgradeChoice } from '../../components/Billing';
+import { PlanBox } from '../../components/PlanBox';
 import { ArticleText } from '../../components/ArticleText';
 import { FactList } from '../../components/FactList';
 import { GuestShell } from '../../components/GuestShell';
@@ -58,6 +61,7 @@ import { RuleList } from '../../components/RuleList';
 import { SignalsTable } from '../../components/SignalsTable';
 import { SocialButtons } from '../../components/SocialButtons';
 import { StorySignals } from '../../components/StorySignals';
+import { StreamGrid, StreamList } from '../../components/StreamLayouts';
 import { StreamMosaic, StreamTile } from '../../components/StreamTile';
 import { HealthStatus, ItemStatus } from '../../components/SourceStatus';
 import { TextLink } from '../../components/TextLink';
@@ -319,6 +323,49 @@ const sampleRules = [
         status: 'label “Coin hype” turned off: matches nothing until it is back on',
     },
 ];
+
+/** Made-up amounts for the samples; the real ones come from Stripe. */
+const samplePrices: BillingView['prices'] = {
+    monthly: {
+        id: 'price_sample_month',
+        amount: 111,
+        currency: 'eur',
+        interval: 'month',
+        intervalCount: 1,
+        taxBehavior: 'inclusive',
+    },
+    yearly: {
+        id: 'price_sample_year',
+        amount: 1111,
+        currency: 'eur',
+        interval: 'year',
+        intervalCount: 1,
+        taxBehavior: 'inclusive',
+    },
+};
+const sampleCaps = { free: 20, paid: 100 };
+
+function sampleBilling(sub: Partial<NonNullable<BillingView['subscription']>> | null): BillingView {
+    return {
+        enabled: true,
+        prices: samplePrices,
+        canManage: sub !== null,
+        subscription:
+            sub === null
+                ? null
+                : {
+                      status: 'active',
+                      interval: 'month',
+                      periodEnd: '2027-01-11T09:00:00Z',
+                      cancelling: false,
+                      endsAt: null,
+                      pastDue: false,
+                      unpaid: false,
+                      incomplete: false,
+                      ...sub,
+                  },
+    };
+}
 
 function Sample({ name, column, children }: { name: string; column?: boolean; children: ReactNode }) {
     return (
@@ -990,6 +1037,36 @@ export default function Components() {
                     </Sample>
                     <Sample name="StreamMosaic" column>
                         <StreamMosaic stories={streamStories} layout={0} />
+                    </Sample>
+                    <Sample name="StreamGrid (paid)" column>
+                        <StreamGrid stories={streamStories.slice(0, 6)} />
+                    </Sample>
+                    <Sample name="StreamList (paid)" column>
+                        <StreamList stories={streamStories.slice(0, 5)} showWhyEverywhere />
+                    </Sample>
+                    <Sample name="UpgradeChoice (sample amounts, not the price)" column>
+                        <UpgradeChoice enabled prices={samplePrices} />
+                        <UpgradeChoice enabled={false} prices={{ monthly: null, yearly: null }} />
+                    </Sample>
+                    <Sample name="PlanBox (sample amounts, not the price)" column>
+                        <PlanBox plan="free" billing={sampleBilling(null)} agentCaps={sampleCaps} />
+                        <PlanBox plan="free" billing={sampleBilling(null)} agentCaps={sampleCaps} finishing />
+                        <PlanBox plan="paid" billing={sampleBilling({})} agentCaps={sampleCaps} />
+                        <PlanBox
+                            plan="paid"
+                            billing={sampleBilling({ cancelling: true, endsAt: '2027-01-11T09:00:00Z' })}
+                            agentCaps={sampleCaps}
+                        />
+                        <PlanBox
+                            plan="paid"
+                            billing={sampleBilling({ status: 'past_due', pastDue: true })}
+                            agentCaps={sampleCaps}
+                        />
+                        <PlanBox
+                            plan="free"
+                            billing={sampleBilling({ status: 'unpaid', unpaid: true })}
+                            agentCaps={sampleCaps}
+                        />
                     </Sample>
                     <Sample name="HandleField" column>
                         <HandleField hint="Type to check whether a handle is free." />

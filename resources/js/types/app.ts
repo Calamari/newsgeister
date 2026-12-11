@@ -3,6 +3,8 @@ export interface AuthUser {
     id: number;
     handle: string;
     isAdmin: boolean;
+    /** On the paid plan: the sidebar hides its Upgrade link. */
+    paid: boolean;
 }
 
 export interface SharedProps {

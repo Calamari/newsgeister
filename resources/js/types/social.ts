@@ -74,6 +74,8 @@ export interface RecommendOptions {
     title: string;
     friends: string[];
     paid: boolean;
+    /** Back on the free plan with "only these people" as the default: the dialog says again that new ones are public. */
+    wasPrivate: boolean;
     defaultPublic: boolean;
     maxEmails: number;
     maxNote: number;
