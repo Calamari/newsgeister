@@ -66,6 +66,13 @@ func Show(r *web.Request) *web.Response {
 	s := user.StreamSettings()
 	entitled := user.Entitlements(r)
 	caps := services.From(r).Agent.Caps
+	if r.URL.Query().Get("checkout") == "done" {
+		// Back from a paid Checkout: the Upgrade buttons wait for the
+		// subscription.
+		if err := billing.CheckoutReturned(r, user); err != nil {
+			return web.Fail(err)
+		}
+	}
 
 	return inertia.Render("Settings/Show", inertia.Props{
 		"email":        user.Email,
@@ -119,6 +126,11 @@ func Update(r *web.Request) *web.Response {
 			return web.Invalid("presentation", "This presentation style comes with the paid plan.")
 		}
 		presentation = chosen
+	}
+	// "Only these people" by default comes with the paid plan; a default
+	// kept from an earlier paid plan may be sent back unchanged.
+	if form.RecommendPublic != nil && !*form.RecommendPublic && !current.RecommendPrivate && !user.Entitlements(r).RecipientsOnly {
+		return web.Invalid("recommendPublic", "Recommending to only some people by default comes with the paid plan.")
 	}
 
 	err = db.Transaction(r, func(ctx context.Context) error {

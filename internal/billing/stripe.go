@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/stripe/stripe-go/v87"
@@ -20,38 +21,62 @@ type Config struct {
 	// APIBase replaces https://api.stripe.com, for tests and the local fake
 	// (cmd/stripefake); empty in production.
 	APIBase string
-	// Timeout bounds each request to Stripe.
+	// Timeout bounds each request of the background work (syncing a
+	// customer), which is retried twice.
 	Timeout time.Duration
+	// InteractiveTimeout bounds each request made while a person waits
+	// (Checkout, the portal, cancelling), which is tried twice at most.
+	InteractiveTimeout time.Duration
 }
 
 // Client is the app's view of the Stripe API.
 type Client struct {
 	sc *stripe.Client
+	// quick is the same account with the interactive timeout and retries.
+	quick *stripe.Client
 }
 
-// NewClient returns a client for the account. Requests are retried twice on
-// network errors and on Stripe's 409/429/5xx answers, as stripe-go does.
+// NewClient returns a client for the account. Background requests are
+// retried twice on network errors and on Stripe's 409/429/5xx answers, as
+// stripe-go does; Interactive requests once.
 func NewClient(cfg Config) *Client {
 	timeout := cfg.Timeout
 	if timeout <= 0 {
 		timeout = 20 * time.Second
 	}
-	backend := &stripe.BackendConfig{
-		HTTPClient:        &http.Client{Timeout: timeout},
-		MaxNetworkRetries: stripe.Int64(2),
-		LeveledLogger:     &stripe.LeveledLogger{Level: stripe.LevelNull},
+	quick := cfg.InteractiveTimeout
+	if quick <= 0 {
+		quick = 10 * time.Second
 	}
-	if cfg.APIBase != "" {
-		backend.URL = stripe.String(cfg.APIBase)
+	client := func(timeout time.Duration, retries int64) *stripe.Client {
+		backend := &stripe.BackendConfig{
+			HTTPClient:        &http.Client{Timeout: timeout},
+			MaxNetworkRetries: stripe.Int64(retries),
+			LeveledLogger:     &stripe.LeveledLogger{Level: stripe.LevelNull},
+		}
+		if cfg.APIBase != "" {
+			backend.URL = stripe.String(cfg.APIBase)
+		}
+
+		return stripe.NewClient(cfg.SecretKey, stripe.WithBackends(stripe.NewBackendsWithConfig(backend)))
 	}
 
-	return &Client{sc: stripe.NewClient(cfg.SecretKey, stripe.WithBackends(stripe.NewBackendsWithConfig(backend)))}
+	return &Client{sc: client(timeout, 2), quick: client(quick, 1)}
+}
+
+// Interactive returns the client for requests a person waits for: a short
+// timeout and two attempts at most, so a slow Stripe gives a quick "try
+// again" instead of a hanging page.
+func (c *Client) Interactive() *Client {
+	return &Client{sc: c.quick, quick: c.quick}
 }
 
 // Price is a Stripe price as the app shows it: the amount in the smallest
 // unit of the currency (cents), per interval.
 type Price struct {
-	ID            string `json:"id"`
+	ID string `json:"id"`
+	// LookupKey is the price's lookup key, when it was found by one.
+	LookupKey     string `json:"lookupKey,omitempty"`
 	Amount        int64  `json:"amount"`
 	Currency      string `json:"currency"`
 	Interval      string `json:"interval"`
@@ -65,11 +90,39 @@ type Price struct {
 // inactive, not recurring, or without a fixed amount.
 var ErrUnusablePrice = errors.New("billing: the price is inactive, not recurring or has no fixed amount")
 
-// Price reads a price from Stripe.
-func (c *Client) Price(ctx context.Context, id string) (Price, error) {
-	p, err := c.sc.V1Prices.Retrieve(ctx, id, nil)
-	if err != nil {
-		return Price{}, err
+// ErrNoPrice is returned for a lookup key no active price has.
+var ErrNoPrice = errors.New("billing: no active price has the lookup key")
+
+// IsPriceID reports whether ref is a Price id (price_…) rather than a
+// lookup key.
+func IsPriceID(ref string) bool {
+	return strings.HasPrefix(ref, "price_")
+}
+
+// Price reads a price from Stripe by its lookup key, or by its id when ref
+// is one (price_…). A lookup key lets the price change in the dashboard
+// (a new price that takes the key over with transfer_lookup_key) without a
+// deploy.
+func (c *Client) Price(ctx context.Context, ref string) (Price, error) {
+	var p *stripe.Price
+	if IsPriceID(ref) {
+		var err error
+		if p, err = c.sc.V1Prices.Retrieve(ctx, ref, nil); err != nil {
+			return Price{}, err
+		}
+	} else {
+		params := &stripe.PriceListParams{LookupKeys: []*string{stripe.String(ref)}, Active: stripe.Bool(true)}
+		params.Limit = stripe.Int64(1)
+		for price, err := range c.sc.V1Prices.List(ctx, params).All(ctx) {
+			if err != nil {
+				return Price{}, err
+			}
+			p = price
+			break
+		}
+		if p == nil {
+			return Price{}, ErrNoPrice
+		}
 	}
 	if !p.Active || p.Recurring == nil || p.CustomUnitAmount != nil {
 		return Price{}, ErrUnusablePrice
@@ -77,6 +130,7 @@ func (c *Client) Price(ctx context.Context, id string) (Price, error) {
 
 	return Price{
 		ID:            p.ID,
+		LookupKey:     p.LookupKey,
 		Amount:        p.UnitAmount,
 		Currency:      string(p.Currency),
 		Interval:      string(p.Recurring.Interval),
@@ -85,19 +139,30 @@ func (c *Client) Price(ctx context.Context, id string) (Price, error) {
 	}, nil
 }
 
-// CreateCustomer makes the Stripe customer of a person. The caller makes
-// sure a person gets one customer only (billing_customers, under a lock).
-func (c *Client) CreateCustomer(ctx context.Context, userID int64, email string) (string, error) {
+// CreateCustomer makes the Stripe customer of a person. idempotencyKey is
+// the person's own (see the app's billing package): Stripe answers a repeat
+// within 24 hours with the customer it made the first time, so two clicks
+// at once, or a click after a failed one, make one customer.
+func (c *Client) CreateCustomer(ctx context.Context, userID int64, email, idempotencyKey string) (string, error) {
 	params := &stripe.CustomerCreateParams{Metadata: map[string]string{"user_id": strconv.FormatInt(userID, 10)}}
 	if email != "" {
 		params.Email = stripe.String(email)
 	}
+	params.SetIdempotencyKey(idempotencyKey)
 	customer, err := c.sc.V1Customers.Create(ctx, params)
 	if err != nil {
 		return "", err
 	}
 
 	return customer.ID, nil
+}
+
+// UpdateCustomerEmail sets the customer's email (receipts and invoices go
+// there).
+func (c *Client) UpdateCustomerEmail(ctx context.Context, customerID, email string) error {
+	_, err := c.sc.V1Customers.Update(ctx, customerID, &stripe.CustomerUpdateParams{Email: stripe.String(email)})
+
+	return err
 }
 
 // Checkout is a Checkout session to start for a person.
@@ -113,6 +178,9 @@ type Checkout struct {
 	// TermsConsent asks for consent to the terms of service, which needs
 	// the terms URL in the Stripe account's public details.
 	TermsConsent bool
+	// ExpiresAt is when the session stops taking a payment (at least 30
+	// minutes after Stripe makes it).
+	ExpiresAt time.Time
 }
 
 // CheckoutURL starts a Checkout session in subscription mode and returns
@@ -143,6 +211,9 @@ func (c *Client) CheckoutURL(ctx context.Context, co Checkout) (string, error) {
 		},
 		Locale: stripe.String("auto"),
 	}
+	if !co.ExpiresAt.IsZero() {
+		params.ExpiresAt = stripe.Int64(co.ExpiresAt.Unix())
+	}
 	if co.TermsConsent {
 		params.ConsentCollection = &stripe.CheckoutSessionCreateConsentCollectionParams{TermsOfService: stripe.String("required")}
 	}
@@ -157,6 +228,48 @@ func (c *Client) CheckoutURL(ctx context.Context, co Checkout) (string, error) {
 	}
 
 	return session.URL, nil
+}
+
+// OpenCheckoutSessions returns the ids of the customer's Checkout sessions
+// that still take a payment.
+func (c *Client) OpenCheckoutSessions(ctx context.Context, customerID string) ([]string, error) {
+	params := &stripe.CheckoutSessionListParams{Customer: stripe.String(customerID), Status: stripe.String("open")}
+	params.Limit = stripe.Int64(100)
+	ids := []string{}
+	for session, err := range c.sc.V1CheckoutSessions.List(ctx, params).All(ctx) {
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, session.ID)
+	}
+
+	return ids, nil
+}
+
+// ErrCheckoutCompleted is returned when a session to expire was paid in the
+// meantime.
+var ErrCheckoutCompleted = errors.New("billing: the Checkout session was completed")
+
+// ExpireCheckoutSession ends an open Checkout session, so it can't take a
+// payment any more. A session that expired meanwhile is fine; one that was
+// paid meanwhile gives ErrCheckoutCompleted.
+func (c *Client) ExpireCheckoutSession(ctx context.Context, id string) error {
+	_, err := c.sc.V1CheckoutSessions.Expire(ctx, id, nil)
+	var se *stripe.Error
+	if err == nil || !errors.As(err, &se) || se.HTTPStatusCode != http.StatusBadRequest {
+		return err
+	}
+	session, rerr := c.sc.V1CheckoutSessions.Retrieve(ctx, id, nil)
+	switch {
+	case rerr != nil:
+		return err
+	case session.Status == stripe.CheckoutSessionStatusExpired:
+		return nil
+	case session.Status == stripe.CheckoutSessionStatusComplete:
+		return ErrCheckoutCompleted
+	}
+
+	return err
 }
 
 // PortalURL opens the customer portal (payment method, invoices, the
@@ -185,11 +298,19 @@ type Subscription struct {
 	// CancelAt is when Stripe ends the subscription, if it is set to end
 	// (by cancel_at_period_end, or a date the dashboard or portal set).
 	CancelAt *time.Time
+	// Created is when Stripe made the subscription.
+	Created time.Time
 }
 
 // Cancelling reports whether the subscription is set to end.
 func (s Subscription) Cancelling() bool {
 	return s.CancelAtPeriodEnd || s.CancelAt != nil
+}
+
+// Live reports whether the subscription hasn't ended for good: anything but
+// canceled and incomplete_expired.
+func (s Subscription) Live() bool {
+	return !s.Status.Ended()
 }
 
 // CustomerSubscriptions reads every subscription of the customer, ended
@@ -208,16 +329,10 @@ func (c *Client) CustomerSubscriptions(ctx context.Context, customerID string) (
 	return subs, nil
 }
 
-// SetCancelAtPeriodEnd sets the subscription to end at the end of the
-// period it is in (cancel true), or to go on (cancel false, which also
-// clears an end date set elsewhere). It returns the subscription as Stripe
-// has it afterwards.
-func (c *Client) SetCancelAtPeriodEnd(ctx context.Context, subscriptionID string, cancel bool) (Subscription, error) {
-	params := &stripe.SubscriptionUpdateParams{CancelAtPeriodEnd: stripe.Bool(cancel)}
-	if !cancel {
-		params.UnsetFields = append(params.UnsetFields, stripe.SubscriptionUpdateParamsUnsetFieldCancelAt)
-	}
-	sub, err := c.sc.V1Subscriptions.Update(ctx, subscriptionID, params)
+// CancelAtPeriodEnd sets the subscription to end at the end of the period
+// it is in. It returns the subscription as Stripe has it afterwards.
+func (c *Client) CancelAtPeriodEnd(ctx context.Context, subscriptionID string) (Subscription, error) {
+	sub, err := c.sc.V1Subscriptions.Update(ctx, subscriptionID, &stripe.SubscriptionUpdateParams{CancelAtPeriodEnd: stripe.Bool(true)})
 	if err != nil {
 		return Subscription{}, err
 	}
@@ -225,15 +340,102 @@ func (c *Client) SetCancelAtPeriodEnd(ctx context.Context, subscriptionID string
 	return fromStripe(sub), nil
 }
 
-// CancelNow ends the subscription at once, without a refund (for account
-// deletion).
-func (c *Client) CancelNow(ctx context.Context, subscriptionID string) (Subscription, error) {
-	sub, err := c.sc.V1Subscriptions.Cancel(ctx, subscriptionID, nil)
+// Keep takes a set end back, so the subscription goes on. Stripe takes one
+// of cancel_at_period_end and cancel_at per request, never both: an end at
+// the period's end is taken back with cancel_at_period_end=false (which
+// clears the cancel_at Stripe derived from it), an end on a date set
+// elsewhere (the dashboard) by clearing cancel_at.
+func (c *Client) Keep(ctx context.Context, sub Subscription) (Subscription, error) {
+	params := &stripe.SubscriptionUpdateParams{}
+	switch {
+	case sub.CancelAtPeriodEnd:
+		params.CancelAtPeriodEnd = stripe.Bool(false)
+	case sub.CancelAt != nil:
+		params.AddUnsetField(stripe.SubscriptionUpdateParamsUnsetFieldCancelAt)
+	default:
+		return sub, nil
+	}
+	updated, err := c.sc.V1Subscriptions.Update(ctx, sub.ID, params)
 	if err != nil {
 		return Subscription{}, err
 	}
 
-	return fromStripe(sub), nil
+	return fromStripe(updated), nil
+}
+
+// CancelNow ends the subscription at once (account deletion, a duplicate).
+// One that has ended already is returned as it is.
+func (c *Client) CancelNow(ctx context.Context, subscriptionID string) (Subscription, error) {
+	sub, err := c.sc.V1Subscriptions.Cancel(ctx, subscriptionID, nil)
+	if err == nil {
+		return fromStripe(sub), nil
+	}
+	if current, rerr := c.sc.V1Subscriptions.Retrieve(ctx, subscriptionID, nil); rerr == nil && domain.SubscriptionStatus(current.Status).Ended() {
+		return fromStripe(current), nil
+	}
+
+	return Subscription{}, err
+}
+
+// Refund is what RefundLatestInvoice gave back.
+type Refund struct {
+	// Invoice is the refunded invoice; empty when nothing was paid.
+	Invoice  string
+	Amount   int64
+	Currency string
+}
+
+// RefundLatestInvoice refunds the subscription's newest paid invoice in
+// full (a duplicate subscription the person was charged for because of
+// us). Each payment is refunded under an idempotency key of its own, and a
+// payment refunded already counts as done, so running it again refunds
+// nothing twice.
+func (c *Client) RefundLatestInvoice(ctx context.Context, subscriptionID string) (Refund, error) {
+	params := &stripe.InvoiceListParams{Subscription: stripe.String(subscriptionID), Status: stripe.String("paid")}
+	params.Limit = stripe.Int64(1)
+	var invoice *stripe.Invoice
+	for in, err := range c.sc.V1Invoices.List(ctx, params).All(ctx) {
+		if err != nil {
+			return Refund{}, err
+		}
+		invoice = in
+		break
+	}
+	if invoice == nil {
+		return Refund{}, nil
+	}
+	refund := Refund{Invoice: invoice.ID, Currency: string(invoice.Currency)}
+	payments := &stripe.InvoicePaymentListParams{Invoice: stripe.String(invoice.ID), Status: stripe.String("paid")}
+	for payment, err := range c.sc.V1InvoicePayments.List(ctx, payments).All(ctx) {
+		if err != nil {
+			return refund, err
+		}
+		if payment.Payment == nil {
+			continue
+		}
+		create := &stripe.RefundCreateParams{Reason: stripe.String(string(stripe.RefundReasonDuplicate))}
+		switch {
+		case payment.Payment.PaymentIntent != nil:
+			create.PaymentIntent = stripe.String(payment.Payment.PaymentIntent.ID)
+		case payment.Payment.Charge != nil:
+			create.Charge = stripe.String(payment.Payment.Charge.ID)
+		default:
+			continue
+		}
+		create.SetIdempotencyKey("newsgeister-duplicate-refund-" + payment.ID)
+		r, err := c.sc.V1Refunds.Create(ctx, create)
+		var se *stripe.Error
+		switch {
+		case errors.As(err, &se) && se.Code == stripe.ErrorCodeChargeAlreadyRefunded:
+			refund.Amount += payment.AmountPaid
+		case err != nil:
+			return refund, err
+		default:
+			refund.Amount += r.Amount
+		}
+	}
+
+	return refund, nil
 }
 
 func fromStripe(s *stripe.Subscription) Subscription {
@@ -242,6 +444,7 @@ func fromStripe(s *stripe.Subscription) Subscription {
 		Status:            domain.SubscriptionStatus(s.Status),
 		CancelAtPeriodEnd: s.CancelAtPeriodEnd,
 		CancelAt:          unixTime(s.CancelAt),
+		Created:           time.Unix(s.Created, 0).UTC(),
 	}
 	if s.Customer != nil {
 		sub.CustomerID = s.Customer.ID

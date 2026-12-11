@@ -5,9 +5,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"time"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/console"
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 
 	"app/internal/domain"
@@ -49,27 +51,32 @@ func (m *MakeAdmin) Run(ctx context.Context, c *console.Console) error {
 	return nil
 }
 
-// SetPlan puts an account on a plan by hand: for people without a Stripe
-// subscription (testing the paid features, a gift), and with --force over
-// one. Billing derives the plan from the subscription on its next event, so
-// a forced plan lasts until Stripe next reports on the subscription.
-// Recommendations made earlier keep their audience: going back to free
-// doesn't make recipients-only ones public.
+// SetPlan puts an account on the paid plan by hand (plan_override), for
+// good or until a date: testing the paid features, a gift. While set it
+// wins over Stripe; "free" takes it back, and the plan is then what the
+// Stripe subscription gives (free without one). An account with a live
+// Stripe subscription needs --force for a hand-set plan, since it pays
+// already. Recommendations made earlier keep their audience: going back to
+// free doesn't make recipients-only ones public.
 type SetPlan struct {
 	force bool
+	until string
 }
 
-func (*SetPlan) Name() string        { return "users:plan" }
-func (*SetPlan) Description() string { return "Put an account on the free or the paid plan" }
+func (*SetPlan) Name() string { return "users:plan" }
+func (*SetPlan) Description() string {
+	return "Put an account on the paid plan by hand, or take that back"
+}
 
 func (s *SetPlan) Flags(flags *flag.FlagSet) {
-	flags.BoolVar(&s.force, "force", false, "Change the plan even though the account has a Stripe subscription")
+	flags.BoolVar(&s.force, "force", false, "Set the paid plan by hand even though the account has a Stripe subscription")
+	flags.StringVar(&s.until, "until", "", "With paid: the day (YYYY-MM-DD, UTC) the hand-set plan ends; it lasts until taken back otherwise")
 }
 
 func (*SetPlan) Arguments() []laravel.Argument {
 	return []laravel.Argument{
 		{Name: "handle", Description: "The handle of the account, with or without @", Required: true},
-		{Name: "plan", Description: "free or paid", Required: true},
+		{Name: "plan", Description: "paid (set by hand) or free (take the hand-set plan back)", Required: true},
 	}
 }
 
@@ -78,6 +85,20 @@ func (s *SetPlan) Run(ctx context.Context, c *console.Console) error {
 	plan, ok := domain.ParsePlan(c.Args[1])
 	if !ok {
 		return fmt.Errorf("unknown plan %q: use free or paid", c.Args[1])
+	}
+	var until *time.Time
+	if s.until != "" {
+		if plan != domain.PlanPaid {
+			return errors.New("--until goes with paid")
+		}
+		day, err := time.Parse(time.DateOnly, s.until)
+		if err != nil {
+			return fmt.Errorf("--until %q is not a day like 2027-01-31", s.until)
+		}
+		if !day.After(date.Now(ctx)) {
+			return fmt.Errorf("--until %s has passed", s.until)
+		}
+		until = &day
 	}
 	st := services.From(ctx).Store
 	id, err := db.Table("users").WhereEq("handle", handle).Value[int64](ctx, "id")
@@ -91,16 +112,26 @@ func (s *SetPlan) Run(ctx context.Context, c *console.Console) error {
 	if err != nil {
 		return err
 	}
-	if live && !s.force {
-		return fmt.Errorf("@%s has a Stripe subscription, which sets their plan; change it in Stripe, or pass --force (it lasts until Stripe next reports on the subscription)", handle)
+	if plan == domain.PlanPaid && live && !s.force {
+		return fmt.Errorf("@%s has a Stripe subscription and pays for the paid plan already; pass --force to set it by hand anyway (it then wins over Stripe until taken back)", handle)
 	}
-	if _, err := st.SetPlan(ctx, id, plan); err != nil {
+	now, err := st.SetPlanOverride(ctx, id, plan == domain.PlanPaid, until)
+	if err != nil {
 		return err
 	}
-	if live {
-		c.Warnf("@%s has a Stripe subscription: its next event sets the plan again.", handle)
+	switch {
+	case plan == domain.PlanPaid && live:
+		c.Warnf("@%s has a Stripe subscription: they keep paying for it. Cancel it in Stripe if the hand-set plan replaces it.", handle)
+	case plan == domain.PlanFree && now == domain.PlanPaid:
+		c.Warnf("@%s stays on the paid plan through their Stripe subscription; cancel it in Stripe to end it.", handle)
 	}
-	c.Successf("@%s is on the %s plan now.", handle, plan)
+	if until != nil {
+		c.Successf("@%s is on the %s plan now, set by hand until %s.", handle, now, until.Format(time.DateOnly))
+	} else if plan == domain.PlanPaid {
+		c.Successf("@%s is on the %s plan now, set by hand until taken back (users:plan %s free).", handle, now, handle)
+	} else {
+		c.Successf("@%s is on the %s plan now.", handle, now)
+	}
 
 	return nil
 }

@@ -47,14 +47,20 @@ func Create(r *web.Request) *web.Response {
 	}
 
 	entitled := user.Entitlements(r)
+	// Someone back on the free plan after paying is told again that new
+	// recommendations are public.
+	wasPaid := false
+	if !entitled.RecipientsOnly {
+		if wasPaid, err = st.WasPaid(r, user.ID); err != nil {
+			return web.Fail(err)
+		}
+	}
 
 	return web.JSON(map[string]any{
-		"title":   titles[id],
-		"friends": friends,
-		"paid":    entitled.RecipientsOnly,
-		// Someone back on the free plan who had "only these people" as
-		// their default is told again that new ones are public.
-		"wasPrivate":    !entitled.RecipientsOnly && user.StreamSettings().RecommendPrivate,
+		"title":         titles[id],
+		"friends":       friends,
+		"paid":          entitled.RecipientsOnly,
+		"wasPaid":       wasPaid,
 		"defaultPublic": !user.StreamSettings().RecommendPrivate,
 		"maxEmails":     domain.MaxEmailRecipients,
 		"maxNote":       domain.NoteMaxLength,

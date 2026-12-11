@@ -1,6 +1,8 @@
 package services
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -22,8 +24,10 @@ type Billing struct {
 	Stripe *billing.Client
 	// WebhookSecret verifies the events posted to /stripe/webhook.
 	WebhookSecret string
-	// PriceMonthly and PriceYearly are the Stripe Price ids of the paid
-	// plan. The amounts the app shows come from Stripe.
+	// PriceMonthly and PriceYearly name the Stripe prices of the paid plan:
+	// a lookup key (a new price takes it over in the dashboard, no deploy
+	// needed) or a Price id (price_…). The amounts the app shows come from
+	// Stripe.
 	PriceMonthly string
 	PriceYearly  string
 	// PriceTTL is how long the amounts read from Stripe are fresh; they
@@ -35,6 +39,9 @@ type Billing struct {
 	// Test is true for a test-mode key; the admin's dashboard links then go
 	// to the test dashboard.
 	Test bool
+	// CustomerKey keys the idempotency keys of the Stripe customers, so
+	// they are the install's own (derived from APP_KEY).
+	CustomerKey []byte
 }
 
 // billingNames are the variables that billing needs together.
@@ -49,6 +56,7 @@ func newBilling(env *config.Env, app config.App) Billing {
 		PriceTTL:      env.Value("STRIPE_PRICE_TTL", time.Hour, time.ParseDuration),
 		TermsConsent:  env.Bool("STRIPE_TERMS_CONSENT", false),
 		Test:          isTestKey(secret),
+		CustomerKey:   customerKey(app.Key),
 	}
 	if missing := missingBilling(env); len(missing) > 0 {
 		if len(missing) < len(billingNames) {
@@ -65,9 +73,18 @@ func newBilling(env *config.Env, app config.App) Billing {
 		SecretKey: secret,
 		APIBase:   apiBase,
 		Timeout:   env.Value("STRIPE_TIMEOUT", 20*time.Second, time.ParseDuration),
+		// A person waits for these: Checkout, the portal, cancelling.
+		InteractiveTimeout: env.Value("STRIPE_INTERACTIVE_TIMEOUT", 10*time.Second, time.ParseDuration),
 	})
 
 	return b
+}
+
+func customerKey(appKey string) []byte {
+	mac := hmac.New(sha256.New, []byte(appKey))
+	mac.Write([]byte("newsgeister stripe customer idempotency"))
+
+	return mac.Sum(nil)
 }
 
 func missingBilling(env *config.Env) []string {

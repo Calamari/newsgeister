@@ -37,7 +37,11 @@ func Store(r *web.Request) *web.Response {
 	case errors.Is(err, billing.ErrOff):
 		inertia.Flash(r, "toast", "Paying for the plan isn't possible yet.")
 	case errors.Is(err, billing.ErrSubscribed):
-		inertia.Flash(r, "toast", "You already have a subscription. Change it under Manage billing.")
+		inertia.Flash(r, "toast", "You already have a subscription; see it here in Settings. Change it under Manage billing.")
+	case errors.Is(err, billing.ErrPaid):
+		inertia.Flash(r, "toast", "You are on the paid plan already.")
+	case errors.Is(err, billing.ErrNoPrice):
+		inertia.Flash(r, "toast", "The price can't be read from Stripe right now, so the upgrade couldn't start. Nothing was charged. Try again in a minute.")
 	default:
 		slog.ErrorContext(r, "Starting Stripe Checkout failed.", "user", user.ID, "error", err)
 		inertia.Flash(r, "toast", "Stripe didn't answer, so the upgrade couldn't start. Nothing was charged. Try again in a minute.")

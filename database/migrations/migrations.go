@@ -33,4 +33,5 @@ var All = []db.Migration{
 	{Name: "2026_12_19_000000_create_social_tables", Run: createSocialTables},
 	{Name: "2026_12_20_000000_add_social_review_fixes", Run: addSocialReviewFixes},
 	{Name: "2026_12_21_000000_create_billing_tables", Run: createBillingTables},
+	{Name: "2026_12_21_000001_add_billing_review_fixes", Run: addBillingReviewFixes},
 }

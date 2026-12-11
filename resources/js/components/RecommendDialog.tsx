@@ -178,11 +178,11 @@ export function RecommendDialog({ itemId, onClose }: Props) {
                         </div>
                     ) : (
                         <p className="meta ng-soft">
-                            {options.wasPrivate
+                            {options.wasPaid
                                 ? 'You are on the free plan now, so new recommendations are public again, on your page, '
                                 : 'Recommendations are public on your page, '}
                             <TextLink href={`/@${handle}/recommends`}>@{handle}/recommends</TextLink>.
-                            {options.wasPrivate && ' The ones you sent only to some people stay that way.'}
+                            {options.wasPaid && ' The ones you sent only to some people stay that way.'}
                         </p>
                     )}
                     {errors.form && <p className="meta app-error">{errors.form}</p>}

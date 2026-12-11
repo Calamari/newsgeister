@@ -4,10 +4,13 @@
 package stripewebhooks
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"sync"
+	"time"
 
 	"go.laravel.com/web"
 
@@ -16,6 +19,29 @@ import (
 
 // maxPayload bounds the body read; Stripe's events are far smaller.
 const maxPayload = 1 << 20
+
+// badSignatures logs refused requests at most once a minute, with how many
+// there were, so a flood of them can't flood the log.
+var badSignatures = &signatureLog{}
+
+type signatureLog struct {
+	mu     sync.Mutex
+	count  int
+	logged time.Time
+}
+
+func (l *signatureLog) note(ctx context.Context, err error) {
+	l.mu.Lock()
+	l.count++
+	if time.Since(l.logged) < time.Minute {
+		l.mu.Unlock()
+		return
+	}
+	count := l.count
+	l.count, l.logged = 0, time.Now()
+	l.mu.Unlock()
+	slog.WarnContext(ctx, "Webhook requests with a bad Stripe signature were refused.", "count", count, "last_error", err)
+}
 
 func Store(r *web.Request) *web.Response {
 	payload, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxPayload))
@@ -29,7 +55,7 @@ func Store(r *web.Request) *web.Response {
 	case errors.Is(err, billing.ErrOff):
 		return web.JSON(map[string]string{"error": "Billing is off."}).WithStatus(http.StatusNotFound)
 	case errors.Is(err, billing.ErrSignature):
-		slog.WarnContext(r, "A webhook request with a bad Stripe signature was refused.", "error", err)
+		badSignatures.note(r, err)
 		return web.JSON(map[string]string{"error": "Invalid signature."}).WithStatus(http.StatusBadRequest)
 	default:
 		// Stripe retries a failed delivery, and the event is queued again.

@@ -22,7 +22,6 @@ import (
 	stripeapi "app/internal/billing"
 	"app/internal/billing/stripefake"
 	"app/internal/domain"
-	"app/internal/store"
 	"app/models"
 	"app/tests"
 )
@@ -258,26 +257,31 @@ func TestAReplayedEventIsProcessedOnce(t *testing.T) {
 	client.AssertDatabaseCount("stripe_events", 1)
 }
 
-func TestARepeatedDeliveryQueuesAgainOnlyAfterAMinute(t *testing.T) {
+func TestARepeatedDeliveryQueuesAgainUnlessItsJobIsWaiting(t *testing.T) {
 	f, env := fakeStripe(t)
-	client := tests.New(t, env)
+	client := tests.New(t, env, laraveltest.Queue("database"))
 	mara := person(t, client, "mara")
 	subscribe(t, client, f, mara, billing.Monthly)
 	events, _ := f.Flush()
 	paid := events[len(events)-1]
-	// Delivered a moment ago and its job not done yet (still queued).
-	exec(t, client.Context(), `insert into stripe_events (id, type, stripe_customer_id, received_at) values ($1, $2, $3, $4)`,
-		paid.ID, paid.Type, f.Customers()[0], date.Now(client.Context()))
+	deliver(t, client, f, paid)
+	client.AssertDatabaseCount("jobs", 1).AssertDatabaseCount("stripe_events", 1)
+	// Its job is waiting: a repeat delivery queues no second one.
+	deliver(t, client, f, paid)
+	client.AssertDatabaseCount("jobs", 1)
+	// The job is lost: the next delivery queues it again at once.
+	exec(t, client.Context(), `delete from jobs`)
+	deliver(t, client, f, paid)
+	client.AssertDatabaseCount("jobs", 1)
+	client.Command("queue:work --queue=billing --stop-when-empty").AssertSuccessful()
+	if planOf(t, client, mara.ID) != domain.PlanPaid {
+		t.Fatal("the requeued job wasn't processed")
+	}
 	reads := f.Requests("GET /v1/subscriptions")
 	deliver(t, client, f, paid)
-	if f.Requests("GET /v1/subscriptions") != reads || planOf(t, client, mara.ID) != domain.PlanFree {
-		t.Fatal("a repeated delivery queued a second job while the first is most likely waiting")
-	}
-	// A minute on, the job counts as lost: Stripe's retry queues another.
-	client.Travel(store.StripeEventRequeueAfter + time.Second)
-	deliver(t, client, f, paid)
-	if planOf(t, client, mara.ID) != domain.PlanPaid {
-		t.Fatal("the retried delivery wasn't processed")
+	client.AssertDatabaseCount("jobs", 0)
+	if f.Requests("GET /v1/subscriptions") != reads {
+		t.Error("a processed event was queued again")
 	}
 }
 
@@ -465,7 +469,7 @@ func TestSubscribeUsePaidFeaturesCancelAndDropBackToFree(t *testing.T) {
 	// one is public, and the dialog says so again.
 	client.AssertDatabaseHas("recommendations", db.Values{"id": private.ID, "public": false})
 	dialog := reader.GetJSON("/items/" + strconvID(story) + "/recommendation").AssertOK().JSON[map[string]any]()
-	if dialog["paid"] != false || dialog["wasPrivate"] != false {
+	if dialog["paid"] != false || dialog["wasPaid"] != true {
 		t.Errorf("dialog after the downgrade: %v", dialog)
 	}
 	again := recommend(t, reader, recommendBody{ItemID: story, Friends: []string{"mara"}, Public: false})
@@ -512,10 +516,23 @@ func TestTheRecommendDialogSaysAgainThatNewOnesArePublic(t *testing.T) {
 	client.ActingAs(&lea).PutJSON("/settings", form).AssertRedirect("/settings")
 	exec(t, client.Context(), `update users set plan = 'free' where id = $1`, lea.ID)
 	lea = reload(t, client, lea.ID)
+	// "Again" is for people who really paid before, not for a setting.
 	dialog := client.ActingAs(&lea).GetJSON("/items/" + strconvID(story) + "/recommendation").AssertOK().JSON[map[string]any]()
-	if dialog["paid"] != false || dialog["wasPrivate"] != true {
-		t.Errorf("dialog: %v", dialog)
+	if dialog["paid"] != false || dialog["wasPaid"] != false {
+		t.Errorf("dialog without a billing history: %v", dialog)
 	}
+	exec(t, client.Context(), `insert into billing_customers (user_id, stripe_customer_id, created_at) values ($1, 'cus_old', now())`, lea.ID)
+	exec(t, client.Context(), `insert into billing_subscriptions (user_id, stripe_subscription_id, stripe_customer_id, status, created_at, updated_at)
+		values ($1, 'sub_old', 'cus_old', 'canceled', now(), now())`, lea.ID)
+	dialog = client.ActingAs(&lea).GetJSON("/items/" + strconvID(story) + "/recommendation").AssertOK().JSON[map[string]any]()
+	if dialog["wasPaid"] != true {
+		t.Errorf("dialog after a paid subscription: %v", dialog)
+	}
+	// On free, "only these people" can't become the default.
+	jonas := person(t, client, "jonas")
+	form = settingsForm(jonas)
+	form["recommendPublic"] = false
+	client.ActingAs(&jonas).PutJSON("/settings", form).AssertInvalid("recommendPublic")
 }
 
 func TestCancellingCanBeTakenBack(t *testing.T) {
@@ -623,33 +640,45 @@ func TestNobodyChangesTheirPlanFromTheBrowser(t *testing.T) {
 	client.AssertDatabaseCount("billing_subscriptions", 0)
 }
 
-func TestUsersPlanRefusesAStripeSubscriptionWithoutForce(t *testing.T) {
+func TestUsersPlanSetsAHandSetPlanThatWinsOverStripe(t *testing.T) {
 	f, env := fakeStripe(t)
 	client := tests.New(t, env)
 	mara := person(t, client, "mara")
 	jonas := person(t, client, "jonas")
-	subscribe(t, client, f, mara, billing.Monthly)
+	sub := subscribe(t, client, f, mara, billing.Monthly)
 	flush(t, client, f)
 
-	res := client.Command("users:plan mara free")
+	res := client.Command("users:plan mara paid")
 	res.AssertFailed()
 	if !strings.Contains(res.Stdout+res.Stderr, "Stripe subscription") {
 		t.Errorf("the refusal must say why: %s %s", res.Stdout, res.Stderr)
 	}
+	client.Command("users:plan --force mara paid").AssertSuccessful()
+	// The subscription ends; the hand-set plan wins.
+	_ = f.CancelAtPeriodEnd(sub)
+	_ = f.EndPeriod(sub)
+	flush(t, client, f)
 	if planOf(t, client, mara.ID) != domain.PlanPaid {
-		t.Fatal("refused but changed")
+		t.Fatal("the hand-set plan didn't win over Stripe")
 	}
-	client.Command("users:plan --force mara free").AssertSuccessful()
+	client.Command("users:plan mara free").AssertSuccessful()
 	if planOf(t, client, mara.ID) != domain.PlanFree {
-		t.Fatal("--force didn't change the plan")
+		t.Fatal("free didn't take the hand-set plan back")
 	}
-	// Without a subscription it works as before.
-	client.Command("users:plan @jonas paid").AssertSuccessful()
+	// Until a date: the hourly check ends it.
+	client.Command("users:plan --until " + date.Now(client.Context()).AddDate(0, 0, 3).Format(time.DateOnly) + " @jonas paid").AssertSuccessful()
 	if planOf(t, client, jonas.ID) != domain.PlanPaid {
-		t.Fatal("users:plan didn't change a plan without a subscription")
+		t.Fatal("users:plan didn't set the paid plan")
+	}
+	client.ActingAs(&mara).Get("/settings").AssertOK()
+	client.Travel(4 * 24 * time.Hour)
+	client.Attempt(billing.CheckSubscriptions{}).AssertSucceeded()
+	if planOf(t, client, jonas.ID) != domain.PlanFree {
+		t.Fatal("the hand-set plan outlived its date")
 	}
 	client.Command("users:plan nobody paid").AssertFailed()
 	client.Command("users:plan jonas gold").AssertFailed()
+	client.Command("users:plan --until 2020-01-01 jonas paid").AssertFailed()
 }
 
 func TestTheHourlyCheckCatchesLostEvents(t *testing.T) {

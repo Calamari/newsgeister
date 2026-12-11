@@ -23,8 +23,10 @@ interface Person {
 
 interface Props {
     people: Person[];
-    page: number;
-    more: boolean;
+    /** The id this page starts after; 0 for the newest. */
+    after: number;
+    /** The id the next (older) page starts after; 0 when there is none. */
+    next: number;
     handle: string;
     paid: boolean;
     /** Stripe is set up. */
@@ -46,13 +48,13 @@ const columns = [
  * dashboard. Plans change in Stripe (or with `users:plan` on the server),
  * not here.
  */
-export default function Index({ people, page, more, handle, paid, billing, counts }: Props) {
-    const query = (next: Record<string, string | number | boolean>) => {
+export default function Index({ people, after, next, handle, paid, billing, counts }: Props) {
+    const query = (change: Record<string, string | number | boolean>) => {
         const params: Record<string, string | number> = {};
-        const merged = { handle, paid, page: 1, ...next };
+        const merged = { handle, paid, after: 0, ...change };
         if (merged.handle) params.handle = merged.handle as string;
         if (merged.paid) params.paid = 1;
-        if (Number(merged.page) > 1) params.page = Number(merged.page);
+        if (Number(merged.after) > 0) params.after = Number(merged.after);
         router.get('/admin/people', params, { preserveScroll: true });
     };
 
@@ -132,10 +134,10 @@ export default function Index({ people, page, more, handle, paid, billing, count
                     <p className="app-empty body">Nobody here.</p>
                 )}
             </Card>
-            {(page > 1 || more) && (
+            {(after > 0 || next > 0) && (
                 <div className="app-buttons">
-                    {page > 1 && <Button onClick={() => query({ page: page - 1 })}>Newer</Button>}
-                    {more && <Button onClick={() => query({ page: page + 1 })}>Older</Button>}
+                    {after > 0 && <Button onClick={() => query({ after: 0 })}>Newest</Button>}
+                    {next > 0 && <Button onClick={() => query({ after: next })}>Older</Button>}
                 </div>
             )}
         </AdminShell>

@@ -77,9 +77,12 @@ type sharedUser struct {
 	ID      int64  `json:"id"`
 	Handle  string `json:"handle"`
 	IsAdmin bool   `json:"isAdmin"`
-	// Paid hides the Upgrade link; what the plan allows is checked on the
-	// server, never from this.
+	// Paid is the plan; what the plan allows is checked on the server,
+	// never from this.
 	Paid bool `json:"paid"`
+	// CanUpgrade shows the Upgrade link: not on the paid plan, not with a
+	// subscription that hasn't ended, not while a Checkout is processed.
+	CanUpgrade bool `json:"canUpgrade"`
 }
 
 func share(r *web.Request) (inertia.Props, error) {
@@ -87,6 +90,11 @@ func share(r *web.Request) (inertia.Props, error) {
 	unread := 0
 	if u := models.CurrentUser(r); u != nil {
 		user = &sharedUser{ID: u.ID, Handle: u.Handle, IsAdmin: u.IsAdmin, Paid: u.CurrentPlan() == domain.PlanPaid}
+		canUpgrade, err := billing.CanUpgrade(r, u)
+		if err != nil {
+			return nil, err
+		}
+		user.CanUpgrade = canUpgrade
 		if u.HasVerifiedEmail() {
 			// The count beside Friends in the navigation.
 			n, err := services.From(r).Store.UnreadCount(r, u.ID)

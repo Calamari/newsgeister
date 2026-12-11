@@ -1,8 +1,8 @@
 // Package cancellations is cancelling the subscription on our own site, as
 // German law asks for an easy way to cancel: Settings links to a page with
 // one button, which ends the subscription at the end of the period paid
-// for. Until then the person keeps the paid plan; they can take the
-// cancellation back.
+// for (every live subscription of the person, should there be two). Until
+// then the person keeps the paid plan; they can take the cancellation back.
 package cancellations
 
 import (
@@ -42,14 +42,18 @@ func Destroy(r *web.Request) *web.Response {
 
 func change(r *web.Request, cancel bool) *web.Response {
 	user := models.CurrentUser(r)
-	sub, err := billing.Cancel(r, user, cancel)
+	act := billing.Keep
+	if cancel {
+		act = billing.Cancel
+	}
+	sub, err := act(r, user)
 	switch {
 	case errors.Is(err, billing.ErrOff), errors.Is(err, billing.ErrNoSubscription):
 		inertia.Flash(r, "toast", "There is no subscription to change.")
 		return web.RedirectRoute("settings.show")
 	case err != nil:
 		slog.ErrorContext(r, "Changing the subscription at Stripe failed.", "user", user.ID, "cancel", cancel, "error", err)
-		inertia.Flash(r, "toast", "Stripe didn't answer, so nothing changed. Try again in a minute.")
+		inertia.Flash(r, "toast", "Stripe didn't answer, so the change may not have gone through. Try again in a minute.")
 		if cancel {
 			return web.RedirectRoute("billing.cancellation.create")
 		}

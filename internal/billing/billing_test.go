@@ -16,7 +16,7 @@ func fake(t *testing.T) (*stripefake.Fake, *billing.Client) {
 	t.Helper()
 	f := stripefake.New(
 		stripefake.Price{ID: "price_month", Amount: 123, Currency: "eur", Interval: "month", TaxBehavior: "inclusive"},
-		stripefake.Price{ID: "price_year", Amount: 1234, Currency: "eur", Interval: "year", TaxBehavior: "inclusive"},
+		stripefake.Price{ID: "price_year", Amount: 1234, Currency: "eur", Interval: "year", TaxBehavior: "inclusive", LookupKey: "plan_yearly"},
 	)
 	server := httptest.NewServer(f.Handler())
 	t.Cleanup(server.Close)
@@ -31,7 +31,7 @@ func TestPricesComeFromStripe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := billing.Price{ID: "price_year", Amount: 1234, Currency: "eur", Interval: "year", IntervalCount: 1, TaxBehavior: "inclusive"}
+	want := billing.Price{ID: "price_year", LookupKey: "plan_yearly", Amount: 1234, Currency: "eur", Interval: "year", IntervalCount: 1, TaxBehavior: "inclusive"}
 	if p != want {
 		t.Errorf("got %+v, want %+v", p, want)
 	}
@@ -40,10 +40,118 @@ func TestPricesComeFromStripe(t *testing.T) {
 	}
 }
 
+func TestAPriceIsFoundByItsLookupKeyWhichCanMove(t *testing.T) {
+	f, client := fake(t)
+	ctx := context.Background()
+	p, err := client.Price(ctx, "plan_yearly")
+	if err != nil || p.ID != "price_year" || p.LookupKey != "plan_yearly" || p.Amount != 1234 {
+		t.Fatalf("by lookup key: %+v, %v", p, err)
+	}
+	// A new price takes the key over (transfer_lookup_key): no deploy.
+	f.AddPrice(stripefake.Price{ID: "price_year_2", Amount: 2345, Currency: "eur", Interval: "year", TaxBehavior: "inclusive", LookupKey: "plan_yearly"})
+	if p, err = client.Price(ctx, "plan_yearly"); err != nil || p.ID != "price_year_2" || p.Amount != 2345 {
+		t.Errorf("after the transfer: %+v, %v", p, err)
+	}
+	if _, err := client.Price(ctx, "plan_nobody_has"); !errors.Is(err, billing.ErrNoPrice) {
+		t.Errorf("an unknown lookup key: %v", err)
+	}
+}
+
+func TestACustomerIsMadeOncePerIdempotencyKey(t *testing.T) {
+	f, client := fake(t)
+	ctx := context.Background()
+	a, err := client.CreateCustomer(ctx, 5, "mara@example.com", "key-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := client.CreateCustomer(ctx, 5, "mara@example.com", "key-5")
+	if err != nil || a != b || len(f.Customers()) != 1 {
+		t.Errorf("a repeat made another customer: %s, %s, %v (%v)", a, b, f.Customers(), err)
+	}
+	if err := client.UpdateCustomerEmail(ctx, a, "mara@new.example"); err != nil || f.CustomerEmail(a) != "mara@new.example" {
+		t.Errorf("email update: %v, %q", err, f.CustomerEmail(a))
+	}
+}
+
+func TestInteractiveRequestsAreTriedTwiceAtMost(t *testing.T) {
+	f, client := fake(t)
+	f.FailNext(2)
+	if _, err := client.Interactive().Price(context.Background(), "price_month"); err == nil {
+		t.Error("two failures must give an error")
+	}
+	if n := f.Requests("GET /v1/prices/price_month"); n != 2 {
+		t.Errorf("%d attempts, want 2", n)
+	}
+	if _, err := client.Price(context.Background(), "price_month"); err != nil {
+		t.Errorf("background requests retry: %v", err)
+	}
+}
+
+func TestOpenCheckoutSessionsCanBeExpired(t *testing.T) {
+	f, client := fake(t)
+	ctx := context.Background()
+	customer, _ := client.CreateCustomer(ctx, 8, "", "key-8")
+	for range 2 {
+		if _, err := client.CheckoutURL(ctx, billing.Checkout{UserID: 8, CustomerID: customer, PriceID: "price_month",
+			SuccessURL: "x", CancelURL: "y", ExpiresAt: time.Now().Add(31 * time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := client.CheckoutURL(ctx, billing.Checkout{UserID: 8, CustomerID: customer, PriceID: "price_month",
+		SuccessURL: "x", CancelURL: "y", ExpiresAt: time.Now().Add(29 * time.Minute)}); err == nil {
+		t.Error("Stripe refuses a session that expires in less than 30 minutes")
+	}
+	open, err := client.OpenCheckoutSessions(ctx, customer)
+	if err != nil || len(open) != 2 {
+		t.Fatalf("open sessions: %v, %v", open, err)
+	}
+	if _, err := f.Complete(open[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ExpireCheckoutSession(ctx, open[0]); !errors.Is(err, billing.ErrCheckoutCompleted) {
+		t.Errorf("expiring a paid session: %v", err)
+	}
+	for range 2 {
+		if err := client.ExpireCheckoutSession(ctx, open[1]); err != nil {
+			t.Errorf("expiring (again): %v", err)
+		}
+	}
+	if _, err := f.Complete(open[1]); err == nil {
+		t.Error("an expired session can't be paid")
+	}
+	if open, _ := client.OpenCheckoutSessions(ctx, customer); len(open) != 0 {
+		t.Errorf("still open: %v", open)
+	}
+}
+
+func TestADuplicateIsRefundedOnce(t *testing.T) {
+	f, client := fake(t)
+	ctx := context.Background()
+	customer, _ := client.CreateCustomer(ctx, 9, "", "key-9")
+	if _, err := client.CheckoutURL(ctx, billing.Checkout{UserID: 9, CustomerID: customer, PriceID: "price_year", SuccessURL: "x", CancelURL: "y"}); err != nil {
+		t.Fatal(err)
+	}
+	sub, _ := f.Complete(f.LastSession())
+	for range 2 {
+		refund, err := client.RefundLatestInvoice(ctx, sub)
+		if err != nil || refund.Amount != 1234 || refund.Currency != "eur" || refund.Invoice == "" {
+			t.Errorf("refund: %+v, %v", refund, err)
+		}
+	}
+	if refunds := f.Refunds(); len(refunds) != 1 || refunds[0].Amount != 1234 || refunds[0].Reason != "duplicate" {
+		t.Errorf("refunds: %+v", refunds)
+	}
+	for range 2 {
+		if s, err := client.CancelNow(ctx, sub); err != nil || s.Status != domain.SubscriptionCanceled {
+			t.Errorf("cancel now (again): %+v, %v", s, err)
+		}
+	}
+}
+
 func TestCheckoutAsksForTaxAddressAndConsent(t *testing.T) {
 	f, client := fake(t)
 	ctx := context.Background()
-	customer, err := client.CreateCustomer(ctx, 42, "mara@example.com")
+	customer, err := client.CreateCustomer(ctx, 42, "mara@example.com", "key-42")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +188,7 @@ func TestCheckoutAsksForTaxAddressAndConsent(t *testing.T) {
 func TestSubscriptionsAreReadAsStripeHasThemNow(t *testing.T) {
 	f, client := fake(t)
 	ctx := context.Background()
-	customer, _ := client.CreateCustomer(ctx, 7, "")
+	customer, _ := client.CreateCustomer(ctx, 7, "", "key-7")
 	if _, err := client.CheckoutURL(ctx, billing.Checkout{UserID: 7, CustomerID: customer, PriceID: "price_year", SuccessURL: "x", CancelURL: "y"}); err != nil {
 		t.Fatal(err)
 	}
@@ -101,19 +209,30 @@ func TestSubscriptionsAreReadAsStripeHasThemNow(t *testing.T) {
 		t.Errorf("got %+v", s)
 	}
 
-	s, err = client.SetCancelAtPeriodEnd(ctx, subID, true)
+	s, err = client.CancelAtPeriodEnd(ctx, subID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !s.CancelAtPeriodEnd || s.CancelAt == nil || !s.CancelAt.Equal(*s.CurrentPeriodEnd) {
 		t.Errorf("cancelling: got %+v", s)
 	}
-	s, err = client.SetCancelAtPeriodEnd(ctx, subID, false)
+	// Keep sends one of cancel_at_period_end and cancel_at; the fake, like
+	// Stripe, refuses both in one request.
+	s, err = client.Keep(ctx, s)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s.Cancelling() {
 		t.Errorf("taking the cancellation back: got %+v", s)
+	}
+	if s.Created.IsZero() || !s.Live() {
+		t.Errorf("created and live: got %+v", s)
+	}
+	// An end date set in the dashboard is taken back by clearing cancel_at.
+	end := time.Now().Add(48 * time.Hour).UTC().Truncate(time.Second)
+	s.CancelAt = &end
+	if s, err = client.Keep(ctx, s); err != nil || s.Cancelling() {
+		t.Errorf("taking a dashboard end date back: %+v, %v", s, err)
 	}
 	if s, err = client.CancelNow(ctx, subID); err != nil || s.Status != domain.SubscriptionCanceled {
 		t.Errorf("cancel now: %+v, %v", s, err)
@@ -123,7 +242,7 @@ func TestSubscriptionsAreReadAsStripeHasThemNow(t *testing.T) {
 func TestStripeErrorsReachTheCaller(t *testing.T) {
 	f, client := fake(t)
 	f.FailNext(10)
-	if _, err := client.CreateCustomer(context.Background(), 1, ""); err == nil {
+	if _, err := client.CreateCustomer(context.Background(), 1, "", "key-1"); err == nil {
 		t.Error("a failing Stripe must give an error")
 	}
 	bad := billing.NewClient(billing.Config{SecretKey: "sk_live_wrong", APIBase: f.Base})

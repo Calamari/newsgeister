@@ -13,7 +13,9 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +30,9 @@ type Price struct {
 	Currency    string
 	Interval    string // month or year
 	TaxBehavior string
+	// LookupKey finds the price by its lookup key, as STRIPE_PRICE_MONTHLY
+	// may name it.
+	LookupKey string
 }
 
 // Fake is the fake Stripe account. Its handler serves the API under /v1/
@@ -49,6 +54,11 @@ type Fake struct {
 	customers     map[string]customer
 	sessions      map[string]*session
 	subscriptions map[string]*subscription
+	invoices      []*invoice
+	refunds       []Refund
+	// idempotent holds the answers to POST requests by their
+	// Idempotency-Key, which Stripe replays for a repeat.
+	idempotent map[string]stored
 	// Requests counts the API requests by "METHOD /path".
 	requests map[string]int
 	// CheckoutParams are the form values of every Checkout session made.
@@ -76,7 +86,36 @@ type session struct {
 	SuccessURL        string
 	CancelURL         string
 	Completed         bool
+	Expired           bool
+	ExpiresAt         time.Time
 	Subscription      string
+}
+
+type invoice struct {
+	ID            string
+	Subscription  string
+	Customer      string
+	Amount        int64
+	Currency      string
+	PaymentIntent string
+	Refunded      bool
+}
+
+// Refund is a refund the fake made.
+type Refund struct {
+	ID            string
+	PaymentIntent string
+	Invoice       string
+	Subscription  string
+	Amount        int64
+	Currency      string
+	Reason        string
+}
+
+type stored struct {
+	request string
+	status  int
+	body    []byte
 }
 
 type subscription struct {
@@ -98,6 +137,7 @@ func New(prices ...Price) *Fake {
 		sessions:      map[string]*session{},
 		subscriptions: map[string]*subscription{},
 		requests:      map[string]int{},
+		idempotent:    map[string]stored{},
 	}
 	for _, p := range prices {
 		f.prices[p.ID] = p
@@ -157,16 +197,73 @@ func (f *Fake) Customers() []string {
 	return ids
 }
 
+// CustomerEmail returns the email the customer has.
+func (f *Fake) CustomerEmail(id string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.customers[id].Email
+}
+
+// Refunds returns the refunds made.
+func (f *Fake) Refunds() []Refund {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return append([]Refund(nil), f.refunds...)
+}
+
+// OpenSessions returns the ids of the customer's Checkout sessions that
+// still take a payment.
+func (f *Fake) OpenSessions(customerID string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ids := []string{}
+	for id, s := range f.sessions {
+		if s.Customer == customerID && f.open(s) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+
+	return ids
+}
+
+// AddPrice adds a price. One with a lookup key takes the key over from the
+// price that had it, as transfer_lookup_key does.
+func (f *Fake) AddPrice(p Price) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if p.LookupKey != "" {
+		for id, other := range f.prices {
+			if other.LookupKey == p.LookupKey {
+				other.LookupKey = ""
+				f.prices[id] = other
+			}
+		}
+	}
+	f.prices[p.ID] = p
+}
+
 // Handler serves the fake's API and pages.
 func (f *Fake) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/prices", f.api(f.listPrices))
 	mux.HandleFunc("GET /v1/prices/{id}", f.api(f.getPrice))
 	mux.HandleFunc("POST /v1/customers", f.api(f.createCustomer))
+	mux.HandleFunc("POST /v1/customers/{id}", f.api(f.updateCustomer))
+	mux.HandleFunc("GET /v1/checkout/sessions", f.api(f.listSessions))
 	mux.HandleFunc("POST /v1/checkout/sessions", f.api(f.createSession))
+	mux.HandleFunc("GET /v1/checkout/sessions/{id}", f.api(f.getSession))
+	mux.HandleFunc("POST /v1/checkout/sessions/{id}/expire", f.api(f.expireSession))
 	mux.HandleFunc("POST /v1/billing_portal/sessions", f.api(f.createPortal))
 	mux.HandleFunc("GET /v1/subscriptions", f.api(f.listSubscriptions))
+	mux.HandleFunc("GET /v1/subscriptions/{id}", f.api(f.getSubscription))
 	mux.HandleFunc("POST /v1/subscriptions/{id}", f.api(f.updateSubscription))
 	mux.HandleFunc("DELETE /v1/subscriptions/{id}", f.api(f.cancelSubscription))
+	mux.HandleFunc("GET /v1/invoices", f.api(f.listInvoices))
+	mux.HandleFunc("GET /v1/invoice_payments", f.api(f.listInvoicePayments))
+	mux.HandleFunc("POST /v1/refunds", f.api(f.createRefund))
 	mux.HandleFunc("GET /checkout/{id}", f.checkoutPage)
 	mux.HandleFunc("POST /checkout/{id}", f.payPage)
 	mux.HandleFunc("GET /portal/{customer}", f.portalPage)
@@ -179,13 +276,14 @@ type apiError struct {
 	status  int
 	kind    string
 	message string
+	code    string
 }
 
 func (f *Fake) api(handle func(r *http.Request) (any, *apiError)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer sk_test_") {
-			writeError(w, &apiError{http.StatusUnauthorized, "invalid_request_error", "Invalid API Key provided."})
+			writeError(w, &apiError{status: http.StatusUnauthorized, kind: "invalid_request_error", message: "Invalid API Key provided."})
 			return
 		}
 		_ = r.ParseForm()
@@ -195,20 +293,43 @@ func (f *Fake) api(handle func(r *http.Request) (any, *apiError)) http.HandlerFu
 		if failing {
 			f.fail--
 		}
+		key := ""
+		if r.Method == http.MethodPost {
+			key = r.Header.Get("Idempotency-Key")
+		}
+		request := r.URL.Path + "?" + r.PostForm.Encode()
+		if earlier, ok := f.idempotent[key]; ok && key != "" && !failing {
+			f.mu.Unlock()
+			if earlier.request != request {
+				writeError(w, &apiError{status: http.StatusBadRequest, kind: "idempotency_error",
+					message: "Keys for idempotent requests can only be used with the same parameters they were first used with."})
+				return
+			}
+			w.Header().Set("Idempotent-Replayed", "true")
+			w.WriteHeader(earlier.status)
+			_, _ = w.Write(earlier.body)
+			return
+		}
 		var body any
 		var apiErr *apiError
 		if failing {
-			apiErr = &apiError{http.StatusInternalServerError, "api_error", "Something went wrong on Stripe's end (fake)."}
+			apiErr = &apiError{status: http.StatusInternalServerError, kind: "api_error", message: "Something went wrong on Stripe's end (fake)."}
 		} else {
 			body, apiErr = handle(r)
 		}
+		status, encoded := http.StatusOK, []byte(nil)
+		if apiErr != nil {
+			status, encoded = apiErr.status, apiErr.encode()
+		} else {
+			encoded, _ = json.Marshal(body)
+		}
+		if key != "" && !failing {
+			f.idempotent[key] = stored{request: request, status: status, body: encoded}
+		}
 		flush := f.AutoFlush && len(f.outbox) > 0
 		f.mu.Unlock()
-		if apiErr != nil {
-			writeError(w, apiErr)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(body)
+		w.WriteHeader(status)
+		_, _ = w.Write(encoded)
 		if flush {
 			go func() {
 				time.Sleep(200 * time.Millisecond)
@@ -220,13 +341,44 @@ func (f *Fake) api(handle func(r *http.Request) (any, *apiError)) http.HandlerFu
 	}
 }
 
+func (e *apiError) encode() []byte {
+	body := map[string]any{"type": e.kind, "message": e.message}
+	if e.code != "" {
+		body["code"] = e.code
+	}
+	encoded, _ := json.Marshal(map[string]any{"error": body})
+
+	return encoded
+}
+
 func writeError(w http.ResponseWriter, e *apiError) {
 	w.WriteHeader(e.status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"type": e.kind, "message": e.message}})
+	_, _ = w.Write(e.encode())
 }
 
 func notFound(kind, id string) *apiError {
-	return &apiError{http.StatusNotFound, "invalid_request_error", fmt.Sprintf("No such %s: '%s'", kind, id)}
+	return &apiError{status: http.StatusNotFound, kind: "invalid_request_error", message: fmt.Sprintf("No such %s: '%s'", kind, id), code: "resource_missing"}
+}
+
+func invalid(message string) *apiError {
+	return &apiError{status: http.StatusBadRequest, kind: "invalid_request_error", message: message}
+}
+
+func list(path string, data []any) map[string]any {
+	return map[string]any{"object": "list", "url": path, "has_more": false, "data": data}
+}
+
+// formList returns the values of a list parameter as stripe-go sends it
+// (name[0], name[1], …).
+func formList(form url.Values, name string) []string {
+	values := []string{}
+	for i := 0; ; i++ {
+		v, ok := form[fmt.Sprintf("%s[%d]", name, i)]
+		if !ok {
+			return append(values, form[name]...)
+		}
+		values = append(values, v...)
+	}
 }
 
 func (f *Fake) getPrice(r *http.Request) (any, *apiError) {
@@ -238,9 +390,33 @@ func (f *Fake) getPrice(r *http.Request) (any, *apiError) {
 	return priceJSON(p), nil
 }
 
+func (f *Fake) listPrices(r *http.Request) (any, *apiError) {
+	keys := formList(r.Form, "lookup_keys")
+	data := []any{}
+	ids := []string{}
+	for id := range f.prices {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		p := f.prices[id]
+		if len(keys) > 0 && (p.LookupKey == "" || !slices.Contains(keys, p.LookupKey)) {
+			continue
+		}
+		data = append(data, priceJSON(p))
+	}
+
+	return list("/v1/prices", data), nil
+}
+
 func priceJSON(p Price) map[string]any {
+	var lookupKey any
+	if p.LookupKey != "" {
+		lookupKey = p.LookupKey
+	}
+
 	return map[string]any{
-		"id": p.ID, "object": "price", "active": true, "currency": p.Currency, "unit_amount": p.Amount,
+		"id": p.ID, "object": "price", "active": true, "currency": p.Currency, "unit_amount": p.Amount, "lookup_key": lookupKey,
 		"type": "recurring", "tax_behavior": p.TaxBehavior,
 		"recurring": map[string]any{"interval": p.Interval, "interval_count": 1},
 	}
@@ -258,10 +434,94 @@ func (f *Fake) createCustomer(r *http.Request) (any, *apiError) {
 	return map[string]any{"id": c.ID, "object": "customer", "email": c.Email, "metadata": c.Metadata}, nil
 }
 
+func (f *Fake) updateCustomer(r *http.Request) (any, *apiError) {
+	c, ok := f.customers[r.PathValue("id")]
+	if !ok {
+		return nil, notFound("customer", r.PathValue("id"))
+	}
+	if v, ok := r.Form["email"]; ok {
+		c.Email = v[0]
+	}
+	f.customers[c.ID] = c
+
+	return map[string]any{"id": c.ID, "object": "customer", "email": c.Email, "metadata": c.Metadata}, nil
+}
+
+// open reports whether a session still takes a payment; one past its
+// expiry expires now.
+func (f *Fake) open(s *session) bool {
+	if !s.Completed && !s.Expired && !s.ExpiresAt.IsZero() && !f.now().Before(s.ExpiresAt) {
+		s.Expired = true
+	}
+
+	return !s.Completed && !s.Expired
+}
+
+func (f *Fake) sessionJSON(s *session) map[string]any {
+	status := "open"
+	switch {
+	case s.Completed:
+		status = "complete"
+	case !f.open(s):
+		status = "expired"
+	}
+	var sub any
+	if s.Subscription != "" {
+		sub = s.Subscription
+	}
+
+	return map[string]any{"id": s.ID, "object": "checkout.session", "url": f.Base + "/checkout/" + s.ID,
+		"customer": s.Customer, "client_reference_id": s.ClientReferenceID, "mode": "subscription",
+		"status": status, "expires_at": s.ExpiresAt.Unix(), "subscription": sub}
+}
+
+func (f *Fake) listSessions(r *http.Request) (any, *apiError) {
+	ids := []string{}
+	for id, s := range f.sessions {
+		if c := r.Form.Get("customer"); c != "" && s.Customer != c {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(ids)))
+	data := []any{}
+	for _, id := range ids {
+		session := f.sessionJSON(f.sessions[id])
+		if status := r.Form.Get("status"); status != "" && session["status"] != status {
+			continue
+		}
+		data = append(data, session)
+	}
+
+	return list("/v1/checkout/sessions", data), nil
+}
+
+func (f *Fake) getSession(r *http.Request) (any, *apiError) {
+	s, ok := f.sessions[r.PathValue("id")]
+	if !ok {
+		return nil, notFound("checkout.session", r.PathValue("id"))
+	}
+
+	return f.sessionJSON(s), nil
+}
+
+func (f *Fake) expireSession(r *http.Request) (any, *apiError) {
+	s, ok := f.sessions[r.PathValue("id")]
+	if !ok {
+		return nil, notFound("checkout.session", r.PathValue("id"))
+	}
+	if !f.open(s) {
+		return nil, invalid(`Only Checkout Sessions with a status in ["open"] can be expired.`)
+	}
+	s.Expired = true
+
+	return f.sessionJSON(s), nil
+}
+
 func (f *Fake) createSession(r *http.Request) (any, *apiError) {
 	form := r.Form
 	if form.Get("mode") != "subscription" {
-		return nil, &apiError{http.StatusBadRequest, "invalid_request_error", "mode must be subscription (fake)"}
+		return nil, invalid("mode must be subscription (fake)")
 	}
 	if _, ok := f.customers[form.Get("customer")]; !ok {
 		return nil, notFound("customer", form.Get("customer"))
@@ -269,15 +529,28 @@ func (f *Fake) createSession(r *http.Request) (any, *apiError) {
 	if _, ok := f.prices[form.Get("line_items[0][price]")]; !ok {
 		return nil, notFound("price", form.Get("line_items[0][price]"))
 	}
+	// Stripe takes expires_at from 30 minutes to 24 hours after it makes
+	// the session; without one, a session lasts 24 hours.
+	expires := f.now().Add(24 * time.Hour)
+	if v := form.Get("expires_at"); v != "" {
+		seconds, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return nil, invalid("Invalid integer: " + v)
+		}
+		expires = time.Unix(seconds, 0).UTC()
+		if in := expires.Sub(f.now()); in < 30*time.Minute || in > 24*time.Hour {
+			return nil, invalid("The `expires_at` timestamp must be between 30 minutes and 24 hours from Checkout Session creation.")
+		}
+	}
 	s := &session{
 		ID: f.id("cs_test"), Customer: form.Get("customer"), ClientReferenceID: form.Get("client_reference_id"),
 		Price: form.Get("line_items[0][price]"), SuccessURL: form.Get("success_url"), CancelURL: form.Get("cancel_url"),
+		ExpiresAt: expires,
 	}
 	f.sessions[s.ID] = s
 	f.checkoutParams = append(f.checkoutParams, form)
 
-	return map[string]any{"id": s.ID, "object": "checkout.session", "url": f.Base + "/checkout/" + s.ID,
-		"customer": s.Customer, "client_reference_id": s.ClientReferenceID, "mode": "subscription"}, nil
+	return f.sessionJSON(s), nil
 }
 
 func (f *Fake) createPortal(r *http.Request) (any, *apiError) {
@@ -292,6 +565,9 @@ func (f *Fake) createPortal(r *http.Request) (any, *apiError) {
 
 func (f *Fake) listSubscriptions(r *http.Request) (any, *apiError) {
 	c := r.Form.Get("customer")
+	if _, ok := f.customers[c]; !ok {
+		return nil, notFound("customer", c)
+	}
 	data := []any{}
 	subs := []*subscription{}
 	for _, s := range f.subscriptions {
@@ -304,7 +580,16 @@ func (f *Fake) listSubscriptions(r *http.Request) (any, *apiError) {
 		data = append(data, f.subscriptionJSON(s))
 	}
 
-	return map[string]any{"object": "list", "url": "/v1/subscriptions", "has_more": false, "data": data}, nil
+	return list("/v1/subscriptions", data), nil
+}
+
+func (f *Fake) getSubscription(r *http.Request) (any, *apiError) {
+	s, ok := f.subscriptions[r.PathValue("id")]
+	if !ok {
+		return nil, notFound("subscription", r.PathValue("id"))
+	}
+
+	return f.subscriptionJSON(s), nil
 }
 
 func (f *Fake) updateSubscription(r *http.Request) (any, *apiError) {
@@ -313,13 +598,26 @@ func (f *Fake) updateSubscription(r *http.Request) (any, *apiError) {
 		return nil, notFound("subscription", r.PathValue("id"))
 	}
 	if s.Status == "canceled" {
-		return nil, &apiError{http.StatusBadRequest, "invalid_request_error", "A canceled subscription can only update its cancellation_details and metadata."}
+		return nil, invalid("A canceled subscription can only update its cancellation_details and metadata.")
 	}
-	if v, ok := r.Form["cancel_at_period_end"]; ok {
-		s.CancelAtPeriodEnd = v[0] == "true"
+	// Stripe takes one of the two per request.
+	periodEnd, hasPeriodEnd := r.Form["cancel_at_period_end"]
+	cancelAt, hasCancelAt := r.Form["cancel_at"]
+	if hasPeriodEnd && hasCancelAt {
+		return nil, invalid("You may only specify one of these parameters: cancel_at, cancel_at_period_end.")
 	}
-	if v, ok := r.Form["cancel_at"]; ok && v[0] == "" {
+	switch {
+	case hasPeriodEnd:
+		s.CancelAtPeriodEnd = periodEnd[0] == "true"
 		s.CancelAt = time.Time{}
+	case hasCancelAt && cancelAt[0] == "":
+		s.CancelAt = time.Time{}
+	case hasCancelAt:
+		seconds, err := strconv.ParseInt(cancelAt[0], 10, 64)
+		if err != nil {
+			return nil, invalid("Invalid timestamp: " + cancelAt[0])
+		}
+		s.CancelAt, s.CancelAtPeriodEnd = time.Unix(seconds, 0).UTC(), false
 	}
 	f.emit("customer.subscription.updated", f.subscriptionJSON(s))
 
@@ -331,10 +629,65 @@ func (f *Fake) cancelSubscription(r *http.Request) (any, *apiError) {
 	if !ok {
 		return nil, notFound("subscription", r.PathValue("id"))
 	}
+	if s.Status == "canceled" {
+		return nil, invalid("This subscription has already been canceled.")
+	}
 	s.Status = "canceled"
 	f.emit("customer.subscription.deleted", f.subscriptionJSON(s))
 
 	return f.subscriptionJSON(s), nil
+}
+
+func (f *Fake) listInvoices(r *http.Request) (any, *apiError) {
+	data := []any{}
+	for i := len(f.invoices) - 1; i >= 0; i-- {
+		in := f.invoices[i]
+		if sub := r.Form.Get("subscription"); sub != "" && in.Subscription != sub {
+			continue
+		}
+		if status := r.Form.Get("status"); status != "" && status != "paid" {
+			continue
+		}
+		data = append(data, f.invoiceJSON(in, "paid"))
+	}
+
+	return list("/v1/invoices", data), nil
+}
+
+func (f *Fake) listInvoicePayments(r *http.Request) (any, *apiError) {
+	data := []any{}
+	for _, in := range f.invoices {
+		if in.ID != r.Form.Get("invoice") {
+			continue
+		}
+		data = append(data, map[string]any{"id": "inpay_" + in.ID, "object": "invoice_payment", "invoice": in.ID,
+			"amount_paid": in.Amount, "currency": in.Currency, "status": "paid", "is_default": true,
+			"payment": map[string]any{"type": "payment_intent", "payment_intent": in.PaymentIntent}})
+	}
+
+	return list("/v1/invoice_payments", data), nil
+}
+
+func (f *Fake) createRefund(r *http.Request) (any, *apiError) {
+	pi := r.Form.Get("payment_intent")
+	for _, in := range f.invoices {
+		if in.PaymentIntent != pi || pi == "" {
+			continue
+		}
+		if in.Refunded {
+			return nil, &apiError{status: http.StatusBadRequest, kind: "invalid_request_error", code: "charge_already_refunded",
+				message: fmt.Sprintf("Charge for %s has already been refunded.", pi)}
+		}
+		in.Refunded = true
+		refund := Refund{ID: f.id("re"), PaymentIntent: pi, Invoice: in.ID, Subscription: in.Subscription,
+			Amount: in.Amount, Currency: in.Currency, Reason: r.Form.Get("reason")}
+		f.refunds = append(f.refunds, refund)
+
+		return map[string]any{"id": refund.ID, "object": "refund", "amount": refund.Amount, "currency": refund.Currency,
+			"payment_intent": pi, "reason": refund.Reason, "status": "succeeded"}, nil
+	}
+
+	return nil, notFound("payment_intent", pi)
 }
 
 func (f *Fake) subscriptionJSON(s *subscription) map[string]any {
@@ -428,6 +781,9 @@ func (f *Fake) Complete(sessionID string) (string, error) {
 	if s.Completed {
 		return s.Subscription, nil
 	}
+	if !f.open(s) {
+		return "", fmt.Errorf("checkout session %s has expired", sessionID)
+	}
 	now := f.now()
 	sub := &subscription{ID: f.id("sub"), Customer: s.Customer, Price: s.Price, Status: "active", Created: now,
 		PeriodEnd: f.periodEnd(s.Price, now)}
@@ -436,7 +792,7 @@ func (f *Fake) Complete(sessionID string) (string, error) {
 	f.emit("checkout.session.completed", map[string]any{"id": s.ID, "object": "checkout.session", "mode": "subscription",
 		"customer": s.Customer, "client_reference_id": s.ClientReferenceID, "subscription": sub.ID, "status": "complete"})
 	f.emit("customer.subscription.created", f.subscriptionJSON(sub))
-	f.emit("invoice.paid", f.invoiceJSON(sub, "paid"))
+	f.emit("invoice.paid", f.invoiceJSON(f.charge(sub), "paid"))
 
 	return sub.ID, nil
 }
@@ -463,9 +819,20 @@ func (f *Fake) periodEnd(priceID string, from time.Time) time.Time {
 	return from.AddDate(0, 1, 0)
 }
 
-func (f *Fake) invoiceJSON(s *subscription, status string) map[string]any {
-	return map[string]any{"id": f.id("in"), "object": "invoice", "customer": s.Customer, "status": status,
-		"parent": map[string]any{"type": "subscription_details", "subscription_details": map[string]any{"subscription": s.ID}}}
+// charge makes the paid invoice of a subscription's period.
+func (f *Fake) charge(s *subscription) *invoice {
+	p := f.prices[s.Price]
+	in := &invoice{ID: f.id("in"), Subscription: s.ID, Customer: s.Customer, Amount: p.Amount, Currency: p.Currency,
+		PaymentIntent: f.id("pi")}
+	f.invoices = append(f.invoices, in)
+
+	return in
+}
+
+func (f *Fake) invoiceJSON(in *invoice, status string) map[string]any {
+	return map[string]any{"id": in.ID, "object": "invoice", "customer": in.Customer, "status": status,
+		"currency": in.Currency, "amount_paid": in.Amount,
+		"parent": map[string]any{"type": "subscription_details", "subscription_details": map[string]any{"subscription": in.Subscription}}}
 }
 
 // FailPayment makes the subscription's renewal fail: past_due, while
@@ -473,7 +840,9 @@ func (f *Fake) invoiceJSON(s *subscription, status string) map[string]any {
 func (f *Fake) FailPayment(subscriptionID string) error {
 	return f.change(subscriptionID, func(s *subscription) {
 		s.Status = "past_due"
-		f.emit("invoice.payment_failed", f.invoiceJSON(s, "open"))
+		p := f.prices[s.Price]
+		f.emit("invoice.payment_failed", f.invoiceJSON(&invoice{ID: f.id("in"), Subscription: s.ID, Customer: s.Customer,
+			Currency: p.Currency}, "open"))
 		f.emit("customer.subscription.updated", f.subscriptionJSON(s))
 	})
 }
@@ -505,7 +874,7 @@ func (f *Fake) EndPeriod(subscriptionID string) error {
 		}
 		s.PeriodEnd = f.periodEnd(s.Price, s.PeriodEnd)
 		s.Status = "active"
-		f.emit("invoice.paid", f.invoiceJSON(s, "paid"))
+		f.emit("invoice.paid", f.invoiceJSON(f.charge(s), "paid"))
 		f.emit("customer.subscription.updated", f.subscriptionJSON(s))
 	})
 }
@@ -516,6 +885,15 @@ func (f *Fake) CancelAtPeriodEnd(subscriptionID string) error {
 	return f.change(subscriptionID, func(s *subscription) {
 		s.CancelAtPeriodEnd = true
 		f.emit("customer.subscription.updated", f.subscriptionJSON(s))
+	})
+}
+
+// Pause pauses the subscription, as the dashboard does for a trial that
+// ends without a payment method.
+func (f *Fake) Pause(subscriptionID string) error {
+	return f.change(subscriptionID, func(s *subscription) {
+		s.Status = "paused"
+		f.emit("customer.subscription.paused", f.subscriptionJSON(s))
 	})
 }
 

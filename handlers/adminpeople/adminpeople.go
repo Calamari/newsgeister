@@ -5,6 +5,7 @@ package adminpeople
 
 import (
 	"context"
+	"strconv"
 
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
@@ -20,7 +21,9 @@ const pageSize = 50
 type Filter struct {
 	Handle string `json:"handle"`
 	Paid   bool   `json:"paid"`
-	Page   string `json:"page"`
+	// After is the id the page starts after (keyset paging, newest
+	// first); empty for the first page.
+	After string `json:"after"`
 }
 
 // Person is a row of the list.
@@ -31,10 +34,13 @@ type Person struct {
 
 func Index(r *web.Request) *web.Response {
 	q, _ := r.Query[Filter]()
-	page := domain.PageNumber(q.Page, 1000)
+	after, err := strconv.ParseInt(q.After, 10, 64)
+	if err != nil || after < 0 {
+		after = 0
+	}
 	handle := domain.NormalizeHandle(q.Handle)
 	st := services.From(r).Store
-	rows, err := st.BillingPeople(r, handle, q.Paid, pageSize+1, (page-1)*pageSize)
+	rows, err := st.BillingPeople(r, handle, q.Paid, after, pageSize+1)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -42,11 +48,16 @@ func Index(r *web.Request) *web.Response {
 	for _, p := range rows[:min(len(rows), pageSize)] {
 		people = append(people, Person{BillingPerson: p, DashboardURL: billing.CustomerDashboardURL(r, p.CustomerID)})
 	}
+	// The next page starts after the last person shown.
+	var next int64
+	if len(rows) > pageSize {
+		next = people[len(people)-1].ID
+	}
 
 	return inertia.Render("Admin/People/Index", inertia.Props{
 		"people":  people,
-		"page":    page,
-		"more":    len(rows) > pageSize,
+		"after":   after,
+		"next":    next,
 		"handle":  handle,
 		"paid":    q.Paid,
 		"billing": billing.Enabled(r),
