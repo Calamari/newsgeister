@@ -6,7 +6,7 @@ RUN := scripts/run.sh
 
 .DEFAULT_GOAL := help
 .PHONY: help setup start laya stop logs psql dev web components mollie-fake worker fetcher scheduler fetch-once scoring \
-	score-backfill eval migrate migrate-fresh db-reset seed seed-social test lint check-internal build
+	score-backfill eval digest-preview migrate migrate-fresh db-reset seed seed-social test lint check-internal build
 
 help: ## List the make targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -47,14 +47,14 @@ components: ## Build assets, start the web server and print the component librar
 mollie-fake: ## Run a fake Mollie for trying billing without a key (docs/how-to/billing.md)
 	go run ./cmd/molliefake
 
-worker: ## Run the queue worker on every queue (mail, billing, discovery, reading, agent, ingest, scoring) and the agent worker
+worker: ## Run the queue worker on every queue (mail, billing, digest, discovery, reading, agent, ingest, scoring) and the agent worker
 	go build -o storage/framework/worker ./cmd/worker
 	$(RUN) worker scripts/workers.sh storage/framework/worker
 
 fetcher: ## Run the feed fetcher: polls due sources until stopped
 	$(RUN) fetcher go run ./cmd/fetcher
 
-scheduler: ## Run the scheduler (raw HTML pruning, re-queueing items whose job was lost)
+scheduler: ## Run the scheduler (morning digests every minute, raw HTML pruning, re-queueing items whose job was lost)
 	$(RUN) scheduler go run . schedule:work
 
 fetch-once: ## Fetch every due source once, queue new items, then exit
@@ -76,6 +76,10 @@ migrate-fresh: ## Drop all tables and run every migration (dev data is lost)
 	go run . migrate:fresh
 
 db-reset: migrate-fresh ## Same as migrate-fresh
+
+digest-preview: ## Send a person's morning digest now through the log mailer, recording nothing (handle=mara [language=de])
+	@test -n "$(handle)" || { echo "usage: make digest-preview handle=mara [language=de]"; exit 1; }
+	go run . digest:preview $(if $(language),--language=$(language)) $(handle)
 
 seed: ## Load the seed sources (database/seeders/data/sources.json)
 	go run . db:seed sources
