@@ -16,6 +16,7 @@ import (
 	"app/internal/store"
 	"app/models"
 	"app/services"
+	"app/stream"
 )
 
 type Filter struct {
@@ -79,6 +80,9 @@ func Index(r *web.Request) *web.Response {
 	quickAnswers := []agent.QuickAnswer{}
 	if story != nil {
 		quickAnswers = agent.QuickAnswers
+		// The quick answers' proposals are simulated over stories read
+		// while the person chooses one.
+		stream.WarmSimulator(r, user, story.Labels)
 	}
 
 	return inertia.Render("Agent/Index", inertia.Props{

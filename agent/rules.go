@@ -142,15 +142,15 @@ func newLabelsFit(ctx context.Context, user *models.User, n int) error {
 }
 
 // simulator simulates the rules of one answer over the last 7 days, reading
-// the stories once (stream.Simulator), from its first rule on.
+// the stories once (stream.Simulator), from its first rule on, or using
+// the person's shared simulator (stream.SharedSimulator).
 type simulator struct {
 	sim *stream.Simulator
 }
 
 func (s *simulator) simulate(ctx context.Context, user *models.User, r rules.Rule) (rank.Effect, error) {
 	if s.sim == nil {
-		now := date.Now(ctx)
-		sim, err := stream.NewSimulator(ctx, user, 0, now.Add(-stream.SimulationWindow), now)
+		sim, err := stream.SharedSimulator(ctx, user)
 		if err != nil {
 			return rank.Effect{}, err
 		}

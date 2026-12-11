@@ -68,6 +68,9 @@ type Stream struct {
 	// TasteModel is the embedding model the taste is compared in, empty
 	// when the configured model can't be cut to 256 dimensions.
 	TasteModel string
+	// SimulationTTL is how long the agent's simulations of rules share
+	// the stories they read (stream.SharedSimulator); 0 shares nothing.
+	SimulationTTL time.Duration
 }
 
 // Sweeper holds the settings of the job that re-queues items whose job was
@@ -186,8 +189,9 @@ func New(env *config.Env, app *laravel.App) Services {
 			RegistrationOpen: env.Bool("REGISTRATION_OPEN", true),
 		},
 		Stream: Stream{
-			Window:     time.Duration(env.Int("STREAM_WINDOW_DAYS", 3)) * 24 * time.Hour,
-			TasteModel: tasteModel(models.Config),
+			Window:        time.Duration(env.Int("STREAM_WINDOW_DAYS", 3)) * 24 * time.Hour,
+			TasteModel:    tasteModel(models.Config),
+			SimulationTTL: duration("STREAM_SIMULATION_TTL", 2*time.Minute),
 		},
 	}
 }

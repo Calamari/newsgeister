@@ -17,6 +17,7 @@ import (
 	"app/database/factories"
 	"app/jobs"
 	"app/models"
+	"app/services"
 	"app/tests"
 )
 
@@ -95,7 +96,15 @@ func proposalTitled(t *testing.T, m agentMessage, title string) int {
 }
 
 func TestAQuickAnswerRuleChangesTheStreamExactlyAsSimulated(t *testing.T) {
+	t.Run("each simulation reads the stories", func(t *testing.T) { quickAnswerAsSimulated(t, 0) })
+	// The agent page warms a simulator that the quick answers share until
+	// a rule changes.
+	t.Run("shared simulations", func(t *testing.T) { quickAnswerAsSimulated(t, time.Minute) })
+}
+
+func quickAnswerAsSimulated(t *testing.T, share time.Duration) {
 	client := tests.New(t)
+	services.From(client.Context()).Stream.SimulationTTL = share
 	user := client.Create(factories.User)
 	bote, loop := streamSource(t, client, "Stadtbote"), streamSource(t, client, "LifeLoop")
 	follow(t, client, user.ID, bote, "filter")
@@ -115,6 +124,7 @@ func TestAQuickAnswerRuleChangesTheStreamExactlyAsSimulated(t *testing.T) {
 	addStory(t, client, fixtureStory{Source: loop, Title: "Loop thin", Facts: 5, Hype: 95, AI: 5})
 	reader := client.ActingAs(&user)
 	before := reader.Get("/stream").AssertOK().Prop[int]("total")
+	reader.Get(fmt.Sprintf("/agent?item=%d", target)).AssertOK()
 
 	answer := quickAnswer(t, client, reader, user.ID, target, "hype")
 	hide := proposalTitled(t, answer, "Hide hype above 70 from LifeLoop")

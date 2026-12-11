@@ -19,6 +19,7 @@ import (
 	"app/jobs"
 	"app/models"
 	"app/services"
+	"app/stream"
 )
 
 // Jobs are the agent's queued jobs, for the app's job list.
@@ -320,6 +321,12 @@ func answer(ctx context.Context, user *models.User, conversation store.Conversat
 		}
 	}
 	route := svc.AI.Config.Tasks[ai.TaskAgent]
+	// The stories for the proposals are read while the model thinks.
+	var labels []string
+	if story != nil {
+		labels = story.Labels
+	}
+	stream.WarmSimulator(ctx, user, labels)
 
 	return agent.Reply(ctx, history, tools{user: user, story: story, maxChars: route.Int("max_chars", 6000), sim: &simulator{}})
 }

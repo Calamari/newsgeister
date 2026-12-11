@@ -33,9 +33,11 @@ var env = map[string]string{
 	"SIGNALS_SHADOW_SCORER":         "auto",
 	"SIGNALS_SHADOW_SHARE":          "0",
 	"INGEST_HOST_DELAY":             "0s",
-	"MAIL_MAILER":                   "log",
-	"OTEL_SDK_DISABLED":             "true",
-	"QUEUE_CONNECTION":              "sync",
+	// Simulations read the stories again each time, as tests add them.
+	"STREAM_SIMULATION_TTL": "0s",
+	"MAIL_MAILER":           "log",
+	"OTEL_SDK_DISABLED":     "true",
+	"QUEUE_CONNECTION":      "sync",
 	// Raw HTML goes to a faked local disk, so tests need no S3.
 	"RAW_HTML_DISK":  "local",
 	"SEARCH_ENGINE":  "database",
