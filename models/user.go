@@ -43,8 +43,8 @@ type User struct {
 	// DeletionRequestedAt is set when the person asked for their account
 	// to be deleted; the job that deletes it runs right away.
 	DeletionRequestedAt *time.Time `json:"-"`
-	CreatedAt         time.Time                `json:"-"`
-	UpdatedAt         time.Time                `json:"-"`
+	CreatedAt           time.Time  `json:"-"`
+	UpdatedAt           time.Time  `json:"-"`
 }
 
 func (u User) AuthIdentifier() string {

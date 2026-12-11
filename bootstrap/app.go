@@ -21,6 +21,7 @@ import (
 	"app/listeners"
 	"app/mailers"
 	"app/models"
+	"app/privacy"
 	"app/queues"
 	"app/resources"
 	"app/routes"
@@ -40,6 +41,7 @@ func Options() laravel.Options {
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 			m.Global.Append(security.For(cfg))
 			m.Web.Append(auth.Session[models.User]{})
+			m.Web.Append(privacy.Deleting{})
 			m.Web.Append(legal.Locale{})
 			m.Web.Append(legal.RequireTerms{Accepted: func(r *web.Request) (*string, bool) {
 				if u := models.CurrentUser(r); u != nil {

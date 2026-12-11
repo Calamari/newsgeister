@@ -48,7 +48,7 @@ components: ## Build assets, start the web server and print the component librar
 mollie-fake: ## Run a fake Mollie for trying billing without a key (docs/how-to/billing.md)
 	go run ./cmd/molliefake
 
-worker: ## Run the queue worker on every queue (mail, billing, digest, discovery, reading, agent, ingest, scoring) and the agent worker
+worker: ## Run the queue worker on every queue (mail, privacy, billing, digest, discovery, reading, agent, ingest, scoring) and the agent worker
 	go build -o storage/framework/worker ./cmd/worker
 	$(RUN) worker scripts/workers.sh storage/framework/worker
 

@@ -29,7 +29,7 @@ The worker takes `queue:work` options, e.g. `go run ./cmd/worker --concurrency=8
 - Duplicates: same canonical URL in the same source, or a simhash at most 3 bits from an item of the last 7 days that passed dedup. Texts under 50 words are never compared.
 - Feed entries older than 7 days (`INGEST_MAX_ENTRY_AGE`) are skipped, so a new source doesn't pull its whole archive.
 
-Raw HTML lives on the `RAW_HTML_DISK` disk (MinIO locally) under `raw/YYYY/MM/DD/<item_id>.html`. The `raw-html.prune` job deletes day folders older than `RAW_HTML_RETENTION_DAYS` every night at 03:17. Both scheduled jobs need the scheduler: `make scheduler` (`go run . schedule:work`).
+Raw HTML lives on the `RAW_HTML_DISK` disk (MinIO locally) under `raw/YYYY/MM/DD/<item_id>.html`. The daily purge (`privacy:prune`, 03:17, `docs/how-to/accounts.md`) deletes day folders older than `RAW_HTML_RETENTION_DAYS`. Both scheduled jobs need the scheduler: `make scheduler` (`go run . schedule:work`).
 
 ## Sources
 

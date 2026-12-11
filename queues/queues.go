@@ -17,16 +17,17 @@ import (
 	"app/billing"
 	"app/digest"
 	"app/jobs"
+	"app/privacy"
 	"app/social"
 )
 
 // Order is the queues in the order a worker takes them: account mail,
-// someone is waiting for it; Mollie's webhook calls; the morning digest;
+// someone is waiting for it; a data export or an account deletion; Mollie's webhook calls; the morning digest;
 // then jobs.Queues (discovery, reading, agent, ingest, then scoring).
-var Order = slices.Concat([]string{accounts.MailQueue, billing.Queue, digest.Queue}, jobs.Queues)
+var Order = slices.Concat([]string{accounts.MailQueue, privacy.Queue, billing.Queue, digest.Queue}, jobs.Queues)
 
 // Jobs are the app's job types, for laravel.Options.Jobs.
-var Jobs = slices.Concat(jobs.All, agent.Jobs, social.Jobs, billing.Jobs, digest.Jobs)
+var Jobs = slices.Concat(jobs.All, agent.Jobs, social.Jobs, billing.Jobs, digest.Jobs, privacy.Jobs)
 
 // defaultTimeout is the queue's timeout for a job without one of its own.
 const defaultTimeout = time.Minute
@@ -60,6 +61,7 @@ var timeouts = func() map[string]time.Duration {
 // ingest and catches up overnight.
 var waits = map[string]time.Duration{
 	accounts.MailQueue:      2 * time.Minute,
+	privacy.Queue:           5 * time.Minute,
 	billing.Queue:           5 * time.Minute,
 	digest.Queue:            30 * time.Minute,
 	jobs.QueueDiscovery:     2 * time.Minute,

@@ -64,11 +64,10 @@ func CheckHandle(ctx context.Context, handle string, userID int64) error {
 		return err
 	}
 	if !taken {
-		taken, err = db.Table("handle_reservations").
-			WhereEq("handle", handle).
-			WhereNe("user_id", userID).
-			Where("reserved_until", ">", date.Now(ctx)).
-			Exists(ctx)
+		// A deleted account's handle is reserved for no one (user_id null).
+		err = db.From(ctx).QueryRowContext(ctx, `select exists (select from handle_reservations
+			where handle = $1 and user_id is distinct from $2 and reserved_until > $3)`,
+			handle, userID, date.Now(ctx)).Scan(&taken)
 		if err != nil {
 			return err
 		}

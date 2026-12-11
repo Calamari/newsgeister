@@ -34,6 +34,7 @@ import (
 	"app/handlers/cancellations"
 	"app/handlers/checkouts"
 	"app/handlers/comments"
+	"app/handlers/deletions"
 	"app/handlers/devcomponents"
 	"app/handlers/devmail"
 	"app/handlers/digestlinks"
@@ -42,6 +43,7 @@ import (
 	"app/handlers/emailchanges"
 	"app/handlers/emailverifications"
 	"app/handlers/events"
+	"app/handlers/exports"
 	"app/handlers/friendrequests"
 	"app/handlers/friends"
 	"app/handlers/friendsearch"
@@ -168,6 +170,18 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/settings/email", emailchanges.Store).Name("email-changes.store").
 			Middleware(middleware.ThrottlePerMinute(5).WithBucket("email-change-requests"))
 		route.Get("/settings/email/confirmation", socialconfirmations.Create).Name("social-confirmations.create")
+
+		// "Download my data" and "Delete my account" (docs/how-to/accounts.md).
+		route.Post("/settings/exports", exports.Store).Name("exports.store").
+			Middleware(middleware.ThrottlePerMinute(5).WithBucket("exports"))
+		route.Get("/exports/{export}", exports.Show).Name("exports.show").
+			Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(30).WithBucket("export-downloads"))
+		route.Post("/settings/deletion", deletions.Store).Name("deletions.store").
+			Middleware(middleware.ThrottlePerMinute(5).WithBucket("deletions"))
+		route.Get("/settings/deletion/{user}/confirmation", deletions.Confirm).Name("deletions.confirmation").
+			Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(10).WithBucket("deletions"))
+		route.Post("/settings/deletion/{user}/confirmation", deletions.Destroy).Name("deletions.destroy").
+			Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(5).WithBucket("deletions"))
 		route.Get("/email/verify/{id}/{hash}", verifiedemails.Show).
 			Middleware(middleware.ThrottlePerMinute(6).WithBucket("verification-verify")).Name("verification.verify")
 
