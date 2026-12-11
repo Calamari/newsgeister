@@ -62,3 +62,21 @@ func TestAnUnsubscribeCodeNamesOnePerson(t *testing.T) {
 		t.Error("a swapped person passed")
 	}
 }
+
+// The last character of a 16-byte signature carries four unused bits; a
+// token that differs only there is another token, and refused.
+func TestATokenHasOneSpelling(t *testing.T) {
+	keys := KeysFrom([]byte("0123456789abcdef0123456789abcdef"))
+	token := keys.Token(Link{UserID: 2, ItemID: 1784, Expires: time.Unix(1_800_000_000, 0)})
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	last := strings.IndexByte(alphabet, token[len(token)-1])
+	for bit := range 4 {
+		altered := token[:len(token)-1] + string(alphabet[last^(1<<bit)])
+		if _, ok := keys.ParseToken(altered); ok {
+			t.Errorf("%q, altered in an unused bit, was accepted", altered)
+		}
+	}
+	if _, ok := keys.ParseToken(token); !ok {
+		t.Error("the token itself was refused")
+	}
+}

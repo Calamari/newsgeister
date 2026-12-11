@@ -108,7 +108,9 @@ func seal(key, payload []byte) string {
 }
 
 func open(key []byte, s string) ([]byte, bool) {
-	enc := base64.RawURLEncoding
+	// Strict: one spelling per token, so a link can't be altered in the
+	// unused bits of its last character and still count.
+	enc := base64.RawURLEncoding.Strict()
 	data, sig, ok := strings.Cut(s, ".")
 	if !ok || len(s) > 200 {
 		return nil, false
