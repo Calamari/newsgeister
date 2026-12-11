@@ -78,7 +78,7 @@ func queueBatch(ctx context.Context, now time.Time) (int, []Send, error) {
 			return err
 		}
 		claimed = len(due)
-		fresh, err := st.QueueDigests(ctx, due)
+		fresh, err := st.QueueDigests(ctx, now, due)
 		if err != nil {
 			return err
 		}

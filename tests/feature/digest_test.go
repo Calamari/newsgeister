@@ -515,6 +515,28 @@ func TestTheDigestFollowsTheLocalMorningAcrossDaylightSaving(t *testing.T) {
 	}
 }
 
+func TestDigestRunSendsOnceAtTheGivenTime(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	ana := newDigestReader(t, client, "ana")
+	readyStories(t, client, ana, manyStories(3)...)
+	turnOn(t, client, ana.ID, digest.Choice{})
+
+	// The app clock stays ten hours earlier: the digest queued at --at is
+	// not taken for one whose job got lost and queued a second time. The
+	// command sends in its own process; the queue keeps the job unrun.
+	queued := queuetest.New(client, queuetest.Only(digest.Send{}))
+	result := client.Command("digest:run --at=" + berlinMorning.Add(30*time.Second).Format(time.RFC3339)).AssertSuccessful()
+	if got := strings.Count(result.Stderr, "2026-12-10 (due 2026-12-10T06:00:00Z): sent"); got != 1 {
+		t.Errorf("sent %d times in the output:\n%s", got, result.Stderr)
+	}
+	queued.AssertPushedTimes[digest.Send](1)
+	emails.AssertSentTimes[digest.Email](1)
+	if s := digestSettings(t, client, ana.ID); !s.NextAt.Equal(berlinMorning.Add(24 * time.Hour)) {
+		t.Errorf("next %v", s.NextAt)
+	}
+}
+
 func TestStoryLinksRecordTheOpenOnlyWhenSignedAndInTime(t *testing.T) {
 	client := tests.New(t)
 	emails := mailtest.New(client)

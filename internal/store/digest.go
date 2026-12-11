@@ -202,9 +202,9 @@ type DigestSend struct {
 }
 
 // QueueDigests records the digests as queued (each due's UserID, Day and
-// At) and returns those that were new: a day that has one already (a
+// At) at now and returns those that were new: a day that has one already (a
 // second scheduler, an earlier run) is left as it is.
-func (s *Store) QueueDigests(ctx context.Context, due []DueDigest) ([]DueDigest, error) {
+func (s *Store) QueueDigests(ctx context.Context, now time.Time, due []DueDigest) ([]DueDigest, error) {
 	if len(due) == 0 {
 		return nil, nil
 	}
@@ -217,7 +217,7 @@ func (s *Store) QueueDigests(ctx context.Context, due []DueDigest) ([]DueDigest,
 		select q.user_id, q.day::date, q.at, 'queued', $4, $4
 		from unnest($1::bigint[], $2::text[], $3::timestamp[]) as q(user_id, day, at)
 		on conflict (user_id, local_date) do nothing
-		returning user_id, local_date::text`, users, days, ats, s.now(ctx).UTC())
+		returning user_id, local_date::text`, users, days, ats, now.UTC())
 	if err != nil {
 		return nil, err
 	}
