@@ -91,10 +91,22 @@ func SeeCombinedFeed(r Relation, plan domain.Plan) bool {
 }
 
 // SeePublicPage decides whether the viewer may open the owner's page of
-// recommendations, /@handle/recommends. Signed out it is open; signed in, a
-// block either way hides it.
-func SeePublicPage(r Relation) bool {
-	return !r.Hidden()
+// recommendations, /@handle/recommends: anyone, since signed out anyone
+// can. Across a block a signed-in viewer gets what someone signed out gets
+// (PublicView): a 404 would only tell them about the block.
+func SeePublicPage(Relation) bool {
+	return true
+}
+
+// PublicView is the relation the public page (and a report from it) is
+// shown with: across a block, the viewer's as if signed out, so they get the
+// public recommendations, without comments or summaries; otherwise theirs.
+func PublicView(r Relation) Relation {
+	if r.Hidden() {
+		return Relation{Owner: r.Owner}
+	}
+
+	return r
 }
 
 // ReadComments decides whether the viewer reads the comments on a

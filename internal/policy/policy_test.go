@@ -80,12 +80,42 @@ func TestPublicRecommendations(t *testing.T) {
 
 	check(t, "open the public page", want{
 		anonymous: true, stranger: true, friend: true, recipient: true, owner: true,
-		blocked: false, blocking: false, former: true,
+		blocked: true, blocking: true, former: true,
 	}, func(v viewer) bool {
 		return policy.SeePublicPage(relation(v))
 	})
 
 	// Signed-out visitors and strangers see title, source, date, link, note
+	check(t, "on the public page, see a public recommendation", want{
+		anonymous: true, stranger: true, friend: true, recipient: true, owner: true,
+		blocked: true, blocking: true, former: true,
+	}, func(v viewer) bool {
+		return policy.SeeRecommendation(policy.PublicView(relation(v)), recommendation(v, true))
+	})
+	check(t, "on the public page, see a recipients-only recommendation", want{
+		anonymous: false, stranger: false, friend: false, recipient: true, owner: true,
+		blocked: false, blocking: false, former: true,
+	}, func(v viewer) bool {
+		return policy.SeeRecommendation(policy.PublicView(relation(v)), recommendation(v, false))
+	})
+	check(t, "on the public page, read the comments of a public recommendation", want{
+		anonymous: false, stranger: false, friend: true, recipient: true, owner: true,
+		blocked: false, blocking: false, former: false,
+	}, func(v viewer) bool {
+		return policy.ReadComments(policy.PublicView(relation(v)), recommendation(v, true))
+	})
+	check(t, "on the public page, see the summary of a public recommendation", want{
+		anonymous: false, stranger: false, friend: true, recipient: true, owner: true,
+		blocked: false, blocking: false, former: true,
+	}, func(v viewer) bool {
+		return policy.SeeStoryDetails(policy.PublicView(relation(v)), recommendation(v, true))
+	})
+	check(t, "on the public page, report the note of a public recommendation", want{
+		anonymous: true, stranger: true, friend: true, recipient: true, owner: false,
+		blocked: true, blocking: true, former: true,
+	}, func(v viewer) bool {
+		return policy.ReportNote(policy.PublicView(relation(v)), recommendation(v, true))
+	})
 	// and signals; the summary is for friends (and recipients, the owner).
 	check(t, "see the summary of a public recommendation", want{
 		anonymous: false, stranger: false, friend: true, recipient: true, owner: true,

@@ -69,14 +69,20 @@ func Show(r *web.Request) *web.Response {
 	if !social.Allow(r, found && policy.SeePublicPage(rel)) {
 		return web.Abort(http.StatusNotFound)
 	}
+	// Across a block, the page as someone signed out sees it.
+	view := policy.PublicView(rel)
+	cardsFor := user
+	if view.Anonymous() {
+		cardsFor = nil
+	}
 
-	rows, err := st.PersonsRecommendations(r, viewer, owner, PerPage+1, (page-1)*PerPage)
+	rows, err := st.PersonsRecommendations(r, view.Viewer, owner, PerPage+1, (page-1)*PerPage)
 	if err != nil {
 		return web.Fail(err)
 	}
 	more := len(rows) > PerPage && page < LastPage
 	rows = rows[:min(len(rows), PerPage)]
-	cards, err := social.Cards(r, user, rows, social.ListPage)
+	cards, err := social.Cards(r, cardsFor, rows, social.ListPage)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -92,8 +98,12 @@ func Show(r *web.Request) *web.Response {
 		"more":        more,
 		"publicCount": publicCount,
 		"self":        rel.Self(),
-		"friends":     rel.Friends,
+		"friends":     view.Friends,
 		"signedIn":    user != nil,
+		// The viewer's own side of a block: they may undo theirs. Being
+		// blocked shows nothing; the page looks as it does to a stranger.
+		"blocking": rel.Blocking && !rel.Self(),
+		"hidden":   rel.Hidden(),
 	}
 
 	return inertia.Render("Recommendations/Show", props).WithHeader("X-Robots-Tag", "noindex, nofollow")

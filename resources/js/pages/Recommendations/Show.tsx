@@ -20,15 +20,30 @@ interface Props {
     self: boolean;
     friends: boolean;
     signedIn: boolean;
+    /** The viewer blocked this person (they may unblock). */
+    blocking: boolean;
+    /** A block either way: the page shows as it does signed out. */
+    hidden: boolean;
 }
 
 /**
  * A person's page of recommendations, /@handle/recommends. Signed out and
  * for strangers: their public recommendations with the public face of each
- * story. Friends and recipients see the full tile and the comments. Never
- * indexed.
+ * story. Friends and recipients see the full tile and the comments. Across
+ * a block, the page as someone signed out sees it. Never indexed.
  */
-export default function Show({ handle, cards, page, more, publicCount, self, friends, signedIn }: Props) {
+export default function Show({
+    handle,
+    cards,
+    page,
+    more,
+    publicCount,
+    self,
+    friends,
+    signedIn,
+    blocking,
+    hidden,
+}: Props) {
     const [reporting, setReporting] = useState<{ recommendationId: number; commentId?: number } | null>(null);
     const [recommending, setRecommending] = useState<number | null>(null);
     const title = `@${handle} recommends`;
@@ -48,7 +63,11 @@ export default function Show({ handle, cards, page, more, publicCount, self, fri
                 title={title}
                 subtitle={subtitle}
                 actions={
-                    signedIn && !self ? (
+                    signedIn && blocking ? (
+                        <Button onClick={() => router.delete(`/blocks/${handle}`, { preserveScroll: true })}>
+                            Unblock
+                        </Button>
+                    ) : signedIn && !self ? (
                         <div className="app-buttons">
                             {friends ? (
                                 <Button
@@ -99,7 +118,7 @@ export default function Show({ handle, cards, page, more, publicCount, self, fri
                         rec={rec}
                         context="page"
                         onReport={setReporting}
-                        onRecommend={signedIn ? setRecommending : undefined}
+                        onRecommend={signedIn && !hidden ? setRecommending : undefined}
                     />
                 ))
             )}
@@ -116,7 +135,7 @@ export default function Show({ handle, cards, page, more, publicCount, self, fri
                 </p>
             )}
             <ReportDialog target={reporting} onClose={() => setReporting(null)} />
-            {signedIn && <RecommendDialog itemId={recommending} onClose={() => setRecommending(null)} />}
+            {signedIn && !hidden && <RecommendDialog itemId={recommending} onClose={() => setRecommending(null)} />}
         </>
     );
 

@@ -61,7 +61,8 @@ func Store(r *web.Request) *web.Response {
 	var commentID *int64
 	allowed := found
 	if form.CommentID == 0 {
-		allowed = allowed && row.Note != "" && policy.ReportNote(row.Relation, row.Policy())
+		// As the public page shows it: across a block, as signed out.
+		allowed = allowed && row.Note != "" && policy.ReportNote(policy.PublicView(row.Relation), row.Policy())
 	} else {
 		comment, ok, err := st.Comment(r, form.CommentID)
 		if err != nil {

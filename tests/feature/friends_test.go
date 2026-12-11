@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 
+	"app/social"
 	"app/tests"
 )
 
@@ -103,12 +105,25 @@ func TestBlockingHidesBothPeopleEverywhere(t *testing.T) {
 		if as.name == "mara" {
 			viewer = asMara
 		}
-		viewer.Get("/@" + as.who + "/recommends").AssertNotFound()
+		// The page opens as it does signed out: a 404 would tell them
+		// about the block.
+		page := viewer.Get("/@"+as.who+"/recommends").AssertOK().AssertProp("hidden", true).
+			AssertProp("blocking", as.name == "jonas").AssertProp("friends", false)
+		signedOut := client.Get("/@" + as.who + "/recommends").Prop[[]social.Card]("cards")
+		if got := page.Prop[[]social.Card]("cards"); !reflect.DeepEqual(got, signedOut) {
+			t.Errorf("%s sees %+v on /@%s/recommends across the block, signed out shows %+v", as.name, got, as.who, signedOut)
+		}
 		found := viewer.GetJSON("/friends/search?q=" + as.who[:3]).AssertOK().JSON[searchResults]()
 		if len(found.Results) != 0 {
 			t.Errorf("%s finds %v across the block", as.name, found.Results)
 		}
 		viewer.Get("/friends").AssertProp("friends.total", 0.0)
+	}
+	// Mara's public recommendation shows to Jonas as to anyone signed out:
+	// no summary, no comments.
+	if cards := asJonas.Get("/@mara/recommends").Prop[[]social.Card]("cards"); len(cards) != 1 ||
+		cards[0].Story != nil || cards[0].Item == nil || cards[0].Comments != nil || cards[0].CanComment {
+		t.Errorf("Jonas sees Mara's page across the block as %+v, want the signed-out view", cards)
 	}
 	// Jonas's inbox no longer shows Mara's recommendation, nor its count.
 	asJonas.Get("/friends").AssertProp("inbox", []any{}).AssertProp("friendsUnread", 0.0)
