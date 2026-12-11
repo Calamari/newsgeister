@@ -88,7 +88,18 @@ This sandbox: 4 cores, Postgres 17 + pgvector in Docker, each benchmark on a dat
 
 **Label backfill**: fake keyword labeller, 2,000 stories: 584–677 stories/s (database writes dominate). **Laya as labeller** (one real measurement, 15 labels per call, 20 real articles of the dev database, while other benchmarks ran): p50 7.4 s, p95 34.9 s per article. Laya is far too slow for the labels task on this CPU; its labels are stored only anyway.
 
-**Stats** (`TestStatsBenchmark`): STATS_PLACEHOLDER
+**Stats** (`TestStatsBenchmark`, seeded in 54 s): 50 sources with 30 stories a day for a year (547,500 ready items, scored), a heavy reader following all 50 for a year with **2,025,750 events** and 4,000 votes, and 1,000 more people following 30 sources each for 40 days. The first rollup (a year, everyone) took 5 min and wrote 1,138,425 rows.
+
+| | p50 | p95 |
+| --- | --- | --- |
+| **`GET /stats?period=7d`** (heavy reader, HTTP, Inertia, 60 runs) | **56 ms** | **77 ms** |
+| **`GET /stats?period=30d`** | **58 ms** | **71 ms** |
+| **`GET /stats?period=all`** (a year of rollups) | **127 ms** | **150 ms** |
+| Live query of today, heavy reader (in process) | 81 ms | 97 ms |
+| Rolled-up rows: 7 / 30 / 400 days | 1.5 / 4.8 / 67 ms | 6 / 6 / 80 ms |
+| Rollup of one day for 1,001 people (28,045 rows, the job's unit of work) | 5.8 s | 6.0 s |
+
+All within the 200 ms target. The live query fell from 143/244 ms to 81/97 ms by an index-friendly lower bound on arrivals, votes looked up by item, and JIT off (decision 15).
 
 ## What the product owner should look at
 

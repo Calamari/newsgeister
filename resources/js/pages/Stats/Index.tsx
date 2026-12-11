@@ -199,17 +199,19 @@ export default function Index({
             <div className="app-columns">
                 <Card>
                     <CardHeading>Signals of what you read and of all arrivals</CardHeading>
-                    {compared.length > 0 ? (
-                        <SignalCompare
-                            rows={compared.map((s) => ({ signal: s.signal, value: s.read, reference: s.arrived }))}
-                        />
-                    ) : (
-                        <p className="body ng-soft">No scored story that you read yet in this period.</p>
-                    )}
-                    <p className="meta ng-muted">
-                        Averages over the {n(scored)} scored stories that arrived and the {n(readScored)} of them you
-                        read. AI counts only where a language model gave it with enough confidence.
-                    </p>
+                    <div className="app-stack">
+                        {compared.length > 0 ? (
+                            <SignalCompare
+                                rows={compared.map((s) => ({ signal: s.signal, value: s.read, reference: s.arrived }))}
+                            />
+                        ) : (
+                            <p className="body ng-soft">No scored story that you read yet in this period.</p>
+                        )}
+                        <p className="meta ng-muted">
+                            Averages over the {n(scored)} scored stories that arrived and the {n(readScored)} of them
+                            you read. AI counts only where a language model gave it with enough confidence.
+                        </p>
+                    </div>
                 </Card>
                 <Card>
                     <CardHeading>What your votes taught the filter</CardHeading>
