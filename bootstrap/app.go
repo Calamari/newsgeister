@@ -13,10 +13,12 @@ import (
 	"go.laravel.com/web"
 
 	"app/agent"
+	"app/billing"
 	"app/commands"
 	"app/database/migrations"
 	"app/database/schema"
 	"app/database/seeders"
+	"app/internal/domain"
 	"app/jobs"
 	"app/listeners"
 	"app/models"
@@ -32,6 +34,7 @@ func Options() laravel.Options {
 			Web:      routes.Web,
 			API:      routes.API,
 			Channels: routes.Channels,
+			Bare:     routes.Webhooks,
 			Health:   "/up",
 		},
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
@@ -55,11 +58,15 @@ func Options() laravel.Options {
 		Commands:  commands.All,
 		Schedule:  commands.Schedule,
 		Listeners: listeners.All,
-		Jobs:      slices.Concat(jobs.All, agent.Jobs, social.Jobs),
+		Jobs:      slices.Concat(jobs.All, agent.Jobs, social.Jobs, billing.Jobs),
 
 		Services: laravel.BuildServices(services.New),
 		Register: func(app *laravel.Registrar) error {
-			return errors.Join(services.CheckEmailKey(app.Env(), app.Config().App), services.CheckQueue(app.Config()))
+			return errors.Join(
+				services.CheckEmailKey(app.Env(), app.Config().App),
+				services.CheckQueue(app.Config()),
+				services.CheckBilling(app.Env(), app.Config().App),
+			)
 		},
 	}
 }
@@ -70,13 +77,16 @@ type sharedUser struct {
 	ID      int64  `json:"id"`
 	Handle  string `json:"handle"`
 	IsAdmin bool   `json:"isAdmin"`
+	// Paid hides the Upgrade link; what the plan allows is checked on the
+	// server, never from this.
+	Paid bool `json:"paid"`
 }
 
 func share(r *web.Request) (inertia.Props, error) {
 	var user *sharedUser
 	unread := 0
 	if u := models.CurrentUser(r); u != nil {
-		user = &sharedUser{ID: u.ID, Handle: u.Handle, IsAdmin: u.IsAdmin}
+		user = &sharedUser{ID: u.ID, Handle: u.Handle, IsAdmin: u.IsAdmin, Paid: u.CurrentPlan() == domain.PlanPaid}
 		if u.HasVerifiedEmail() {
 			// The count beside Friends in the navigation.
 			n, err := services.From(r).Store.UnreadCount(r, u.ID)

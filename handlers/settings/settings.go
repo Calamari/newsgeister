@@ -12,6 +12,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/accounts"
+	"app/billing"
 	"app/internal/domain"
 	"app/internal/store"
 	"app/models"
@@ -30,6 +31,8 @@ type Form struct {
 	// RecommendPublic is the recommend dialog's default on the paid plan;
 	// left out, it stays as it was.
 	RecommendPublic *bool `json:"recommendPublic"`
+	// Presentation is the stream style; left out, it stays as it was.
+	Presentation string `json:"presentation"`
 }
 
 func (f *Form) Rules() validation.Rules {
@@ -45,12 +48,24 @@ func (f *Form) Rules() validation.Rules {
 		rule.Field(&f.AIMax, rule.Required, rule.Between(1, 100)),
 		rule.Field(&f.SummaryLanguage, rule.Required, rule.In(languages...)),
 		rule.Field(&f.SummaryLength, rule.Required, rule.In(domain.SummaryWhatOnly)),
+		rule.Field(&f.Presentation, rule.In(presentations()...)),
 	)
+}
+
+func presentations() []string {
+	names := make([]string, len(domain.Presentations))
+	for i, p := range domain.Presentations {
+		names[i] = string(p)
+	}
+
+	return names
 }
 
 func Show(r *web.Request) *web.Response {
 	user := models.CurrentUser(r)
 	s := user.StreamSettings()
+	entitled := user.Entitlements(r)
+	caps := services.From(r).Agent.Caps
 
 	return inertia.Render("Settings/Show", inertia.Props{
 		"email":        user.Email,
@@ -65,9 +80,22 @@ func Show(r *web.Request) *web.Response {
 			SummaryLanguage:   s.SummaryLanguage,
 			SummaryLength:     s.SummaryLength,
 			RecommendPublic:   new(!s.RecommendPrivate),
+			Presentation:      string(s.Presentation),
 		},
 		"languages": domain.SummaryLanguages,
 		"plan":      user.CurrentPlan(),
+		// What each plan includes, for the plan box and the locked options.
+		"entitlements": map[string]any{
+			"recipientsOnly": entitled.RecipientsOnly,
+			"friendsFeed":    entitled.FriendsFeed,
+			"presentations":  entitled.Presentations,
+			"agentMessages":  entitled.AgentMessagesPerDay,
+		},
+		"agentCaps":    map[string]int{"free": caps.Free, "paid": caps.Paid},
+		"presentation": entitled.Presentation(s.Presentation),
+		"billing": func(ctx context.Context) (billing.View, error) {
+			return billing.ViewFor(ctx, user)
+		},
 		"blocked": func(ctx context.Context) ([]store.Person, error) {
 			return services.From(ctx).Store.Blocked(ctx, user.ID)
 		},
@@ -80,6 +108,18 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	user := models.CurrentUser(r)
+	current := user.StreamSettings()
+	// Kept as stored (empty until someone picks one) when the form leaves it out.
+	presentation := user.Settings.V.Presentation
+	if form.Presentation != "" {
+		chosen, _ := domain.ParsePresentation(form.Presentation)
+		// A style the plan doesn't include is refused, unless it is the
+		// choice kept from an earlier paid plan, sent back unchanged.
+		if chosen != current.Presentation && !user.Entitlements(r).AllowsPresentation(chosen) {
+			return web.Invalid("presentation", "This presentation style comes with the paid plan.")
+		}
+		presentation = chosen
+	}
 
 	err = db.Transaction(r, func(ctx context.Context) error {
 		if err := accounts.Rename(ctx, user, form.Handle); err != nil {
@@ -93,7 +133,8 @@ func Update(r *web.Request) *web.Response {
 			HideWhyOnSmallTiles: !form.ShowWhyEverywhere,
 			SummaryLanguage:     form.SummaryLanguage,
 			SummaryLength:       form.SummaryLength,
-			RecommendPrivate:    user.StreamSettings().RecommendPrivate,
+			RecommendPrivate:    current.RecommendPrivate,
+			Presentation:        presentation,
 		}
 		if form.RecommendPublic != nil {
 			settings.RecommendPrivate = !*form.RecommendPublic

@@ -17,13 +17,17 @@ import (
 	"app/handlers/adminevalruns"
 	"app/handlers/adminlabelmerges"
 	"app/handlers/adminlabels"
+	"app/handlers/adminpeople"
 	"app/handlers/adminreports"
 	"app/handlers/adminsourcefetches"
 	"app/handlers/adminsources"
 	"app/handlers/agent"
 	"app/handlers/agentapplications"
 	"app/handlers/agentmessages"
+	"app/handlers/billingportals"
 	"app/handlers/blocks"
+	"app/handlers/cancellations"
+	"app/handlers/checkouts"
 	"app/handlers/comments"
 	"app/handlers/devcomponents"
 	"app/handlers/emailchanges"
@@ -179,6 +183,19 @@ func Web(route *routing.Router, cfg *config.Config) {
 			})
 			route.Get("/stats", stats.Index).Name("stats")
 
+			// Billing: the plan is never taken from the browser; these only
+			// send the person to Stripe or change their own subscription
+			// there, and the webhook sets the plan.
+			route.Post("/billing/checkout", checkouts.Store).Name("billing.checkout.store").
+				Middleware(middleware.ThrottlePerMinute(10).WithBucket("billing"))
+			route.Post("/billing/portal", billingportals.Store).Name("billing.portal.store").
+				Middleware(middleware.ThrottlePerMinute(10).WithBucket("billing"))
+			route.Get("/billing/cancel", cancellations.Create).Name("billing.cancellation.create")
+			route.Post("/billing/cancel", cancellations.Store).Name("billing.cancellation.store").
+				Middleware(middleware.ThrottlePerMinute(10).WithBucket("billing"))
+			route.Delete("/billing/cancel", cancellations.Destroy).Name("billing.cancellation.destroy").
+				Middleware(middleware.ThrottlePerMinute(10).WithBucket("billing"))
+
 			route.Get("/agent", agent.Index).Name("agent")
 			route.Post("/agent/messages", agentmessages.Store).Name("agent.messages.store").
 				Middleware(middleware.ThrottlePerMinute(20).WithBucket("agent-messages"))
@@ -211,6 +228,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Post("/labels/{label}/merges", adminlabelmerges.Store).Name("labels.merges.store")
 			route.Get("/reports", adminreports.Index).Name("reports.index")
 			route.Patch("/reports/{report}", adminreports.Update).Name("reports.update")
+			route.Get("/people", adminpeople.Index).Name("people.index")
 		})
 	})
 

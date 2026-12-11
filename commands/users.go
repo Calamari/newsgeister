@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 
@@ -10,6 +11,7 @@ import (
 	"go.laravel.com/db"
 
 	"app/internal/domain"
+	"app/services"
 )
 
 // MakeAdmin gives an account access to /admin, or takes it away with --revoke.
@@ -47,13 +49,22 @@ func (m *MakeAdmin) Run(ctx context.Context, c *console.Console) error {
 	return nil
 }
 
-// SetPlan puts an account on a plan. Billing comes later; until then this is
-// how a person gets the paid plan. Recommendations made earlier keep their
-// audience: going back to free doesn't make recipients-only ones public.
-type SetPlan struct{}
+// SetPlan puts an account on a plan by hand: for people without a Stripe
+// subscription (testing the paid features, a gift), and with --force over
+// one. Billing derives the plan from the subscription on its next event, so
+// a forced plan lasts until Stripe next reports on the subscription.
+// Recommendations made earlier keep their audience: going back to free
+// doesn't make recipients-only ones public.
+type SetPlan struct {
+	force bool
+}
 
 func (*SetPlan) Name() string        { return "users:plan" }
 func (*SetPlan) Description() string { return "Put an account on the free or the paid plan" }
+
+func (s *SetPlan) Flags(flags *flag.FlagSet) {
+	flags.BoolVar(&s.force, "force", false, "Change the plan even though the account has a Stripe subscription")
+}
 
 func (*SetPlan) Arguments() []laravel.Argument {
 	return []laravel.Argument{
@@ -62,18 +73,32 @@ func (*SetPlan) Arguments() []laravel.Argument {
 	}
 }
 
-func (*SetPlan) Run(ctx context.Context, c *console.Console) error {
+func (s *SetPlan) Run(ctx context.Context, c *console.Console) error {
 	handle := domain.NormalizeHandle(c.Args[0])
 	plan, ok := domain.ParsePlan(c.Args[1])
 	if !ok {
 		return fmt.Errorf("unknown plan %q: use free or paid", c.Args[1])
 	}
-	n, err := db.Table("users").WhereEq("handle", handle).Update(ctx, db.Values{"plan": string(plan)})
+	st := services.From(ctx).Store
+	id, err := db.Table("users").WhereEq("handle", handle).Value[int64](ctx, "id")
+	if _, missing := errors.AsType[*db.NotFoundError](err); missing {
+		return fmt.Errorf("no account has the handle @%s", handle)
+	}
 	if err != nil {
 		return err
 	}
-	if n == 0 {
-		return fmt.Errorf("no account has the handle @%s", handle)
+	live, err := st.HasLiveSubscription(ctx, id)
+	if err != nil {
+		return err
+	}
+	if live && !s.force {
+		return fmt.Errorf("@%s has a Stripe subscription, which sets their plan; change it in Stripe, or pass --force (it lasts until Stripe next reports on the subscription)", handle)
+	}
+	if _, err := st.SetPlan(ctx, id, plan); err != nil {
+		return err
+	}
+	if live {
+		c.Warnf("@%s has a Stripe subscription: its next event sets the plan again.", handle)
 	}
 	c.Successf("@%s is on the %s plan now.", handle, plan)
 
