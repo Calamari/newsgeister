@@ -71,26 +71,6 @@ func (f *Report) Rules() validation.Rules {
 	)
 }
 
-// Create shows the notice form; the location comes from the link that
-// opened it (the footer passes the page the person was on).
-func Create(r *web.Request) *web.Response {
-	q := r.URL.Query()
-	location := q.Get("location")
-	if !onSite(r, location) {
-		location = ""
-	}
-	var recommendation, comment int64
-	_, _ = fmt.Sscan(q.Get("recommendation"), &recommendation)
-	_, _ = fmt.Sscan(q.Get("comment"), &comment)
-
-	return inertia.Render("Reports/New", inertia.Props{
-		"location":         location,
-		"recommendationId": recommendation,
-		"commentId":        comment,
-		"signedIn":         models.CurrentUser(r) != nil,
-	})
-}
-
 func Store(r *web.Request) *web.Response {
 	form, err := social.Input[Report](r)
 	if err != nil {
@@ -109,7 +89,7 @@ func Store(r *web.Request) *web.Response {
 	if location == "" {
 		location = r.Header.Get("Referer")
 	}
-	if !onSite(r, location) {
+	if !OnSite(r, location) {
 		if form.Notice {
 			social.AllowOwn(r, true)
 			return web.Invalid("location", "Give the address of a page on NewsGeister.")
@@ -184,9 +164,9 @@ func Store(r *web.Request) *web.Response {
 	return web.Back()
 }
 
-// onSite reports whether location is an address on this app: on the host
+// OnSite reports whether location is an address on this app: on the host
 // the request came to, or on APP_URL's.
-func onSite(r *web.Request, location string) bool {
+func OnSite(r *web.Request, location string) bool {
 	if location == "" {
 		return false
 	}

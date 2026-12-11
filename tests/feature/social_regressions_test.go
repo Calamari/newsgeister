@@ -17,6 +17,7 @@ import (
 
 	"app/internal/store"
 	"app/models"
+	"app/moderation"
 	"app/services"
 	"app/social"
 	"app/tests"
@@ -421,7 +422,9 @@ func TestDeletingAReportedCommentKeepsTheReport(t *testing.T) {
 	if commentReport.Text != "abuse" || commentReport.Author != "jonas" || noteReport.Text != "My note" || noteReport.Author != "mara" {
 		t.Fatalf("reports = %+v, %+v", commentReport, noteReport)
 	}
-	admin.PatchJSON(fmt.Sprintf("/admin/reports/%d", commentReport.ID), map[string]any{"action": "hide"}).AssertRedirect("/admin/reports")
+	admin.PatchJSON(fmt.Sprintf("/admin/reports/%d", commentReport.ID), map[string]any{
+		"action": "hide", "basis": "terms", "ground": moderation.Grounds["terms"][1], "statement": "Abuse of another person.",
+	}).AssertRedirect("/admin/reports")
 
 	// The author deletes the hidden comment; the report stays, with its
 	// copy of the text.

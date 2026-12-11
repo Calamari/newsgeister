@@ -54,6 +54,7 @@ import (
 	"app/handlers/itemopens"
 	"app/handlers/legalpages"
 	"app/handlers/locales"
+	"app/handlers/notices"
 	"app/handlers/objections"
 	"app/handlers/optouts"
 	"app/handlers/passwordlinks"
@@ -106,19 +107,19 @@ func Web(route *routing.Router, cfg *config.Config) {
 		Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(6).WithBucket("email-changes")).
 		Name("email-changes.show")
 
-	// Social pages that work signed in or out. Every social route goes
-	// through social.Checked, which refuses an answer that didn't ask
-	// internal/policy (tests/feature/social_routes_test.go).
 	// The notice form (Art. 16 DSA) and the objection to a decision (Art.
 	// 20), signed in or out; the objection link is signed per report and
 	// party (docs/how-to/moderation.md).
-	route.Get("/reports/new", reports.Create).Name("reports.create").
+	route.Get("/reports/new", notices.Create).Name("reports.create").
 		Middleware(middleware.ThrottlePerMinute(60).WithBucket("report-form"))
 	route.Get("/reports/{report}/objection/{party}", objections.Show).Name("reports.objection.show").
 		Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(30).WithBucket("objections"))
 	route.Post("/reports/{report}/objection/{party}", objections.Store).Name("reports.objection.store").
 		Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(5).WithBucket("objections"))
 
+	// Social pages that work signed in or out. Every social route goes
+	// through social.Checked, which refuses an answer that didn't ask
+	// internal/policy (tests/feature/social_routes_test.go).
 	route.Middleware(social.Checked{}).Group(func(route *routing.Router) {
 		route.Post("/reports", reports.Store).Name("reports.store").
 			Middleware(middleware.ThrottlePerMinute(10).WithBucket("reports"))
