@@ -143,7 +143,7 @@ Without `ANTHROPIC_API_KEY` there are no summaries or translations: tiles show a
 - **Written messages to the agent only get a notice**: no Anthropic key (`NEWSGEISTER_ANTHROPIC_API_KEY` or `ANTHROPIC_API_KEY`), so there is no language model agent. Quick answers work without it.
 - **The agent's reply never comes** (the page keeps polling): nothing works the `agent` queue. `make worker` runs the agent worker and a worker for every queue; a worker with its own `--queue` list must include `agent`. A reply that takes longer than the job's timeout ends with a notice.
 - **Replies take a few seconds longer than the model**: the agent queue is worked by a worker that sleeps seconds between empty checks. Run the agent worker (`worker agent --sleep=250ms`, `docs/how-to/local-setup.md`).
-- **"You've sent the agent 20 messages today"**: the daily cap on messages to the language model (`AGENT_DAILY_MESSAGES`, UTC days). Quick answers don't count.
+- **"You've sent the agent 20 messages today"**: the daily cap on messages to the language model, by plan (`AGENT_DAILY_MESSAGES_FREE`, `AGENT_DAILY_MESSAGES_PAID`; UTC days). Quick answers don't count.
 - **A label rule matches nothing / "waits for labelling"**: there is no labeller without an Anthropic key (`LABELS_SCORER=auto`), so no story has trusted labels.
 - **New stories have no labels yet**: labelling runs after a story is ready, in its own job on the `labels` queue (`items.label`); a worker must work `labels`. Failures are logged as "Labelling failed; it is retried." and retried for six hours.
 - **A rule says "label … turned off: matches nothing"**: an admin turned the label off on /admin/labels. The stream leaves the rule out until the label is on again; turning it back on asks it of the last 7 days again.
@@ -170,4 +170,19 @@ Without `ANTHROPIC_API_KEY` there are no summaries or translations: tiles show a
 - **"That's the most … for 24 hours" or "You can send N more … for now"**: the daily limits count the last 24 hours, rolling (`docs/how-to/social.md` → Limits); wait until the oldest use is 24 hours old.
 - **`/@handle/recommends` answers 404**: no such handle. Across a block the page opens as it does signed out (public recommendations only), by design.
 - **The Friends link shows "99+"**: the unread count stops counting at 100.
-- **The Friends feed says it's for the paid plan**: `go run . users:plan <handle> paid` (`docs/how-to/social.md`).
+- **The Friends feed says it's for the paid plan**: `go run . users:plan <handle> paid` (`docs/how-to/social.md`), or subscribe (`docs/how-to/billing.md`).
+
+## Plans and billing
+
+- **Someone paid in Stripe but is still on Free in the app**: the plan only changes when the app hears from Stripe and has read the subscription back. Check in this order:
+  1. Is a worker working the `billing` queue? The webhook only queues `billing.sync`; `make worker` works it, a worker with its own `--queue` list must include `billing`. `select * from jobs where queue = 'billing'` shows waiting jobs, `failed_jobs` the failed ones (Stripe errors are retried for about 1.5 hours).
+  2. Did the event arrive? `select * from stripe_events order by received_at desc limit 10`. Nothing there: the endpoint URL or its events are wrong in the Stripe dashboard (Developers → Webhooks shows each delivery and the app's answer), or locally `stripe listen` isn't running. Answers `400` mean the signature didn't match: `STRIPE_WEBHOOK_SECRET` is from another endpoint (each endpoint, and each `stripe listen` session, has its own) or from the other mode. `404` means billing is off on that server (keys missing).
+  3. Is the customer the app's? The app only acts on customers it made in Checkout (`billing_customers`). "A Stripe event for a customer the app doesn't know was ignored" in the worker's log means the payment was made outside the app's Checkout (a payment link, a customer made by hand). Subscribe through Settings, or set the plan with `users:plan`.
+  4. Is the status one that gives Paid? `select status, cancel_at_period_end, current_period_end from billing_subscriptions where user_id = …`: `incomplete` (first payment not through) and `unpaid` are Free by design (`docs/how-to/billing.md`, Status → plan).
+  Events whose job was lost are processed again by the hourly `billing.check` (needs `make scheduler`), and paid subscriptions past their period end are read again from Stripe there too.
+- **Settings keeps saying "Finishing your upgrade…"**: the same causes as above; it keeps asking every 10 seconds and changes as soon as the plan is paid. The person can leave the page.
+- **Upgrade says "Coming soon" although keys are set**: billing needs all four of `STRIPE_SECRET`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_MONTHLY` and `STRIPE_PRICE_YEARLY`; with some missing it logs "Billing is off: … missing" at start. It also says "Coming soon" while the monthly price can't be read from Stripe ("Reading the prices from Stripe failed" in the log): a wrong price id, a price from the other mode, an archived or one-off price.
+- **The app stops at startup with `config: STRIPE_…`**: production refuses a half-done billing setup, `STRIPE_API_BASE`, and a key that isn't a Stripe secret or restricted key; outside production a live key is refused.
+- **Upgrade answers "Stripe didn't answer"**: the Stripe API call failed or took longer than `STRIPE_TIMEOUT`. With `STRIPE_TERMS_CONSENT=true` Stripe also refuses Checkout until a terms of service URL is set in its public details.
+- **`users:plan` says the account "has a Stripe subscription"**: Stripe sets that person's plan. Change it in Stripe, or pass `--force`, which lasts until Stripe next reports on the subscription.
+- **A paid person's stream still shows Mosaic tiles**: the style is in Settings → Presentation. On Free the stream always shows Mosaic; the chosen style comes back with Paid.
