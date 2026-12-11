@@ -15,7 +15,7 @@ import (
 	"go.laravel.com/httpclient"
 	"go.laravel.com/mail"
 
-	"app/internal/digest"
+	"app/internal/redact"
 )
 
 // Eusend sends through eusend's HTTP API (POST https://api.eusend.dev/emails,
@@ -110,7 +110,7 @@ func (t *Eusend) Send(ctx context.Context, email *mail.Email) error {
 		Body(data, "application/json").
 		Post(ctx, endpoint+"/emails")
 	if err != nil {
-		return fmt.Errorf("eusend: couldn't send the email: %s", digest.RedactAddresses(err.Error()))
+		return fmt.Errorf("eusend: couldn't send the email: %s", redact.Text(err.Error()))
 	}
 	if !res.Successful() {
 		var refusal struct {
@@ -123,7 +123,7 @@ func (t *Eusend) Send(ctx context.Context, email *mail.Email) error {
 			message = "no reason given"
 		}
 		return &mail.RejectedError{Provider: "eusend", Status: res.Status,
-			Err: fmt.Errorf("eusend: eusend refused the email with HTTP %d: %s", res.Status, digest.RedactAddresses(message))}
+			Err: fmt.Errorf("eusend: eusend refused the email with HTTP %d: %s", res.Status, redact.Text(message))}
 	}
 
 	return nil

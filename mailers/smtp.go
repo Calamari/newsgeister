@@ -19,7 +19,7 @@ import (
 	"go.laravel.com/mail"
 	"golang.org/x/net/idna"
 
-	"app/internal/digest"
+	"app/internal/redact"
 )
 
 // Encryption is how the connection to the SMTP server is protected.
@@ -304,7 +304,7 @@ func (e *smtpError) Permanent() bool {
 }
 
 func failure(step string, err error) error {
-	e := &smtpError{step: step, message: digest.RedactAddresses(err.Error())}
+	e := &smtpError{step: step, message: redact.Text(err.Error())}
 	var reply *textproto.Error
 	if errors.As(err, &reply) {
 		e.code = reply.Code
