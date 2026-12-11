@@ -21,7 +21,8 @@ import (
 //   - handle_reservations.user_id may be null: a deleted account's handle
 //     stays blocked for everyone (domain.RetainDeletedHandles).
 //   - reports gains what Art. 16 and 17 DSA ask of a notice and a
-//     decision, and report_events keeps each report's history.
+//     decision, and report_events keeps each report's history; a report
+//     may be of a page (target "page") with its location only.
 //   - items.tdm_reserved and sources.tdm_reserved_at: a text and data
 //     mining reservation (§ 44b UrhG, TDMRep) was found; the item's text
 //     isn't stored and no model reads it (ADR 0009).
@@ -81,6 +82,9 @@ func addLegalAndAccounts(ctx context.Context) error {
 			add column objection_outcome text check (objection_outcome in ('upheld', 'reversed')),
 			add column objection_decided_at timestamp(0) without time zone,
 			add column objection_decided_by bigint references users (id) on delete set null`,
+		// A notice may name a page only (a guest's report of a public page).
+		`alter table reports drop constraint reports_target_check,
+			add constraint reports_target_check check (target in ('note', 'comment', 'page'))`,
 		`create index reports_objection_decided_by_index on reports (objection_decided_by) where objection_decided_by is not null`,
 		`create index reports_objected_index on reports (objected_at) where objected_at is not null and objection_decided_at is null`,
 		`create index reports_handled_at_index on reports (handled_at) where handled_at is not null`,

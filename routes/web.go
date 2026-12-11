@@ -54,6 +54,7 @@ import (
 	"app/handlers/itemopens"
 	"app/handlers/legalpages"
 	"app/handlers/locales"
+	"app/handlers/objections"
 	"app/handlers/optouts"
 	"app/handlers/passwordlinks"
 	"app/handlers/passwordresets"
@@ -108,6 +109,16 @@ func Web(route *routing.Router, cfg *config.Config) {
 	// Social pages that work signed in or out. Every social route goes
 	// through social.Checked, which refuses an answer that didn't ask
 	// internal/policy (tests/feature/social_routes_test.go).
+	// The notice form (Art. 16 DSA) and the objection to a decision (Art.
+	// 20), signed in or out; the objection link is signed per report and
+	// party (docs/how-to/moderation.md).
+	route.Get("/reports/new", reports.Create).Name("reports.create").
+		Middleware(middleware.ThrottlePerMinute(60).WithBucket("report-form"))
+	route.Get("/reports/{report}/objection/{party}", objections.Show).Name("reports.objection.show").
+		Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(30).WithBucket("objections"))
+	route.Post("/reports/{report}/objection/{party}", objections.Store).Name("reports.objection.store").
+		Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(5).WithBucket("objections"))
+
 	route.Middleware(social.Checked{}).Group(func(route *routing.Router) {
 		route.Post("/reports", reports.Store).Name("reports.store").
 			Middleware(middleware.ThrottlePerMinute(10).WithBucket("reports"))
@@ -286,6 +297,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Post("/labels/{label}/merges", adminlabelmerges.Store).Name("labels.merges.store")
 			route.Get("/reports", adminreports.Index).Name("reports.index")
 			route.Patch("/reports/{report}", adminreports.Update).Name("reports.update")
+			route.Patch("/reports/{report}/objection", adminreports.UpdateObjection).Name("reports.objection.update")
 			route.Get("/people", adminpeople.Index).Name("people.index")
 
 			// The jobs panel's actions change what workers run: throttled,

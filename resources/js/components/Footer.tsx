@@ -1,4 +1,4 @@
-import { Link } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
 
 import { useLocale, useTexts } from '../lib/i18n';
 import type { Locale } from '../lib/i18n';
@@ -64,6 +64,7 @@ export function LanguageSwitch() {
 /** The links every page ends with: the legal pages, the report form and the language switch. */
 export function Footer() {
     const t = useTexts(texts);
+    const { url } = usePage();
 
     return (
         <footer className="app-footer meta">
@@ -77,11 +78,21 @@ export function Footer() {
                 <Link className="app-link" href="/terms">
                     {t.terms}
                 </Link>
-                <Link className="app-link" href="/reports/new">
+                <Link className="app-link" href={reportLink(url)}>
                     {t.report}
                 </Link>
             </nav>
             <LanguageSwitch />
         </footer>
     );
+}
+
+/** The notice form, with the page it was opened from as the location (not for the form itself). */
+function reportLink(url: string): string {
+    if (url.startsWith('/reports/')) {
+        return '/reports/new';
+    }
+    const location = typeof window !== 'undefined' ? window.location.origin + url : url;
+
+    return `/reports/new?location=${encodeURIComponent(location)}`;
 }

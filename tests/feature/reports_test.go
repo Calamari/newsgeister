@@ -7,6 +7,7 @@ import (
 	"go.laravel.com/db"
 
 	"app/database/factories"
+	"app/moderation"
 	"app/social"
 	"app/tests"
 )
@@ -29,7 +30,7 @@ func TestNotesAndCommentsAreReportedAndHidden(t *testing.T) {
 	client.ActingAs(&mara).PostJSON("/reports", map[string]any{"recommendationId": rec.ID, "reason": "spam"}).AssertNotFound()
 	client.ActingAs(&mara).PostJSON("/reports", map[string]any{"recommendationId": rec.ID, "commentId": comment.ID, "reason": "harassment"}).
 		AssertNoContent()
-	client.AssertDatabaseHas("reports", db.Values{"recommendation_id": rec.ID, "reporter_id": nil, "reason": "spam: Pills"})
+	client.AssertDatabaseHas("reports", db.Values{"recommendation_id": rec.ID, "reporter_id": nil, "reason": "spam", "explanation": "Pills"})
 
 	asAdmin := client.ActingAs(&admin).From("/admin/reports")
 	page := asAdmin.Get("/admin/reports").AssertOK().AssertInertia("Admin/Reports/Index").AssertProp("counts.open", 2.0)
@@ -42,11 +43,18 @@ func TestNotesAndCommentsAreReportedAndHidden(t *testing.T) {
 	client.ActingAs(&jonas).Get("/admin/reports").AssertNotFound()
 
 	for _, r := range reports {
-		action := "hide"
+		decision := map[string]any{"action": "hide", "basis": "terms", "ground": moderation.Grounds["terms"][0], "statement": "Advertising."}
 		if r["kind"] == "comment" {
-			action = "dismiss"
+			decision = map[string]any{"action": "dismiss"}
+		} else {
+			// Hiding needs the reasons the author is told.
+			asAdmin.PatchJSON(fmt.Sprintf("/admin/reports/%v", r["id"]), map[string]any{"action": "hide"}).
+				AssertInvalid("basis", "ground", "statement")
+			asAdmin.PatchJSON(fmt.Sprintf("/admin/reports/%v", r["id"]), map[string]any{
+				"action": "hide", "basis": "law", "ground": moderation.Grounds["terms"][0], "statement": "x",
+			}).AssertInvalid("ground")
 		}
-		asAdmin.PatchJSON(fmt.Sprintf("/admin/reports/%v", r["id"]), map[string]any{"action": action}).AssertRedirect("/admin/reports")
+		asAdmin.PatchJSON(fmt.Sprintf("/admin/reports/%v", r["id"]), decision).AssertRedirect("/admin/reports")
 	}
 	cards := client.Get("/@mara/recommends").Prop[[]social.Card]("cards")
 	if !cards[0].NoteRemoved || cards[0].Note != "" || cards[0].CanReport {
