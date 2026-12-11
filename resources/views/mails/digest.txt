@@ -26,3 +26,5 @@
 {{.Reason}}
 {{.Change}}: {{.Settings}}
 {{.Unsub}}: {{.UnsubURL}}
+{{range .Legal}}{{.Label}}: {{.URL}}
+{{end}}

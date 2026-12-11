@@ -59,7 +59,7 @@ func socialSeed(ctx context.Context) error {
 	now := date.Now(ctx)
 	people := map[string]*models.User{}
 	for _, handle := range []string{"mara", "jonas", "lea", "spammy"} {
-		user, err := accounts.Create(ctx, accounts.NewAccount{Handle: handle, Email: handle + "@example.com", Password: &hashed, VerifiedAt: &now})
+		user, err := accounts.Create(ctx, accounts.NewAccount{Handle: handle, Email: handle + "@example.com", Password: &hashed, VerifiedAt: &now, TermsAccepted: true})
 		if err != nil {
 			return fmt.Errorf("@%s: %w", handle, err)
 		}

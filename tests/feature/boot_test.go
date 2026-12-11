@@ -1,6 +1,7 @@
 package feature_test
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -19,6 +20,7 @@ func TestTheAppDoesNotStartWithoutTheRawHTMLDisk(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			options := bootstrap.Options()
 			env["QUEUE_CONNECTION"] = "discard" // production refuses sync
+			maps.Copy(env, legalEnv)
 			options.Env = config.NewEnv(env)
 
 			app, err := laravel.New(options)
@@ -35,8 +37,7 @@ func TestTheAppDoesNotStartWithoutTheRawHTMLDisk(t *testing.T) {
 
 func TestTheAppStartsWithAnExistingRawHTMLDisk(t *testing.T) {
 	options := bootstrap.Options()
-	options.Env = config.NewEnv(map[string]string{"RAW_HTML_DISK": "s3", "AWS_BUCKET": "raw", "EMAIL_HMAC_KEY": "a-key-of-its-own",
-		"QUEUE_CONNECTION": "discard"})
+	options.Env = config.NewEnv(productionEnv(map[string]string{"EMAIL_HMAC_KEY": "a-key-of-its-own"}))
 
 	app, err := laravel.New(options)
 	if err != nil {
@@ -53,6 +54,7 @@ func TestProductionNeedsAnEmailKeyOfItsOwn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			options := bootstrap.Options()
 			env["RAW_HTML_DISK"], env["AWS_BUCKET"], env["QUEUE_CONNECTION"] = "s3", "raw", "discard"
+			maps.Copy(env, legalEnv)
 			options.Env = config.NewEnv(env)
 			app, err := laravel.New(options)
 			if err == nil {

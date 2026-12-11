@@ -36,6 +36,13 @@ type User struct {
 	PlanOverrideUntil *time.Time               `json:"-"`
 	PlanPaidThrough   *time.Time               `json:"-"`
 	Settings          db.JSON[domain.Settings] `json:"-"`
+	// TermsVersion is the version of the terms the person accepted, and
+	// TermsAcceptedAt when (internal/legal.CurrentTerms).
+	TermsVersion    *string    `json:"-"`
+	TermsAcceptedAt *time.Time `json:"-"`
+	// DeletionRequestedAt is set when the person asked for their account
+	// to be deleted; the job that deletes it runs right away.
+	DeletionRequestedAt *time.Time `json:"-"`
 	CreatedAt         time.Time                `json:"-"`
 	UpdatedAt         time.Time                `json:"-"`
 }

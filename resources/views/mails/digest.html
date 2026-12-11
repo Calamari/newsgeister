@@ -61,6 +61,7 @@ a.ng-title:hover { text-decoration: underline !important; }
 <tr><td class="ng-pad" style="padding:16px 28px 24px 28px;">
 <p class="ng-meta" style="{{.S.Footer}}">{{.Reason}}</p>
 <p class="ng-meta" style="{{.S.Footer}}"><a class="ng-meta" href="{{.Settings}}" style="{{.S.FooterLink}}">{{.Change}}</a> · <a class="ng-meta" href="{{.UnsubURL}}" style="{{.S.FooterLink}}">{{.Unsub}}</a></p>
+{{if .Legal}}<p class="ng-meta" style="{{.S.Footer}}">{{range $i, $l := .Legal}}{{if $i}} · {{end}}<a class="ng-meta" href="{{$l.URL}}" style="{{$.S.FooterLink}}">{{$l.Label}}</a>{{end}}</p>{{end}}
 </td></tr>
 </table>
 {{mso `</td></tr></table>`}}

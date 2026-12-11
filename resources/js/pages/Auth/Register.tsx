@@ -5,7 +5,9 @@ import { GuestShell } from '../../components/GuestShell';
 import { HandleField } from '../../components/HandleField';
 import { Notice } from '../../components/Notice';
 import { SocialButtons } from '../../components/SocialButtons';
+import { TermsConsent } from '../../components/TermsConsent';
 import { TextLink } from '../../components/TextLink';
+import { useServerMessage, useTexts } from '../../lib/i18n';
 import type { SocialProvider } from '../../types/app';
 
 interface Props {
@@ -13,45 +15,80 @@ interface Props {
     socialProviders: SocialProvider[];
 }
 
+const texts = {
+    en: {
+        title: 'Sign up',
+        heading: 'Create your account',
+        closed: 'Sign-ups are closed right now. Please come back later.',
+        have: 'Already have an account?',
+        signIn: 'Sign in',
+        email: 'Email',
+        emailHint: 'Never shown to other people. We send a link to confirm it.',
+        password: 'Password',
+        passwordHint: 'At least 8 characters.',
+        handle: 'Handle',
+        handleHint: '3 to 30 letters, digits or _. This is how others see you.',
+        submit: 'Sign up',
+    },
+    de: {
+        title: 'Registrieren',
+        heading: 'Konto anlegen',
+        closed: 'Neue Anmeldungen sind gerade geschlossen. Bitte schau später wieder vorbei.',
+        have: 'Schon ein Konto?',
+        signIn: 'Anmelden',
+        email: 'E-Mail',
+        emailHint: 'Wird niemandem gezeigt. Wir schicken einen Link zur Bestätigung.',
+        password: 'Passwort',
+        passwordHint: 'Mindestens 8 Zeichen.',
+        handle: 'Handle',
+        handleHint: '3 bis 30 Buchstaben, Ziffern oder _. So sehen dich andere.',
+        submit: 'Registrieren',
+    },
+};
+
 export default function Register({ open, socialProviders }: Props) {
+    const t = useTexts(texts);
+    const message = useServerMessage();
+
     if (!open) {
         return (
-            <GuestShell title="Sign up">
-                <Notice status="warn">Sign-ups are closed right now. Please come back later.</Notice>
+            <GuestShell title={t.title}>
+                <Notice status="warn">{t.closed}</Notice>
                 <p className="body ng-muted">
-                    Already have an account? <TextLink href="/login">Sign in</TextLink>.
+                    {t.have} <TextLink href="/login">{t.signIn}</TextLink>.
                 </p>
             </GuestShell>
         );
     }
 
     return (
-        <GuestShell title="Sign up">
-            <PageHeader title="Create your account" />
+        <GuestShell title={t.title}>
+            <PageHeader title={t.heading} />
             <Card>
                 <Form action="/register" method="post" resetOnError={['password']}>
                     {({ errors, processing }) => (
                         <div className="app-stack">
-                            <HandleField error={errors.handle} />
+                            <HandleField error={message(errors.handle)} label={t.handle} hint={t.handleHint} />
                             <TextField
-                                label="Email"
+                                label={t.email}
                                 name="email"
                                 type="email"
                                 autoComplete="email"
                                 required
-                                hint={errors.email ?? 'Never shown to other people. We send a link to confirm it.'}
+                                hint={message(errors.email) ?? t.emailHint}
                             />
                             <TextField
-                                label="Password"
+                                label={t.password}
                                 name="password"
                                 type="password"
                                 autoComplete="new-password"
                                 required
-                                hint={errors.password ?? 'At least 8 characters.'}
+                                hint={message(errors.password) ?? t.passwordHint}
                             />
+                            <TermsConsent error={message(errors.terms)} />
                             <div>
                                 <Button type="submit" variant="primary" disabled={processing}>
-                                    Sign up
+                                    {t.submit}
                                 </Button>
                             </div>
                         </div>
@@ -60,7 +97,7 @@ export default function Register({ open, socialProviders }: Props) {
             </Card>
             <SocialButtons providers={socialProviders} />
             <p className="body ng-muted">
-                Already have an account? <TextLink href="/login">Sign in</TextLink>.
+                {t.have} <TextLink href="/login">{t.signIn}</TextLink>.
             </p>
         </GuestShell>
     );

@@ -21,6 +21,7 @@ type SignUp struct {
 	Handle   string `json:"handle" transform:"lowercase"`
 	Email    string `json:"email" transform:"lowercase"`
 	Password string `json:"password"`
+	Terms    bool   `json:"terms"`
 }
 
 func (f *SignUp) Rules() validation.Rules {
@@ -28,6 +29,7 @@ func (f *SignUp) Rules() validation.Rules {
 		rule.Field(&f.Handle, rule.Required, accounts.HandleRule(0)),
 		rule.Field(&f.Email, rule.Required, rule.Email, rule.Max(255)),
 		rule.Field(&f.Password, rule.Required, rule.Min(8), hash.Password),
+		rule.Field(&f.Terms, rule.Accepted.Message(accounts.TermsMessage)),
 	)
 }
 
@@ -79,7 +81,7 @@ func Store(r *web.Request) *web.Response {
 		// when the account is made.
 		var user *models.User
 		user, err = social.SignUp(r, func(ctx context.Context) (*models.User, error) {
-			return accounts.Create(ctx, accounts.NewAccount{Handle: form.Handle, Email: form.Email, Password: &hashed})
+			return accounts.Create(ctx, accounts.NewAccount{Handle: form.Handle, Email: form.Email, Password: &hashed, TermsAccepted: true})
 		})
 		if errors.Is(err, social.ErrInviteUsed) {
 			inertia.Flash(r, "toast", err.Error())

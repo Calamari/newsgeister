@@ -599,3 +599,123 @@
     outline-offset: 2px;
     box-shadow: var(--focus-ring);
 }
+
+/* Footer: the legal pages, the report form and the language switch. */
+.app-footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-12) var(--space-20);
+    margin-top: var(--space-28);
+    padding: var(--space-20) 0 var(--space-24);
+    border-top: 1px solid var(--line);
+    color: var(--ink-muted);
+}
+.app-footer__group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-8) var(--space-16);
+}
+.app-footer button {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+}
+.app-footer__current {
+    color: var(--ink);
+    font-weight: 500;
+}
+
+/* PhoneNav: wide screens show the navigation as it is; phones fold it. */
+.app-phonenav {
+    display: flex;
+    flex: 1 1 var(--sidebar);
+    min-width: 0;
+}
+.app-phonenav--row {
+    flex: 0 1 auto;
+}
+.app-phonenav__extra {
+    display: none;
+}
+.app-legal {
+    max-width: calc(var(--sidebar) * 3.2);
+}
+.app-legal h1 {
+    margin: 0 0 var(--space-20);
+}
+.app-legal h2 {
+    margin: var(--space-28) 0 var(--space-10);
+}
+.app-legal p,
+.app-legal ul {
+    margin: 0 0 var(--space-12);
+}
+.app-legal table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0 0 var(--space-12);
+}
+.app-legal th,
+.app-legal td {
+    padding: var(--space-10) var(--space-12) var(--space-10) 0;
+    border-bottom: 1px solid var(--line-soft);
+    text-align: left;
+    vertical-align: top;
+}
+.app-legal th {
+    color: var(--ink-muted);
+}
+.app-legal code {
+    font: inherit;
+    color: var(--ink);
+}
+.app-desktop-only {
+    display: contents;
+}
+
+@media (max-width: 720px) {
+    .app-phonenav:not(.app-phonenav--open) {
+        display: none;
+    }
+    .app-phonenav--open {
+        flex-direction: column;
+        gap: var(--space-12);
+    }
+    .app-phonenav--row.app-phonenav--open {
+        flex-basis: 100%;
+        order: 3;
+    }
+    .app-phonenav__extra {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-12);
+        padding: var(--space-12) var(--space-12) 0;
+        border-top: 1px solid var(--line-soft);
+    }
+    .app-desktop-only {
+        display: none;
+    }
+    .app-legal table,
+    .app-legal tbody,
+    .app-legal tr,
+    .app-legal td {
+        display: block;
+    }
+    .app-legal thead {
+        display: none;
+    }
+    .app-legal td {
+        border: 0;
+        padding: 0 0 var(--space-6);
+    }
+    .app-legal tr {
+        padding: var(--space-10) 0;
+        border-bottom: 1px solid var(--line-soft);
+    }
+}

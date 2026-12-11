@@ -206,12 +206,14 @@ func TestTheAdminNeverShowsAPayload(t *testing.T) {
 func assetVersion(t *testing.T, html string) string {
 	t.Helper()
 
-	version := regexp.MustCompile(`"version":"([^"]*)"`).FindStringSubmatch(html)
-	if version == nil {
+	// The page object ends with its version; props (the terms banner) may
+	// carry a "version" of their own before it.
+	versions := regexp.MustCompile(`"version":"([^"]*)"`).FindAllStringSubmatch(html, -1)
+	if versions == nil {
 		t.Fatal("the page has no asset version")
 	}
 
-	return version[1]
+	return versions[len(versions)-1][1]
 }
 
 // pingFailed dispatches a real job onto the database queue and moves it

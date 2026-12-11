@@ -1,0 +1,62 @@
+import { Checkbox } from '@ds';
+
+import { useTexts } from '../lib/i18n';
+
+const texts = {
+    en: {
+        accept: 'I accept the',
+        terms: 'terms',
+        privacyBefore: 'How we handle your data is in the',
+        privacy: 'privacy policy',
+    },
+    de: {
+        accept: 'Ich akzeptiere die',
+        terms: 'Nutzungsbedingungen',
+        privacyBefore: 'Wie wir mit deinen Daten umgehen, steht in der',
+        privacy: 'Datenschutzerklärung',
+    },
+};
+
+/**
+ * The required "I accept the terms" checkbox of every sign-up form, named
+ * `terms`. The privacy policy is information, not something to agree to,
+ * so it is linked below the box rather than accepted with it. Both links
+ * open in a new tab, so the form keeps what was typed.
+ */
+export function TermsConsent({ error }: { error?: string }) {
+    const t = useTexts(texts);
+
+    return (
+        <div className="app-stack app-stack--tight">
+            <Checkbox
+                name="terms"
+                value="1"
+                required
+                aria-invalid={error ? true : undefined}
+                label={
+                    <>
+                        {t.accept}{' '}
+                        <a className="app-link app-underline" href="/terms" target="_blank" rel="noopener">
+                            {t.terms}
+                        </a>
+                        .
+                    </>
+                }
+                description={
+                    <>
+                        {t.privacyBefore}{' '}
+                        <a className="app-link app-underline" href="/privacy" target="_blank" rel="noopener">
+                            {t.privacy}
+                        </a>
+                        .
+                    </>
+                }
+            />
+            {error && (
+                <p className="meta ng-soft" role="alert">
+                    {error}
+                </p>
+            )}
+        </div>
+    );
+}

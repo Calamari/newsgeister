@@ -50,6 +50,8 @@ import (
 	"app/handlers/invitelinks"
 	"app/handlers/invites"
 	"app/handlers/itemopens"
+	"app/handlers/legalpages"
+	"app/handlers/locales"
 	"app/handlers/optouts"
 	"app/handlers/passwordlinks"
 	"app/handlers/passwordresets"
@@ -71,14 +73,22 @@ import (
 	"app/handlers/stats"
 	"app/handlers/stream"
 	"app/handlers/subscriptions"
+	"app/handlers/termsacceptances"
 	"app/handlers/verifiedemails"
 	"app/handlers/votes"
 	"app/handlers/welcome"
+	"app/internal/legal"
 	"app/social"
 )
 
 func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/", welcome.Show).Name("welcome")
+	// The legal pages and the language switch, signed in or out.
+	for _, page := range legal.Pages {
+		route.Get("/"+page, legalpages.Show).Name("legal." + page)
+	}
+	route.Post("/locale", locales.Store).Name("locale.store").
+		Middleware(middleware.ThrottlePerMinute(30).WithBucket("locale"))
 	route.Get("/handles/{handle}", handles.Show).
 		Middleware(middleware.ThrottlePerMinute(60).WithBucket("handles")).Name("handles.show")
 	// Signed in or not: a signed-in person may come back from their provider
@@ -147,6 +157,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 		route.Post("/logout", sessions.Destroy).Name("logout")
+		route.Post("/terms/acceptance", termsacceptances.Store).Name("terms.acceptance.store").
+			Middleware(middleware.ThrottlePerMinute(10).WithBucket("terms"))
 
 		// Settings stay open before the email is verified, so a mistyped
 		// address can be corrected.

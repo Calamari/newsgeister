@@ -1,0 +1,226 @@
+// Package legal adapts internal/legal to the app: the language of the guest
+// pages (Locale), the data the legal pages are rendered with (Page), and
+// the terms a signed-in person has accepted.
+package legal
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+
+	"go.laravel.com/config"
+	"go.laravel.com/cookie"
+	"go.laravel.com/web"
+
+	"app/internal/domain"
+	"app/internal/legal"
+	"app/resources"
+	"app/services"
+)
+
+// Cookie is the name of the cookie the language switch sets. It holds
+// "en" or "de" and is set only when the person uses the switch.
+const Cookie = "locale"
+
+type localeKey struct{}
+
+// Locale picks the language of the guest pages: the switch's cookie, else
+// the browser's Accept-Language. Signed-in pages are English (for now) and
+// ignore it, apart from the shared footer.
+type Locale struct{}
+
+func (Locale) Handle(r *web.Request, next web.Next) *web.Response {
+	lang := ""
+	if c, err := r.Cookie(Cookie); err == nil && legal.Supported(c.Value) {
+		lang = c.Value
+	}
+	if lang == "" {
+		lang = legal.Match(r.Header.Get("Accept-Language"))
+	}
+	res := next(r.WithContext(context.WithValue(r.Context(), localeKey{}, lang)))
+
+	return res.WithHeader("Vary", "Accept-Language, Cookie").WithHeader("Content-Language", lang)
+}
+
+// Lang is the request's language: "en" or "de".
+func Lang(ctx context.Context) string {
+	if lang, ok := ctx.Value(localeKey{}).(string); ok {
+		return lang
+	}
+
+	return legal.Languages[0]
+}
+
+// Pick returns the text for the request's language.
+func Pick(ctx context.Context, en, de string) string {
+	if Lang(ctx) == "de" {
+		return de
+	}
+
+	return en
+}
+
+// Page is what a legal page's Markdown is rendered with.
+type Page struct {
+	Lang     string
+	AppName  string
+	AppURL   string
+	Operator Operator
+	// BillingOn shows the paid plan and Mollie; AIOn shows Anthropic.
+	BillingOn    bool
+	AIOn         bool
+	PriceMonthly string
+	PriceYearly  string
+	Terms        legal.Terms
+	Retain       Retention
+	// ExcerptLength is domain.ExcerptLength.
+	ExcerptLength int
+	// SessionCookie is the session cookie's name.
+	SessionCookie string
+}
+
+// Operator is services.Legal as the pages show it: in production a value
+// config doesn't set is empty (the page leaves it out); elsewhere it is a
+// visible placeholder.
+type Operator struct {
+	Name, Address, Email, Phone, VATID, EditorialResponsible string
+	SupervisoryAuthority, HostingProvider, MailProvider      string
+}
+
+// Retention are the periods of internal/domain the privacy policy quotes.
+type Retention struct {
+	AgentConversations, Invites, LimitUses, Exports, PasswordResets time.Duration
+	DigestSends, DigestLinkHits, RawHTML, BillingEvents, FailedJobs time.Duration
+	EvalFlagReaders, DeletedHandles, Reports, Logs, Backups         time.Duration
+	Session                                                         time.Duration
+	ReceiptYears                                                    int
+}
+
+// PageFor builds the data of the legal pages in lang.
+func PageFor(ctx context.Context, lang string) Page {
+	cfg := config.From(ctx)
+	svc := services.From(ctx)
+	production := cfg.App.Env == config.Production
+	value := func(v, name string, required bool) string {
+		if v != "" || (production && !required) {
+			return v
+		}
+		return legal.Placeholder(name)
+	}
+	l := svc.Legal
+	op := Operator{
+		Name:                 value(l.Name, "LEGAL_NAME", true),
+		Address:              value(l.Address, "LEGAL_ADDRESS", true),
+		Email:                value(l.Email, "LEGAL_EMAIL", true),
+		Phone:                value(l.Phone, "LEGAL_PHONE", false),
+		VATID:                value(l.VATID, "LEGAL_VAT_ID", false),
+		EditorialResponsible: l.EditorialResponsible,
+		SupervisoryAuthority: value(l.SupervisoryAuthority, "LEGAL_SUPERVISORY_AUTHORITY", false),
+		HostingProvider:      value(l.HostingProvider, "LEGAL_HOSTING_PROVIDER", false),
+		MailProvider:         value(l.MailProvider, "LEGAL_MAIL_PROVIDER", false),
+	}
+	if op.EditorialResponsible == "" {
+		op.EditorialResponsible = op.Name
+	}
+	session := cfg.Session.Lifetime
+
+	return Page{
+		Lang:         lang,
+		AppName:      cfg.App.Name,
+		AppURL:       cfg.App.URL,
+		Operator:     op,
+		BillingOn:    svc.Billing.Enabled,
+		AIOn:         svc.AI.Anthropic != nil,
+		PriceMonthly: svc.Billing.PriceMonthly.String(),
+		PriceYearly:  svc.Billing.PriceYearly.String(),
+		Terms:        legal.CurrentTerms,
+		Retain: Retention{
+			AgentConversations: domain.RetainAgentConversations,
+			Invites:            svc.Social.InviteLifetime,
+			LimitUses:          domain.RetainLimitUses,
+			Exports:            domain.RetainExports,
+			PasswordResets:     domain.RetainPasswordResets,
+			DigestSends:        domain.RetainDigestSends,
+			DigestLinkHits:     domain.RetainDigestLinkHits,
+			RawHTML:            svc.RawHTML.Retention,
+			BillingEvents:      domain.RetainBillingEvents,
+			FailedJobs:         domain.RetainFailedJobs,
+			EvalFlagReaders:    domain.RetainEvalFlagReaders,
+			DeletedHandles:     domain.RetainDeletedHandles,
+			Reports:            domain.RetainReports,
+			Logs:               domain.RetainLogs,
+			Backups:            domain.RetainBackups,
+			Session:            session,
+			ReceiptYears:       domain.RetainReceiptYears,
+		},
+		ExcerptLength: domain.ExcerptLength,
+		SessionCookie: cfg.Session.Cookie,
+	}
+}
+
+// Render renders the legal page name in lang as HTML.
+func Render(ctx context.Context, lang, name string) (string, error) {
+	return legal.Render(resources.Legal, lang, name, PageFor(ctx, lang))
+}
+
+// Title is a legal page's title in lang.
+func Title(lang, name string) string {
+	return legal.Title(resources.Legal, lang, name)
+}
+
+// LocaleCookie is the cookie the language switch sets: a year, readable by
+// the server only.
+func LocaleCookie(lang string) *http.Cookie {
+	return cookie.New(Cookie, lang, 365*domain.Day)
+}
+
+// TermsUpdate is what the banner about new terms shows a signed-in person
+// who accepted an older version (or none, from before the terms existed).
+type TermsUpdate struct {
+	Version  string `json:"version"`
+	Changes  string `json:"changes"`
+	Blocking bool   `json:"blocking"`
+}
+
+// PendingTerms returns the banner's data when the person hasn't accepted
+// the current terms, nil when they have.
+func PendingTerms(ctx context.Context, accepted *string) *TermsUpdate {
+	current := legal.CurrentTerms
+	if accepted != nil && *accepted == current.Version {
+		return nil
+	}
+
+	return &TermsUpdate{Version: current.Version, Changes: current.Changes[Lang(ctx)], Blocking: current.Blocking}
+}
+
+// RequireTerms sends a signed-in person who hasn't accepted blocking terms
+// (a change to the paid terms) to the terms first, where they can accept
+// them. With the current terms not blocking, it lets everything through:
+// the banner asks without blocking.
+type RequireTerms struct {
+	// Accepted returns the version the signed-in person accepted, and
+	// whether someone is signed in.
+	Accepted func(r *web.Request) (*string, bool)
+}
+
+// termsOpen are the paths a person who must accept new terms can still
+// reach.
+var termsOpen = []string{"/terms", "/privacy", "/impressum", "/logout", "/locale", "/settings"}
+
+func (m RequireTerms) Handle(r *web.Request, next web.Next) *web.Response {
+	if !legal.CurrentTerms.Blocking {
+		return next(r)
+	}
+	accepted, signedIn := m.Accepted(r)
+	if !signedIn || PendingTerms(r, accepted) == nil {
+		return next(r)
+	}
+	for _, open := range termsOpen {
+		if r.URL.Path == open || strings.HasPrefix(r.URL.Path, open+"/") {
+			return next(r)
+		}
+	}
+
+	return web.Redirect("/terms")
+}

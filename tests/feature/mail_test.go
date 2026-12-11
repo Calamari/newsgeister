@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -182,10 +183,11 @@ func TestPreviewsGoToTheLogUnlessTheMailStaysOnThisMachine(t *testing.T) {
 	}
 }
 
-// productionEnv is what production needs to start apart from mail.
+// productionEnv is what production needs to start, with mail on top.
 func productionEnv(mail map[string]string) map[string]string {
 	env := map[string]string{"RAW_HTML_DISK": "s3", "AWS_BUCKET": "raw", "QUEUE_CONNECTION": "discard",
 		"EMAIL_HMAC_KEY": "base64:b3duLWtleS1mb3ItZW1haWwtaG1hY3MuLi4uLi4uLi4uLi4="}
+	maps.Copy(env, legalEnv)
 	for k, v := range mail {
 		env[k] = v
 	}

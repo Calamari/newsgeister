@@ -20,6 +20,7 @@ import (
 	"go.laravel.com/queue"
 
 	core "app/internal/digest"
+	"app/internal/domain"
 	"app/internal/store"
 	"app/services"
 )
@@ -214,7 +215,7 @@ func Next(ctx context.Context, s store.DigestSettings) string {
 }
 
 // pruneAfter is how long the records of digests are kept.
-const pruneAfter = 90 * 24 * time.Hour
+const pruneAfter = domain.RetainDigestSends
 
 // Prune deletes the records of digests older than 90 days, ends digests
 // left queued or sending for two days (the scheduler was down) and drops
@@ -230,7 +231,7 @@ func (Prune) Handle(ctx context.Context) error {
 	if _, err := st.CloseStaleDigests(ctx, now); err != nil {
 		return err
 	}
-	if _, err := st.PruneDigestLinkHits(ctx, now.Add(-24*time.Hour)); err != nil {
+	if _, err := st.PruneDigestLinkHits(ctx, now.Add(-domain.RetainDigestLinkHits)); err != nil {
 		return err
 	}
 	_, err := st.PruneDigestSends(ctx, now.Add(-pruneAfter))

@@ -2,7 +2,9 @@ import { Logo } from '@ds';
 import { Head, Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
+import { Footer } from './Footer';
 import { Notice } from './Notice';
+import { usePhoneNav } from './PhoneNav';
 
 interface Props {
     /** The browser title; " · Admin" is added. */
@@ -40,6 +42,7 @@ function activeArea(url: string): string {
 export function AdminShell({ title, children }: Props) {
     const { url, flash } = usePage();
     const active = activeArea(url);
+    const phone = usePhoneNav();
 
     return (
         <div className="ng-shell">
@@ -49,19 +52,25 @@ export function AdminShell({ title, children }: Props) {
                     <Link className="ng-shell__home" href="/admin">
                         <Logo />
                     </Link>
-                    <nav className="app-adminnav nav" aria-label="Admin areas">
-                        {areas.map((area) => (
-                            <Link
-                                key={area.href}
-                                className="app-link"
-                                href={area.href}
-                                aria-current={area.href === active ? 'page' : undefined}
-                            >
-                                {area.label}
-                            </Link>
-                        ))}
-                    </nav>
+                    {phone.panel({
+                        layout: 'row',
+                        children: (
+                            <nav className="app-adminnav nav" aria-label="Admin areas">
+                                {areas.map((area) => (
+                                    <Link
+                                        key={area.href}
+                                        className="app-link"
+                                        href={area.href}
+                                        aria-current={area.href === active ? 'page' : undefined}
+                                    >
+                                        {area.label}
+                                    </Link>
+                                ))}
+                            </nav>
+                        ),
+                    })}
                     <div className="ng-shell__user table">
+                        {phone.button}
                         <span className="ng-shell__vis">Admin</span>
                     </div>
                 </header>
@@ -71,6 +80,7 @@ export function AdminShell({ title, children }: Props) {
                         {children}
                     </main>
                 </div>
+                <Footer />
             </div>
         </div>
     );

@@ -22,7 +22,7 @@ import (
 )
 
 func signUp(handle, email string) url.Values {
-	return url.Values{"handle": {handle}, "email": {email}, "password": {"correct horse battery"}}
+	return url.Values{"handle": {handle}, "email": {email}, "password": {"correct horse battery"}, "terms": {"1"}}
 }
 
 func TestPeopleSignUpWithAHandleAndVerifyTheirEmail(t *testing.T) {
@@ -220,7 +220,7 @@ func TestNewSocialAccountsChooseAHandle(t *testing.T) {
 	google.Get("/auth/google/callback").AssertRedirect("/signup/handle")
 	client.Get("/signup/handle").AssertOK().AssertInertia("Auth/ChooseHandle").AssertProp("provider", "Google")
 	client.Post("/signup/handle", url.Values{"handle": {"admin"}}).AssertInvalid("handle")
-	client.Post("/signup/handle", url.Values{"handle": {"kim_reads"}}).AssertRedirect("/sources")
+	client.Post("/signup/handle", url.Values{"handle": {"kim_reads"}, "terms": {"1"}}).AssertRedirect("/sources")
 
 	client.AssertDatabaseHas("users", db.Values{"handle": "kim_reads", "email": "kim@example.com", "provider_id": "g-1", "password": nil})
 	client.Get("/stream").AssertOK()
@@ -269,6 +269,6 @@ func TestClosingSignUpStopsAHalfFinishedSocialSignUp(t *testing.T) {
 
 	// Sign-up closes while they choose a handle.
 	services.From(client.Context()).Accounts.RegistrationOpen = false
-	client.Post("/signup/handle", url.Values{"handle": {"kim_reads"}}).AssertRedirect("/login")
+	client.Post("/signup/handle", url.Values{"handle": {"kim_reads"}, "terms": {"1"}}).AssertRedirect("/login")
 	client.AssertDatabaseCount("users", 0)
 }

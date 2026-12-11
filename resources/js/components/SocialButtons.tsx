@@ -1,15 +1,18 @@
 import { Button } from '@ds';
 
+import { useTexts } from '../lib/i18n';
 import type { SocialProvider } from '../types/app';
 
-const labels: Record<SocialProvider, string> = {
-    google: 'Continue with Google',
-    github: 'Continue with GitHub',
-    microsoft: 'Continue with Microsoft',
+const names: Record<SocialProvider, string> = { google: 'Google', github: 'GitHub', microsoft: 'Microsoft' };
+
+const texts = {
+    en: { continueWith: (name: string) => `Continue with ${name}` },
+    de: { continueWith: (name: string) => `Weiter mit ${name}` },
 };
 
 /** One button per social login the instance has keys for; nothing without keys. */
 export function SocialButtons({ providers }: { providers: SocialProvider[] }) {
+    const t = useTexts(texts);
     if (providers.length === 0) {
         return null;
     }
@@ -18,7 +21,7 @@ export function SocialButtons({ providers }: { providers: SocialProvider[] }) {
         <div className="app-buttons">
             {providers.map((provider) => (
                 <Button key={provider} href={`/auth/${provider}/redirect`}>
-                    {labels[provider]}
+                    {t.continueWith(names[provider])}
                 </Button>
             ))}
         </div>

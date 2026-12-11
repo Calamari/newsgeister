@@ -8,6 +8,8 @@ interface Props {
     error?: string;
     /** Extra words under the field, before the live check. */
     hint?: string;
+    /** The field's label: "Handle" unless a guest page passes its own language's. */
+    label?: string;
     /** Called with every change, for forms that keep their data in state. */
     onValueChange?: (value: string) => void;
 }
@@ -22,7 +24,7 @@ interface Availability {
  * The handle field: a TextField named `handle` that asks the server, while
  * someone types, whether the handle is free, and says so in its hint.
  */
-export function HandleField({ initial = '', error, hint, onValueChange }: Props) {
+export function HandleField({ initial = '', error, hint, label = 'Handle', onValueChange }: Props) {
     const [value, setValue] = useState(initial);
     const [check, setCheck] = useState<Availability | null>(null);
     const handle = value.trim().replace(/^@/, '').toLowerCase();
@@ -54,7 +56,7 @@ export function HandleField({ initial = '', error, hint, onValueChange }: Props)
 
     return (
         <TextField
-            label="Handle"
+            label={label}
             name="handle"
             value={value}
             onChange={(event) => {
