@@ -38,6 +38,15 @@ const DefaultStories = 7
 // morning email at noon.
 const LateAfter = 3 * time.Hour
 
+// A mail scanner (a corporate gateway, a security filter) follows every
+// link of an email within seconds of its arrival; a reader opens one. When
+// ScannerBurst or more links of one digest are opened within ScannerWindow,
+// those opens are a scanner's and don't count.
+const (
+	ScannerBurst  = 3
+	ScannerWindow = 2 * time.Second
+)
+
 // LinkLifetime is how long the story links in a digest record opens.
 const LinkLifetime = 14 * 24 * time.Hour
 

@@ -847,7 +847,8 @@ type failingMail struct {
 
 func (f *failingMail) Send(_ context.Context, email *mail.Email) error {
 	if f.failing.Load() {
-		return fmt.Errorf("550 mailbox unavailable: %s", email.To[0].Email)
+		// Providers quote the address, in any case.
+		return fmt.Errorf("550 mailbox unavailable: %s (<%s>)", email.To[0].Email, strings.ToUpper(email.To[0].Email))
 	}
 	f.sent.Add(1)
 
@@ -887,10 +888,11 @@ func TestAMailerErrorIsRetriedWithinTheWindowThenRecorded(t *testing.T) {
 		return
 	}
 	status, _, message, attempts := row()
-	if status != "queued" || attempts < 1 || strings.Contains(message, "ana@example.com") || !strings.Contains(message, "[address]") {
+	if status != "sending" || attempts != 1 || strings.Contains(strings.ToLower(message), "ana@example.com") || !strings.Contains(message, "[address]") {
 		t.Fatalf("after a refused send: %s, %d attempts, %q", status, attempts, message)
 	}
-	client.AssertDatabaseCount("events", 0)
+	// The impressions came with the claim; the email waits in the outbox.
+	client.AssertDatabaseCount("events", 2)
 
 	// The provider is back within the window: one email.
 	transport.failing.Store(false)
@@ -919,16 +921,32 @@ func TestAMailerErrorIsRetriedWithinTheWindowThenRecorded(t *testing.T) {
 	if err := digest.SendAt(client.Context(), ana.ID, next, client.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if status, reason, _, _ := row(); status != "failed" || reason != "mailer" {
-		t.Errorf("after the window: %s %s", status, reason)
+	if status, reason, _, attempts := row(); status != "failed" || reason != "mailer" || attempts != 1 {
+		t.Errorf("after the window: %s %s, %d attempts", status, reason, attempts)
 	}
-	// The job's Failed hook records the same for a job out of retries.
-	exec(t, client.Context(), `update digest_sends set status = 'queued', reason = null`)
+	// The failed digest's impressions are gone: those stories never
+	// reached her, so the next digest may bring them.
+	var impressions int
+	_ = db.From(client.Context()).QueryRowContext(client.Context(), `select count(*) from events where at > $1`,
+		berlinMorning.Add(23*time.Hour).UTC()).Scan(&impressions)
+	if impressions != 0 || transport.sent.Load() != 1 {
+		t.Errorf("after the failure: %d impressions, %d sent", impressions, transport.sent.Load())
+	}
+	// The job's Failed hook records the same for a job out of retries: a
+	// delivery the mailer refused, or a digest that never got built.
+	exec(t, client.Context(), `update digest_sends set status = 'sending', reason = null`)
 	if err := (digest.Send{UserID: ana.ID, Day: next.String()}).Failed(client.Context(), errors.New("out of retries")); err != nil {
 		t.Fatal(err)
 	}
 	if status, reason, _, _ := row(); status != "failed" || reason != "mailer" {
 		t.Errorf("after Failed: %s %s", status, reason)
+	}
+	exec(t, client.Context(), `update digest_sends set status = 'queued', reason = null`)
+	if err := (digest.Send{UserID: ana.ID, Day: next.String()}).Failed(client.Context(), errors.New("out of retries")); err != nil {
+		t.Fatal(err)
+	}
+	if status, reason, _, _ := row(); status != "failed" || reason != "error" {
+		t.Errorf("after Failed while queued: %s %s", status, reason)
 	}
 }
 

@@ -2,9 +2,12 @@ package digest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
-	"strings"
+	"strconv"
 	"time"
 
 	"go.laravel.com/date"
@@ -22,8 +25,9 @@ import (
 const (
 	// batchSize is how many due people one scheduler transaction claims.
 	batchSize = 500
-	// lostAfter is how long a queued digest waits for its job before the
-	// scheduler queues it again (a worker crashed, the queue lost it).
+	// lostAfter is how long a queued digest waits for its job, or a
+	// claimed one for its delivery, before the scheduler queues it again (a
+	// worker crashed, the queue lost the job).
 	lostAfter = 15 * time.Minute
 )
 
@@ -31,8 +35,8 @@ const (
 // every minute. Each batch is one transaction that claims due people (rows
 // another scheduler holds are passed over), records their digest of the
 // local day as queued, moves their next digest to the next local morning
-// and dispatches a Send job per new digest once it commits. Then digests
-// queued long ago without a job's word are queued again.
+// and dispatches a Send job per new digest once it commits. Then the
+// digests whose job seems lost (LostDigests) are queued again.
 func QueueDue(ctx context.Context) error {
 	_, err := QueueDueAt(ctx, date.Now(ctx))
 
@@ -54,7 +58,7 @@ func QueueDueAt(ctx context.Context, now time.Time) ([]Send, error) {
 		}
 	}
 
-	lost, err := services.From(ctx).Store.LostDigests(ctx, now, lostAfter, batchSize)
+	lost, err := services.From(ctx).Store.LostDigests(ctx, now, lostAfter, stuckAfter, batchSize)
 	if err != nil || len(lost) == 0 {
 		return queued, err
 	}
@@ -62,7 +66,7 @@ func QueueDueAt(ctx context.Context, now time.Time) ([]Send, error) {
 	for i, d := range lost {
 		jobs[i] = Send{UserID: d.UserID, Day: d.Day.String()}
 	}
-	slog.InfoContext(ctx, "Queued morning digests again that waited too long for their job.", "count", len(lost))
+	slog.InfoContext(ctx, "Queued morning digests again whose job seems lost.", "count", len(lost))
 	_, err = queue.Bulk(ctx, jobs)
 
 	return append(queued, jobs...), err
@@ -111,11 +115,22 @@ func queueBatch(ctx context.Context, now time.Time) (int, []Send, error) {
 }
 
 // Send builds and sends one person's digest of one local day, on the
-// digest queue. Only a queued digest goes out, and the send happens while
-// the job holds the digest's row, so a second job (a retry, a duplicate)
-// waits and then finds it done. A digest more than three hours late is
-// skipped; a mailer error is retried with backoff within that window,
-// after which the digest is recorded as failed.
+// digest queue, through an outbox:
+//
+//  1. A queued digest is built outside any transaction.
+//  2. One transaction claims it: the row (still queued) and the person's
+//     settings (still on, still sending on that day) are read again under
+//     their locks, the email rendered once is stored with an ID derived
+//     from the row, the row becomes sending, and the impressions are
+//     recorded.
+//  3. After the commit, with no transaction or lock held, the stored email
+//     goes to the provider; then the row is sent.
+//
+// A retry, or the scheduler's sweep, delivers a sending row's stored email
+// again under the same ID, which the provider takes as its idempotency key
+// (Resend's Idempotency-Key), so a failure after the provider accepted it
+// sends no second email. A digest still queued three hours after its time
+// is skipped as late; one still sending then has failed.
 type Send struct {
 	UserID int64  `json:"user_id"`
 	Day    string `json:"day"`
@@ -127,12 +142,24 @@ func (Send) JobOptions() queue.Options {
 	return queue.Options{
 		Queue:    Queue,
 		RetryFor: core.LateAfter,
-		Backoff:  []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute},
+		Backoff:  backoff,
 		Timeout:  2 * time.Minute,
 	}
 }
 
-// errMailer is a send the mailer refused.
+var backoff = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute}
+
+const (
+	// deliveryLease is how long one delivery holds a sending digest before
+	// another job may try (longer than the job's timeout).
+	deliveryLease = 3 * time.Minute
+	// stuckAfter is how long a sending digest whose delivery failed waits
+	// for its own job's retry before the sweep queues another: longer than
+	// the longest backoff, so the sweep never runs ahead of the backoff.
+	stuckAfter = 40 * time.Minute
+)
+
+// errMailer is a delivery the mailer refused.
 type errMailer struct{ err error }
 
 func (e errMailer) Error() string { return e.err.Error() }
@@ -148,10 +175,11 @@ func (j Send) Handle(ctx context.Context) error {
 		return err
 	}
 
-	return errors.New("sending a morning digest failed; the mailer's error is on its digest_sends row")
+	return errors.New("delivering a morning digest failed; the mailer's error is on its digest_sends row")
 }
 
-// Failed records the digest as failed when its retries ran out.
+// Failed records the digest as failed when its retries ran out: a
+// delivery the mailer kept refusing, or a build that kept failing.
 func (j Send) Failed(ctx context.Context, err error) error {
 	ctx = context.WithoutCancel(ctx)
 	day, parseErr := core.ParseDay(j.Day)
@@ -160,104 +188,206 @@ func (j Send) Failed(ctx context.Context, err error) error {
 	}
 	st := services.From(ctx).Store
 	row, ok, lookupErr := st.DigestSendOf(ctx, j.UserID, day, false)
-	if lookupErr != nil || !ok || row.Status != store.DigestQueued {
+	if lookupErr != nil || !ok {
 		return lookupErr
 	}
-	slog.WarnContext(ctx, "A morning digest failed for good.", "user", j.UserID, "day", j.Day)
-	_, finishErr := st.FinishDigest(ctx, row.ID, store.DigestOutcome{Status: store.DigestFailed, Reason: store.DigestMailer})
+	reason := store.DigestMailer
+	switch row.Status {
+	case store.DigestQueued:
+		reason = store.DigestError
+	case store.DigestSending:
+	default:
+		return nil
+	}
+	slog.WarnContext(ctx, "A morning digest failed for good.", "user", j.UserID, "day", j.Day, "reason", reason)
+	_, failErr := st.FailDigest(ctx, row.ID, reason)
 
-	return finishErr
+	return failErr
 }
 
-// SendAt sends the person's queued digest of day as Send does, at now.
+// SendAt does Send's work for the person's digest of day, at now: it
+// builds, claims and delivers a queued digest, or delivers a sending one
+// again.
 func SendAt(ctx context.Context, userID int64, day core.Day, now time.Time) error {
 	st := services.From(ctx).Store
 	row, ok, err := st.DigestSendOf(ctx, userID, day, false)
-	if err != nil || !ok || row.Status != store.DigestQueued {
+	if err != nil || !ok {
 		return err
 	}
-	finish := func(o store.DigestOutcome) error {
-		_, err := st.FinishDigest(ctx, row.ID, o)
-		return err
+	switch row.Status {
+	case store.DigestQueued:
+		email, err := claim(ctx, row, now)
+		if err != nil || email == nil {
+			return err
+		}
+		return deliver(ctx, row, email)
+	case store.DigestSending:
+		return redeliver(ctx, row, now)
 	}
 
+	return nil
+}
+
+// claim builds the queued digest and stores it as sending (step 1 and 2
+// of Send); nil without an email to deliver (skipped, or another job
+// claimed it first).
+func claim(ctx context.Context, row store.DigestSend, now time.Time) (*mail.Email, error) {
+	st := services.From(ctx).Store
+	finish := func(o store.DigestOutcome) (*mail.Email, error) {
+		_, err := st.FinishDigest(ctx, row.ID, o)
+		return nil, err
+	}
 	if core.Late(row.DueAt, now) {
-		if row.Attempts > 0 {
-			return finish(store.DigestOutcome{Status: store.DigestFailed, Reason: store.DigestMailer})
-		}
-		slog.InfoContext(ctx, "A morning digest came too late and was skipped.", "user", userID, "day", day.String(),
+		slog.InfoContext(ctx, "A morning digest came too late and was skipped.", "user", row.UserID, "day", row.Day.String(),
 			"late", now.Sub(row.DueAt).Round(time.Second).String())
 		return finish(store.DigestOutcome{Status: store.DigestSkipped, Reason: store.DigestLate})
 	}
-	settings, asked, err := st.DigestSettings(ctx, userID)
-	if err != nil {
-		return err
-	}
-	user, err := model.Find[models.User](ctx, userID)
+	user, err := model.Find[models.User](ctx, row.UserID)
 	if db.IsNotFound(err) {
 		return finish(store.DigestOutcome{Status: store.DigestSkipped, Reason: store.DigestOff})
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if !asked || !settings.Enabled || !user.Entitlements(ctx).MorningDigest {
+	settings, on, err := digestOn(ctx, &user, row.Day)
+	if err != nil {
+		return nil, err
+	}
+	if !on {
 		return finish(store.DigestOutcome{Status: store.DigestSkipped, Reason: store.DigestOff})
 	}
-	email, _, ok, err := st.DigestAddress(ctx, userID)
+	address, _, ok, err := st.DigestAddress(ctx, row.UserID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !ok {
 		return finish(store.DigestOutcome{Status: store.DigestSkipped, Reason: store.DigestNoAddress})
 	}
 
-	loc, err := core.LoadTimezone(settings.Timezone)
-	if err != nil {
-		loc = time.UTC
-	}
 	d, err := Build(ctx, &user, settings.Stories, now)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	covers := d.CoversUntil
 	if d.Empty() {
 		return finish(store.DigestOutcome{Status: store.DigestSkipped, Reason: store.DigestNothingNew, CoversUntil: &covers})
 	}
+	loc, err := core.LoadTimezone(settings.Timezone)
+	if err != nil {
+		loc = time.UTC
+	}
 	message, err := Compose(ctx, &user, d, now.In(loc))
 	if err != nil {
-		return err
+		return nil, err
+	}
+	email, err := mail.To(mail.Addr(address)).Render(ctx, message)
+	if err != nil {
+		return nil, err
+	}
+	email.ID = emailID(row.ID)
+	stored, err := email.MarshalJSON()
+	if err != nil {
+		return nil, err
 	}
 
+	claimed := false
 	err = db.Transaction(ctx, func(ctx context.Context) error {
-		row, ok, err := st.DigestSendOf(ctx, userID, day, true)
-		if err != nil || !ok || row.Status != store.DigestQueued {
+		// The settings' lock first, as Settings and Unsubscribe take it: an
+		// unsubscribe that came in during the build is seen here.
+		if err := st.LockDigest(ctx, row.UserID); err != nil {
 			return err
 		}
-		if err := mail.To(mail.Addr(email)).Send(ctx, message); err != nil {
-			return errMailer{err}
+		current, ok, err := st.DigestSendOf(ctx, row.UserID, row.Day, true)
+		if err != nil || !ok || current.Status != store.DigestQueued {
+			return err
 		}
-		if _, err := st.FinishDigest(ctx, row.ID, store.DigestOutcome{
-			Status: store.DigestSent, Stories: len(d.Stories), Recommendations: d.RecommendationCount, CoversUntil: &covers,
-		}); err != nil {
+		if _, on, err := digestOn(ctx, &user, row.Day); err != nil || !on {
+			if err == nil {
+				_, err = st.FinishDigest(ctx, row.ID, store.DigestOutcome{Status: store.DigestSkipped, Reason: store.DigestOff})
+			}
+			return err
+		}
+		if claimed, err = st.ClaimDigest(ctx, row.ID, store.ClaimedDigest{
+			Email: stored, Stories: len(d.Stories), Recommendations: d.RecommendationCount, CoversUntil: covers,
+			LeaseUntil: now.Add(deliveryLease),
+		}); err != nil || !claimed {
 			return err
 		}
 		events := make([]store.Event, len(d.Stories))
 		for i, s := range d.Stories {
-			events[i] = store.Event{UserID: userID, ItemID: s.ID, Kind: store.EventImpression, At: now, Meta: map[string]any{"from": "digest"}}
+			events[i] = store.Event{UserID: row.UserID, ItemID: s.ID, Kind: store.EventImpression, At: now,
+				Meta: map[string]any{"from": "digest", "digest": fmt.Sprint(row.ID)}}
 		}
 
 		return st.RecordEvents(ctx, events)
 	})
-	var refused errMailer
-	if errors.As(err, &refused) {
-		// The provider's error may quote the address; keep it out of the
-		// logs and the table.
-		message := strings.ReplaceAll(refused.Error(), email, "[address]")
-		slog.WarnContext(ctx, "Sending a morning digest failed; it is tried again.", "user", userID, "day", day.String(), "error", message)
-		if err := st.DigestAttemptFailed(ctx, row.ID, message); err != nil {
-			return err
-		}
+	if err != nil || !claimed {
+		return nil, err
 	}
 
-	return err
+	return email, nil
+}
+
+// digestOn reads the person's digest settings and reports whether their
+// digest of day still goes out: on, in the plan, and day still one of its
+// days (weekdays only, turned on since, drops a Saturday's).
+func digestOn(ctx context.Context, user *models.User, day core.Day) (store.DigestSettings, bool, error) {
+	settings, asked, err := services.From(ctx).Store.DigestSettings(ctx, user.ID)
+	if err != nil || !asked || !settings.Enabled || !user.Entitlements(ctx).MorningDigest {
+		return settings, false, err
+	}
+
+	return settings, core.Schedule{Minute: settings.Minute, WeekdaysOnly: settings.WeekdaysOnly}.Sends(day), nil
+}
+
+// redeliver delivers a sending digest's stored email again, under its
+// lease; one too late has failed.
+func redeliver(ctx context.Context, row store.DigestSend, now time.Time) error {
+	st := services.From(ctx).Store
+	if core.Late(row.DueAt, now) {
+		slog.WarnContext(ctx, "A morning digest couldn't be delivered in time and failed.", "user", row.UserID, "day", row.Day.String())
+		_, err := st.FailDigest(ctx, row.ID, store.DigestMailer)
+		return err
+	}
+	stored, ok, err := st.LeaseDigestDelivery(ctx, row.ID, now, now.Add(deliveryLease))
+	if err != nil || !ok {
+		return err
+	}
+	var email mail.Email
+	if err := email.UnmarshalJSON(stored); err != nil {
+		return queue.Fail(fmt.Errorf("digest: the stored email of digest %d: %w", row.ID, err))
+	}
+
+	return deliver(ctx, row, &email)
+}
+
+// deliver hands the email to the provider (step 3 of Send) and records
+// the outcome. No transaction is open here.
+func deliver(ctx context.Context, row store.DigestSend, email *mail.Email) error {
+	st := services.From(ctx).Store
+	if err := mail.To().SendEmail(ctx, email); err != nil {
+		// The provider's error may quote the address; keep it out of the
+		// logs and the table.
+		message := core.RedactAddresses(err.Error())
+		slog.WarnContext(ctx, "Delivering a morning digest failed; it is tried again.", "user", row.UserID, "day", row.Day.String(),
+			"error", message)
+		if err := st.DigestDeliveryFailed(ctx, row.ID, message); err != nil {
+			return err
+		}
+		return errMailer{errors.New(message)}
+	}
+
+	return st.DigestDelivered(ctx, row.ID)
+}
+
+// emailID is the ID of a digest's email, the same for every delivery of
+// it: a UUID (version 8) from the digest's row.
+func emailID(rowID int64) string {
+	sum := sha256.Sum256([]byte("newsgeister digest email " + strconv.FormatInt(rowID, 10)))
+	b := sum[:16]
+	b[6] = b[6]&0x0f | 0x80
+	b[8] = b[8]&0x3f | 0x80
+	h := hex.EncodeToString(b)
+
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }

@@ -188,7 +188,9 @@ func Next(ctx context.Context, s store.DigestSettings) string {
 // pruneAfter is how long the records of digests are kept.
 const pruneAfter = 90 * 24 * time.Hour
 
-// Prune deletes the records of digests older than 90 days.
+// Prune deletes the records of digests older than 90 days, ends digests
+// left queued or sending for two days (the scheduler was down) and drops
+// the story links' hits older than a day.
 type Prune struct{}
 
 func (Prune) JobName() string { return "digest.prune" }
@@ -196,7 +198,33 @@ func (Prune) JobName() string { return "digest.prune" }
 func (Prune) JobOptions() queue.Options { return queue.Options{Queue: Queue} }
 
 func (Prune) Handle(ctx context.Context) error {
-	_, err := services.From(ctx).Store.PruneDigestSends(ctx, date.Now(ctx).Add(-pruneAfter))
+	st, now := services.From(ctx).Store, date.Now(ctx)
+	if _, err := st.CloseStaleDigests(ctx, now); err != nil {
+		return err
+	}
+	if _, err := st.PruneDigestLinkHits(ctx, now.Add(-24*time.Hour)); err != nil {
+		return err
+	}
+	_, err := st.PruneDigestSends(ctx, now.Add(-pruneAfter))
 
 	return err
+}
+
+// RecordOpen records a reader's open through a story link of their digest
+// at now, unless the person is gone or the open is part of a mail
+// scanner's burst (core.ScannerBurst links of one digest within
+// core.ScannerWindow), in which case the burst's opens are taken back.
+// recorded says whether it counted.
+func RecordOpen(ctx context.Context, link core.Link, now time.Time) (recorded bool, err error) {
+	st := services.From(ctx).Store
+	err = db.Transaction(ctx, func(ctx context.Context) error {
+		if err := st.Lock(ctx, "digest-link", link.UserID); err != nil {
+			return err
+		}
+		recorded, err = st.DigestLinkOpen(ctx, link.UserID, link.ItemID, link.Expires.Unix(), now, core.ScannerWindow, core.ScannerBurst)
+
+		return err
+	})
+
+	return recorded, err
 }

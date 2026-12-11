@@ -40,4 +40,5 @@ var All = []db.Migration{
 	{Name: "2026_12_21_000005_add_billing_mollie_review_fixes", Run: addBillingMollieReviewFixes},
 	{Name: "2026_12_21_000006_add_billing_payments_lost_index", Run: addBillingPaymentsLostIndex},
 	{Name: "2026_12_22_000000_create_digest_tables", Run: createDigestTables},
+	{Name: "2026_12_23_000000_add_digest_review_fixes", Run: addDigestReviewFixes},
 }

@@ -169,9 +169,12 @@ func (s *Store) MoveDigests(ctx context.Context, moves []DigestMove) error {
 	return err
 }
 
-// Digest send states.
+// Digest send states. A digest is queued by the scheduler, sending once a
+// job rendered and stored it (the outbox), and sent once the provider took
+// it; or skipped, or failed.
 const (
 	DigestQueued  = "queued"
+	DigestSending = "sending"
 	DigestSent    = "sent"
 	DigestSkipped = "skipped"
 	DigestFailed  = "failed"
@@ -184,6 +187,9 @@ const (
 	DigestOff        = "off"
 	DigestNoAddress  = "no_address"
 	DigestMailer     = "mailer"
+	// DigestError: the job couldn't build or store the digest before its
+	// retries ran out (the database, not the mailer).
+	DigestError = "error"
 )
 
 // DigestSend is one person's digest of one local day.
@@ -278,21 +284,25 @@ func (s *Store) DigestSendOf(ctx context.Context, userID int64, day digest.Day, 
 	return d, err == nil, err
 }
 
-// LostDigests are queued digests of the last two days whose job seems
-// lost: no job touched them for after. Their updated_at moves to now, so
-// the next look passes them over for as long again. A job that comes too
-// late records the digest as skipped.
-func (s *Store) LostDigests(ctx context.Context, now time.Time, after time.Duration, limit int) ([]DigestSend, error) {
+// LostDigests are digests of the last two days whose job seems lost: a
+// queued one no job claimed for lostAfter, or a sending one whose delivery
+// stopped (no lease) and was last tried lostAfter ago, or stuckAfter ago
+// once it failed (its own job retries it with backoff meanwhile). Their
+// updated_at moves to now, so the next look passes them over for as long
+// again. Only queued and sending rows are read (digest_sends_open_index).
+func (s *Store) LostDigests(ctx context.Context, now time.Time, lostAfter, stuckAfter time.Duration, limit int) ([]DigestSend, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		update digest_sends set updated_at = $1
 		where id in (
 			select id from digest_sends
-			where status = 'queued' and updated_at < $2 and due_at > $3
-			order by due_at limit $4
+			where status in ('queued', 'sending') and due_at > $3
+				and (delivering_until is null or delivering_until < $1::timestamp)
+				and updated_at < case when status = 'sending' and attempts > 0 then $4::timestamp else $2::timestamp end
+			order by due_at limit $5
 			for update skip locked
 		)
 		returning `+digestSendColumns,
-		now.UTC(), now.Add(-after).UTC(), now.Add(-48*time.Hour).UTC(), limit)
+		now.UTC(), now.Add(-lostAfter).UTC(), now.Add(-48*time.Hour).UTC(), now.Add(-stuckAfter).UTC(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -307,6 +317,17 @@ func (s *Store) LostDigests(ctx context.Context, now time.Time, after time.Durat
 	}
 
 	return lost, rows.Err()
+}
+
+// CloseStaleDigests ends the digests still queued or sending two days
+// after they were due (the scheduler was down that long): queued ones as
+// skipped late, sending ones as failed.
+func (s *Store) CloseStaleDigests(ctx context.Context, now time.Time) (int64, error) {
+	return s.exec(ctx, `
+		update digest_sends set status = case when status = 'queued' then 'skipped' else 'failed' end,
+			reason = case when status = 'queued' then 'late' else 'mailer' end,
+			email = null, delivering_until = null, updated_at = $1
+		where status in ('queued', 'sending') and due_at <= $2`, now.UTC(), now.Add(-48*time.Hour).UTC())
 }
 
 // DigestOutcome is how a digest ended.
@@ -338,24 +359,98 @@ func (s *Store) FinishDigest(ctx context.Context, id int64, o DigestOutcome) (bo
 	return n == 1, err
 }
 
-// DigestAttemptFailed counts a failed send of a queued digest and keeps
-// the error (the provider's, without the address).
-func (s *Store) DigestAttemptFailed(ctx context.Context, id int64, message string) error {
+// ClaimedDigest is a digest a job rendered: the email as stored for its
+// delivery, and what it holds.
+type ClaimedDigest struct {
+	Email           []byte
+	Stories         int
+	Recommendations int
+	CoversUntil     time.Time
+	// LeaseUntil is how long the claiming job delivers it before another
+	// may.
+	LeaseUntil time.Time
+}
+
+// ClaimDigest stores the rendered digest of a queued row and marks it
+// sending, leased to the claiming job; false when the row isn't queued.
+func (s *Store) ClaimDigest(ctx context.Context, id int64, c ClaimedDigest) (bool, error) {
+	n, err := s.exec(ctx, `
+		update digest_sends set status = 'sending', email = $2, stories = $3, recommendations = $4, covers_until = $5,
+			delivering_until = $6, updated_at = $7
+		where id = $1 and status = 'queued'`,
+		id, c.Email, c.Stories, c.Recommendations, c.CoversUntil.UTC(), c.LeaseUntil.UTC(), s.now(ctx))
+
+	return n == 1, err
+}
+
+// LeaseDigestDelivery takes the delivery of a sending digest until until
+// and returns its stored email; ok is false when it isn't sending or
+// another delivery holds it.
+func (s *Store) LeaseDigestDelivery(ctx context.Context, id int64, now, until time.Time) (email []byte, ok bool, err error) {
+	err = s.db(ctx).QueryRowContext(ctx, `
+		update digest_sends set delivering_until = $3, updated_at = $2
+		where id = $1 and status = 'sending' and (delivering_until is null or delivering_until < $2)
+		returning email`, id, now.UTC(), until.UTC()).Scan(&email)
+	if isNoRows(err) {
+		return nil, false, nil
+	}
+
+	return email, err == nil, err
+}
+
+// DigestDelivered records that the provider took the digest: sent, and
+// the stored email is dropped.
+func (s *Store) DigestDelivered(ctx context.Context, id int64) error {
+	now := s.now(ctx)
 	_, err := s.exec(ctx, `
-		update digest_sends set attempts = attempts + 1, error = $2, updated_at = $3 where id = $1 and status = 'queued'`,
-		id, message, s.now(ctx))
+		update digest_sends set status = 'sent', sent_at = $2, email = null, delivering_until = null, updated_at = $2
+		where id = $1 and status = 'sending'`, id, now.UTC())
 
 	return err
 }
 
+// DigestDeliveryFailed counts a failed delivery of a sending digest, keeps
+// the error (the provider's, without addresses) and frees the lease.
+func (s *Store) DigestDeliveryFailed(ctx context.Context, id int64, message string) error {
+	_, err := s.exec(ctx, `
+		update digest_sends set attempts = attempts + 1, error = $2, delivering_until = null, updated_at = $3
+		where id = $1 and status = 'sending'`, id, message, s.now(ctx))
+
+	return err
+}
+
+// FailDigest records a queued or sending digest as failed for reason, drops
+// its stored email and the impressions it recorded: the person never got
+// those stories, so the next digest may bring them. false when the row was
+// neither.
+func (s *Store) FailDigest(ctx context.Context, id int64, reason string) (bool, error) {
+	var userID int64
+	err := s.db(ctx).QueryRowContext(ctx, `
+		update digest_sends set status = 'failed', reason = $2, email = null, delivering_until = null, covers_until = null,
+			updated_at = $3
+		where id = $1 and status in ('queued', 'sending')
+		returning user_id`, id, reason, s.now(ctx)).Scan(&userID)
+	if isNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, err = s.exec(ctx, `
+		delete from events where user_id = $1 and kind = 'impression' and meta ->> 'from' = 'digest' and meta ->> 'digest' = $2`,
+		userID, fmt.Sprint(id))
+
+	return err == nil, err
+}
+
 // DigestCoveredUntil is where the person's next digest starts: how far the
-// stories of their latest sent digest (or one skipped with nothing new)
-// reached; nil before the first.
+// stories of their latest sent (or sending) digest, or one skipped with
+// nothing new, reached; nil before the first.
 func (s *Store) DigestCoveredUntil(ctx context.Context, userID int64) (*time.Time, error) {
 	var at sql.NullTime
 	err := s.db(ctx).QueryRowContext(ctx, `
 		select max(covers_until) from digest_sends
-		where user_id = $1 and (status = 'sent' or (status = 'skipped' and reason = 'nothing_new'))`, userID).Scan(&at)
+		where user_id = $1 and (status in ('sent', 'sending') or (status = 'skipped' and reason = 'nothing_new'))`, userID).Scan(&at)
 
 	return nullTime(at), err
 }
@@ -423,6 +518,44 @@ func (s *Store) DigestAddress(ctx context.Context, userID int64) (email, handle 
 	}
 
 	return email, handle, err == nil, err
+}
+
+// DigestLinkOpen records a hit on a story link of one digest (link: the
+// expiry the digest's links share) and, unless the hit is part of a burst,
+// the open (meta.from = digest). A burst is burst or more hits on that
+// digest's links within window: a mail scanner following every link, not a
+// reader. It takes back the opens the burst recorded so far and records
+// none. Nothing is recorded for a person who no longer exists. Call it in
+// a transaction that holds Lock("digest-link", userID).
+func (s *Store) DigestLinkOpen(ctx context.Context, userID, itemID, link int64, now time.Time, window time.Duration, burst int) (bool, error) {
+	var exists bool
+	if err := s.db(ctx).QueryRowContext(ctx, `select exists (select from users where id = $1)`, userID).Scan(&exists); err != nil || !exists {
+		return false, err
+	}
+	var hits int
+	err := s.db(ctx).QueryRowContext(ctx, `
+		with hit as (insert into digest_link_hits (user_id, link, at) values ($1, $2, $3))
+		select count(*) + 1 from digest_link_hits where user_id = $1 and link = $2 and at > $4`,
+		userID, link, now.UTC(), now.Add(-window).UTC()).Scan(&hits)
+	if err != nil {
+		return false, err
+	}
+	if hits >= burst {
+		_, err := s.exec(ctx, `
+			delete from events where user_id = $1 and kind = 'open' and at > $3
+				and meta ->> 'from' = 'digest' and meta ->> 'link' = $2`,
+			userID, fmt.Sprint(link), now.Add(-window).UTC())
+		return false, err
+	}
+
+	return true, s.RecordEvents(ctx, []Event{{
+		UserID: userID, ItemID: itemID, Kind: EventOpen, At: now, Meta: map[string]any{"from": "digest", "link": fmt.Sprint(link)},
+	}})
+}
+
+// PruneDigestLinkHits deletes the story links' hits from before before.
+func (s *Store) PruneDigestLinkHits(ctx context.Context, before time.Time) (int64, error) {
+	return s.exec(ctx, `delete from digest_link_hits where at < $1`, before.UTC())
 }
 
 // PruneDigestSends deletes the records of digests made before before.
