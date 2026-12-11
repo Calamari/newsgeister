@@ -8,6 +8,8 @@ export interface AuthUser {
 export interface SharedProps {
     name: string;
     auth: { user: AuthUser | null };
+    /** Recommendations sent to the signed-in person that they haven't seen. */
+    friendsUnread: number;
     [key: string]: unknown;
 }
 

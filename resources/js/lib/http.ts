@@ -26,3 +26,50 @@ export async function send(method: 'POST' | 'PUT' | 'DELETE', url: string, body?
         throw new Error(`${method} ${url}: ${response.status}`);
     }
 }
+
+/** The answer of a JSON request: the parsed body, and the fields' errors of a 422. */
+export interface JSONAnswer<T> {
+    ok: boolean;
+    status: number;
+    data: T | null;
+    errors: Record<string, string[]>;
+    message: string;
+}
+
+/**
+ * Sends a JSON request and reads the JSON answer, for dialogs that stay open
+ * on a validation error and must not reload the page under them.
+ */
+export async function request<T>(
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    url: string,
+    body?: unknown,
+): Promise<JSONAnswer<T>> {
+    const init: RequestInit = {
+        method,
+        credentials: 'same-origin',
+        headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-XSRF-TOKEN': xsrfToken(),
+        },
+    };
+    if (body !== undefined) {
+        init.body = JSON.stringify(body);
+    }
+    const response = await fetch(url, init);
+    let json: unknown = null;
+    if (response.status !== 204) {
+        json = await response.json().catch(() => null);
+    }
+    const failed = (json ?? {}) as { errors?: Record<string, string[]>; message?: string };
+
+    return {
+        ok: response.ok,
+        status: response.status,
+        data: response.ok ? (json as T) : null,
+        errors: response.ok ? {} : (failed.errors ?? {}),
+        message: response.ok ? '' : (failed.message ?? 'Something went wrong. Please try again.'),
+    };
+}

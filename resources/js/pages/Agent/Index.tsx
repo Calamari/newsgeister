@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { CardHeading } from '../../components/Layout';
 import { Notice } from '../../components/Notice';
 import { RuleList } from '../../components/RuleList';
+import { RecommendDialog } from '../../components/RecommendDialog';
 import { StreamTile } from '../../components/StreamTile';
 import { TextLink } from '../../components/TextLink';
 import { UserShell } from '../../components/UserShell';
@@ -32,6 +33,7 @@ export default function Index({ conversation, story, quickAnswers, llm, rules, r
     const { errors } = usePage<{ errors: Record<string, string> }>().props;
     const [text, setText] = useState('');
     const [sending, setSending] = useState(false);
+    const [recommending, setRecommending] = useState<number | null>(null);
     const pending = conversation?.state === 'pending';
 
     const { start, stop } = usePoll(1500, { only: ['conversation', 'rules'] }, { autoStart: false });
@@ -94,6 +96,7 @@ export default function Index({ conversation, story, quickAnswers, llm, rules, r
                                 agent={false}
                                 whyLabel="Why was it shown?"
                                 showWhyEverywhere
+                                onRecommend={setRecommending}
                             />
                         </div>
                     )}
@@ -144,6 +147,7 @@ export default function Index({ conversation, story, quickAnswers, llm, rules, r
                     />
                 </Card>
             </div>
+            <RecommendDialog itemId={recommending} onClose={() => setRecommending(null)} />
         </UserShell>
     );
 }

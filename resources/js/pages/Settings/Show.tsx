@@ -1,11 +1,14 @@
-import { Button, Card, Checkbox, OptionCard, PageHeader, SelectField, Slider, TextField } from '@ds';
-import { useForm } from '@inertiajs/react';
+import { Button, Card, Checkbox, OptionCard, PageHeader, SegmentedControl, SelectField, Slider, TextField } from '@ds';
+import { router, useForm } from '@inertiajs/react';
 import { useEffect } from 'react';
 import type { FormEvent } from 'react';
 
 import { HandleField } from '../../components/HandleField';
+import { HandleAvatar } from '../../components/HandleAvatar';
 import { CardHeading } from '../../components/Layout';
+import { TextLink } from '../../components/TextLink';
 import { UserShell } from '../../components/UserShell';
+import type { Person } from '../../types/social';
 
 interface Settings {
     handle: string;
@@ -15,6 +18,7 @@ interface Settings {
     showWhyEverywhere: boolean;
     summaryLanguage: string;
     summaryLength: string;
+    recommendPublic: boolean;
 }
 
 interface EmailCheck {
@@ -29,12 +33,13 @@ interface Props {
     emailCheck: EmailCheck;
     settings: Settings;
     languages: { value: string; label: string }[];
-    plan: string;
+    plan: 'free' | 'paid';
+    blocked: Person[];
 }
 
 const providerNames: Record<string, string> = { google: 'Google', github: 'GitHub', microsoft: 'Microsoft' };
 
-export default function Show({ email, pendingEmail, emailCheck, settings, languages, plan }: Props) {
+export default function Show({ email, pendingEmail, emailCheck, settings, languages, plan, blocked }: Props) {
     const form = useForm<Settings>(settings);
 
     function submit(event: FormEvent) {
@@ -71,17 +76,90 @@ export default function Show({ email, pendingEmail, emailCheck, settings, langua
                         <Card id="plan">
                             <CardHeading>Plan</CardHeading>
                             <div className="app-stack">
-                                <p className="body ng-soft">
-                                    You are on <span className="body-strong">{plan === 'free' ? 'Free' : plan}</span>:
-                                    every feature of this first version, with ads later on.
-                                </p>
-                                <p className="body ng-soft">
-                                    The private plan will add no ads, more presentation styles and a private feed.
-                                </p>
-                                <div>
-                                    <Button disabled>Go ad-free · Coming soon</Button>
-                                </div>
+                                {plan === 'paid' ? (
+                                    <p className="body ng-soft">
+                                        You are on <span className="body-strong">Paid</span>: no ads, recommendations
+                                        only to the people you choose, and the combined feed of your friends'
+                                        recommendations.
+                                    </p>
+                                ) : (
+                                    <>
+                                        <p className="body ng-soft">
+                                            You are on <span className="body-strong">Free</span>: ads later on, and your
+                                            recommendations are always public.
+                                        </p>
+                                        <p className="body ng-soft">
+                                            Paid adds no ads, recommendations only to the people you choose, the
+                                            combined feed of your friends' recommendations, more presentation styles and
+                                            the Morning PDF.
+                                        </p>
+                                        <div>
+                                            <Button disabled>Upgrade · Coming soon</Button>
+                                        </div>
+                                    </>
+                                )}
                             </div>
+                        </Card>
+                        <Card id="recommendations">
+                            <CardHeading>Recommendations</CardHeading>
+                            <div className="app-stack app-stack--tight">
+                                {plan === 'paid' ? (
+                                    <>
+                                        <SegmentedControl
+                                            label="Who sees a new recommendation by default"
+                                            options={[
+                                                { value: 'public', label: 'Public' },
+                                                { value: 'private', label: 'Only the people I send them to' },
+                                            ]}
+                                            value={form.data.recommendPublic ? 'public' : 'private'}
+                                            onChange={(value) => form.setData('recommendPublic', value === 'public')}
+                                        />
+                                        <p className="meta ng-muted">
+                                            The default of the recommend dialog; you choose again each time. Public ones
+                                            are on your page,{' '}
+                                            <TextLink href={`/@${settings.handle}/recommends`}>
+                                                @{settings.handle}/recommends
+                                            </TextLink>
+                                            .
+                                        </p>
+                                    </>
+                                ) : (
+                                    <p className="body ng-soft">
+                                        Your recommendations are public on{' '}
+                                        <TextLink href={`/@${settings.handle}/recommends`}>
+                                            @{settings.handle}/recommends
+                                        </TextLink>
+                                        . Friends see what you recommend, never what you read.
+                                    </p>
+                                )}
+                            </div>
+                        </Card>
+                        <Card id="blocked">
+                            <CardHeading>Blocked people</CardHeading>
+                            {blocked.length === 0 ? (
+                                <p className="body ng-muted">
+                                    Nobody. Someone you block can't find you, see your page or send you anything, and
+                                    you don't see them.
+                                </p>
+                            ) : (
+                                <ul className="app-picks">
+                                    {blocked.map((p) => (
+                                        <li key={p.id} className="app-pick">
+                                            <HandleAvatar handle={p.handle} size="sm" />
+                                            <span className="app-lines body">@{p.handle}</span>
+                                            <Button
+                                                size="sm"
+                                                type="button"
+                                                onClick={() =>
+                                                    router.delete(`/blocks/${p.handle}`, { preserveScroll: true })
+                                                }
+                                            >
+                                                Unblock
+                                            </Button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
                         </Card>
                     </div>
                     <div className="app-stack">

@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"errors"
 	"slices"
 
 	laravel "go.laravel.com"
@@ -22,6 +23,7 @@ import (
 	"app/resources"
 	"app/routes"
 	"app/services"
+	"app/social"
 )
 
 func Options() laravel.Options {
@@ -41,6 +43,9 @@ func Options() laravel.Options {
 			})
 		},
 		Views: resources.Views,
+		// Invite addresses are other people's: an invalid recommend form
+		// must not keep them in the session as old input.
+		Errors: web.Errors{DontFlash: []string{"emails"}},
 
 		Drivers:    []db.Driver{postgres.Driver},
 		Migrations: migrations.All,
@@ -50,9 +55,12 @@ func Options() laravel.Options {
 		Commands:  commands.All,
 		Schedule:  commands.Schedule,
 		Listeners: listeners.All,
-		Jobs:      slices.Concat(jobs.All, agent.Jobs),
+		Jobs:      slices.Concat(jobs.All, agent.Jobs, social.Jobs),
 
 		Services: laravel.BuildServices(services.New),
+		Register: func(app *laravel.Registrar) error {
+			return errors.Join(services.CheckEmailKey(app.Env(), app.Config().App), services.CheckQueue(app.Config()))
+		},
 	}
 }
 
@@ -66,13 +74,23 @@ type sharedUser struct {
 
 func share(r *web.Request) (inertia.Props, error) {
 	var user *sharedUser
+	unread := 0
 	if u := models.CurrentUser(r); u != nil {
 		user = &sharedUser{ID: u.ID, Handle: u.Handle, IsAdmin: u.IsAdmin}
+		if u.HasVerifiedEmail() {
+			// The count beside Friends in the navigation.
+			n, err := services.From(r).Store.UnreadCount(r, u.ID)
+			if err != nil {
+				return nil, err
+			}
+			unread = n
+		}
 	}
 
 	return inertia.Props{
-		"name":   config.From(r).App.Name,
-		"status": r.Session().Get("status"),
-		"auth":   inertia.Props{"user": user},
+		"name":          config.From(r).App.Name,
+		"status":        r.Session().Get("status"),
+		"auth":          inertia.Props{"user": user},
+		"friendsUnread": unread,
 	}, nil
 }

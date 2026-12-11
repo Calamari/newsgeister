@@ -1,0 +1,21 @@
+{{template "mail::layout" .}}
+
+{{define "content"}}
+<h1>{{.Heading}}</h1>
+{{if .Title}}
+<p><strong>{{.Title}}</strong><br>{{.Source}}</p>
+{{end}}
+{{if .Note}}
+{{template "mail::panel" (render "note" .)}}
+{{end}}
+<p>{{.About}}</p>
+{{template "mail::button" (dict "Label" .Accept "URL" .AcceptURL)}}
+<p>{{.Expires}}</p>
+{{end}}
+
+{{define "note"}}<strong>{{.NoteLabel}}</strong><br><span style="white-space: pre-line">{{.Note}}</span>{{end}}
+
+{{define "subcopy"}}
+<p>{{.OptOutTxt}}</p>
+{{template "mail::button" (dict "Label" .OptOut "URL" .OptOutURL "Secondary" true)}}
+{{end}}

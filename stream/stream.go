@@ -29,6 +29,9 @@ const (
 	BlockSize = 7
 	// MaxStories caps a visit's stream: fifty blocks.
 	MaxStories = 50 * BlockSize
+	// LastPage is what page numbers of the stream and saved stories are
+	// clamped to (domain.PageNumber).
+	LastPage = 1000
 	// VisitGap is the pause after which the next look at the stream is a
 	// new visit.
 	VisitGap = 30 * time.Minute

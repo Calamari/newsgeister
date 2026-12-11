@@ -18,7 +18,9 @@ import (
 	"go.laravel.com/urls"
 	"go.laravel.com/web"
 
+	"app/internal/domain"
 	"app/models"
+	"app/services"
 )
 
 // EmailChangeLifetime is how long the link to a new address works.
@@ -135,6 +137,12 @@ func ConfirmEmailChange(ctx context.Context, user *models.User, hash string) (bo
 	if db.IsUniqueViolation(err) {
 		return false, ErrEmailTaken
 	}
+	if err != nil {
+		return false, err
+	}
+	// Invites are matched by the address's keyed hash (architecture §8.4).
+	_, err = db.Exec(ctx, "update users set email_hmac = $1 where id = $2",
+		domain.EmailHMAC(services.From(ctx).Social.EmailKey, user.Email), user.ID)
 
 	return err == nil, err
 }

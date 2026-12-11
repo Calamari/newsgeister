@@ -44,6 +44,10 @@ jobs:
             - name: Build binaries
               run: for b in web worker fetcher eval; do go build -o bin/$b ./cmd/$b; done
             - name: Binaries start
+              env:
+                  # Without APP_ENV the binaries start as production, which
+                  # requires a key of its own for the email HMACs.
+                  EMAIL_HMAC_KEY: ci-only-not-a-secret
               run: |
                   bin/web migrate --force -n
                   bin/fetcher --once

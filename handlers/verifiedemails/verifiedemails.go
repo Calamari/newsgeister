@@ -10,10 +10,11 @@ import (
 	"go.laravel.com/web"
 
 	"app/models"
+	"app/social"
 )
 
 func Show(r *web.Request) *web.Response {
-	_, err := auth.VerifyEmail[models.User](r)
+	user, err := auth.VerifyEmail[models.User](r)
 	switch {
 	case errors.Is(err, urls.ErrExpired), errors.Is(err, urls.ErrInvalidSignature),
 		errors.Is(err, auth.ErrInvalidVerificationLink):
@@ -21,6 +22,12 @@ func Show(r *web.Request) *web.Response {
 
 		return web.RedirectRoute("verification.notice")
 	case err != nil:
+		return web.Fail(err)
+	}
+
+	// Invites sent to the address become friend requests and
+	// recommendations in the inbox.
+	if err := social.ClaimInvites(r, user); err != nil {
 		return web.Fail(err)
 	}
 

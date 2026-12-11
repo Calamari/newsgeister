@@ -21,3 +21,11 @@ Status: accepted · 2026-12-10 (revised the same day: reading is private for eve
 − Server-sent invite emails are an accepted legal risk in Germany (unsolicited advertising case law); mitigated by personal content only, rate limits and opt-out (architecture §13).
 − An invite email can't be re-sent, because the plain address isn't kept.
 − Mock-ups showing "Friends reading", "Public feed" and "Go private" need a redesign.
+
+## Notes from building it (phase 5, 2026-12-11)
+- To give the sender the same answer and the same work whatever an address is, every address becomes a queued job; the decision (opted out, account, new, over a limit) happens in the worker. The job carries the address encrypted with `APP_KEY`, so the queue table holds no plain address; it is decrypted only in memory for the send.
+- The address HMAC uses `EMAIL_HMAC_KEY`, a key of its own, so rotating `APP_KEY` never makes the opt-out list unreadable. It must never be rotated.
+- A friend request that an email invite turned into is hidden from its sender, since it would reveal that the address has an account.
+- After the review: an email invite never makes friends or answers a request. To an account with nothing between the two it adds a request hidden from the sender (`hidden_from_sender`); otherwise it delivers to the inbox only, or nothing when the account declined or blocked the sender. Deliveries to accounts count against the same per-address limits as emails, so the inbox can't be used to get past them.
+- Daily limits are a rolling 24 hours in a ledger of their own (`limit_uses`), counted and written under a per-person advisory lock in the transaction that writes what they limit. A ledger rather than counting the limited rows, because those can be deleted (a comment, a request taken back) and deleting must not give a use back, and because email addresses count when submitted, before the worker decides anything.
+- Across a block the public page shows as signed out instead of a 404, which would tell the blocked person about the block.

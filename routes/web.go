@@ -17,21 +17,33 @@ import (
 	"app/handlers/adminevalruns"
 	"app/handlers/adminlabelmerges"
 	"app/handlers/adminlabels"
+	"app/handlers/adminreports"
 	"app/handlers/adminsourcefetches"
 	"app/handlers/adminsources"
 	"app/handlers/agent"
 	"app/handlers/agentapplications"
 	"app/handlers/agentmessages"
-	"app/handlers/comingsoon"
+	"app/handlers/blocks"
+	"app/handlers/comments"
 	"app/handlers/devcomponents"
 	"app/handlers/emailchanges"
 	"app/handlers/emailverifications"
 	"app/handlers/events"
+	"app/handlers/friendrequests"
+	"app/handlers/friends"
+	"app/handlers/friendsearch"
 	"app/handlers/handles"
+	"app/handlers/inviteacceptances"
+	"app/handlers/invitelinks"
+	"app/handlers/invites"
 	"app/handlers/itemopens"
+	"app/handlers/optouts"
 	"app/handlers/passwordlinks"
 	"app/handlers/passwordresets"
+	"app/handlers/recommendationpages"
+	"app/handlers/recommendations"
 	"app/handlers/registrations"
+	"app/handlers/reports"
 	"app/handlers/rules"
 	"app/handlers/saved"
 	"app/handlers/saves"
@@ -48,6 +60,7 @@ import (
 	"app/handlers/verifiedemails"
 	"app/handlers/votes"
 	"app/handlers/welcome"
+	"app/social"
 )
 
 func Web(route *routing.Router, cfg *config.Config) {
@@ -65,6 +78,24 @@ func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/settings/email/{user}/{hash}", emailchanges.Show).
 		Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(6).WithBucket("email-changes")).
 		Name("email-changes.show")
+
+	// Social pages that work signed in or out. Every social route goes
+	// through social.Checked, which refuses an answer that didn't ask
+	// internal/policy (tests/feature/social_routes_test.go).
+	route.Middleware(social.Checked{}).Group(func(route *routing.Router) {
+		route.Post("/reports", reports.Store).Name("reports.store").
+			Middleware(middleware.ThrottlePerMinute(10).WithBucket("reports"))
+		route.Get("/invites/{token}", invites.Show).Name("invites.show").
+			Middleware(middleware.ThrottlePerMinute(30).WithBucket("invites"))
+	})
+	// Opting out of invite emails reads nothing of anyone: the signed code
+	// names the address. The POST is what RFC 8058 one-click sends from a
+	// mail client, without a CSRF token.
+	route.Get("/opt-out/{code}", optouts.Show).Name("opt-outs.show").
+		Middleware(middleware.ThrottlePerMinute(30).WithBucket("opt-outs"))
+	route.Post("/opt-out/{code}", optouts.Store).Name("opt-outs.store").
+		Without(middleware.ValidateCSRFToken{}).
+		Middleware(middleware.ThrottlePerMinute(30).WithBucket("opt-outs"))
 
 	route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(route *routing.Router) {
 		route.Get("/login", sessions.Create).Name("login")
@@ -115,7 +146,37 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Patch("/subscriptions/{source}", subscriptions.Update).Name("subscriptions.update")
 			route.Delete("/subscriptions/{source}", subscriptions.Destroy).Name("subscriptions.destroy")
 
-			route.Get("/friends", comingsoon.Friends).Name("friends")
+			route.Middleware(social.Checked{}).Group(func(route *routing.Router) {
+				route.Get("/friends", friends.Index).Name("friends")
+				route.Delete("/friends/{handle}", friends.Destroy).Name("friends.destroy")
+				route.Get("/friends/search", friendsearch.Index).Name("friends.search").
+					Middleware(middleware.ThrottlePerMinute(60).WithBucket("friend-search"))
+				route.Post("/friend-requests", friendrequests.Store).Name("friend-requests.store").
+					Middleware(middleware.ThrottlePerMinute(20).WithBucket("friend-requests"))
+				route.Put("/friend-requests/{handle}", friendrequests.Update).Name("friend-requests.update").
+					Middleware(middleware.ThrottlePerMinute(60).WithBucket("friend-answers"))
+				route.Delete("/friend-requests/{handle}", friendrequests.Destroy).Name("friend-requests.destroy").
+					Middleware(middleware.ThrottlePerMinute(60).WithBucket("friend-answers"))
+				route.Post("/blocks", blocks.Store).Name("blocks.store").
+					Middleware(middleware.ThrottlePerMinute(20).WithBucket("blocks"))
+				route.Delete("/blocks/{handle}", blocks.Destroy).Name("blocks.destroy").
+					Middleware(middleware.ThrottlePerMinute(20).WithBucket("blocks"))
+
+				route.Get("/items/{item}/recommendation", recommendations.Create).Name("recommendations.create").
+					Middleware(middleware.ThrottlePerMinute(60).WithBucket("recommend-dialog"))
+				route.Post("/recommendations", recommendations.Store).Name("recommendations.store").
+					Middleware(middleware.ThrottlePerMinute(10).WithBucket("recommendations"))
+				route.Post("/recommendations/{recommendation}/comments", comments.Store).Name("comments.store")
+				route.Delete("/comments/{comment}", comments.Destroy).Name("comments.destroy").
+					Middleware(middleware.ThrottlePerMinute(30).WithBucket("comment-deletes"))
+
+				route.Post("/invite-links", invitelinks.Store).Name("invite-links.store").
+					Middleware(middleware.ThrottlePerMinute(10).WithBucket("invite-links"))
+				route.Delete("/invite-links/{invite}", invitelinks.Destroy).Name("invite-links.destroy").
+					Middleware(middleware.ThrottlePerMinute(30).WithBucket("invite-links"))
+				route.Post("/invites/{token}/acceptance", inviteacceptances.Store).Name("invites.acceptance.store").
+					Middleware(middleware.ThrottlePerMinute(10).WithBucket("invite-acceptances"))
+			})
 			route.Get("/stats", stats.Index).Name("stats")
 
 			route.Get("/agent", agent.Index).Name("agent")
@@ -148,6 +209,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Get("/labels", adminlabels.Index).Name("labels.index")
 			route.Patch("/labels/{label}", adminlabels.Update).Name("labels.update")
 			route.Post("/labels/{label}/merges", adminlabelmerges.Store).Name("labels.merges.store")
+			route.Get("/reports", adminreports.Index).Name("reports.index")
+			route.Patch("/reports/{report}", adminreports.Update).Name("reports.update")
 		})
 	})
 
@@ -155,7 +218,18 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Get("/dev/components", devcomponents.Index).Name("dev.components.index")
 	}
 
-	route.Fallback(func(*web.Request) *web.Response {
+	// /@handle/recommends lives here: a route parameter fills a whole
+	// segment, so the "@" can't be in the pattern, and "/{handle}/recommends"
+	// would clash with every "/x/{y}" route. The fallback runs after the
+	// routes and public/, with the web middleware; the page adds its own.
+	publicPage := middleware.ThrottlePerMinute(120).WithBucket("recommendation-pages")
+	route.Fallback(func(r *web.Request) *web.Response {
+		if _, ok := recommendationpages.Handle(r.URL.Path); ok {
+			return publicPage.Handle(r, func(r *web.Request) *web.Response {
+				return social.Checked{}.Handle(r, recommendationpages.Show)
+			})
+		}
+
 		return web.Abort(http.StatusNotFound)
 	})
 }

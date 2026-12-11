@@ -6,7 +6,7 @@ RUN := scripts/run.sh
 
 .DEFAULT_GOAL := help
 .PHONY: help setup start laya stop logs psql dev web components worker fetcher scheduler fetch-once scoring \
-	score-backfill eval migrate migrate-fresh db-reset seed test lint check-internal build
+	score-backfill eval migrate migrate-fresh db-reset seed seed-social test lint check-internal build
 
 help: ## List the make targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -76,6 +76,9 @@ db-reset: migrate-fresh ## Same as migrate-fresh
 
 seed: ## Load the seed sources (database/seeders/data/sources.json)
 	go run . db:seed sources
+
+seed-social: ## Demo people @mara, @jonas, @lea (paid) with friends and recommendations; never in production (docs/how-to/social.md)
+	go run . db:seed social
 
 test: ## Run all tests: Go (needs `make start`) and frontend type check
 	go test ./...

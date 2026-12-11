@@ -16,6 +16,7 @@ import (
 
 	"app/accounts"
 	"app/models"
+	"app/social"
 )
 
 type Change struct {
@@ -75,6 +76,9 @@ func Show(r *web.Request) *web.Response {
 	case err != nil:
 		return web.Fail(err)
 	case changed:
+		if err := social.ClaimInvites(r, &user); err != nil {
+			return web.Fail(err)
+		}
 		inertia.Flash(r, "toast", "Your email is now "+user.Email+".")
 	default:
 		inertia.Flash(r, "toast", "This link is no longer valid. Ask for a new one in Settings.")

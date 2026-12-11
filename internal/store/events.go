@@ -23,6 +23,9 @@ const (
 	EventVote       = "vote"
 	EventSave       = "save"
 	EventUnsave     = "unsave"
+	// EventRecommend: the person recommended the item. It counts only in
+	// their own stats, never in ranking.
+	EventRecommend = "recommend"
 )
 
 // RecordEvents appends events to the log, making sure first that their

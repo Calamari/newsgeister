@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5"
@@ -37,6 +39,28 @@ type Services struct {
 	Stream   Stream
 	Agent    Agent
 	Labels   Labels
+	Social   Social
+}
+
+// Social holds the settings of friends, recommendations and invites.
+type Social struct {
+	// EmailKey is the key of the address HMACs (EMAIL_HMAC_KEY). It must
+	// never change: the opt-out list and open invites are kept under it.
+	EmailKey []byte
+	// InvitesOpenRegistration lets someone with an invite sign up while
+	// sign-up is otherwise closed.
+	InvitesOpenRegistration bool
+	// InviteLifetime is how long an invite (by email or copied link) works.
+	InviteLifetime time.Duration
+	// Limits per person (a day unless said otherwise).
+	RequestsPerDay        int
+	RecommendationsPerDay int
+	EmailInvitesPerDay    int
+	CommentsPerMinute     int
+	CommentsPerDay        int
+	// InvitesPerAddress caps the invite emails to one address from anyone
+	// in 30 days.
+	InvitesPerAddress int
 }
 
 // Agent holds the limits of the Agent page.
@@ -188,6 +212,17 @@ func New(env *config.Env, app *laravel.App) Services {
 		Accounts: Accounts{
 			RegistrationOpen: env.Bool("REGISTRATION_OPEN", true),
 		},
+		Social: Social{
+			EmailKey:                emailKey(env, app.Config().App),
+			InvitesOpenRegistration: env.Bool("INVITES_OPEN_REGISTRATION", true),
+			InviteLifetime:          30 * 24 * time.Hour,
+			RequestsPerDay:          env.Int("FRIEND_REQUESTS_PER_DAY", 30),
+			RecommendationsPerDay:   env.Int("RECOMMENDATIONS_PER_DAY", 50),
+			EmailInvitesPerDay:      env.Int("EMAIL_INVITES_PER_DAY", 10),
+			CommentsPerMinute:       10,
+			CommentsPerDay:          env.Int("COMMENTS_PER_DAY", 200),
+			InvitesPerAddress:       3,
+		},
 		Stream: Stream{
 			Window:        time.Duration(env.Int("STREAM_WINDOW_DAYS", 3)) * 24 * time.Hour,
 			TasteModel:    tasteModel(models.Config),
@@ -219,6 +254,48 @@ func rawConnection(ctx context.Context, fn func(conn *pgx.Conn) error) error {
 
 		return fn(c.Conn())
 	})
+}
+
+// emailKey reads EMAIL_HMAC_KEY: required in production; elsewhere a key
+// derived from APP_KEY stands in. It must not be APP_KEY itself, so that
+// rotating APP_KEY leaves the opt-out list readable.
+// CheckEmailKey refuses EMAIL_HMAC_KEY when it is APP_KEY: the opt-out list
+// is kept under it, so it must outlive a rotation of APP_KEY. (Not an
+// env.Value parse error, which would quote the key in the startup error.)
+func CheckEmailKey(env *config.Env, app config.App) error {
+	if key := env.String("EMAIL_HMAC_KEY", ""); key != "" && key == app.Key {
+		return errors.New("config: EMAIL_HMAC_KEY is APP_KEY; it needs a key of its own, since rotating APP_KEY would make the opt-out list unreadable")
+	}
+
+	return nil
+}
+
+// CheckQueue refuses the sync queue in production: invite deliveries would
+// run inside the sender's request, and how long it takes would tell the
+// sender whether an address has an account.
+func CheckQueue(cfg *config.Config) error {
+	if cfg.App.Env != config.Production {
+		return nil
+	}
+	if c, ok := cfg.Queue.Connections[cfg.Queue.Default]; cfg.Queue.Default == "sync" || (ok && c.Driver == "sync") {
+		return errors.New("config: QUEUE_CONNECTION is sync; production needs a real queue, since invite emails must not be sent inside the sender's request")
+	}
+
+	return nil
+}
+
+func emailKey(env *config.Env, app config.App) []byte {
+	key := env.String("EMAIL_HMAC_KEY", "")
+	if key == "" {
+		if app.Env == config.Production {
+			env.Require("EMAIL_HMAC_KEY")
+		}
+		mac := hmac.New(sha256.New, []byte(app.Key))
+		mac.Write([]byte("newsgeister email hmac, development only"))
+
+		return mac.Sum(nil)
+	}
+	return []byte(key)
 }
 
 func tasteModel(cfg ai.Config) string {

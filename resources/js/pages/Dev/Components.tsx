@@ -41,7 +41,16 @@ import { ArticleText } from '../../components/ArticleText';
 import { FactList } from '../../components/FactList';
 import { GuestShell } from '../../components/GuestShell';
 import { HandleField } from '../../components/HandleField';
+import { Dialog } from '../../components/Dialog';
+import { FriendTile } from '../../components/FriendTile';
+import { HandleAvatar } from '../../components/HandleAvatar';
+import { HandleSearch } from '../../components/HandleSearch';
 import { CardHeading, Lines, Row, Stack } from '../../components/Layout';
+import { LinkedText } from '../../components/LinkedText';
+import { PublicStoryBody, RecommendationCard } from '../../components/RecommendationCard';
+import { RecommendDialog } from '../../components/RecommendDialog';
+import { ReportDialog } from '../../components/ReportDialog';
+import { TextArea } from '../../components/TextArea';
 import { Notice } from '../../components/Notice';
 import { PeriodBars } from '../../components/PeriodBars';
 import { RubricFields } from '../../components/RubricFields';
@@ -54,6 +63,7 @@ import { HealthStatus, ItemStatus } from '../../components/SourceStatus';
 import { TextLink } from '../../components/TextLink';
 import { UserShell } from '../../components/UserShell';
 import type { RubricForm, Signals } from '../../types/eval';
+import type { PublicStory, RecommendationCard as Rec } from '../../types/social';
 import type { StreamStory } from '../../types/stream';
 
 /*
@@ -581,6 +591,130 @@ function StoriesGroup() {
     );
 }
 
+const publicStory: PublicStory = {
+    id: 9,
+    title: 'How a small-town library became a repair café',
+    source: 'Feldpost Magazin',
+    url: 'https://example.org/library',
+    publishedAt: '2026-12-10T08:12:00Z',
+    signals: { facts: 71, hype: 15, ai: 3, aiUnsure: false },
+};
+
+const recommendation = (more: Partial<Rec>): Rec => ({
+    id: 1,
+    from: 'mara',
+    note: 'Made me want to fix my toaster. Worth the 12 minutes: https://example.org/library',
+    noteRemoved: false,
+    public: true,
+    at: '2026-12-10T08:12:00Z',
+    unread: true,
+    mine: false,
+    story: null,
+    item: publicStory,
+    comments: [
+        {
+            id: 1,
+            who: 'lea',
+            body: 'Read it on the train this morning. Lovely.',
+            removed: false,
+            at: '2026-12-10T09:00:00Z',
+            canDelete: false,
+            canReport: true,
+        },
+        {
+            id: 2,
+            who: 'jonas',
+            body: '',
+            removed: true,
+            at: '2026-12-10T09:30:00Z',
+            canDelete: false,
+            canReport: false,
+        },
+    ],
+    canComment: true,
+    canReport: true,
+    ...more,
+});
+
+function SocialSamples() {
+    const [dialog, setDialog] = useState(false);
+    const [recommending, setRecommending] = useState<number | null>(null);
+    const [reporting, setReporting] = useState<{ recommendationId: number; commentId?: number } | null>(null);
+
+    return (
+        <>
+            <Sample name="HandleAvatar">
+                <HandleAvatar handle="mara" />
+                <HandleAvatar handle="jonas" />
+                <HandleAvatar handle="lea" size="sm" />
+            </Sample>
+            <Sample name="LinkedText">
+                <p className="body">
+                    <LinkedText text={'A note with a link https://example.org/a and\na second line.'} />
+                </p>
+            </Sample>
+            <Sample name="TextArea" column>
+                <TextArea label="Note (optional)" hint="0 / 500" />
+            </Sample>
+            <Sample name="FriendTile">
+                <FriendTile
+                    friend={{
+                        id: 1,
+                        handle: 'mara',
+                        recommendations: 14,
+                        latestTitle: publicStory.title,
+                        latestAt: publicStory.publishedAt,
+                    }}
+                />
+                <FriendTile friend={{ id: 2, handle: 'jonas', recommendations: 0, latestTitle: '', latestAt: null }} />
+            </Sample>
+            <Sample name="HandleSearch (asks the server)" column>
+                <HandleSearch />
+            </Sample>
+            <Sample name="PublicStoryBody" column>
+                <Card padding="none">
+                    <PublicStoryBody item={publicStory} />
+                </Card>
+            </Sample>
+            <Sample name="RecommendationCard" column>
+                <RecommendationCard rec={recommendation({})} context="inbox" onReport={setReporting} />
+                <RecommendationCard
+                    rec={recommendation({
+                        id: 2,
+                        story: streamStories[0],
+                        item: null,
+                        unread: false,
+                        public: false,
+                        comments: [],
+                    })}
+                    context="feed"
+                    onRecommend={setRecommending}
+                />
+                <RecommendationCard
+                    rec={recommendation({
+                        id: 3,
+                        comments: undefined,
+                        canComment: false,
+                        canReport: false,
+                        unread: false,
+                    })}
+                    context="page"
+                />
+            </Sample>
+            <Sample name="Dialog, RecommendDialog, ReportDialog">
+                <Button onClick={() => setDialog(true)}>Open a dialog</Button>
+                <Button onClick={() => setRecommending(streamStories[0].id)}>Recommend (asks the server)</Button>
+                <Button onClick={() => setReporting({ recommendationId: 1 })}>Report (sends to the server)</Button>
+                <Dialog open={dialog} title="A dialog" onClose={() => setDialog(false)}>
+                    <p className="body">The browser's modal dialog, drawn as a card.</p>
+                </Dialog>
+                <RecommendDialog itemId={recommending} onClose={() => setRecommending(null)} />
+                <ReportDialog target={reporting} onClose={() => setReporting(null)} />
+            </Sample>
+        </>
+    );
+}
+
 export default function Components() {
     const [pressed, setPressed] = useState(true);
     const navItems = [
@@ -869,6 +1003,7 @@ export default function Components() {
                             <PageHeader title="Sign in" subtitle="The frame of the screens for guests." />
                         </GuestShell>
                     </Sample>
+                    <SocialSamples />
                     <Sample name="UserShell" column>
                         <UserShell title="Components" area="stream">
                             <PageHeader

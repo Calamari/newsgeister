@@ -17,6 +17,7 @@ func TestTheComponentLibraryIsShownWhileDeveloping(t *testing.T) {
 func TestTheComponentLibraryDoesNotExistOutsideLocal(t *testing.T) {
 	tests.New(t).Get("/dev/components").AssertNotFound()
 
-	production := tests.New(t, laraveltest.Env(map[string]string{"APP_ENV": "production", "APP_URL": "http://example.com"}))
+	production := tests.New(t, laraveltest.Env(map[string]string{"APP_ENV": "production", "APP_URL": "http://example.com",
+		"QUEUE_CONNECTION": "database", "EMAIL_HMAC_KEY": "a-key-of-its-own"}))
 	production.Get("/dev/components").AssertNotFound()
 }
