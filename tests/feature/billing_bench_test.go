@@ -3,12 +3,12 @@ package feature_test
 import (
 	"context"
 	"fmt"
+	neturl "net/url"
 	"os"
 	"slices"
 	"testing"
 	"time"
 
-	"go.laravel.com/cache"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
@@ -19,34 +19,43 @@ import (
 	"app/tests"
 )
 
-// billingBenchSeed is 10,000 people, 3,000 of them with a Stripe customer
-// and a subscription (2,400 paid), and 300,000 processed Stripe events.
+// billingBenchSeed is 10,000 people, 3,000 of them with a Mollie customer
+// and a subscription (2,400 paid), 36,000 payments, and 300,000 processed
+// webhook calls.
 var billingBenchSeed = []string{
 	`insert into users (handle, email, password, email_verified_at, plan, created_at, updated_at)
 		select case g when 1 then 'payer' when 2 then 'free' else 'person_' || g end,
 			'p' || g || '@example.com', 'x', now(), case when g = 1 or (g > 2 and g <= 2400) then 'paid' else 'free' end,
 			now(), now()
 		from generate_series(1, 10000) g`,
-	`insert into billing_customers (user_id, stripe_customer_id, created_at)
-		select id, 'cus_bench_' || id, now() from users where handle = 'payer' or (handle <> 'free' and id % 10 < 3)`,
-	`insert into billing_subscriptions (user_id, stripe_subscription_id, stripe_customer_id, status, price_id, interval,
-			current_period_end, cancel_at_period_end, created_at, updated_at)
-		select c.user_id, 'sub_bench_' || c.user_id, c.stripe_customer_id,
-			case when u.plan = 'paid' then 'active' else 'canceled' end, 'price_month', 'month',
-			now() + interval '20 days', false, now(), now()
+	`insert into billing_customers (user_id, provider, provider_customer_id, dashboard_url, paid_until, plan_paid_through,
+			payment_method, created_at)
+		select u.id, 'mollie', 'cst_bench_' || u.id, 'https://my.mollie.com/dashboard/customers/cst_bench_' || u.id,
+			now() + interval '20 days', now() + interval '27 days', 'Visa ••4242', now()
+		from users u where handle = 'payer' or (handle <> 'free' and id % 10 < 3)`,
+	`insert into billing_subscriptions (user_id, provider, provider_subscription_id, provider_customer_id, status, interval,
+			amount_cents, currency, mandate_id, start_date, next_payment_date, provider_created_at, created_at, updated_at)
+		select c.user_id, 'mollie', 'sub_bench_' || c.user_id, c.provider_customer_id,
+			case when u.plan = 'paid' then 'active' else 'canceled' end, 'month', 490, 'EUR', 'mdt_bench_' || c.user_id,
+			current_date - 340, current_date + 20, now() - interval '340 days', now(), now()
 		from billing_customers c join users u on u.id = c.user_id`,
-	`insert into stripe_events (id, type, stripe_customer_id, received_at, processed_at)
-		select 'evt_seed_' || g, 'invoice.paid', 'cus_bench_' || (1 + g % 3000),
-			now() - (g || ' seconds')::interval, now() - (g || ' seconds')::interval
+	`insert into billing_payments (user_id, provider, provider_payment_id, provider_customer_id, provider_subscription_id,
+			sequence_type, interval, status, amount_cents, currency, provider_created_at, paid_at, period_start, period_end,
+			vat_country, vat_evidence, vat_rate_basis_points, net_cents, tax_cents, created_at, updated_at)
+		select c.user_id, 'mollie', 'tr_bench_' || c.user_id || '_' || m, c.provider_customer_id, 'sub_bench_' || c.user_id,
+			'recurring', 'month', 'paid', 490, 'EUR', now() - (m || ' months')::interval, now() - (m || ' months')::interval,
+			now() - (m || ' months')::interval, now() - ((m - 1) || ' months')::interval, 'DE', 'card', 1900, 412, 78, now(), now()
+		from billing_customers c, generate_series(1, 12) m`,
+	`insert into billing_events (id, provider, kind, received_at, processed_at, deliveries, processed)
+		select 'tr_seed' || g, 'mollie', 'payment', now() - (g || ' seconds')::interval, now() - (g || ' seconds')::interval, 1, 1
 		from generate_series(1, 300000) g`,
 	`analyze`,
 }
 
-// TestBillingBenchmark measures the webhook's HTTP answer (signature,
-// the event recorded, the sync job queued in the database queue) and
-// Settings with the prices cached, both with p95 targets below 50 ms, with
-// the database queue and cache as in production. It
-// needs an empty database of its own, which it fills once:
+// TestBillingBenchmark measures the webhook's HTTP answer (the call noted,
+// the job queued in the database queue) and Settings, both with p95
+// targets below 50 ms, with the database queue and cache as in
+// production. It needs an empty database of its own, which it fills once:
 //
 //	BILLING_BENCH_DATABASE_URL=postgres://…/newsgeister_billing_bench go test ./tests/feature -run BillingBenchmark -v
 func TestBillingBenchmark(t *testing.T) {
@@ -54,10 +63,9 @@ func TestBillingBenchmark(t *testing.T) {
 	if url == "" {
 		t.Skip("set BILLING_BENCH_DATABASE_URL to an empty database to run the billing benchmark")
 	}
-	f, stripeEnv := fakeStripe(t)
-	client := tests.NewOn(t, url, stripeEnv, laraveltest.Env(map[string]string{"QUEUE_CONNECTION": "database", "CACHE_STORE": "database"}))
+	f, mollieEnv := fakeMollie(t)
+	client := tests.NewOn(t, url, mollieEnv, laraveltest.Env(map[string]string{"QUEUE_CONNECTION": "database", "CACHE_STORE": "database"}))
 	ctx := client.Context()
-
 	var payerID int64
 	if err := db.From(ctx).QueryRowContext(ctx, "select id from users where handle = 'payer'").Scan(&payerID); err != nil {
 		start := time.Now()
@@ -71,7 +79,7 @@ func TestBillingBenchmark(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, q := range []string{"users", "billing_customers", "billing_subscriptions", "stripe_events"} {
+	for _, q := range []string{"users", "billing_customers", "billing_subscriptions", "billing_payments", "billing_events"} {
 		var n int
 		if err := db.From(ctx).QueryRowContext(ctx, "select count(*) from "+q).Scan(&n); err != nil {
 			t.Fatal(err)
@@ -80,40 +88,36 @@ func TestBillingBenchmark(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		bg := context.WithoutCancel(ctx)
-		exec(t, bg, `delete from stripe_events where id like 'evt_run_%'`)
+		exec(t, bg, `delete from billing_events where id like 'tr_run%'`)
 		exec(t, bg, `delete from jobs where queue = 'billing'`)
 	})
 
-	// The webhook: a new event each time, for one of 3,000 customers.
+	// The webhook: a new payment id each time.
 	var n int
-	post := func(id string, customer int) {
-		payload := fmt.Appendf(nil, `{"id":%q,"object":"event","type":"customer.subscription.updated","created":%d,
-			"data":{"object":{"id":"sub_bench_%d","object":"subscription","customer":"cus_bench_%d"}}}`,
-			id, time.Now().Unix(), customer, customer)
-		client.NewBrowser().WithHeader("Stripe-Signature", f.Sign(payload)).
-			PostBody("/stripe/webhook", "application/json", payload).AssertOK()
-	}
-	run := fmt.Sprintf("evt_run_%d_", time.Now().UnixNano())
-	if p95 := timed(t, "webhook, new event (job queued)", 300, func() int {
+	run := fmt.Sprintf("tr_run%d", time.Now().UnixNano())
+	if p95 := timed(t, "webhook, new payment (job queued)", 300, func() int {
 		n++
-		post(fmt.Sprintf("%s%d", run, n), int(payerID))
+		client.NewBrowser().Post("/billing/webhook", neturl.Values{"id": {fmt.Sprintf("%sx%d", run, n)}}).AssertOK()
 		return n
 	}); p95 > 50*time.Millisecond {
 		t.Errorf("webhook p95 %s is above 50 ms", p95)
 	}
-	timed(t, "webhook, replayed event", 300, func() int {
-		post(run+"1", int(payerID))
+	timed(t, "webhook, repeated call (job waiting)", 300, func() int {
+		client.NewBrowser().Post("/billing/webhook", neturl.Values{"id": {run + "x1"}}).AssertOK()
 		return 1
 	})
 	var queued int
 	if err := db.From(ctx).QueryRowContext(ctx, `select count(*) from jobs where queue = 'billing'`).Scan(&queued); err != nil {
 		t.Fatal(err)
 	}
-	if queued < n {
-		t.Errorf("%d sync jobs queued for %d events", queued, n)
+	if queued != n {
+		t.Errorf("%d jobs queued for %d payments", queued, n)
+	}
+	if f.RequestsLike("") != 0 {
+		t.Error("the webhook's answer asked Mollie")
 	}
 
-	// Settings, signed in, with the prices in the cache.
+	// Settings, signed in: no Mollie call at all.
 	for _, handle := range []string{"payer", "free"} {
 		var id int64
 		if err := db.From(ctx).QueryRowContext(ctx, "select id from users where handle = $1", handle).Scan(&id); err != nil {
@@ -125,25 +129,16 @@ func TestBillingBenchmark(t *testing.T) {
 		}
 		reader := client.ActingAs(&user)
 		reader.Get("/settings").AssertOK()
-		before := f.Requests("GET /v1/prices/price_month")
-		if p95 := timed(t, "GET /settings, price cached, "+handle, 200, func() int {
+		if p95 := timed(t, "GET /settings, "+handle, 200, func() int {
 			reader.Get("/settings").AssertOK()
 			return 1
 		}); p95 > 50*time.Millisecond {
 			t.Errorf("GET /settings p95 %s for %s is above 50 ms", p95, handle)
 		}
-		if f.Requests("GET /v1/prices/price_month") != before {
-			t.Error("Settings asked Stripe for the price with it cached")
-		}
 	}
-	timed(t, "GET /settings, price not cached (fake Stripe on loopback)", 50, func() int {
-		if err := cache.Flush(ctx); err != nil {
-			t.Fatal(err)
-		}
-		user, _ := model.Find[models.User](ctx, payerID)
-		client.ActingAs(&user).Get("/settings").AssertOK()
-		return 1
-	})
+	if f.RequestsLike("") != 0 {
+		t.Error("Settings asked Mollie")
+	}
 }
 
 // TestPresentationStreamBenchmark measures GET /stream in each presentation

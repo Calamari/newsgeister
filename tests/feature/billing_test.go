@@ -3,100 +3,137 @@ package feature_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"go.laravel.com/config"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
+	"go.laravel.com/mailtest"
 	"go.laravel.com/model"
+	"go.laravel.com/queue"
 	"go.laravel.com/webtest"
 
 	"app/billing"
-	stripeapi "app/internal/billing"
-	"app/internal/billing/stripefake"
+	mollie "app/internal/billing"
+	"app/internal/billing/molliefake"
 	"app/internal/domain"
 	"app/models"
+	"app/services"
 	"app/tests"
 )
 
-const webhookSecret = "whsec_test_feature"
+// The configured prices in the tests: made up, like the fake's.
+const (
+	priceMonthly = "1.11"
+	priceYearly  = "11.11"
+)
 
-// fakeStripe is a Stripe account in memory (stripefake) and the settings
-// that point the app at it. Tests never reach Stripe.
-func fakeStripe(t *testing.T) (*stripefake.Fake, laraveltest.Option) {
+// fakeMollie is a Mollie account in memory (molliefake) and the settings
+// that point the app at it. Tests never reach Mollie.
+func fakeMollie(t *testing.T) (*molliefake.Fake, laraveltest.Option) {
 	t.Helper()
-	f := stripefake.New(
-		stripefake.Price{ID: "price_month", Amount: 111, Currency: "eur", Interval: "month", TaxBehavior: "inclusive"},
-		stripefake.Price{ID: "price_year", Amount: 1111, Currency: "eur", Interval: "year", TaxBehavior: "inclusive"},
-	)
-	f.WebhookSecret = webhookSecret
+	f := molliefake.New()
+	f.CancelableOpen = true
 	server := httptest.NewServer(f.Handler())
 	t.Cleanup(server.Close)
 	f.Base = server.URL
 
 	return f, laraveltest.Env(map[string]string{
-		"STRIPE_SECRET":         "sk_test_feature",
-		"STRIPE_WEBHOOK_SECRET": webhookSecret,
-		"STRIPE_PRICE_MONTHLY":  "price_month",
-		"STRIPE_PRICE_YEARLY":   "price_year",
-		"STRIPE_API_BASE":       server.URL,
-		"STRIPE_TERMS_CONSENT":  "true",
+		"MOLLIE_API_KEY":        "test_feature",
+		"MOLLIE_API_BASE":       server.URL + "/v2",
+		"BILLING_PRICE_MONTHLY": priceMonthly,
+		"BILLING_PRICE_YEARLY":  priceYearly,
 	})
 }
 
-// deliver posts events to the webhook as Stripe would, signed.
-func deliver(t *testing.T, client *laraveltest.Client, f *stripefake.Fake, events ...stripefake.Event) {
-	t.Helper()
-	for _, e := range events {
-		client.NewBrowser().WithHeader("Stripe-Signature", f.Sign(e.Payload)).
-			PostBody("/stripe/webhook", "application/json", e.Payload).AssertOK()
-	}
+// clockOf makes the fake's clock the app's, so traveling moves both.
+func clockOf(f *molliefake.Fake, client *laraveltest.Client) {
+	f.Now = func() time.Time { return date.Now(client.Context()) }
 }
 
-// flush delivers the events the fake made since the last flush.
-func flush(t *testing.T, client *laraveltest.Client, f *stripefake.Fake) []stripefake.Event {
-	t.Helper()
-	events, err := f.Flush()
-	if err != nil {
-		t.Fatal(err)
-	}
-	deliver(t, client, f, events...)
-
-	return events
+// newMollie is a client of the fake for setting things up behind the
+// app's back.
+func newMollie(f *molliefake.Fake) *mollie.Mollie {
+	return mollie.NewMollie(mollie.MollieConfig{APIKey: "test_setup", APIBase: f.Base + "/v2"})
 }
 
-// subscribe goes through Checkout as the person and returns the new
-// subscription's id; the events are delivered when deliverEvents is set.
-func subscribe(t *testing.T, client *laraveltest.Client, f *stripefake.Fake, user models.User, interval string) string {
+// call posts a webhook call as Mollie does: the id, nothing else.
+func call(t *testing.T, client *laraveltest.Client, id string) *webtest.Response {
+	t.Helper()
+
+	return client.NewBrowser().Post("/billing/webhook", url.Values{"id": {id}}).AssertOK()
+}
+
+// flush makes the webhook calls the fake owes since the last flush.
+func flush(t *testing.T, client *laraveltest.Client, f *molliefake.Fake) []molliefake.Call {
+	t.Helper()
+	calls := f.Pending()
+	for _, c := range calls {
+		if !strings.HasSuffix(c.URL, "/billing/webhook") {
+			t.Fatalf("Mollie was given the webhook %q", c.URL)
+		}
+		call(t, client, c.ID)
+	}
+
+	return calls
+}
+
+// upgrade starts the upgrade as the person and returns the first payment
+// Mollie's checkout takes.
+func upgrade(t *testing.T, client *laraveltest.Client, f *molliefake.Fake, user models.User, interval string) string {
 	t.Helper()
 	res := client.ActingAs(&user).WithoutRedirects().Post("/billing/checkout", url.Values{"interval": {interval}})
 	res.AssertStatus(http.StatusFound)
-	if loc := res.Header.Get("Location"); !strings.HasPrefix(loc, f.Base+"/checkout/") {
-		t.Fatalf("checkout went to %q, want the fake's Checkout page", loc)
+	loc := res.Header.Get("Location")
+	if !strings.HasPrefix(loc, f.Base+"/checkout/tr_") {
+		t.Fatalf("the upgrade went to %q, want the fake's checkout", loc)
 	}
-	sub, err := f.Complete(f.LastSession())
-	if err != nil {
+
+	return strings.TrimPrefix(loc, f.Base+"/checkout/")
+}
+
+// subscribe upgrades, pays and delivers the webhook; it returns the
+// subscription made.
+func subscribe(t *testing.T, client *laraveltest.Client, f *molliefake.Fake, user models.User, interval string, how molliefake.How) string {
+	t.Helper()
+	payment := upgrade(t, client, f, user, interval)
+	if err := f.Pay(payment, how); err != nil {
+		t.Fatal(err)
+	}
+	flush(t, client, f)
+	live := f.LiveSubscriptions(customerOf(t, client, user.ID))
+	if len(live) != 1 {
+		t.Fatalf("%d live subscriptions after paying, want 1", len(live))
+	}
+
+	return live[0]
+}
+
+func customerOf(t *testing.T, client *laraveltest.Client, userID int64) string {
+	t.Helper()
+	var id string
+	if err := db.From(client.Context()).QueryRowContext(client.Context(),
+		`select provider_customer_id from billing_customers where user_id = $1`, userID).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 
-	return sub
+	return id
 }
 
 func planOf(t *testing.T, client *laraveltest.Client, id int64) domain.Plan {
 	t.Helper()
-	u, err := model.Find[models.User](client.Context(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
 
-	return u.CurrentPlan()
+	return reload(t, client, id).CurrentPlan()
 }
 
 func reload(t *testing.T, client *laraveltest.Client, id int64) models.User {
@@ -109,291 +146,828 @@ func reload(t *testing.T, client *laraveltest.Client, id int64) models.User {
 	return u
 }
 
-func TestBillingIsOffWithoutKeys(t *testing.T) {
+func TestBillingIsOffWithoutAKey(t *testing.T) {
 	client := tests.New(t)
 	user := person(t, client, "nokeys")
 	client.ActingAs(&user).Get("/settings").AssertOK().
 		AssertProp("billing.enabled", false).AssertProp("plan", "free")
 	client.ActingAs(&user).Post("/billing/checkout", url.Values{"interval": {"monthly"}}).AssertRedirect("/settings")
-	client.ActingAs(&user).Post("/billing/portal", nil).AssertRedirect("/settings")
+	client.ActingAs(&user).Post("/billing/payment-method", nil).AssertRedirect("/settings")
+	client.ActingAs(&user).Put("/billing/interval", url.Values{"interval": {"yearly"}}).AssertRedirect("/settings")
 	client.ActingAs(&user).Get("/billing/cancel").AssertRedirect("/settings")
-	payload := []byte(`{"id":"evt_1","object":"event","type":"invoice.paid","data":{"object":{"customer":"cus_1"}}}`)
-	client.WithHeader("Stripe-Signature", "t=1,v1=00").PostBody("/stripe/webhook", "application/json", payload).AssertNotFound()
-	client.AssertDatabaseCount("billing_customers", 0).AssertDatabaseCount("stripe_events", 0)
+	call(t, client, "tr_anything")
+	client.AssertDatabaseCount("billing_customers", 0).AssertDatabaseCount("billing_events", 0)
 }
 
-func TestCheckoutIsForTheSignedInPersonWithOneCustomer(t *testing.T) {
-	f, env := fakeStripe(t)
+func TestTheUpgradeIsForTheSignedInPersonWithOneCustomer(t *testing.T) {
+	f, env := fakeMollie(t)
 	client := tests.New(t, env)
+	clockOf(f, client)
 	mara := person(t, client, "mara")
 
 	client.Post("/billing/checkout", url.Values{"interval": {"monthly"}}).AssertRedirect("/login")
-	for range 2 {
-		res := client.ActingAs(&mara).WithoutRedirects().Post("/billing/checkout", url.Values{"interval": {"yearly"}})
-		res.AssertStatus(http.StatusFound).AssertHeaderContains("Location", f.Base+"/checkout/cs_test_")
+	first := upgrade(t, client, f, mara, billing.Yearly)
+	// A second click reuses the open payment.
+	if again := upgrade(t, client, f, mara, billing.Yearly); again != first {
+		t.Fatalf("a second click made payment %s besides %s", again, first)
+	}
+	// Another choice cancels the open one and starts its own.
+	monthly := upgrade(t, client, f, mara, billing.Monthly)
+	if monthly == first || f.PaymentStatus(first) != "canceled" {
+		t.Fatalf("the yearly payment is %s after choosing monthly", f.PaymentStatus(first))
 	}
 	client.ActingAs(&mara).WithHeader("X-Inertia", "true").Post("/billing/checkout", url.Values{"interval": {"monthly"}}).
-		AssertConflict().AssertHeaderContains("X-Inertia-Location", f.Base+"/checkout/")
+		AssertConflict().AssertHeaderContains("X-Inertia-Location", f.Base+"/checkout/"+monthly)
 	client.ActingAs(&mara).Post("/billing/checkout", url.Values{"interval": {"weekly"}}).AssertInvalid("interval")
 
 	if got := f.Customers(); len(got) != 1 {
-		t.Fatalf("made %d Stripe customers for one person, want 1", len(got))
+		t.Fatalf("made %d Mollie customers for one person, want 1", len(got))
 	}
-	client.AssertDatabaseHas("billing_customers", db.Values{"user_id": mara.ID, "stripe_customer_id": f.Customers()[0]})
-	params := f.CheckoutParams()
-	if len(params) != 3 {
-		t.Fatalf("%d Checkout sessions", len(params))
+	client.AssertDatabaseHas("billing_customers", db.Values{"user_id": mara.ID, "provider": "mollie",
+		"provider_customer_id": f.Customers()[0], "dashboard_url": f.Base + "/dashboard/customers/" + f.Customers()[0]})
+	p, err := newMollie(f).Payment(client.Context(), monthly)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, p := range params {
-		if p.Get("client_reference_id") != strconvID(mara.ID) || p.Get("customer") != f.Customers()[0] {
-			t.Errorf("session for %s / %s", p.Get("client_reference_id"), p.Get("customer"))
-		}
-		if p.Get("automatic_tax[enabled]") != "true" || p.Get("billing_address_collection") != "required" ||
-			p.Get("tax_id_collection[enabled]") != "true" || p.Get("consent_collection[terms_of_service]") != "required" ||
-			!strings.Contains(p.Get("custom_text[submit][message]"), "starts right away") {
-			t.Errorf("Checkout lacks tax, address, tax ID, consent or the start line: %v", p)
-		}
-		if !strings.HasSuffix(p.Get("success_url"), "/settings?checkout=done#plan") ||
-			!strings.HasSuffix(p.Get("cancel_url"), "/settings?checkout=cancelled#plan") {
-			t.Errorf("return URLs %s, %s", p.Get("success_url"), p.Get("cancel_url"))
-		}
+	if p.SequenceType != "first" || p.Amount.Value() != priceMonthly || p.Amount.Currency != "EUR" || p.CustomerID != f.Customers()[0] ||
+		p.Metadata.UserID != mara.ID || p.Metadata.Purpose != mollie.PurposeUpgrade || p.Metadata.Interval != mollie.Monthly {
+		t.Errorf("first payment: %+v", p)
 	}
-	if params[0].Get("line_items[0][price]") != "price_year" || params[2].Get("line_items[0][price]") != "price_month" {
-		t.Error("the interval picks the configured price")
+	if yearly, _ := newMollie(f).Payment(client.Context(), first); yearly.Amount.Value() != priceYearly {
+		t.Errorf("the yearly payment asked %s", yearly.Amount)
 	}
 	if planOf(t, client, mara.ID) != domain.PlanFree {
-		t.Error("starting Checkout must not change the plan")
+		t.Error("starting the upgrade must not change the plan")
+	}
+	// A start that fails after the customer was made leaves that one
+	// customer; the retry uses it.
+	jonas := person(t, client, "jonas")
+	f.FailNextOn("POST /v2/payments", 2)
+	client.ActingAs(&jonas).Post("/billing/checkout", url.Values{"interval": {"yearly"}}).AssertRedirect("/settings").
+		AssertFlash("toast", "Mollie didn't answer, so the upgrade couldn't start. Nothing was charged. Try again in a minute.")
+	upgrade(t, client, f, jonas, billing.Yearly)
+	if len(f.Customers()) != 2 {
+		t.Errorf("%d customers for two people after a failed start", len(f.Customers()))
 	}
 }
 
-func TestTheUpgradeWaitsForTheWebhook(t *testing.T) {
-	f, env := fakeStripe(t)
+func TestTheFirstPaymentMakesExactlyOneSubscription(t *testing.T) {
+	f, env := fakeMollie(t)
 	client := tests.New(t, env)
+	clockOf(f, client)
 	mara := person(t, client, "mara")
-	subscribe(t, client, f, mara, billing.Monthly)
-	if planOf(t, client, mara.ID) != domain.PlanFree {
-		t.Fatal("paying in Checkout alone changed the plan; only the webhook may")
+	payment := upgrade(t, client, f, mara, billing.Monthly)
+	if err := f.Pay(payment, molliefake.How{Method: "creditcard", Country: "DE"}); err != nil {
+		t.Fatal(err)
 	}
+	if planOf(t, client, mara.ID) != domain.PlanFree {
+		t.Fatal("paying at the checkout alone changed the plan; only the payment fetched from Mollie may")
+	}
+	// Mollie calls again, and again: one subscription.
 	flush(t, client, f)
+	call(t, client, payment)
+	call(t, client, payment)
+	customerID := customerOf(t, client, mara.ID)
+	subs := f.Subscriptions(customerID)
+	if len(subs) != 1 {
+		t.Fatalf("%d subscriptions, want 1", len(subs))
+	}
+	status, start, interval, amount, mandate := f.Subscription(subs[0])
+	paidAt := date.Now(client.Context())
+	if status != "active" || interval != "1 month" || amount != 111 || mandate == "" ||
+		start.Format(time.DateOnly) != paidAt.AddDate(0, 1, 0).UTC().Format(time.DateOnly) {
+		t.Errorf("subscription: %s from %s every %s for %d on %s", status, start, interval, amount, mandate)
+	}
 	if planOf(t, client, mara.ID) != domain.PlanPaid {
-		t.Fatal("the webhook didn't upgrade")
+		t.Fatal("the paid first payment didn't upgrade")
 	}
 	mara = reload(t, client, mara.ID)
 	client.ActingAs(&mara).Get("/settings").AssertOK().
 		AssertProp("plan", "paid").
 		AssertProp("billing.subscription.status", "active").
-		AssertProp("billing.subscription.interval", "month").
-		AssertProp("billing.subscription.cancelling", false).
-		AssertProp("billing.canManage", true).
-		AssertProp("billing.prices.monthly.amount", 111).
-		AssertProp("billing.prices.yearly.amount", 1111)
+		AssertProp("billing.subscription.interval", "monthly").
+		AssertProp("billing.subscription.amount.amount", priceMonthly).
+		AssertProp("billing.subscription.cancelled", false).
+		AssertProp("billing.subscription.pastDue", false).
+		AssertProp("billing.subscription.canSwitch", true).
+		AssertProp("billing.subscription.paymentMethod", "Visa ••4242").
+		AssertProp("billing.prices.monthly.amount", priceMonthly).
+		AssertProp("billing.prices.yearly.amount", priceYearly).
+		AssertProp("billing.canUpgrade", false).
+		AssertInertiaMatches(func(props *webtest.JSON) { props.Count("billing.receipts", 1).Etc() })
 
-	// A second Checkout is refused while the subscription runs.
+	// A second upgrade is refused while the subscription charges.
+	before := len(f.Payments(customerID))
 	client.ActingAs(&mara).Post("/billing/checkout", url.Values{"interval": {"yearly"}}).AssertRedirect("/settings")
-	if n := len(f.CheckoutParams()); n != 1 {
-		t.Errorf("%d Checkout sessions, want the first only", n)
+	if len(f.Payments(customerID)) != before {
+		t.Error("a second upgrade made a payment")
 	}
-	// The portal opens for the person's own customer.
-	client.ActingAs(&mara).WithoutRedirects().Post("/billing/portal", nil).
-		AssertStatus(http.StatusFound).AssertHeaderContains("Location", f.Base+"/portal/"+f.Customers()[0])
 }
 
-func TestTheWebhookRefusesEverythingButStripesSignature(t *testing.T) {
-	f, env := fakeStripe(t)
+// Webhook calls for one payment at once, on the committing database: one
+// subscription.
+func TestConcurrentWebhooksMakeOneSubscription(t *testing.T) {
+	f, env := fakeMollie(t)
+	client := tests.NewCommitting(t, env)
+	clockOf(f, client)
+	mara := person(t, client, fmt.Sprintf("conc_%d", stamp()))
+	t.Cleanup(func() {
+		ctx := context.WithoutCancel(client.Context())
+		exec(t, ctx, `delete from billing_receipts where user_id = $1`, mara.ID)
+		if err := billing.CloseAccount(ctx, mara.ID); err != nil {
+			t.Error(err)
+		}
+	})
+	payment := upgrade(t, client, f, mara, billing.Monthly)
+	_ = f.Pay(payment, molliefake.How{})
+	f.Pending()
+	var wg sync.WaitGroup
+	for range 6 {
+		// With the sync queue the job runs in the request; a sync that
+		// keeps losing to the others answers 500 and Mollie calls again.
+		wg.Go(func() { client.NewBrowser().Post("/billing/webhook", url.Values{"id": {payment}}) })
+	}
+	wg.Wait()
+	call(t, client, payment)
+	customerID := customerOf(t, client, mara.ID)
+	if subs := f.Subscriptions(customerID); len(subs) != 1 {
+		t.Fatalf("%d subscriptions after concurrent webhooks, want 1", len(subs))
+	}
+	if n := count(t, client.Context(), `select count(*) from billing_receipts where user_id = $1`, mara.ID); n != 1 {
+		t.Errorf("%d receipts, want 1", n)
+	}
+}
+
+func TestTwoCheckoutsPaidAtOnceAreRefunded(t *testing.T) {
+	f, env := fakeMollie(t)
 	client := tests.New(t, env)
+	clockOf(f, client)
 	mara := person(t, client, "mara")
-	subscribe(t, client, f, mara, billing.Monthly)
-	events, err := f.Flush()
+	// Mollie doesn't let every open payment be cancelled: two open at once.
+	f.CancelableOpen = false
+	a := upgrade(t, client, f, mara, billing.Monthly)
+	b := upgrade(t, client, f, mara, billing.Yearly)
+	if a == b {
+		t.Fatal("one payment")
+	}
+	_ = f.Pay(a, molliefake.How{})
+	_ = f.Pay(b, molliefake.How{})
+	flush(t, client, f)
+	customerID := customerOf(t, client, mara.ID)
+	if live := f.LiveSubscriptions(customerID); len(live) != 1 {
+		t.Fatalf("%d live subscriptions, want 1", len(live))
+	}
+	if amount, refunded := f.PaymentAmount(b); refunded != amount {
+		t.Errorf("the second payment was refunded %d of %d", refunded, amount)
+	}
+	if _, refunded := f.PaymentAmount(a); refunded != 0 {
+		t.Error("the first payment was refunded")
+	}
+	client.AssertDatabaseHas("billing_duplicates", db.Values{"user_id": mara.ID, "kind": "payment", "provider_object_id": b, "refund_error": nil})
+	if planOf(t, client, mara.ID) != domain.PlanPaid {
+		t.Error("the refund of the duplicate ended the paid plan")
+	}
+	if n := count(t, client.Context(), `select count(*) from billing_receipts where user_id = $1`, mara.ID); n != 1 {
+		t.Errorf("%d receipts, want one for the payment kept", n)
+	}
+	// The paid period is the kept payment's month, not two.
+	mara = reload(t, client, mara.ID)
+	until := client.ActingAs(&mara).Get("/settings").Prop[string]("billing.subscription.paidUntil")
+	if !strings.HasPrefix(until, date.Now(client.Context()).AddDate(0, 1, 0).UTC().Format(time.DateOnly)) {
+		t.Errorf("paid until %s", until)
+	}
+
+	// A second live subscription forced behind the app's back is ended and
+	// what it charged refunded.
+	_, _, _, _, mandate := f.Subscription(f.LiveSubscriptions(customerID)[0])
+	dup, err := newMollie(f).CreateSubscription(client.Context(), mollie.NewSubscription{CustomerID: customerID, MandateID: mandate,
+		Amount: mollie.Money{Cents: 1111, Currency: "EUR"}, Interval: mollie.Yearly, StartDate: date.Now(client.Context()), Description: "forced"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload := events[0].Payload
-	for name, header := range map[string]string{
-		"missing":       "",
-		"invalid":       "t=1700000000,v1=deadbeef",
-		"other secret":  stripeapi.Sign(payload, "whsec_other", time.Now()),
-		"too old":       stripeapi.Sign(payload, webhookSecret, time.Now().Add(-6*time.Minute)),
-		"other payload": stripeapi.Sign([]byte(`{"id":"evt_x","object":"event","type":"invoice.paid"}`), webhookSecret, time.Now()),
-	} {
-		req := client.NewBrowser()
-		if header != "" {
-			req = req.WithHeader("Stripe-Signature", header)
-		}
-		if res := req.PostBody("/stripe/webhook", "application/json", payload); res.Status != http.StatusBadRequest {
-			t.Errorf("%s signature: answered %d, want 400", name, res.Status)
-		}
+	renewal, _ := f.Renew(dup.ID, true)
+	flush(t, client, f)
+	if live := f.LiveSubscriptions(customerID); len(live) != 1 || live[0] == dup.ID {
+		t.Fatalf("live after the forced duplicate: %v", live)
 	}
-	client.AssertDatabaseCount("stripe_events", 0)
-	if planOf(t, client, mara.ID) != domain.PlanFree {
-		t.Fatal("an unsigned event changed the plan")
+	if amount, refunded := f.PaymentAmount(renewal); refunded != amount {
+		t.Errorf("the duplicate's payment was refunded %d of %d", refunded, amount)
 	}
-	deliver(t, client, f, events...)
-	if planOf(t, client, mara.ID) != domain.PlanPaid {
-		t.Fatal("the signed events didn't upgrade")
-	}
+	client.AssertDatabaseHas("billing_duplicates", db.Values{"kind": "subscription", "provider_object_id": dup.ID})
 }
 
-func TestAReplayedEventIsProcessedOnce(t *testing.T) {
-	f, env := fakeStripe(t)
+func TestCancelKeepsThePlanUntilThePaidPeriodEndsAndKeepTakesItBack(t *testing.T) {
+	f, env := fakeMollie(t)
 	client := tests.New(t, env)
+	clockOf(f, client)
 	mara := person(t, client, "mara")
-	subscribe(t, client, f, mara, billing.Monthly)
-	events, _ := f.Flush()
-	deliver(t, client, f, events[0])
-	reads := f.Requests("GET /v1/subscriptions")
-	deliver(t, client, f, events[0], events[0])
-	if got := f.Requests("GET /v1/subscriptions"); got != reads {
-		t.Errorf("a replayed event read Stripe again (%d → %d reads)", reads, got)
+	sub := subscribe(t, client, f, mara, billing.Monthly, molliefake.How{})
+	customerID := customerOf(t, client, mara.ID)
+	reader := client.ActingAs(&mara)
+	reader.Get("/billing/cancel").AssertOK().AssertInertia("Billing/Cancel").AssertProp("subscription.live", true)
+	reader.Post("/billing/cancel", nil).AssertRedirect("/settings")
+	if status, _, _, _, _ := f.Subscription(sub); status != "canceled" {
+		t.Fatalf("the subscription is %s at Mollie", status)
 	}
-	client.AssertDatabaseCount("stripe_events", 1)
-	var processed *time.Time
-	if err := db.From(client.Context()).QueryRowContext(client.Context(),
-		`select processed_at from stripe_events where id = $1`, events[0].ID).Scan(&processed); err != nil || processed == nil {
-		t.Errorf("the event isn't marked processed: %v", err)
+	if planOf(t, client, mara.ID) != domain.PlanPaid {
+		t.Fatal("cancelling must keep the plan until the paid period ends")
 	}
-	// Events the app doesn't subscribe to are answered and ignored.
-	other := []byte(`{"id":"evt_other","object":"event","type":"charge.refunded","data":{"object":{"customer":"` + f.Customers()[0] + `"}}}`)
-	deliver(t, client, f, stripefake.Event{ID: "evt_other", Type: "charge.refunded", Payload: other})
-	client.AssertDatabaseCount("stripe_events", 1)
+	settings := reader.Get("/settings").AssertProp("billing.subscription.cancelled", true).AssertProp("billing.subscription.canKeep", true)
+	paidUntil := settings.Prop[string]("billing.subscription.paidUntil")
+	if paidUntil == "" {
+		t.Fatal("Settings must say until when")
+	}
+	reader.Get("/billing/cancel").AssertRedirect("/settings")
+
+	// Keep: a new subscription from the end of the paid period, nothing
+	// charged now.
+	payments := len(f.Payments(customerID))
+	reader.Delete("/billing/cancel").AssertRedirect("/settings")
+	live := f.LiveSubscriptions(customerID)
+	if len(live) != 1 || live[0] == sub {
+		t.Fatalf("live after Keep: %v", live)
+	}
+	_, start, interval, amount, _ := f.Subscription(live[0])
+	if !strings.HasPrefix(paidUntil, start.Format(time.DateOnly)) || interval != "1 month" || amount != 111 {
+		t.Errorf("kept subscription from %s every %s for %d; paid until %s", start, interval, amount, paidUntil)
+	}
+	if len(f.Payments(customerID)) != payments {
+		t.Error("Keep charged something")
+	}
+	reader.Get("/settings").AssertProp("billing.subscription.cancelled", false)
+
+	// Cancel again and let the period run out: free.
+	reader.Post("/billing/cancel", nil).AssertRedirect("/settings")
+	client.Travel(32 * 24 * time.Hour)
+	client.Attempt(billing.CheckSubscriptions{}).AssertSucceeded()
+	if planOf(t, client, mara.ID) != domain.PlanFree {
+		t.Fatal("still paid after the paid period")
+	}
+	// Too late to keep.
+	reader.Delete("/billing/cancel").AssertRedirect("/settings")
+	if len(f.LiveSubscriptions(customerID)) != 0 {
+		t.Error("Keep after the paid period made a subscription")
+	}
+
+	// Mollie failing: nothing changes, and the person is told.
+	lea := person(t, client, "lea")
+	subscribe(t, client, f, lea, billing.Yearly, molliefake.How{})
+	f.FailNext(10)
+	client.ActingAs(&lea).Post("/billing/cancel", nil).AssertRedirect("/billing/cancel")
+	if len(f.LiveSubscriptions(customerOf(t, client, lea.ID))) != 1 {
+		t.Error("a failed cancel ended the subscription")
+	}
 }
 
-func TestARepeatedDeliveryQueuesAgainUnlessItsJobIsWaiting(t *testing.T) {
-	f, env := fakeStripe(t)
-	client := tests.New(t, env, laraveltest.Queue("database"))
+func TestSwitchingBetweenMonthlyAndYearly(t *testing.T) {
+	f, env := fakeMollie(t)
+	client := tests.New(t, env)
+	clockOf(f, client)
 	mara := person(t, client, "mara")
-	subscribe(t, client, f, mara, billing.Monthly)
-	events, _ := f.Flush()
-	paid := events[len(events)-1]
-	deliver(t, client, f, paid)
-	client.AssertDatabaseCount("jobs", 1).AssertDatabaseCount("stripe_events", 1)
-	// Its job is waiting: a repeat delivery queues no second one.
-	deliver(t, client, f, paid)
+	sub := subscribe(t, client, f, mara, billing.Monthly, molliefake.How{})
+	customerID := customerOf(t, client, mara.ID)
+	_, oldStart, _, _, mandate := f.Subscription(sub)
+	payments := len(f.Payments(customerID))
+	reader := client.ActingAs(&mara)
+	reader.Put("/billing/interval", url.Values{"interval": {"monthly"}}).AssertRedirect("/settings").
+		AssertFlash("toast", "Your subscription is monthly already.")
+	reader.Put("/billing/interval", url.Values{"interval": {"yearly"}}).AssertRedirect("/settings")
+	live := f.LiveSubscriptions(customerID)
+	if len(live) != 1 || live[0] == sub {
+		t.Fatalf("live after the switch: %v", live)
+	}
+	_, start, interval, amount, newMandate := f.Subscription(live[0])
+	if interval != "12 months" || amount != 1111 || !start.Equal(oldStart) || newMandate != mandate {
+		t.Errorf("switched to %s for %d from %s on %s", interval, amount, start, newMandate)
+	}
+	if len(f.Payments(customerID)) != payments {
+		t.Error("the switch charged something")
+	}
+	reader.Get("/settings").AssertProp("billing.subscription.interval", "yearly").AssertProp("billing.subscription.amount.amount", priceYearly)
+	if planOf(t, client, mara.ID) != domain.PlanPaid {
+		t.Error("the switch ended the paid plan")
+	}
+	// The yearly renewal pays for a year.
+	client.TravelTo(start.Add(time.Hour))
+	renewal, _ := f.Renew(live[0], true)
+	flush(t, client, f)
+	var end time.Time
+	if err := db.From(client.Context()).QueryRowContext(client.Context(),
+		`select period_end from billing_payments where provider_payment_id = $1`, renewal).Scan(&end); err != nil {
+		t.Fatal(err)
+	}
+	if want := start.AddDate(1, 0, 0); end.Sub(want).Abs() > 24*time.Hour {
+		t.Errorf("the yearly renewal paid until %s, want about %s", end, want)
+	}
+}
+
+func TestChangingThePaymentMethodRefundsTheCheckAndMovesTheSubscription(t *testing.T) {
+	f, env := fakeMollie(t)
+	client := tests.New(t, env)
+	clockOf(f, client)
+	mara := person(t, client, "mara")
+	sub := subscribe(t, client, f, mara, billing.Monthly, molliefake.How{})
+	customerID := customerOf(t, client, mara.ID)
+	res := client.ActingAs(&mara).WithoutRedirects().Post("/billing/payment-method", nil).AssertStatus(http.StatusFound)
+	check := strings.TrimPrefix(res.Header.Get("Location"), f.Base+"/checkout/")
+	p, err := newMollie(f).Payment(client.Context(), check)
+	if err != nil || p.Amount.Cents != 1 || p.Metadata.Purpose != mollie.PurposeMethod || p.SequenceType != "first" {
+		t.Fatalf("the method check: %+v %v", p, err)
+	}
+	if err := f.Pay(check, molliefake.How{Method: "directdebit", Country: "NL"}); err != nil {
+		t.Fatal(err)
+	}
+	flush(t, client, f)
+	if amount, refunded := f.PaymentAmount(check); refunded != amount {
+		t.Errorf("the check was refunded %d of %d", refunded, amount)
+	}
+	p, _ = newMollie(f).Payment(client.Context(), check)
+	if _, _, _, _, mandate := f.Subscription(sub); mandate != p.MandateID {
+		t.Errorf("the subscription charges %s, not the new mandate %s", mandate, p.MandateID)
+	}
+	settings := client.ActingAs(&mara).Get("/settings")
+	if method := settings.Prop[string]("billing.subscription.paymentMethod"); !strings.HasPrefix(method, "SEPA NL…") {
+		t.Errorf("payment method shown: %q", method)
+	}
+	settings.AssertInertiaMatches(func(props *webtest.JSON) { props.Count("billing.receipts", 1).Etc() })
+	if planOf(t, client, mara.ID) != domain.PlanPaid || len(f.LiveSubscriptions(customerID)) != 1 {
+		t.Error("the method change touched the plan or the subscription")
+	}
+}
+
+func TestAFailedRenewalIsPastDueThenFreeAfterTheGrace(t *testing.T) {
+	f, env := fakeMollie(t)
+	client := tests.New(t, env)
+	clockOf(f, client)
+	mara := person(t, client, "mara")
+	sub := subscribe(t, client, f, mara, billing.Monthly, molliefake.How{})
+	_, start, _, _, _ := f.Subscription(sub)
+	client.TravelTo(start.Add(2 * time.Hour))
+	if _, err := f.Renew(sub, false); err != nil {
+		t.Fatal(err)
+	}
+	flush(t, client, f)
+	if planOf(t, client, mara.ID) != domain.PlanPaid {
+		t.Fatal("a failed renewal ended the plan before the grace")
+	}
+	mara = reload(t, client, mara.ID)
+	settings := client.ActingAs(&mara).Get("/settings").AssertProp("billing.subscription.pastDue", true)
+	if settings.Prop[string]("billing.subscription.graceEnds") == "" {
+		t.Error("Settings must say until when the payment can be made")
+	}
+	client.Travel(6 * 24 * time.Hour)
+	client.Attempt(billing.CheckSubscriptions{}).AssertSucceeded()
+	if planOf(t, client, mara.ID) != domain.PlanPaid {
+		t.Fatal("free within the grace")
+	}
+	client.Travel(25 * time.Hour)
+	client.Attempt(billing.CheckSubscriptions{}).AssertSucceeded()
+	if status, _, _, _, _ := f.Subscription(sub); status != "canceled" {
+		t.Errorf("the subscription is %s after the grace, want cancelled at Mollie", status)
+	}
+	if planOf(t, client, mara.ID) != domain.PlanFree {
+		t.Fatal("still paid after the grace")
+	}
+	mara = reload(t, client, mara.ID)
+	client.ActingAs(&mara).Get("/settings").AssertProp("billing.subscription", nil).AssertProp("billing.canUpgrade", true)
+}
+
+func TestAChargebackIsPastDueAndANewMethodWithinTheGracePaysIt(t *testing.T) {
+	f, env := fakeMollie(t)
+	client := tests.New(t, env)
+	clockOf(f, client)
+	emails := mailtest.New(client)
+	mara := person(t, client, "mara")
+	sub := subscribe(t, client, f, mara, billing.Monthly, molliefake.How{Method: "directdebit", Country: "DE"})
+	_, start, _, _, _ := f.Subscription(sub)
+	client.TravelTo(start.Add(time.Hour))
+	renewal, _ := f.Renew(sub, true)
+	flush(t, client, f)
+	client.Travel(3 * 24 * time.Hour)
+	// The bank returns the SEPA payment.
+	if err := f.Chargeback(renewal); err != nil {
+		t.Fatal(err)
+	}
+	flush(t, client, f)
+	mara = reload(t, client, mara.ID)
+	client.ActingAs(&mara).Get("/settings").AssertProp("billing.subscription.pastDue", true)
+	if mara.CurrentPlan() != domain.PlanPaid {
+		t.Fatal("a chargeback ended the plan before the grace")
+	}
+	// "Update payment method" takes the open period, at the subscription's
+	// price.
+	res := client.ActingAs(&mara).WithoutRedirects().Post("/billing/payment-method", nil).AssertStatus(http.StatusFound)
+	makeup := strings.TrimPrefix(res.Header.Get("Location"), f.Base+"/checkout/")
+	p, _ := newMollie(f).Payment(client.Context(), makeup)
+	if p.Amount.Cents != 111 || p.Metadata.Purpose != mollie.PurposeMakeUp || p.Metadata.Subscription != sub {
+		t.Fatalf("make-up payment: %+v", p)
+	}
+	_ = f.Pay(makeup, molliefake.How{Method: "creditcard", Country: "AT"})
+	flush(t, client, f)
+	mara = reload(t, client, mara.ID)
+	client.ActingAs(&mara).Get("/settings").AssertProp("billing.subscription.pastDue", false).
+		AssertProp("billing.subscription.paymentMethod", "Visa ••4242")
+	p, _ = newMollie(f).Payment(client.Context(), makeup)
+	if _, _, _, _, mandate := f.Subscription(sub); mandate != p.MandateID {
+		t.Error("the subscription doesn't charge the new method")
+	}
+	client.Travel(10 * 24 * time.Hour)
+	client.Attempt(billing.CheckSubscriptions{}).AssertSucceeded()
+	if planOf(t, client, mara.ID) != domain.PlanPaid || len(f.LiveSubscriptions(customerOf(t, client, mara.ID))) != 1 {
+		t.Fatal("paid again, but the grace still ended the subscription")
+	}
+	// Receipts: the first payment, the renewal (charged back later; its
+	// receipt stays) and the make-up, the last with Austria's VAT.
+	receipts := emails.Queued[billing.ReceiptMail]()
+	if len(receipts) != 3 {
+		t.Fatalf("%d receipts mailed, want 3", len(receipts))
+	}
+	last := receipts[2].Mailable
+	if last.Rate != "20 %" || last.Country != "AT" || last.Gross != "EUR 1.11" || last.Tax != "EUR 0.19" || receipts[2].Queue != "mail" {
+		t.Errorf("make-up receipt: %+v", last)
+	}
+	if !strings.Contains(last.Build().Text, "Quittung") || !strings.Contains(last.Build().Text, "Receipt") {
+		t.Error("the receipt must be in German and English")
+	}
+}
+
+func TestWebhookCallsAreTrustedOnlyAsFarAsMollieConfirmsThem(t *testing.T) {
+	f, env := fakeMollie(t)
+	client := tests.New(t, env)
+	clockOf(f, client)
+	mara := person(t, client, "mara")
+	lea := person(t, client, "lea")
+	upgrade(t, client, f, mara, billing.Monthly)
+	leaPayment := upgrade(t, client, f, lea, billing.Monthly)
+	_ = f.Pay(leaPayment, molliefake.How{})
+	f.Pending()
+
+	fetches := f.RequestsLike("GET /v2/payments/")
+	// Not a payment id: answered, not even fetched.
+	for _, id := range []string{"", "cst_x", "tr_../../customers", "tr_a b", strings.Repeat("x", 70)} {
+		call(t, client, id)
+	}
+	client.NewBrowser().Post("/billing/webhook", url.Values{"id": {"tr_1"}, "status": {"paid"}, "customerId": {customerOf(t, client, mara.ID)}}).AssertOK()
+	if got := f.RequestsLike("GET /v2/payments/"); got != fetches+1 {
+		t.Errorf("%d fetches for 6 calls, want 1 (the well-formed id)", got-fetches)
+	}
+	// Unknown at Mollie, or of a customer the app didn't make: one fetch,
+	// no change.
+	stranger, _ := newMollie(f).CreateCustomer(client.Context(), mollie.NewCustomer{Email: "x@example.com"})
+	foreign, _ := newMollie(f).CreateFirstPayment(client.Context(), mollie.NewFirstPayment{CustomerID: stranger.ID,
+		Amount: mollie.Money{Cents: 111, Currency: "EUR"}, Description: "x", RedirectURL: "http://x",
+		Metadata: mollie.Metadata{UserID: mara.ID, Purpose: mollie.PurposeUpgrade}})
+	_ = f.Pay(foreign.ID, molliefake.How{})
+	f.Pending()
+	call(t, client, "tr_unknown1")
+	call(t, client, foreign.ID)
+	if planOf(t, client, mara.ID) != domain.PlanFree {
+		t.Fatal("a payment of someone else's customer, naming mara, upgraded her")
+	}
+	// Lea's real payment, called in about by anyone: it upgrades Lea, as
+	// Mollie says, and nobody else.
+	call(t, client, leaPayment)
+	if planOf(t, client, lea.ID) != domain.PlanPaid || planOf(t, client, mara.ID) != domain.PlanFree {
+		t.Fatal("Lea's payment reached the wrong person")
+	}
+	client.AssertDatabaseCount("billing_subscriptions", 1)
+}
+
+func TestARepeatedCallQueuesAgainUnlessItsJobIsWaiting(t *testing.T) {
+	f, env := fakeMollie(t)
+	client := tests.New(t, env, laraveltest.Queue("database"))
+	clockOf(f, client)
+	mara := person(t, client, "mara")
+	payment := upgrade(t, client, f, mara, billing.Monthly)
+	_ = f.Pay(payment, molliefake.How{})
+	f.Pending()
+	call(t, client, payment)
+	client.AssertDatabaseCount("jobs", 1).AssertDatabaseCount("billing_events", 1)
+	// Its job is waiting: a repeat call queues no second one.
+	call(t, client, payment)
 	client.AssertDatabaseCount("jobs", 1)
-	// The job is lost: the next delivery queues it again at once.
+	// The job is lost: the next call queues it again at once.
 	exec(t, client.Context(), `delete from jobs`)
-	deliver(t, client, f, paid)
+	call(t, client, payment)
 	client.AssertDatabaseCount("jobs", 1)
 	client.Command("queue:work --queue=billing --stop-when-empty").AssertSuccessful()
 	if planOf(t, client, mara.ID) != domain.PlanPaid {
 		t.Fatal("the requeued job wasn't processed")
 	}
-	reads := f.Requests("GET /v1/subscriptions")
-	deliver(t, client, f, paid)
-	client.AssertDatabaseCount("jobs", 0)
-	if f.Requests("GET /v1/subscriptions") != reads {
-		t.Error("a processed event was queued again")
+	if n := count(t, client.Context(), `select count(*) from billing_events where processed < deliveries`); n != 0 {
+		t.Errorf("%d calls not marked processed", n)
+	}
+	// Mollie calls again on a change (a refund): processed again. (The
+	// receipt's mail waits on the mail queue.)
+	call(t, client, payment)
+	if n := count(t, client.Context(), `select count(*) from jobs where queue = 'billing'`); n != 1 {
+		t.Errorf("%d billing jobs after a call about a change, want 1", n)
 	}
 }
 
-func TestEventsOutOfOrderLeaveStripesLatestState(t *testing.T) {
-	f, env := fakeStripe(t)
+func TestReceiptsCarryTheVATAndAreNumberedWithoutGaps(t *testing.T) {
+	f, env := fakeMollie(t)
+	client := tests.NewCommitting(t, env)
+	clockOf(f, client)
+	s := stamp()
+	people := []models.User{}
+	for i := range 6 {
+		people = append(people, person(t, client, fmt.Sprintf("receipt_%d_%d", s, i)))
+	}
+	t.Cleanup(func() {
+		ctx := context.WithoutCancel(client.Context())
+		for _, p := range people {
+			exec(t, ctx, `delete from billing_receipts where user_id = $1`, p.ID)
+			if err := billing.CloseAccount(ctx, p.ID); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	payments := []string{}
+	for i, p := range people {
+		payment := upgrade(t, client, f, p, billing.Monthly)
+		country := "DE"
+		if i%2 == 1 {
+			country = "AT"
+		}
+		_ = f.Pay(payment, molliefake.How{Method: "creditcard", Country: country})
+		payments = append(payments, payment)
+	}
+	f.Pending()
+	var wg sync.WaitGroup
+	for _, payment := range payments {
+		wg.Go(func() { client.NewBrowser().Post("/billing/webhook", url.Values{"id": {payment}}).AssertOK() })
+	}
+	wg.Wait()
+	ids := []int64{}
+	for _, p := range people {
+		ids = append(ids, p.ID)
+	}
+	rows, err := db.From(client.Context()).QueryContext(client.Context(), `
+		select number, vat_country, vat_rate_basis_points, net_cents, tax_cents, amount_cents from billing_receipts
+		where user_id = any($1) order by number`, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var numbers []int64
+	for rows.Next() {
+		var number, rate, net, tax, amount int64
+		var country string
+		if err := rows.Scan(&number, &country, &rate, &net, &tax, &amount); err != nil {
+			t.Fatal(err)
+		}
+		numbers = append(numbers, number)
+		want := map[string][3]int64{"DE": {1900, 93, 18}, "AT": {2000, 92, 19}}[country]
+		if rate != want[0] || net != want[1] || tax != want[2] || amount != 111 {
+			t.Errorf("receipt %d for %s: rate %d, net %d, tax %d of %d", number, country, rate, net, tax, amount)
+		}
+	}
+	if len(numbers) != len(people) {
+		t.Fatalf("%d receipts for %d payments", len(numbers), len(people))
+	}
+	// Gap-free: the receipts of these people, made at once, are the last
+	// numbers handed out, one after the other.
+	var last int64
+	_ = db.From(client.Context()).QueryRowContext(client.Context(), `select last from billing_receipt_numbers`).Scan(&last)
+	if numbers[len(numbers)-1]-numbers[0] != int64(len(numbers)-1) || numbers[len(numbers)-1] != last {
+		t.Errorf("numbers %v, last handed out %d", numbers, last)
+	}
+}
+
+func TestNobodyChangesTheirPlanFromTheBrowser(t *testing.T) {
+	_, env := fakeMollie(t)
 	client := tests.New(t, env)
 	mara := person(t, client, "mara")
-	sub := subscribe(t, client, f, mara, billing.Monthly)
-	created, _ := f.Flush()
-	if err := f.CancelAtPeriodEnd(sub); err != nil {
-		t.Fatal(err)
+	var routes []listedRoute
+	out := client.Command("route:list --json -v").AssertSuccessful().Stdout
+	if err := json.Unmarshal([]byte(out), &routes); err != nil {
+		t.Fatalf("route:list: %v", err)
 	}
-	if err := f.EndPeriod(sub); err != nil {
-		t.Fatal(err)
+	forged := map[string]any{
+		"plan": "paid", "Plan": "paid", "user": map[string]any{"plan": "paid"}, "status": "paid", "id": "tr_forged",
+		"interval": "monthly", "presentation": "grid", "handle": "mara", "factsMin": 30, "hypeMax": 70, "aiMax": 85,
+		"summaryLanguage": "en", "summaryLength": "what",
 	}
-	ended, _ := f.Flush()
-
-	// The deletion arrives first, then the creation, then the update
-	// that set the cancellation: each reads Stripe, which says canceled.
-	deliver(t, client, f, ended[len(ended)-1])
-	deliver(t, client, f, created...)
-	deliver(t, client, f, ended[0])
-	if planOf(t, client, mara.ID) != domain.PlanFree {
-		t.Error("an old event put the plan back to paid")
+	tried := 0
+	for _, r := range routes {
+		if strings.HasPrefix(r.URI, "/_") || r.URI == "/logout" {
+			continue
+		}
+		path := strings.NewReplacer("{item}", "1", "{source}", "1", "{rule}", "1", "{handle}", "jonas",
+			"{recommendation}", "1", "{comment}", "1", "{invite}", "1", "{token}", "x", "{code}", "x",
+			"{report}", "1", "{label}", "1", "{entry}", "1", "{provider}", "github", "{user}", "1", "{hash}", "x",
+			"{id}", "1").Replace(r.URI)
+		for _, method := range r.Methods {
+			as := client.ActingAs(&mara).WithoutRedirects()
+			switch method {
+			case http.MethodGet, http.MethodHead:
+				as.Get(path + "?plan=paid&status=paid&payment=return")
+			case http.MethodPost:
+				as.PostJSON(path, forged)
+				as.Post(path, url.Values{"plan": {"paid"}, "interval": {"yearly"}, "id": {"tr_forged"}})
+			case http.MethodPut:
+				as.PutJSON(path, forged)
+			case http.MethodPatch:
+				as.PatchJSON(path, forged)
+			case http.MethodDelete:
+				as.DeleteJSON(path, forged)
+			}
+			tried++
+		}
+		if planOf(t, client, mara.ID) != domain.PlanFree {
+			t.Fatalf("%v %s changed the plan", r.Methods, r.URI)
+		}
 	}
-	client.AssertDatabaseHas("billing_subscriptions", db.Values{"stripe_subscription_id": sub, "status": "canceled"})
+	if tried < 50 {
+		t.Errorf("tried %d routes; is route:list listing them?", tried)
+	}
+	client.AssertDatabaseCount("billing_subscriptions", 0)
 }
 
-func TestAnEventCanOnlyReachTheCustomersOwnPerson(t *testing.T) {
-	f, env := fakeStripe(t)
+func TestUsersPlanSetsAHandSetPlanThatWinsOverMollie(t *testing.T) {
+	f, env := fakeMollie(t)
 	client := tests.New(t, env)
+	clockOf(f, client)
 	mara := person(t, client, "mara")
 	jonas := person(t, client, "jonas")
-	subscribe(t, client, f, mara, billing.Monthly)
-	events, _ := f.Flush()
+	subscribe(t, client, f, mara, billing.Monthly, molliefake.How{})
 
-	// A Checkout event naming jonas, for mara's customer: only mara is
-	// synced, and jonas stays free.
-	var completed map[string]any
-	if err := json.Unmarshal(events[0].Payload, &completed); err != nil {
-		t.Fatal(err)
+	res := client.Command("users:plan mara paid")
+	res.AssertFailed()
+	if !strings.Contains(res.Stdout+res.Stderr, "Mollie subscription") {
+		t.Errorf("the refusal must say why: %s %s", res.Stdout, res.Stderr)
 	}
-	completed["id"] = "evt_forged_reference"
-	completed["data"].(map[string]any)["object"].(map[string]any)["client_reference_id"] = strconvID(jonas.ID)
-	forged, _ := json.Marshal(completed)
-	deliver(t, client, f, stripefake.Event{ID: "evt_forged_reference", Payload: forged})
-	if planOf(t, client, jonas.ID) != domain.PlanFree {
-		t.Fatal("client_reference_id upgraded someone else")
-	}
+	client.Command("users:plan --force mara paid").AssertSuccessful()
+	// The subscription ends and the period runs out; the hand-set plan wins.
+	mara = reload(t, client, mara.ID)
+	client.ActingAs(&mara).Post("/billing/cancel", nil).AssertRedirect("/settings")
+	client.Travel(40 * 24 * time.Hour)
+	client.Attempt(billing.CheckSubscriptions{}).AssertSucceeded()
 	if planOf(t, client, mara.ID) != domain.PlanPaid {
-		t.Fatal("the customer's own person wasn't synced")
+		t.Fatal("the hand-set plan didn't win over Mollie")
 	}
-
-	// A customer the app never made (the dashboard, another app): nobody.
-	unknown := []byte(`{"id":"evt_unknown","object":"event","type":"customer.subscription.created",
-		"data":{"object":{"customer":"cus_unknown","client_reference_id":"` + strconvID(jonas.ID) + `"}}}`)
-	deliver(t, client, f, stripefake.Event{ID: "evt_unknown", Payload: unknown})
-	if planOf(t, client, jonas.ID) != domain.PlanFree {
-		t.Fatal("an unknown customer upgraded someone")
-	}
-	client.AssertDatabaseCount("billing_customers", 1)
-}
-
-func TestEachStatusGivesItsPlan(t *testing.T) {
-	f, env := fakeStripe(t)
-	client := tests.New(t, env)
-	mara := person(t, client, "mara")
-	sub := subscribe(t, client, f, mara, billing.Monthly)
-	flush(t, client, f)
-
-	// A failed renewal: still paid while Stripe retries, with a notice.
-	if err := f.FailPayment(sub); err != nil {
-		t.Fatal(err)
-	}
-	flush(t, client, f)
-	if planOf(t, client, mara.ID) != domain.PlanPaid {
-		t.Error("past_due must stay paid while Stripe retries")
-	}
-	client.ActingAs(&mara).Get("/settings").AssertProp("billing.subscription.pastDue", true)
-
-	// Stripe gives up: unpaid is free.
-	if err := f.GiveUp(sub, false); err != nil {
-		t.Fatal(err)
-	}
-	flush(t, client, f)
+	client.Command("users:plan mara free").AssertSuccessful()
 	if planOf(t, client, mara.ID) != domain.PlanFree {
-		t.Error("unpaid must be free")
+		t.Fatal("free didn't take the hand-set plan back")
 	}
-	client.ActingAs(&mara).Get("/settings").AssertProp("billing.subscription.unpaid", true)
-
-	// Stripe gives up the other way: canceled is free, and Settings has no
-	// subscription to show any more.
-	jonas := person(t, client, "jonas")
-	other := subscribe(t, client, f, jonas, billing.Yearly)
-	flush(t, client, f)
+	// Until a date: the hourly check ends it.
+	client.Command("users:plan --until " + date.Now(client.Context()).AddDate(0, 0, 3).Format(time.DateOnly) + " @jonas paid").AssertSuccessful()
 	if planOf(t, client, jonas.ID) != domain.PlanPaid {
-		t.Fatal("active must be paid")
+		t.Fatal("users:plan didn't set the paid plan")
 	}
-	_ = f.FailPayment(other)
-	_ = f.GiveUp(other, true)
-	flush(t, client, f)
+	client.Travel(4 * 24 * time.Hour)
+	client.Attempt(billing.CheckSubscriptions{}).AssertSucceeded()
 	if planOf(t, client, jonas.ID) != domain.PlanFree {
-		t.Error("canceled must be free")
+		t.Fatal("the hand-set plan outlived its date")
 	}
-	client.ActingAs(&jonas).Get("/settings").AssertProp("billing.subscription", nil).AssertProp("billing.canManage", true)
+	client.Command("users:plan nobody paid").AssertFailed()
+	client.Command("users:plan jonas gold").AssertFailed()
+	client.Command("users:plan --until 2020-01-01 jonas paid").AssertFailed()
 }
 
-// TestSubscribeUsePaidFeaturesCancelAndDropBackToFree walks a person
-// through the whole paid plan with webhook fixtures, checking each step.
-func TestSubscribeUsePaidFeaturesCancelAndDropBackToFree(t *testing.T) {
-	f, env := fakeStripe(t)
+func TestTheHourlyCheckCatchesLostWebhooks(t *testing.T) {
+	f, env := fakeMollie(t)
 	client := tests.New(t, env)
+	clockOf(f, client)
+	mara := person(t, client, "mara")
+	sub := subscribe(t, client, f, mara, billing.Monthly, molliefake.How{})
+	_, start, _, _, _ := f.Subscription(sub)
+
+	// The renewal is paid, but its webhook never comes: the check finds it
+	// once the paid period and the grace have run out.
+	client.TravelTo(start.Add(time.Hour))
+	if _, err := f.Renew(sub, true); err != nil {
+		t.Fatal(err)
+	}
+	f.Pending()
+	client.Travel(8 * 24 * time.Hour)
+	client.Attempt(billing.CheckSubscriptions{}).AssertSucceeded()
+	if planOf(t, client, mara.ID) != domain.PlanPaid {
+		t.Fatal("the hourly check lost a paid renewal")
+	}
+	if n := count(t, client.Context(), `select count(*) from billing_receipts where user_id = $1`, mara.ID); n != 2 {
+		t.Errorf("%d receipts, want 2", n)
+	}
+	// No renewal at all (Mollie stuck): past the period and the grace, the
+	// subscription is cancelled and the plan free.
+	client.Travel(31 * 24 * time.Hour)
+	client.Attempt(billing.CheckSubscriptions{}).AssertSucceeded()
+	if planOf(t, client, mara.ID) != domain.PlanFree {
+		t.Fatal("still paid without a renewal past the grace")
+	}
+	if status, _, _, _, _ := f.Subscription(sub); status != "canceled" {
+		t.Errorf("the subscription is %s", status)
+	}
+}
+
+func TestTheHourlyCheckProcessesCallsWhoseJobWasLost(t *testing.T) {
+	f, env := fakeMollie(t)
+	client := tests.New(t, env)
+	clockOf(f, client)
+	mara := person(t, client, "mara")
+	payment := upgrade(t, client, f, mara, billing.Monthly)
+	_ = f.Pay(payment, molliefake.How{})
+	f.Pending()
+	exec(t, client.Context(), `insert into billing_events (id, provider, kind, received_at)
+		values ($1, 'mollie', 'payment', $2)`, payment, date.Now(client.Context()).Add(-20*time.Minute))
+	client.Attempt(billing.CheckSubscriptions{}).AssertSucceeded()
+	if planOf(t, client, mara.ID) != domain.PlanPaid {
+		t.Fatal("the lost call wasn't processed")
+	}
+	if n := count(t, client.Context(), `select count(*) from billing_events where id = $1 and processed >= deliveries`, payment); n != 1 {
+		t.Error("the lost call isn't marked processed")
+	}
+}
+
+func TestClosingAnAccountEndsItsSubscriptionsAtMollie(t *testing.T) {
+	f, env := fakeMollie(t)
+	client := tests.New(t, env)
+	clockOf(f, client)
+	mara := person(t, client, "mara")
+	sub := subscribe(t, client, f, mara, billing.Monthly, molliefake.How{})
+	customerID := customerOf(t, client, mara.ID)
+	// One the app never stored, and an open payment.
+	_, _, _, _, mandate := f.Subscription(sub)
+	unseen, err := newMollie(f).CreateSubscription(client.Context(), mollie.NewSubscription{CustomerID: customerID, MandateID: mandate,
+		Amount: mollie.Money{Cents: 1111, Currency: "EUR"}, Interval: mollie.Yearly, StartDate: date.Now(client.Context()).AddDate(0, 2, 0), Description: "unseen"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	open, _ := newMollie(f).CreateFirstPayment(client.Context(), mollie.NewFirstPayment{CustomerID: customerID,
+		Amount: mollie.Money{Cents: 111, Currency: "EUR"}, Description: "x", RedirectURL: "http://x"})
+	err = db.Transaction(client.Context(), func(ctx context.Context) error {
+		_, err := db.Exec(ctx, `delete from users where id = $1`, mara.ID)
+		return err
+	})
+	if err == nil {
+		t.Fatal("deleting a person with billing rows must fail until billing.CloseAccount ran")
+	}
+	if err := billing.CloseAccount(client.Context(), mara.ID); err != nil {
+		t.Fatal(err)
+	}
+	if live := f.LiveSubscriptions(customerID); len(live) != 0 {
+		t.Errorf("live at Mollie after closing: %v (unseen %s)", live, unseen.ID)
+	}
+	if f.PaymentStatus(open.ID) != "canceled" {
+		t.Errorf("the open payment is %s", f.PaymentStatus(open.ID))
+	}
+	client.AssertDatabaseCount("billing_subscriptions", 0).AssertDatabaseCount("billing_customers", 0).
+		AssertDatabaseCount("billing_payments", 0)
+	exec(t, client.Context(), `delete from users where id = $1`, mara.ID)
+	// The receipts stay for the books, without the person.
+	client.AssertDatabaseHas("billing_receipts", db.Values{"user_id": nil})
+	// The calls Mollie makes afterwards find nobody.
+	flush(t, client, f)
+}
+
+func TestTheRecommendDialogSaysAgainThatNewOnesArePublic(t *testing.T) {
+	client := tests.New(t)
+	lea := person(t, client, "lea", paid)
+	story := readableStory(t, client, lea, "A story")
+	form := settingsForm(lea)
+	form["recommendPublic"] = false
+	client.ActingAs(&lea).PutJSON("/settings", form).AssertRedirect("/settings")
+	exec(t, client.Context(), `update users set plan = 'free' where id = $1`, lea.ID)
+	lea = reload(t, client, lea.ID)
+	// "Again" is for people who really paid before, not for a setting.
+	dialog := client.ActingAs(&lea).GetJSON("/items/" + strconvID(story) + "/recommendation").AssertOK().JSON[map[string]any]()
+	if dialog["paid"] != false || dialog["wasPaid"] != false {
+		t.Errorf("dialog without a billing history: %v", dialog)
+	}
+	exec(t, client.Context(), `insert into billing_receipts (number, user_id, provider, provider_payment_id, email, amount_cents,
+		currency, net_cents, tax_cents, vat_rate_basis_points, vat_country, vat_evidence, interval, period_start, period_end,
+		paid_at, created_at) values (999999, $1, 'mollie', 'tr_old', 'lea@example.com', 111, 'EUR', 93, 18, 1900, 'DE',
+		'default', 'month', now() - interval '60 days', now() - interval '30 days', now() - interval '60 days', now())`, lea.ID)
+	dialog = client.ActingAs(&lea).GetJSON("/items/" + strconvID(story) + "/recommendation").AssertOK().JSON[map[string]any]()
+	if dialog["wasPaid"] != true {
+		t.Errorf("dialog after a paid period: %v", dialog)
+	}
+	// On free, "only these people" can't become the default.
+	jonas := person(t, client, "jonas")
+	form = settingsForm(jonas)
+	form["recommendPublic"] = false
+	client.ActingAs(&jonas).PutJSON("/settings", form).AssertInvalid("recommendPublic")
+}
+
+func strconvID(id int64) string {
+	return strconv.FormatInt(id, 10)
+}
+
+func withPresentation(user models.User, style string) map[string]any {
+	form := settingsForm(user)
+	form["presentation"] = style
+
+	return form
+}
+
+// The whole way on the real billing queue: upgrade, use the paid features,
+// cancel, drop back to free.
+func TestSubscribeUsePaidFeaturesCancelAndDropBackToFree(t *testing.T) {
+	f, env := fakeMollie(t)
+	client := tests.New(t, env, laraveltest.Queue("database"))
+	clockOf(f, client)
+	work := func() { client.Command("queue:work --queue=billing --stop-when-empty").AssertSuccessful() }
 	lea := person(t, client, "lea")
 	mara := person(t, client, "mara")
 	befriend(t, client, lea, mara)
@@ -412,9 +986,13 @@ func TestSubscribeUsePaidFeaturesCancelAndDropBackToFree(t *testing.T) {
 	reader.PutJSON("/settings", withPresentation(lea, "grid")).AssertInvalid("presentation")
 	reader.PutJSON("/settings", withPresentation(lea, "magazine")).AssertInvalid("presentation")
 
-	// Subscribe.
-	sub := subscribe(t, client, f, lea, billing.Monthly)
+	// Upgrade: back from the checkout, the Upgrade buttons wait; the
+	// webhook's job on the billing queue makes the subscription.
+	payment := upgrade(t, client, f, lea, billing.Monthly)
+	_ = f.Pay(payment, molliefake.How{})
+	reader.Get("/settings?payment=return").AssertOK().AssertProp("billing.canUpgrade", false).AssertProp("billing.pending", true)
 	flush(t, client, f)
+	work()
 	lea = reload(t, client, lea.ID)
 	reader = client.ActingAs(&lea)
 	if lea.CurrentPlan() != domain.PlanPaid {
@@ -444,22 +1022,24 @@ func TestSubscribeUsePaidFeaturesCancelAndDropBackToFree(t *testing.T) {
 	}
 
 	// Cancel on our own page: still paid, and Settings says until when.
-	reader.Get("/billing/cancel").AssertOK().AssertInertia("Billing/Cancel").AssertProp("subscription.cancelling", false)
+	reader.Get("/billing/cancel").AssertOK().AssertInertia("Billing/Cancel").AssertProp("subscription.cancelled", false)
 	reader.Post("/billing/cancel", nil).AssertRedirect("/settings")
-	flush(t, client, f)
+	work()
 	if planOf(t, client, lea.ID) != domain.PlanPaid {
 		t.Fatal("cancelling must keep the plan until the period ends")
 	}
-	settings := reader.Get("/settings").AssertProp("billing.subscription.cancelling", true)
-	if settings.Prop[string]("billing.subscription.endsAt") == "" {
+	settings := reader.Get("/settings").AssertProp("billing.subscription.cancelled", true)
+	if settings.Prop[string]("billing.subscription.paidUntil") == "" {
 		t.Error("Settings must say until when")
 	}
 
-	// The period ends: free again, nothing broken.
-	if err := f.EndPeriod(sub); err != nil {
+	// The period ends: the hourly check on the billing queue drops the
+	// plan to free, nothing broken.
+	client.Travel(32 * 24 * time.Hour)
+	if _, err := queue.Dispatch(client.Context(), billing.CheckSubscriptions{}); err != nil {
 		t.Fatal(err)
 	}
-	flush(t, client, f)
+	work()
 	lea = reload(t, client, lea.ID)
 	reader = client.ActingAs(&lea)
 	if lea.CurrentPlan() != domain.PlanFree {
@@ -486,266 +1066,14 @@ func TestSubscribeUsePaidFeaturesCancelAndDropBackToFree(t *testing.T) {
 	if s := reload(t, client, lea.ID).Settings.V; s.Presentation != domain.PresentationList {
 		t.Errorf("the kept choice is %q", s.Presentation)
 	}
-	// Saving Settings with the kept choice unchanged works; picking another
-	// paid style doesn't.
 	reader.PutJSON("/settings", withPresentation(lea, "list")).AssertRedirect("/settings")
 	reader.PutJSON("/settings", withPresentation(lea, "grid")).AssertInvalid("presentation")
 	if got := lea.Entitlements(client.Context()).AgentMessagesPerDay; got != 20 {
 		t.Errorf("free agent cap %d, want 20", got)
 	}
 	reader.Get("/billing/cancel").AssertRedirect("/settings")
-}
-
-func strconvID(id int64) string {
-	return strconv.FormatInt(id, 10)
-}
-
-func withPresentation(user models.User, style string) map[string]any {
-	form := settingsForm(user)
-	form["presentation"] = style
-
-	return form
-}
-
-func TestTheRecommendDialogSaysAgainThatNewOnesArePublic(t *testing.T) {
-	client := tests.New(t)
-	lea := person(t, client, "lea", paid)
-	story := readableStory(t, client, lea, "A story")
-	form := settingsForm(lea)
-	form["recommendPublic"] = false
-	client.ActingAs(&lea).PutJSON("/settings", form).AssertRedirect("/settings")
-	exec(t, client.Context(), `update users set plan = 'free' where id = $1`, lea.ID)
-	lea = reload(t, client, lea.ID)
-	// "Again" is for people who really paid before, not for a setting.
-	dialog := client.ActingAs(&lea).GetJSON("/items/" + strconvID(story) + "/recommendation").AssertOK().JSON[map[string]any]()
-	if dialog["paid"] != false || dialog["wasPaid"] != false {
-		t.Errorf("dialog without a billing history: %v", dialog)
-	}
-	exec(t, client.Context(), `insert into billing_customers (user_id, stripe_customer_id, created_at) values ($1, 'cus_old', now())`, lea.ID)
-	exec(t, client.Context(), `insert into billing_subscriptions (user_id, stripe_subscription_id, stripe_customer_id, status, created_at, updated_at)
-		values ($1, 'sub_old', 'cus_old', 'canceled', now(), now())`, lea.ID)
-	dialog = client.ActingAs(&lea).GetJSON("/items/" + strconvID(story) + "/recommendation").AssertOK().JSON[map[string]any]()
-	if dialog["wasPaid"] != true {
-		t.Errorf("dialog after a paid subscription: %v", dialog)
-	}
-	// On free, "only these people" can't become the default.
-	jonas := person(t, client, "jonas")
-	form = settingsForm(jonas)
-	form["recommendPublic"] = false
-	client.ActingAs(&jonas).PutJSON("/settings", form).AssertInvalid("recommendPublic")
-}
-
-func TestCancellingCanBeTakenBack(t *testing.T) {
-	f, env := fakeStripe(t)
-	client := tests.New(t, env)
-	mara := person(t, client, "mara")
-	subscribe(t, client, f, mara, billing.Yearly)
-	flush(t, client, f)
-	reader := client.ActingAs(&mara)
-	reader.Post("/billing/cancel", nil).AssertRedirect("/settings")
-	reader.Get("/settings").AssertProp("billing.subscription.cancelling", true)
-	reader.Delete("/billing/cancel").AssertRedirect("/settings")
-	flush(t, client, f)
-	reader.Get("/settings").AssertProp("billing.subscription.cancelling", false).AssertProp("billing.subscription.endsAt", nil)
-
-	// Stripe failing: nothing changes, and the person is told.
-	f.FailNext(10)
-	reader.Post("/billing/cancel", nil).AssertRedirect("/billing/cancel")
-	reader.Get("/settings").AssertProp("billing.subscription.cancelling", false)
-}
-
-func TestPricesAreReadFromStripeOnceAndCached(t *testing.T) {
-	f, env := fakeStripe(t)
-	client := tests.New(t, env)
-	mara := person(t, client, "mara")
-	for range 3 {
-		client.ActingAs(&mara).Get("/settings").AssertOK().AssertProp("billing.prices.monthly.currency", "eur").
-			AssertProp("billing.prices.yearly.interval", "year").AssertProp("billing.prices.monthly.taxBehavior", "inclusive")
-	}
-	if n := f.Requests("GET /v1/prices/price_month"); n != 1 {
-		t.Errorf("read the monthly price %d times, want once", n)
-	}
-}
-
-func TestNoPriceIsShownWhenStripeCantBeRead(t *testing.T) {
-	f, env := fakeStripe(t)
-	client := tests.New(t, env)
-	mara := person(t, client, "mara")
-	f.FailNext(100)
-	client.ActingAs(&mara).Get("/settings").AssertOK().
-		AssertProp("billing.enabled", true).
-		AssertProp("billing.prices.monthly", nil).
-		AssertProp("billing.prices.yearly", nil)
-	// For a minute after the failure, Stripe isn't asked again; then it is.
-	reads := f.Requests("GET /v1/prices/price_month")
-	f.FailNext(0)
-	client.ActingAs(&mara).Get("/settings").AssertOK().AssertProp("billing.prices.monthly", nil)
-	if f.Requests("GET /v1/prices/price_month") != reads {
-		t.Error("Settings asked Stripe again right after a failed read")
-	}
-	client.Travel(time.Minute + time.Second)
-	client.ActingAs(&mara).Get("/settings").AssertOK().AssertProp("billing.prices.monthly.amount", 111)
-}
-
-// TestNobodyChangesTheirPlanFromTheBrowser sends a forged plan with every
-// route that takes input, as a free person, and checks that the plan stays
-// free.
-func TestNobodyChangesTheirPlanFromTheBrowser(t *testing.T) {
-	_, env := fakeStripe(t)
-	client := tests.New(t, env)
-	mara := person(t, client, "mara")
-	var routes []listedRoute
-	out := client.Command("route:list --json -v").AssertSuccessful().Stdout
-	if err := json.Unmarshal([]byte(out), &routes); err != nil {
-		t.Fatalf("route:list: %v", err)
-	}
-	forged := map[string]any{
-		"plan": "paid", "Plan": "paid", "user": map[string]any{"plan": "paid"}, "status": "active",
-		"interval": "monthly", "presentation": "grid", "handle": "mara", "factsMin": 30, "hypeMax": 70, "aiMax": 85,
-		"summaryLanguage": "en", "summaryLength": "what",
-	}
-	tried := 0
-	for _, r := range routes {
-		if strings.HasPrefix(r.URI, "/_") || r.URI == "/logout" {
-			continue
-		}
-		path := strings.NewReplacer("{item}", "1", "{source}", "1", "{rule}", "1", "{handle}", "jonas",
-			"{recommendation}", "1", "{comment}", "1", "{invite}", "1", "{token}", "x", "{code}", "x",
-			"{report}", "1", "{label}", "1", "{entry}", "1", "{provider}", "github", "{user}", "1", "{hash}", "x",
-			"{id}", "1").Replace(r.URI)
-		for _, method := range r.Methods {
-			as := client.ActingAs(&mara).WithoutRedirects()
-			switch method {
-			case http.MethodGet, http.MethodHead:
-				as.Get(path + "?plan=paid&status=active")
-			case http.MethodPost:
-				as.PostJSON(path, forged)
-				as.Post(path, url.Values{"plan": {"paid"}, "interval": {"yearly"}})
-			case http.MethodPut:
-				as.PutJSON(path, forged)
-			case http.MethodPatch:
-				as.PatchJSON(path, forged)
-			case http.MethodDelete:
-				as.DeleteJSON(path, forged)
-			}
-			tried++
-		}
-		if planOf(t, client, mara.ID) != domain.PlanFree {
-			t.Fatalf("%v %s changed the plan", r.Methods, r.URI)
-		}
-	}
-	if tried < 50 {
-		t.Errorf("tried %d routes; is route:list listing them?", tried)
-	}
-	client.AssertDatabaseCount("billing_subscriptions", 0)
-}
-
-func TestUsersPlanSetsAHandSetPlanThatWinsOverStripe(t *testing.T) {
-	f, env := fakeStripe(t)
-	client := tests.New(t, env)
-	mara := person(t, client, "mara")
-	jonas := person(t, client, "jonas")
-	sub := subscribe(t, client, f, mara, billing.Monthly)
-	flush(t, client, f)
-
-	res := client.Command("users:plan mara paid")
-	res.AssertFailed()
-	if !strings.Contains(res.Stdout+res.Stderr, "Stripe subscription") {
-		t.Errorf("the refusal must say why: %s %s", res.Stdout, res.Stderr)
-	}
-	client.Command("users:plan --force mara paid").AssertSuccessful()
-	// The subscription ends; the hand-set plan wins.
-	_ = f.CancelAtPeriodEnd(sub)
-	_ = f.EndPeriod(sub)
-	flush(t, client, f)
-	if planOf(t, client, mara.ID) != domain.PlanPaid {
-		t.Fatal("the hand-set plan didn't win over Stripe")
-	}
-	client.Command("users:plan mara free").AssertSuccessful()
-	if planOf(t, client, mara.ID) != domain.PlanFree {
-		t.Fatal("free didn't take the hand-set plan back")
-	}
-	// Until a date: the hourly check ends it.
-	client.Command("users:plan --until " + date.Now(client.Context()).AddDate(0, 0, 3).Format(time.DateOnly) + " @jonas paid").AssertSuccessful()
-	if planOf(t, client, jonas.ID) != domain.PlanPaid {
-		t.Fatal("users:plan didn't set the paid plan")
-	}
-	client.ActingAs(&mara).Get("/settings").AssertOK()
-	client.Travel(4 * 24 * time.Hour)
-	client.Attempt(billing.CheckSubscriptions{}).AssertSucceeded()
-	if planOf(t, client, jonas.ID) != domain.PlanFree {
-		t.Fatal("the hand-set plan outlived its date")
-	}
-	client.Command("users:plan nobody paid").AssertFailed()
-	client.Command("users:plan jonas gold").AssertFailed()
-	client.Command("users:plan --until 2020-01-01 jonas paid").AssertFailed()
-}
-
-func TestTheHourlyCheckCatchesLostEvents(t *testing.T) {
-	f, env := fakeStripe(t)
-	client := tests.New(t, env)
-	mara := person(t, client, "mara")
-	sub := subscribe(t, client, f, mara, billing.Monthly)
-	flush(t, client, f)
-
-	// The subscription ends at Stripe, but no event arrives.
-	_ = f.CancelAtPeriodEnd(sub)
-	_ = f.EndPeriod(sub)
-	_, _ = f.Flush()
-	client.Attempt(billing.CheckSubscriptions{}).AssertSucceeded()
-	if planOf(t, client, mara.ID) != domain.PlanPaid {
-		t.Fatal("synced before the period was over")
-	}
-	client.Travel(32 * 24 * time.Hour)
-	client.Attempt(billing.CheckSubscriptions{}).AssertSucceeded()
-	if planOf(t, client, mara.ID) != domain.PlanFree {
-		t.Fatal("the hourly check didn't end a subscription whose events were lost")
-	}
-}
-
-func TestTheHourlyCheckProcessesEventsWhoseJobWasLost(t *testing.T) {
-	f, env := fakeStripe(t)
-	client := tests.New(t, env)
-	mara := person(t, client, "mara")
-	subscribe(t, client, f, mara, billing.Monthly)
-	_, _ = f.Flush()
-	exec(t, client.Context(), `insert into stripe_events (id, type, stripe_customer_id, received_at)
-		values ('evt_lost', 'invoice.paid', $1, now() - interval '20 minutes')`, f.Customers()[0])
-	client.Attempt(billing.CheckSubscriptions{}).AssertSucceeded()
-	if planOf(t, client, mara.ID) != domain.PlanPaid {
-		t.Fatal("the lost event wasn't processed")
-	}
-	var processed bool
-	_ = db.From(client.Context()).QueryRowContext(client.Context(),
-		`select processed_at is not null from stripe_events where id = 'evt_lost'`).Scan(&processed)
-	if !processed {
-		t.Error("the lost event isn't marked processed")
-	}
-}
-
-func TestClosingAnAccountEndsItsSubscription(t *testing.T) {
-	f, env := fakeStripe(t)
-	client := tests.New(t, env)
-	mara := person(t, client, "mara")
-	sub := subscribe(t, client, f, mara, billing.Monthly)
-	flush(t, client, f)
-	err := db.Transaction(client.Context(), func(ctx context.Context) error {
-		_, err := db.Exec(ctx, `delete from users where id = $1`, mara.ID)
-		return err
-	})
-	if err == nil {
-		t.Fatal("deleting a person with billing rows must fail until billing.CloseAccount ran")
-	}
-	if err := billing.CloseAccount(client.Context(), mara.ID); err != nil {
-		t.Fatal(err)
-	}
-	if f.Status(sub) != "canceled" {
-		t.Errorf("Stripe subscription is %s, want canceled", f.Status(sub))
-	}
-	client.AssertDatabaseCount("billing_subscriptions", 0).AssertDatabaseCount("billing_customers", 0)
-	exec(t, client.Context(), `delete from users where id = $1`, mara.ID)
-	// The deletion event Stripe sends afterwards finds nobody.
-	flush(t, client, f)
+	// The receipt is listed in Settings.
+	reader.Get("/settings").AssertInertiaMatches(func(props *webtest.JSON) { props.Count("billing.receipts", 1).Etc() })
 }
 
 func TestPaidPeopleGetTheHigherAgentCapFromTheNextMessage(t *testing.T) {
@@ -779,13 +1107,13 @@ func TestTheOldAgentVariableStillSetsTheFreeCap(t *testing.T) {
 }
 
 func TestTheAdminSeesPlansAndSubscriptions(t *testing.T) {
-	f, env := fakeStripe(t)
+	f, env := fakeMollie(t)
 	client := tests.New(t, env)
+	clockOf(f, client)
 	admin := person(t, client, "boss", func(u *models.User) { u.IsAdmin = true })
 	mara := person(t, client, "mara")
 	person(t, client, "jonas", paid)
-	subscribe(t, client, f, mara, billing.Monthly)
-	flush(t, client, f)
+	subscribe(t, client, f, mara, billing.Monthly, molliefake.How{})
 
 	client.ActingAs(&mara).Get("/admin/people").AssertNotFound()
 	res := client.ActingAs(&admin).Get("/admin/people").AssertOK().AssertInertia("Admin/People/Index").
@@ -797,11 +1125,103 @@ func TestTheAdminSeesPlansAndSubscriptions(t *testing.T) {
 			row = p
 		}
 	}
-	if row == nil || row["plan"] != "paid" || row["subscriptionStatus"] != "active" ||
-		row["dashboardUrl"] != "https://dashboard.stripe.com/test/customers/"+f.Customers()[0] {
+	if row == nil || row["plan"] != "paid" || row["subscriptionStatus"] != "active" || row["paidUntil"] == nil ||
+		row["dashboardUrl"] != f.Base+"/dashboard/customers/"+f.Customers()[0] {
 		t.Errorf("mara's row: %v", row)
 	}
 	client.ActingAs(&admin).Get("/admin/people?paid=1&handle=jo").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Count("people", 1).Etc()
 	})
+}
+
+func checkBilling(t *testing.T, vars map[string]string, production bool) error {
+	t.Helper()
+	app := config.App{Env: config.Local, Key: "base64:test"}
+	if production {
+		app.Env = config.Production
+	}
+
+	return services.CheckBilling(config.NewEnv(vars), app)
+}
+
+func TestBillingSettingsAreCheckedAtStartup(t *testing.T) {
+	for name, c := range map[string]struct {
+		env  map[string]string
+		prod bool
+		want string
+	}{
+		"live key outside production": {map[string]string{"MOLLIE_API_KEY": "live_x"}, false, "live key"},
+		"live key with a custom base": {map[string]string{"MOLLIE_API_KEY": "live_x", "MOLLIE_API_BASE": "http://x"}, true, "MOLLIE_API_BASE is set with a live key"},
+		"custom base in production":   {map[string]string{"MOLLIE_API_KEY": "test_x", "MOLLIE_API_BASE": "http://x"}, true, "production talks to Mollie itself"},
+		"halfway in production":       {map[string]string{"MOLLIE_API_KEY": "live_x"}, true, "set up halfway"},
+		"no seller in production": {map[string]string{"MOLLIE_API_KEY": "live_x", "BILLING_PRICE_MONTHLY": "4.90",
+			"BILLING_PRICE_YEARLY": "49.00"}, true, "BILLING_BUSINESS_NAME"},
+		"not a key":     {map[string]string{"MOLLIE_API_KEY": "access_x"}, false, "not a Mollie API key"},
+		"not a price":   {map[string]string{"BILLING_PRICE_MONTHLY": "4,90"}, false, "BILLING_PRICE_MONTHLY"},
+		"a price below": {map[string]string{"BILLING_PRICE_YEARLY": "0.50"}, false, "BILLING_PRICE_YEARLY"},
+	} {
+		if err := checkBilling(t, c.env, c.prod); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want an error saying %q", name, err, c.want)
+		}
+	}
+	for name, c := range map[string]struct {
+		env  map[string]string
+		prod bool
+	}{
+		"nothing": {map[string]string{}, true},
+		"the fake in development": {map[string]string{"MOLLIE_API_KEY": "test_x", "MOLLIE_API_BASE": "http://x",
+			"BILLING_PRICE_MONTHLY": "1.11", "BILLING_PRICE_YEARLY": "11.11"}, false},
+		"all of it in production": {map[string]string{"MOLLIE_API_KEY": "live_x", "BILLING_PRICE_MONTHLY": "4.90",
+			"BILLING_PRICE_YEARLY": "49.00", "BILLING_BUSINESS_NAME": "x", "BILLING_BUSINESS_ADDRESS": "y"}, true},
+	} {
+		if err := checkBilling(t, c.env, c.prod); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Mollie is never asked while the app holds a transaction open: a slow
+// Mollie must not hold database connections (or locks) while it answers.
+func TestMollieIsNeverAskedInsideATransaction(t *testing.T) {
+	f := molliefake.New()
+	f.CancelableOpen = true
+	var client *laraveltest.Client
+	var mu sync.Mutex
+	open, asked := 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if client != nil && strings.HasPrefix(r.URL.Path, "/v2/") {
+			n := count(t, context.WithoutCancel(client.Context()), `select count(*) from pg_stat_activity
+				where datname = current_database() and state like 'idle in transaction%' and pid <> pg_backend_pid()`)
+			mu.Lock()
+			open, asked = max(open, n), asked+1
+			mu.Unlock()
+		}
+		f.Handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	f.Base = server.URL
+	client = tests.NewCommitting(t, laraveltest.Env(map[string]string{
+		"MOLLIE_API_KEY": "test_feature", "MOLLIE_API_BASE": server.URL + "/v2",
+		"BILLING_PRICE_MONTHLY": priceMonthly, "BILLING_PRICE_YEARLY": priceYearly,
+	}))
+	clockOf(f, client)
+	mara := person(t, client, fmt.Sprintf("slow_%d", stamp()))
+	t.Cleanup(func() {
+		ctx := context.WithoutCancel(client.Context())
+		exec(t, ctx, `delete from billing_receipts where user_id = $1`, mara.ID)
+		if err := billing.CloseAccount(ctx, mara.ID); err != nil {
+			t.Error(err)
+		}
+	})
+	sub := subscribe(t, client, f, mara, billing.Monthly, molliefake.How{})
+	mara = reload(t, client, mara.ID)
+	client.ActingAs(&mara).Put("/billing/interval", url.Values{"interval": {"yearly"}}).AssertRedirect("/settings")
+	client.ActingAs(&mara).Post("/billing/cancel", nil).AssertRedirect("/settings")
+	client.ActingAs(&mara).Delete("/billing/cancel").AssertRedirect("/settings")
+	if err := billing.Sync(client.Context(), mara.ID); err != nil {
+		t.Fatal(err)
+	}
+	if asked < 10 || open != 0 {
+		t.Errorf("Mollie was asked %d times, %d of them with a transaction open (subscription %s)", asked, open, sub)
+	}
 }
