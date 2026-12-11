@@ -683,9 +683,10 @@ func (s *Store) WasPaid(ctx context.Context, userID int64) (bool, error) {
 // DueBillingCustomers returns the people the hourly check syncs first: what
 // they paid for ran out in the last week and they weren't synced since (the
 // renewal's webhook may have been lost), or past the grace with a
-// subscription that still charges (it must be cancelled). The longest due
-// come first; people whose sync keeps failing are left alone until their
-// back-off passes.
+// subscription that still charges (it must be cancelled), or with a
+// refund Mollie refused (it is tried again). The longest due come first;
+// people whose sync keeps failing are left alone until their back-off
+// passes.
 func (s *Store) DueBillingCustomers(ctx context.Context, now time.Time, limit int) ([]int64, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		select c.user_id from billing_customers c join users u on u.id = c.user_id
@@ -693,7 +694,8 @@ func (s *Store) DueBillingCustomers(ctx context.Context, now time.Time, limit in
 			and ((c.plan_paid_through <= $1 and c.plan_paid_through > $1 - interval '7 days'
 					and (c.synced_at is null or c.synced_at < c.plan_paid_through))
 				or (c.grace_ends <= $1 and exists (select from billing_subscriptions s
-					where s.user_id = c.user_id and s.status in ('pending', 'active'))))
+					where s.user_id = c.user_id and s.status in ('pending', 'active')))
+				or exists (select from billing_duplicates d where d.user_id = c.user_id and d.refund_error is not null))
 		order by least(c.plan_paid_through, c.grace_ends) nulls first, c.user_id
 		limit $2`, now.UTC(), limit)
 	if err != nil {

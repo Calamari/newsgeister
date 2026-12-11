@@ -597,6 +597,35 @@ func TestAFailedRefundIsShownAndTriedAgain(t *testing.T) {
 	_ = customerID
 }
 
+// Minor 8: a duplicate's refund Mollie refuses is recorded for the admin
+// and tried again by the hourly check, with a growing pause.
+func TestAFailedDuplicateRefundIsTriedAgainHourly(t *testing.T) {
+	f, env := fakeMollie(t)
+	client := tests.New(t, env)
+	clockOf(f, client)
+	mara := person(t, client, "mara")
+	f.CancelableOpen = false
+	a := upgrade(t, client, f, mara, billing.Monthly)
+	b := upgrade(t, client, f, mara, billing.Yearly)
+	_ = f.Pay(a, molliefake.How{})
+	flush(t, client, f)
+	f.FailNextOn("POST /v2/payments/"+b+"/refunds", 1_000_000)
+	_ = f.Pay(b, molliefake.How{})
+	f.Pending()
+	// The job fails (Mollie calls again, and the job is retried).
+	client.NewBrowser().Post("/billing/webhook", url.Values{"id": {b}}).AssertStatus(http.StatusInternalServerError)
+	if n := count(t, client.Context(), `select count(*) from billing_duplicates where refund_error is not null`); n != 1 {
+		t.Fatalf("%d failed refunds recorded, want 1", n)
+	}
+	f.FailNextOn("POST /v2/payments/"+b+"/refunds", 0)
+	client.Travel(2 * time.Hour)
+	client.Attempt(billing.CheckSubscriptions{}).AssertSucceeded()
+	if amount, refunded := f.PaymentAmount(b); refunded != amount {
+		t.Errorf("the refund wasn't tried again: %d of %d", refunded, amount)
+	}
+	client.AssertDatabaseHas("billing_duplicates", db.Values{"user_id": mara.ID, "provider_object_id": b, "refund_error": nil})
+}
+
 // Minor 8: a receipt whose mail wasn't queued (the process stopped after
 // the commit) is mailed by the hourly check.
 func TestAReceiptMailIsNeverLost(t *testing.T) {

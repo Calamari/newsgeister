@@ -187,7 +187,7 @@ export default function Index({ people, after, next, handle, paid, billing, coun
             {failedRefunds.length > 0 && (
                 <Notice status="warn">
                     {failedRefunds.length} refund{failedRefunds.length > 1 ? 's' : ''} didn’t go through and{' '}
-                    {failedRefunds.length > 1 ? 'are' : 'is'} tried again every hour:{' '}
+                    {failedRefunds.length > 1 ? 'are' : 'is'} tried again by the hourly check:{' '}
                     {failedRefunds.map((f, i) => (
                         <span key={f.paymentId}>
                             {i > 0 && ', '}
