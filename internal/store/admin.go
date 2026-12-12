@@ -37,20 +37,32 @@ type SourceSummary struct {
 	TDMReservedAt *time.Time `json:"tdmReservedAt"`
 	TDMPolicy     string     `json:"tdmPolicy"`
 	ItemsReserved int64      `json:"itemsReserved"`
+	// ShowImages is the admin's switch for the source's pictures;
+	// ImagesReady and ImagesFailed count the window's items with a stored
+	// picture and with one that couldn't be used.
+	ShowImages   bool  `json:"showImages"`
+	ImagesReady  int64 `json:"imagesReady"`
+	ImagesFailed int64 `json:"imagesFailed"`
 }
 
 // ItemSummary is one item in a source's list on the admin page.
 type ItemSummary struct {
-	ID             int64      `json:"id"`
-	Title          string     `json:"title"`
-	URL            string     `json:"url"`
-	State          string     `json:"state"`
-	PublishedAt    *time.Time `json:"publishedAt"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	ReadingMinutes int        `json:"readingMinutes"`
-	DuplicateOf    *int64     `json:"duplicateOf"`
-	Error          string     `json:"error"`
-	TDMReserved    bool       `json:"tdmReserved"`
+	ID          int64      `json:"id"`
+	Title       string     `json:"title"`
+	URL         string     `json:"url"`
+	State       string     `json:"state"`
+	PublishedAt *time.Time `json:"publishedAt"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	// UpdatedAt is when the item last changed: for a failed item, when it
+	// failed.
+	UpdatedAt      time.Time `json:"updatedAt"`
+	ReadingMinutes int       `json:"readingMinutes"`
+	DuplicateOf    *int64    `json:"duplicateOf"`
+	Error          string    `json:"error"`
+	TDMReserved    bool      `json:"tdmReserved"`
+	// FailedStep is "enrichment" for a failed item whose enrichment ran
+	// out of retries, empty for one that failed before (fetch, extract).
+	FailedStep string `json:"failedStep"`
 }
 
 const summaryQuery = `
@@ -63,9 +75,11 @@ const summaryQuery = `
 		count(i.id) filter (where i.state = 'duplicate'),
 		count(i.id) filter (where i.state = 'skipped'),
 		count(i.id) filter (where i.state in ('discovered', 'fetched', 'extracted', 'enriched')),
-		s.tdm_reserved_at, coalesce(s.tdm_policy, ''), count(i.id) filter (where i.tdm_reserved)
+		s.tdm_reserved_at, coalesce(s.tdm_policy, ''), count(i.id) filter (where i.tdm_reserved),
+		s.show_images, count(im.item_id) filter (where im.status = 'ready'), count(im.item_id) filter (where im.status = 'failed')
 	from sources s
-	left join items i on i.source_id = s.id and i.created_at >= $1`
+	left join items i on i.source_id = s.id and i.created_at >= $1
+	left join item_images im on im.item_id = i.id`
 
 // SourceSummaries lists every source with the counts of its items created
 // since windowStart, and of those since dayAgo.
@@ -104,10 +118,32 @@ func (s *Store) SourceSummary(ctx context.Context, id int64, windowStart, dayAgo
 	return summary, err
 }
 
+const itemSummaryColumns = `id, title, url, state, published_at, created_at, updated_at, reading_minutes, duplicate_of,
+	error, tdm_reserved, coalesce(failed_step, '')`
+
+// SetShowImages turns a source's pictures on or off; false without such a
+// source.
+func (s *Store) SetShowImages(ctx context.Context, id int64, show bool) (bool, error) {
+	n, err := s.exec(ctx, `update sources set show_images = $2, updated_at = $3 where id = $1`, id, show, s.now(ctx))
+
+	return n == 1, err
+}
+
+// ShowImages is source id's pictures switch; found is false without the
+// source.
+func (s *Store) ShowImages(ctx context.Context, id int64) (show, found bool, err error) {
+	err = s.db(ctx).QueryRowContext(ctx, `select show_images from sources where id = $1`, id).Scan(&show)
+	if isNoRows(err) {
+		return false, false, nil
+	}
+
+	return show, err == nil, err
+}
+
 // LatestItems lists a source's newest items.
 func (s *Store) LatestItems(ctx context.Context, sourceID int64, limit int) ([]ItemSummary, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		select id, title, url, state, published_at, created_at, reading_minutes, duplicate_of, error, tdm_reserved
+		select `+itemSummaryColumns+`
 		from items
 		where source_id = $1
 		order by created_at desc, id desc
@@ -116,6 +152,35 @@ func (s *Store) LatestItems(ctx context.Context, sourceID int64, limit int) ([]I
 	if err != nil {
 		return nil, err
 	}
+
+	return scanItemSummaries(rows)
+}
+
+// FailedItems lists a page of a source's failed items, newest first, and
+// how many it has in all.
+func (s *Store) FailedItems(ctx context.Context, sourceID int64, limit, offset int) ([]ItemSummary, int, error) {
+	var total int
+	err := s.db(ctx).QueryRowContext(ctx, `select count(*) from items where source_id = $1 and state = 'failed'`,
+		sourceID).Scan(&total)
+	if err != nil || total == 0 {
+		return []ItemSummary{}, total, err
+	}
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select `+itemSummaryColumns+`
+		from items
+		where source_id = $1 and state = 'failed'
+		order by updated_at desc, id desc
+		limit $2 offset $3`,
+		sourceID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	items, err := scanItemSummaries(rows)
+
+	return items, total, err
+}
+
+func scanItemSummaries(rows *sql.Rows) ([]ItemSummary, error) {
 	defer rows.Close()
 
 	items := []ItemSummary{}
@@ -126,14 +191,15 @@ func (s *Store) LatestItems(ctx context.Context, sourceID int64, limit int) ([]I
 			publishedAt         sql.NullTime
 			readingMinutes, dup sql.NullInt64
 		)
-		err := rows.Scan(&item.ID, &title, &item.URL, &item.State, &publishedAt, &item.CreatedAt,
-			&readingMinutes, &dup, &errMsg, &item.TDMReserved)
+		err := rows.Scan(&item.ID, &title, &item.URL, &item.State, &publishedAt, &item.CreatedAt, &item.UpdatedAt,
+			&readingMinutes, &dup, &errMsg, &item.TDMReserved, &item.FailedStep)
 		if err != nil {
 			return nil, err
 		}
 		item.Title = nullString(title)
 		item.PublishedAt = nullTime(publishedAt)
 		item.CreatedAt = item.CreatedAt.UTC()
+		item.UpdatedAt = item.UpdatedAt.UTC()
 		item.ReadingMinutes = int(readingMinutes.Int64)
 		item.DuplicateOf = nullInt(dup)
 		item.Error = nullString(errMsg)
@@ -153,7 +219,7 @@ func scanSummary(row scanner) (SourceSummary, error) {
 	err := row.Scan(&s.ID, &title, &s.URL, &siteURL, &s.Kind, &language, &s.Health, &lastFetchedAt,
 		&lastError, &nextFetchAt, &interval, &s.ConsecutiveFailures,
 		&s.ItemsInWindow, &s.ItemsLast24h, &s.ItemsReady, &s.ItemsFailed, &s.ItemsDuplicate, &s.ItemsSkipped, &s.ItemsPending,
-		&tdmAt, &s.TDMPolicy, &s.ItemsReserved)
+		&tdmAt, &s.TDMPolicy, &s.ItemsReserved, &s.ShowImages, &s.ImagesReady, &s.ImagesFailed)
 	if err != nil {
 		return s, err
 	}

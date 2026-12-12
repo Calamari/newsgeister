@@ -56,7 +56,7 @@ Für ein Konto brauchst du einen Handle und eine E-Mail-Adresse; ohne sie könne
 {{- end}}
 - **Andere Menschen** sehen deinen Handle, deine öffentlichen Empfehlungen und, als deine Freunde, deine Kommentare, wie die Seite Freunde es erklärt. Deine E-Mail-Adresse sehen sie nie.
 
-Wir verkaufen keine Daten, zeigen keine Werbung und verwenden kein Tracking. Beim Öffnen einer Seite geht keine Anfrage an andere als uns: Schriften liefern wir selbst aus, und wir zeigen keine Bilder von anderen Websites.
+Wir verkaufen keine Daten, zeigen keine Werbung und verwenden kein Tracking. Beim Öffnen einer Seite geht keine Anfrage an andere als uns: Schriften liefern wir selbst aus, und das Bild eines Artikels ist eine kleine Kopie, die wir abgerufen haben und selbst ausliefern: Ihr Browser lädt nichts von der Website des Verlags.
 
 ## Wie lange wir speichern
 

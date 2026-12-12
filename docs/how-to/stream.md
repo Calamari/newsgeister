@@ -71,13 +71,14 @@ The taste update after a vote runs on the `reading` queue, ahead of ingest and s
 ## Tiles
 
 - Type and label chips show only when an LLM scorer gave them, or the scorer was at least 0.8 sure of that label (`domain.LabelConfidenceMin`). Laya's labels are usually that sure, so this mostly hides its rare unsure ones.
+- **Mosaic blocks.** One block per page of seven, cycling the design system's three layouts. A block of fewer stories (the last page, Saved) gets an arrangement of its own that fills whole rows, one row at a time (`mosaicSlots` in `StreamTile.tsx`; why: `docs/planning/design-changes.md`), so no block leaves a hole. Layout 2 has its feature on the right in its first row only. In the grid a tile's cover grows to its row's height and a coverless tile centres its text, so tiles have no large blank inside. Tiles are in rank order in the DOM, best story first and biggest. `/dev/mosaic` (local only) shows every block size in each layout; `make mosaic-check` (app running, `npm run build` first) measures them at 390, 768, 1280, 1440 and 1920 px. It fails on an empty area over 24 × 24 px, on tiles out of rank order, on a block whose reading order (top to bottom, then left to right) isn't the one expected for its layout and size, and on more than 120 px of blank height inside a tile (about four lines of text; the cover counts as filled).
 - On phones (below 720 px, the design system's own breakpoint) the Mosaic is one column; a side tile then puts its picture on top. That is CSS (`app-tile--side` in `resources/css/components.css`), so the first render is already right. The side nav folds behind a Menu button at the same width.
 
 ## Summaries and translations
 
 The tile shows the "what" summary in the person's summary language. If it exists only in another language, that one shows (marked with its language) and a `TranslateSummary` job is queued on the `summaries` queue. Without `ANTHROPIC_API_KEY` there are no summaries and no translations; the tile shows a trimmed excerpt of the feed description or the article instead.
 
-Images: the feed's or article's image when it is https; otherwise `CoverArt` with a palette from the item's id.
+Images: our copy of the article's picture (`/img/…`, 480 and 960 px in `srcset`, `StoryCover`), when there is one and the source's pictures are on; otherwise, or when it doesn't load, the generated cover with a palette from the item's id. The picture is decorative (empty `alt`, hidden from screen readers): the title next to it names the story. Pipeline: `docs/how-to/ingest.md`, "Pictures".
 
 ## Performance
 

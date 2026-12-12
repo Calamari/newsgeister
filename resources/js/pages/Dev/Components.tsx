@@ -68,6 +68,7 @@ import { RubricFields } from '../../components/RubricFields';
 import { RuleList } from '../../components/RuleList';
 import { SignalsTable } from '../../components/SignalsTable';
 import { SocialButtons } from '../../components/SocialButtons';
+import { COVER_SIZES, StoryCover } from '../../components/StoryCover';
 import { StorySignals } from '../../components/StorySignals';
 import { StreamGrid, StreamList } from '../../components/StreamLayouts';
 import { StreamMosaic, StreamTile } from '../../components/StreamTile';
@@ -78,6 +79,8 @@ import { TermsBanner, UserShell } from '../../components/UserShell';
 import type { RubricForm, Signals } from '../../types/eval';
 import type { PublicStory, RecommendationCard as Rec } from '../../types/social';
 import type { StreamStory } from '../../types/stream';
+import cover480 from './samples/cover-480.webp';
+import cover960 from './samples/cover-960.webp';
 
 /*
  * The component library at a glance: every design system component and every
@@ -273,6 +276,7 @@ const streamStory = (id: number, title: string, more: Partial<StreamStory> = {})
     publishedAt: new Date(Date.now() - id * 3_600_000).toISOString(),
     readingMinutes: 4,
     image: '',
+    imageSrcset: '',
     what: 'Six new night lines start as a one-year pilot in spring, running every thirty minutes until 3 a.m. on weekends.',
     whatKind: 'summary',
     type: 'news',
@@ -286,8 +290,11 @@ const streamStory = (id: number, title: string, more: Partial<StreamStory> = {})
     ...more,
 });
 
+/** A picture as /img serves it: our WebP copy in the sizes we keep. */
+const picture = { image: cover960, imageSrcset: `${cover480} 480w, ${cover960} 960w` };
+
 const streamStories: StreamStory[] = [
-    streamStory(1, 'City council approves night-bus pilot for the northern districts'),
+    streamStory(1, 'City council approves night-bus pilot for the northern districts', picture),
     streamStory(2, 'What the new rental index means for tenants', {
         why: 'Close to stories you liked.',
         vote: 1,
@@ -297,6 +304,7 @@ const streamStories: StreamStory[] = [
         signals: { facts: null, hype: null, ai: null, aiUnsure: false },
     }),
     streamStory(4, 'December timetable brings earlier first trains', {
+        ...picture,
         saved: true,
     }),
     streamStory(5, 'The "revolutionary" battery startup still has no test results', {
@@ -1204,6 +1212,28 @@ export default function Components() {
                         <StorySignals signals={{ facts: 64, hype: null, ai: 91, aiUnsure: true }} />
                         <StorySignals signals={{ facts: null, hype: null, ai: null, aiUnsure: false }} />
                     </Sample>
+                    <Sample
+                        name="StoryCover: our copy of the picture, the generated cover, a picture that fails"
+                        column
+                    >
+                        <Row>
+                            {[
+                                { id: 1, ...picture },
+                                { id: 2, image: '', imageSrcset: '' },
+                                { id: 3, image: '/img/00000000000000000000000000000000-480.webp', imageSrcset: '' },
+                            ].map((c) => (
+                                <Card key={c.id} padding="none">
+                                    <StoryCover
+                                        storyId={c.id}
+                                        image={c.image}
+                                        srcSet={c.imageSrcset}
+                                        sizes={COVER_SIZES.tall}
+                                        height="120px"
+                                    />
+                                </Card>
+                            ))}
+                        </Row>
+                    </Sample>
                     <Sample name="StreamTile" column>
                         <StreamTile story={streamStories[4]} variant="tall" />
                         <StreamTile story={streamStories[2]} variant="side" showWhyEverywhere />
@@ -1247,6 +1277,10 @@ export default function Components() {
                     </Sample>
                     <Sample name="StreamMosaic" column>
                         <StreamMosaic stories={streamStories} layout={0} />
+                    </Sample>
+                    <Sample name="StreamMosaic with fewer than seven (mosaicSlots; every size: /dev/mosaic)" column>
+                        <StreamMosaic stories={streamStories.slice(0, 4)} layout={1} />
+                        <StreamMosaic stories={streamStories.slice(0, 3)} layout={2} />
                     </Sample>
                     <Sample name="StreamGrid (paid)" column>
                         <StreamGrid stories={streamStories.slice(0, 6)} />

@@ -13,6 +13,7 @@ var All = []laravel.Command{
 	&RunFetcher{},
 	&RunEval{},
 	&ScoringBackfill{},
+	&ImagesBackfill{},
 	&MakeAdmin{},
 	&SetPlan{},
 	&PreviewDigest{},

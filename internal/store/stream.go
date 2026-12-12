@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/pgvector/pgvector-go"
 
 	"app/internal/domain"
+	"app/internal/images"
 	"app/internal/ingest"
 	"app/internal/policy"
 	"app/internal/rank"
@@ -530,20 +532,24 @@ func (s *Store) ReadClusters(ctx context.Context, userID int64, since, before ti
 
 // StreamStory is a story as its tile shows it.
 type StreamStory struct {
-	ID             int64          `json:"id"`
-	SourceID       int64          `json:"sourceId"`
-	Source         string         `json:"source"`
-	Title          string         `json:"title"`
-	PublishedAt    time.Time      `json:"publishedAt"`
-	ReadingMinutes *int           `json:"readingMinutes"`
-	Image          string         `json:"image"`
-	What           string         `json:"what"`
-	WhatKind       string         `json:"whatKind"`
-	Type           string         `json:"type"`
-	Labels         []string       `json:"labels"`
-	Signals        domain.Signals `json:"signals"`
-	Saved          bool           `json:"saved"`
-	Vote           int            `json:"vote"`
+	ID             int64     `json:"id"`
+	SourceID       int64     `json:"sourceId"`
+	Source         string    `json:"source"`
+	Title          string    `json:"title"`
+	PublishedAt    time.Time `json:"publishedAt"`
+	ReadingMinutes *int      `json:"readingMinutes"`
+	// Image is our copy of the article's picture (/img/…, the widest
+	// stored), ImageSrcset all its widths; both empty without one, and
+	// the tile draws its generated cover.
+	Image       string         `json:"image"`
+	ImageSrcset string         `json:"imageSrcset"`
+	What        string         `json:"what"`
+	WhatKind    string         `json:"whatKind"`
+	Type        string         `json:"type"`
+	Labels      []string       `json:"labels"`
+	Signals     domain.Signals `json:"signals"`
+	Saved       bool           `json:"saved"`
+	Vote        int            `json:"vote"`
 	// Language is the article's language, for the summary in another one.
 	Language string `json:"language"`
 }
@@ -561,7 +567,7 @@ const (
 func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, language string) ([]StreamStory, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		select i.id, i.source_id, coalesce(nullif(s.title, ''), s.url), coalesce(i.title, ''), coalesce(i.published_at, i.created_at),
-			i.reading_minutes, coalesce(i.image_url, ''), coalesce(i.language, ''),
+			i.reading_minutes, coalesce(im.key, ''), coalesce(array_to_string(im.widths, ','), ''), coalesce(i.language, ''),
 			coalesce(su.what, ''), coalesce(other.what, ''), coalesce(left(c.text, 600), i.feed_content, ''),
 			case when `+sure("'type'")+` then coalesce(e.type, '') else '' end,
 			coalesce(array_to_string(e.trusted_labels, chr(31)), ''),
@@ -573,6 +579,7 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, la
 		join sources s on s.id = i.source_id
 		left join item_contents c on c.item_id = i.id
 		left join item_enrichments e on e.item_id = i.id
+		left join item_images im on im.item_id = i.id and im.status = 'ready' and s.show_images
 		left join item_summaries su on su.item_id = i.id and su.language = $3
 		left join lateral (
 			select o.what from item_summaries o where o.item_id = i.id and o.language <> $3
@@ -589,10 +596,10 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, la
 	for rows.Next() {
 		var st StreamStory
 		var reading sql.NullInt64
-		var summary, original, excerpt, labels string
+		var summary, original, excerpt, labels, imageKey, imageWidths string
 		var facts, hype, ai sql.NullInt64
 		var aiConfidence sql.NullFloat64
-		if err := rows.Scan(&st.ID, &st.SourceID, &st.Source, &st.Title, &st.PublishedAt, &reading, &st.Image, &st.Language,
+		if err := rows.Scan(&st.ID, &st.SourceID, &st.Source, &st.Title, &st.PublishedAt, &reading, &imageKey, &imageWidths, &st.Language,
 			&summary, &original, &excerpt, &st.Type, &labels, &facts, &hype, &ai, &aiConfidence, &st.Saved, &st.Vote); err != nil {
 			return nil, err
 		}
@@ -604,11 +611,9 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, la
 			st.Labels = []string{}
 		}
 		st.Signals = scanSignals(facts, hype, ai, aiConfidence)
-		// No publisher's picture is shown: loading it would send the
-		// reader's address to the publisher's host, and a picture is more
-		// than the excerpt we may show (ADR 0009). Tiles draw their
-		// placeholder art.
-		st.Image = ""
+		// Only our own copy of the picture: loading the publisher's would
+		// send the reader's address to its host (ADR 0009).
+		st.Image, st.ImageSrcset = pictureURLs(imageKey, imageWidths)
 		switch {
 		case summary != "":
 			st.What, st.WhatKind = summary, WhatSummary
@@ -621,6 +626,27 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, la
 	}
 
 	return stories, rows.Err()
+}
+
+// pictureURLs are the src (the widest variant) and srcset of a stored
+// picture, empty without one: widths are the variants' real widths, in
+// slot order (images.Slots), each file named by its slot.
+func pictureURLs(key, widths string) (string, string) {
+	if key == "" {
+		return "", ""
+	}
+	var src string
+	var set []string
+	for i, part := range strings.Split(widths, ",") {
+		w, err := strconv.Atoi(part)
+		if err != nil || i >= len(images.Slots) {
+			break
+		}
+		src = images.URL(key, images.Slots[i])
+		set = append(set, fmt.Sprintf("%s %dw", src, w))
+	}
+
+	return src, strings.Join(set, ", ")
 }
 
 // sure is the condition that the scorer of enrichment e is sure enough of

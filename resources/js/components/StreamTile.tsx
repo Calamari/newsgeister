@@ -1,10 +1,11 @@
-import { Chip, CoverArt, IconButton, MOSAIC_LAYOUTS } from '@ds';
-import type { CoverPalette, TileVariant } from '@ds';
+import { Chip, IconButton, MOSAIC_LAYOUTS } from '@ds';
+import type { TileVariant } from '@ds';
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
 
 import { send } from '../lib/http';
 import type { StreamStory } from '../types/stream';
+import { COVER_SIZES, StoryCover } from './StoryCover';
 import { StorySignals } from './StorySignals';
 
 /** What each tile size shows, as in the design system's StoryTile. */
@@ -18,8 +19,6 @@ const TILE: Record<
     small: { cover: 'top', h: '72px', title: 'tile-title-sm', what: false, tags: false, why: false },
     text: { cover: 'none', h: '0', title: 'tile-title-md', what: false, tags: false, why: true },
 };
-
-const palettes: CoverPalette[] = ['dawn', 'mint', 'lilac', 'harbour', 'ember', 'mist'];
 
 /** "06:40" today, "Yesterday", else the weekday and date. */
 export function storyTime(iso: string, now = new Date()): string {
@@ -85,10 +84,11 @@ export function StreamTile({
             style={style}
         >
             {v.cover !== 'none' && (
-                <CoverArt
-                    image={story.image || undefined}
-                    palette={palettes[story.id % palettes.length]}
-                    sunX={15 + ((story.id * 37) % 70)}
+                <StoryCover
+                    storyId={story.id}
+                    image={story.image}
+                    srcSet={story.imageSrcset}
+                    sizes={COVER_SIZES[variant as keyof typeof COVER_SIZES]}
                     height={v.h}
                     side={v.cover === 'side'}
                 />
@@ -198,6 +198,82 @@ export function StoryActions({ story, agent = true, onRecommend }: ActionsProps)
     );
 }
 
+type Slot = [TileVariant, string, string];
+
+/**
+ * Arrangements for blocks of fewer than seven stories (the last page of the
+ * stream, Saved, a page whose item went away). The design system's layouts
+ * place seven tiles; with fewer, their empty slots leave holes. Each of
+ * these fills whole rows of the 6-column grid, one row at a time, best
+ * story first in the biggest tile: a feature (4 columns) beside a tall
+ * (2), then rows of a side (4) and a small (2), or of three smalls. No
+ * tile spans two rows beside shorter ones, and every tile in a row has a
+ * cover, which grows to the row's height (components.css), so no tile is
+ * left with blank space inside.
+ */
+const PARTIAL: Record<number, Slot[]> = {
+    1: [['feature', '1 / span 6', '1']],
+    2: [
+        ['feature', '1 / span 4', '1'],
+        ['tall', '5 / span 2', '1'],
+    ],
+    3: [
+        ['feature', '1 / span 4', '1'],
+        ['tall', '5 / span 2', '1'],
+        ['side', '1 / span 6', '2'],
+    ],
+    4: [
+        ['feature', '1 / span 4', '1'],
+        ['tall', '5 / span 2', '1'],
+        ['side', '1 / span 4', '2'],
+        ['small', '5 / span 2', '2'],
+    ],
+    5: [
+        ['feature', '1 / span 4', '1'],
+        ['tall', '5 / span 2', '1'],
+        ['small', '1 / span 2', '2'],
+        ['small', '3 / span 2', '2'],
+        ['small', '5 / span 2', '2'],
+    ],
+    6: [
+        ['feature', '1 / span 4', '1'],
+        ['tall', '5 / span 2', '1'],
+        ['side', '1 / span 4', '2'],
+        ['small', '5 / span 2', '2'],
+        ['small', '1 / span 2', '3'],
+        ['side', '3 / span 4', '3'],
+    ],
+};
+
+/** "1 / span 4" → "3 / span 4": the same place counted from the right. */
+function mirror(column: string): string {
+    const [start, span] = column.split(' / span ').map(Number);
+    const width = span || 1;
+
+    return `${7 - (start + width - 1)} / span ${width}`;
+}
+
+/**
+ * The slots for a block of n stories in layout (0–2): the design system's
+ * for seven, else an arrangement without holes (PARTIAL). In layout 1, as
+ * in its block of seven, the feature is on the right: its first row is
+ * mirrored, the rows below read left to right in rank order.
+ */
+export function mosaicSlots(n: number, layout: number): Slot[] {
+    const full = MOSAIC_LAYOUTS[layout] ?? MOSAIC_LAYOUTS[0];
+    if (n >= full.length) {
+        return full as Slot[];
+    }
+    if (n <= 0) {
+        return [];
+    }
+    const slots = PARTIAL[n];
+
+    return layout === 1
+        ? slots.map(([variant, column, row]) => [variant, row === '1' ? mirror(column) : column, row])
+        : slots;
+}
+
 interface MosaicProps {
     /** Up to seven stories, best first: the first gets the biggest tile. */
     stories: StreamStory[];
@@ -209,15 +285,19 @@ interface MosaicProps {
 
 /**
  * The design system's Mosaic for stream stories: one block of seven in one
- * of the three layouts. In the one-column layout of narrow screens a side
- * tile puts its picture above the text (app-tile--side, in CSS).
+ * of the three layouts, or, for fewer stories, an arrangement that fills
+ * its rows (mosaicSlots). The tiles are in rank order in the DOM, so on
+ * narrow screens, where the Mosaic is one column, they read best first. In
+ * that layout a side tile puts its picture above the text (app-tile--side,
+ * in CSS).
  */
 export function StreamMosaic({ stories, layout = 0, showWhyEverywhere, tileRef, onRecommend }: MosaicProps) {
-    const slots = MOSAIC_LAYOUTS[layout] ?? MOSAIC_LAYOUTS[0];
+    const shown = stories.slice(0, MOSAIC_LAYOUTS[0].length);
+    const slots = mosaicSlots(shown.length, layout);
 
     return (
         <div className="ng-mosaic">
-            {stories.slice(0, slots.length).map((story, i) => (
+            {shown.map((story, i) => (
                 <StreamTile
                     key={story.id}
                     story={story}

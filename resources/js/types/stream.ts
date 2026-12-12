@@ -7,8 +7,10 @@ export interface StreamStory {
     title: string;
     publishedAt: string;
     readingMinutes: number | null;
-    /** The article's og:image; empty for the generated cover. */
+    /** Our copy of the article's picture (/img/…), widest size; empty for the generated cover. */
     image: string;
+    /** The sizes of our copy for srcset, e.g. "/img/…-480.webp 480w, /img/…-960.webp 960w"; empty without a picture. */
+    imageSrcset: string;
     /** The "what" line: a summary, or an excerpt while there is none. */
     what: string;
     /** summary: in the reader's language; original: in the article's language while a translation is on its way; excerpt: the article's opening. */

@@ -123,7 +123,7 @@ scrape_configs:
     authorization: { credentials: REPLACE-with-METRICS_TOKEN }
     static_configs:
       - targets: [web:9090, worker-mail:9090, worker-billing-digest:9090, worker-ingest:9090,
-                  worker-scoring:9090, worker-agent:9090, worker-privacy:9090, fetcher:9090, scheduler:9090]
+                  worker-images:9090, worker-scoring:9090, worker-agent:9090, worker-privacy:9090, fetcher:9090, scheduler:9090]
 ```
 
 Alert rules worth having:

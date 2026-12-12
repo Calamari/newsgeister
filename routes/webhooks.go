@@ -6,6 +6,7 @@ import (
 	"go.laravel.com/routing"
 
 	"app/handlers/billingwebhooks"
+	"app/handlers/images"
 	"app/handlers/mailwebhooks"
 	"app/handlers/readiness"
 )
@@ -31,4 +32,12 @@ func Webhooks(route *routing.Router, cfg *config.Config) {
 	// nothing about why.
 	route.Get("/up", readiness.Up).Name("up")
 	route.Get("/ready", readiness.Show).Name("ready")
+
+	// Articles' pictures, stored by us (docs/how-to/ingest.md, Pictures):
+	// no session, cached by the browser for a year. Per address and in
+	// memory (no cache write per picture): 50 a second, bursts of 500, far
+	// above a page's worth; a name that isn't one of ours never reaches
+	// the disk.
+	route.Get("/img/{name}", images.Show).
+		Middleware(images.NewLimiter(50, 500)).Name("images.show")
 }

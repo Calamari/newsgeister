@@ -6,8 +6,8 @@ RUN := scripts/run.sh
 
 .DEFAULT_GOAL := help
 .PHONY: help setup start laya stop logs psql dev web components mollie-fake worker fetcher scheduler fetch-once scoring \
-	score-backfill eval digest-preview migrate migrate-fresh db-reset seed seed-social test lint check-internal build \
-	browser-check backup restore-test image
+	score-backfill images-backfill eval digest-preview migrate migrate-fresh db-reset seed seed-social test lint check-internal build \
+	browser-check mosaic-check backup restore-test image
 
 help: ## List the make targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -64,8 +64,11 @@ fetch-once: ## Fetch every due source once, queue new items, then exit
 scoring: ## Run two more workers for scoring alone: enrich, and summaries + shadow (needs Laya: make laya)
 	$(RUN) scoring sh -c 'go run ./cmd/worker --queue=enrich-preview,enrich & go run ./cmd/worker --queue=summaries,shadow & wait'
 
-score-backfill: ## Queue scoring for items without it (SINCE=7d, SCORER=name)
-	go run . scoring:backfill --since=$(or $(SINCE),7d) $(if $(SCORER),--scorer=$(SCORER))
+score-backfill: ## Queue scoring for items without it (SINCE=7d, SCORER=name); FAILED=1 re-runs failed enrichments, ITEM=12,13 those failed items
+	go run . scoring:backfill $(if $(ITEM),--item=$(ITEM),--since=$(or $(SINCE),7d) $(if $(SCORER),--scorer=$(SCORER)) $(if $(FAILED),--failed))
+
+images-backfill: ## Queue picture fetches for recent items without one (SINCE=7d, FAILED=1 to try failed ones again)
+	go run . images:backfill --since=$(or $(SINCE),7d) $(if $(FAILED),--failed)
 
 eval: ## Score the eval set (SCORER=laya-multilingual SPLIT=dev) and store the run
 	go run ./cmd/eval --task signals $(if $(SCORER),--scorer $(SCORER)) --split $(or $(SPLIT),dev)
@@ -104,6 +107,10 @@ test: ## Run all tests: Go (needs `make start`) and frontend type check
 browser-check: ## Load the pages in Chromium; fail on any request to another host or CSP violation (app must run; EMAIL= PASSWORD= for signed-in pages)
 	@node -e "require('playwright')" 2>/dev/null || { echo "needs Playwright: npm install -g playwright && npx playwright install chromium"; exit 1; }
 	BASE_URL=$${BASE_URL:-$$(grep '^APP_URL=' .env | cut -d= -f2-)} node tests/browser/no-third-party.cjs
+
+mosaic-check: ## Measure the Mosaic blocks at phone to 1920 px: holes over 24 px, reading order, over 120 px blank in a tile (app must run with APP_ENV=local)
+	@node -e "require('playwright')" 2>/dev/null || { echo "needs Playwright: npm install -g playwright && npx playwright install chromium"; exit 1; }
+	BASE_URL=$${BASE_URL:-$$(grep '^APP_URL=' .env | cut -d= -f2-)} node tests/browser/mosaic-gaps.cjs
 
 lint: ## gofmt, go vet, internal/ import rule, frontend lint and format
 	@out=$$(gofmt -l $$(go list -f '{{.Dir}}' ./...)); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi

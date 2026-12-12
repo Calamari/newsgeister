@@ -52,10 +52,11 @@ All four are thin entries into the same Laravel Go app (`cmd/`), so they read th
 | Run | What it does |
 | --- | --- |
 | `make web` / `go run ./cmd/web` | Serves the app (no reload; run `npm run build` first, or use `make dev`) |
-| `make worker` / `go run ./cmd/worker` | Queue worker (`queue:work`). Without `--queue` it works every queue, in this order: `mail`, `billing`, `digest`, `discovery`, `reading`, `agent`, `default` (ingest), `enrich-preview`, `enrich`, `summaries`, `labels`, `shadow`. `make worker` and `make dev` also run the agent worker next to it (`go run ./cmd/worker agent`, which is `laravel agent:work`): it works only the `agent` queue and looks for a job every 0.25 s (`--sleep=250ms`), so a reply doesn't wait seconds for a worker to look. Accepts the `queue:work` options, e.g. `--concurrency=4`, `--queue=default,enrich`, `--stop-when-empty`. `worker digest` works only the `digest` queue, with 2 job slots |
+| `make worker` / `go run ./cmd/worker` | Queue worker (`queue:work`). Without `--queue` it works every queue, in this order: `mail`, `billing`, `digest`, `discovery`, `reading`, `agent`, `default` (ingest), `enrich-preview`, `images` (article pictures), `enrich`, `summaries`, `labels`, `shadow`. `make worker` and `make dev` also run the agent worker next to it (`go run ./cmd/worker agent`, which is `laravel agent:work`): it works only the `agent` queue and looks for a job every 0.25 s (`--sleep=250ms`), so a reply doesn't wait seconds for a worker to look. Accepts the `queue:work` options, e.g. `--concurrency=4`, `--queue=default,enrich`, `--stop-when-empty`. `worker digest` works only the `digest` queue, with 2 job slots |
 | `make fetcher` / `go run ./cmd/fetcher` | Feed fetcher loop; `make fetch-once` (`--once`) polls every due feed once and exits |
 | `make scoring` | Two more workers for scoring alone: `enrich-preview,enrich` (signals, embeddings, clusters) and `summaries,shadow`; needs `make laya`. Useful when a backlog of scoring would keep the one worker busy |
-| `make score-backfill` | Queues scoring for items without it (`SINCE=7d`, `SCORER=name`); `go run . scoring:backfill --failed` re-runs failed enrichments |
+| `make score-backfill` | Queues scoring for items without it (`SINCE=7d`, `SCORER=name`); `FAILED=1` re-runs failed enrichments, `ITEM=<id>[,<id>]` runs named failed items again (`docs/how-to/scoring.md`) |
+| `make images-backfill` | Queues picture fetches for items without one (`SINCE=7d`; `FAILED=1` also tries failed and skipped ones again), for the `images` queue (`docs/how-to/ingest.md`, "Pictures") |
 | `make eval` / `go run ./cmd/eval` | Eval runner (`SCORER=… SPLIT=dev`); see `docs/how-to/eval.md` |
 
 ### Queues
@@ -94,7 +95,7 @@ The load check (`go run ./cmd/loadcheck`) seeds a production-sized database and 
 
 ## Component library
 
-`make components` builds the frontend, starts the web server and prints the URL of `/dev/components`: every design system component and every one of our own (`resources/js/components/`) with a few variants. The page exists only with `APP_ENV=local`. With `make dev` running, open http://127.0.0.1:8000/dev/components instead; it reloads on changes. Add every new component there.
+`make components` builds the frontend, starts the web server and prints the URL of `/dev/components`: every design system component and every one of our own (`resources/js/components/`) with a few variants. The page exists only with `APP_ENV=local`. With `make dev` running, open http://127.0.0.1:8000/dev/components instead; it reloads on changes. Add every new component there. `/dev/mosaic` shows every Mosaic block size in each layout; `make mosaic-check` measures it for holes, reading order and blank space inside tiles (`docs/how-to/stream.md`, "Tiles").
 
 ## Checks
 

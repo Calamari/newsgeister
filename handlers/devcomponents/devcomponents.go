@@ -10,3 +10,9 @@ import (
 func Index(r *web.Request) *web.Response {
 	return inertia.Render("Dev/Components")
 }
+
+// Mosaic shows every Mosaic block size in each layout, for the gap check
+// (tests/browser/mosaic-gaps.cjs).
+func Mosaic(r *web.Request) *web.Response {
+	return inertia.Render("Dev/Mosaic")
+}

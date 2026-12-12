@@ -169,14 +169,14 @@ func (p *Processor) fetch(ctx context.Context, item domain.Item) (*Response, TDM
 			return nil, TDM{}, err
 		}
 	}
-	tdm = tdm.override(TDMFromHeader(res.Header))
+	tdm = tdm.Override(TDMFromHeader(res.Header))
 	if !isHTML(res.Header.Get("Content-Type")) {
 		if tdm.Reserved {
 			return nil, tdm, nil
 		}
 		return nil, TDM{}, Permanent(fmt.Errorf("not an HTML page (%s)", res.Header.Get("Content-Type")))
 	}
-	if tdm = tdm.override(TDMFromHTML(res.Body, res.Header.Get("Content-Type"))); tdm.Reserved {
+	if tdm = tdm.Override(TDMFromHTML(res.Body, res.Header.Get("Content-Type"))); tdm.Reserved {
 		return nil, tdm, nil
 	}
 

@@ -19,6 +19,7 @@ Every response carries:
 - **The nonce** is new for each request. The Vite tags get it through `vite.WithCSPNonce`, so `@vite` output works unchanged. Never add an inline `<script>` without it; inline event handlers (`onclick="…"`) are blocked.
 - **Locally** (`APP_ENV=local`) the policy also allows the Vite dev server on `localhost`/`127.0.0.1` (any port, with its HMR socket). Nowhere else.
 - A handler that sets its own, stricter policy keeps it (stored files are served sandboxed).
+- **Article pictures** come from our own host: `/img/<key>-<width>.webp`, our WebP copies (`docs/how-to/ingest.md`, "Pictures"). Only names of that shape are served, always as `image/webp` with `nosniff`, the sandboxed policy and `Cross-Origin-Resource-Policy: same-origin`; the route has no session, so it sets no cookie. `img-src` needs nothing new.
 - The headers cost nothing measurable: `/stream` p95 was 139.5 ms with them and 142.0 ms without (phase 8a result file).
 
 ## Session cookie

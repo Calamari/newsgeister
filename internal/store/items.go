@@ -3,6 +3,11 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -422,4 +427,135 @@ func (s *Store) MarkReserved(ctx context.Context, id int64, excerpt, policy stri
 		where id = $1`, sourceID, at.UTC(), text(policy))
 
 	return err
+}
+
+// The steps a failed item can be run again from: its enrichment, or the
+// ingest steps before it (fetch, extract, dedup).
+const (
+	StepEnrichment = "enrichment"
+	StepFetch      = "fetch"
+)
+
+var (
+	// ErrItemNotFailed is an item that is not failed: there is nothing to
+	// run again.
+	ErrItemNotFailed = errors.New("the item has not failed")
+	// ErrFailedElsewhere is an item that failed at a step that can't be
+	// run again from here.
+	ErrFailedElsewhere = errors.New("the item failed at a step that can't be run again")
+)
+
+// FailedItem is what RunFailedItemAgain found: the step it is run again
+// from, or, when it isn't, the item's state and step.
+type FailedItem struct {
+	ID         int64
+	State      string
+	FailedStep string
+	Error      string
+	// Step is StepEnrichment or StepFetch once the item is set to run
+	// again.
+	Step string
+}
+
+// RunFailedItemAgain puts a failed item back to the state its failed step
+// starts from, keeping what was already stored, and says which step that
+// is; the caller queues the step's job in the same transaction. An item
+// whose enrichment failed goes back to extracted. One that failed before
+// (failed_step is empty: a fetch, extraction or dedup error) goes back to
+// extracted when its text is stored, to fetched when its page is, else to
+// discovered; ingest then continues from there as after a crash. It
+// returns ingest.ErrNotFound, ErrItemNotFailed or ErrFailedElsewhere with
+// what it found otherwise.
+func (s *Store) RunFailedItemAgain(ctx context.Context, id int64) (FailedItem, error) {
+	item := FailedItem{ID: id}
+	err := s.db(ctx).QueryRowContext(ctx, `
+		select state, coalesce(failed_step, ''), coalesce(error, '') from items where id = $1 for update`,
+		id).Scan(&item.State, &item.FailedStep, &item.Error)
+	if isNoRows(err) {
+		return item, ingest.ErrNotFound
+	}
+	if err != nil {
+		return item, err
+	}
+	if item.State != string(domain.StateFailed) {
+		return item, ErrItemNotFailed
+	}
+	switch item.FailedStep {
+	case StepEnrichment:
+		item.Step = StepEnrichment
+	case "":
+		item.Step = StepFetch
+	default:
+		return item, ErrFailedElsewhere
+	}
+
+	if _, err = s.exec(ctx, `update items i set `+runAgainSet+` where id = $1`, id, s.now(ctx)); err != nil {
+		return item, err
+	}
+
+	return item, s.forgetFailedItemJobs(ctx, id)
+}
+
+// forgetFailedItemJobs deletes the failed item jobs (itemJobSteps) whose
+// payload names item id: the item runs again, so they are done with. The
+// payload is read as the queue wrote it; one that doesn't parse, or names
+// another item, stays.
+func (s *Store) forgetFailedItemJobs(ctx context.Context, id int64) error {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select id, `+jobName+`, payload from failed_jobs
+		where `+jobName+` = any($1::text[]) and payload like $2`,
+		slices.Collect(maps.Keys(itemJobSteps)), fmt.Sprintf(`%%"item_id":%d%%`, id))
+	if err != nil {
+		return err
+	}
+	var done []int64
+	for rows.Next() {
+		var rowID int64
+		var name, payload string
+		if err := rows.Scan(&rowID, &name, &payload); err != nil {
+			rows.Close()
+			return err
+		}
+		if itemID, _ := failedItemOf(name, payload); itemID == id {
+			done = append(done, rowID)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(done) == 0 {
+		return err
+	}
+	_, err = s.exec(ctx, `delete from failed_jobs where id = any($1::bigint[])`, done)
+
+	return err
+}
+
+// runAgainSet puts failed item i ($2 is now) back to the state its failed
+// step starts from (RunFailedItemAgain).
+const runAgainSet = `state = case
+		when i.failed_step = 'enrichment' or exists (select from item_contents c where c.item_id = i.id) then 'extracted'
+		when i.fetched_at is not null then 'fetched'
+		else 'discovered' end,
+	failed_step = null, error = null, updated_at = $2`
+
+// itemJobSteps are the item jobs whose retry from the failed jobs runs
+// their item again, with the step each runs.
+var itemJobSteps = map[string]string{"items.enrich": StepEnrichment, "items.process": StepFetch}
+
+// failedItemOf is the item a failed item job's payload names and the step
+// the job runs, or 0 for any other job.
+func failedItemOf(name, payload string) (int64, string) {
+	step := itemJobSteps[name]
+	if step == "" {
+		return 0, ""
+	}
+	var p struct {
+		Data struct {
+			ItemID int64 `json:"item_id"`
+		} `json:"data"`
+	}
+	if json.Unmarshal([]byte(payload), &p) != nil {
+		return 0, ""
+	}
+
+	return p.Data.ItemID, step
 }

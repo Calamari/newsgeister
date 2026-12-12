@@ -64,11 +64,21 @@ The prompt asks for one short sentence, or two when one can't hold the main fact
 
 ```shell
 make score-backfill                       # items without the active scorer's score or an embedding
-go run . scoring:backfill --failed        # items whose enrichment failed after all retries (SINCE: --since=7d)
+make score-backfill FAILED=1 SINCE=7d     # items whose enrichment failed after all retries (scoring:backfill --failed --since=7d)
+make score-backfill ITEM=1203,1207        # these failed items only (scoring:backfill --item=1203 --item=1207)
+make worker                               # the default queue (fetch, extract) and the rest
 make scoring
 ```
 
 `--failed` puts those items back to `extracted` and queues them; they keep what was already stored.
+
+`--item=<id>` (repeatable, or ids separated by commas) runs each named failed item again from the step it failed at, and says per item what it did:
+
+- **Failed enrichment** (`failed_step = enrichment`): back to `extracted`, `items.enrich` on the `enrich` queue. `Item 1203: queued for enrichment again (enrich queue).`
+- **Failed before enrichment** (fetch, extract or dedup; `failed_step` is empty): back to `extracted` when its text is stored, `fetched` when its raw HTML is (it is read again, or fetched again once pruned), else `discovered`; `items.process` on the `default` queue. That is one more polite request to the publisher; a 403 or a robots.txt refusal fails it again. `Item 1207: queued to be fetched and extracted again (default queue). It had failed with: HTTP 403 Forbidden`
+- `Item 9: not found.`, `Item 12: not failed (it is ready); nothing to run again.`, and for a step it doesn't know `Item 14: failed at "…", which can't be run again here.` The command then exits with an error after trying the others.
+
+`--item` can't be combined with `--failed` or `--scorer`. The admin's **Run again** on `/admin/sources/{id}` uses the same function (`jobs.RunFailedItemAgain`, `docs/how-to/admin.md`), and so does **Retry** of a failed `items.enrich` or `items.process` job in `/admin/jobs`.
 
 ## Rubric and mapping
 

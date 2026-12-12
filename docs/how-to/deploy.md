@@ -129,6 +129,7 @@ docker compose exec web web users:make-admin <handle>
 | `worker-privacy` | `worker --queue=privacy` | data exports, account deletions | 1 | 256 MiB |
 | `worker-billing-digest` | `worker --queue=billing,digest` | billing, the morning digests | 2 | 256 MiB |
 | `worker-ingest` | `worker --queue=discovery,reading,default` | source discovery, article fetches | 4 | 256 MiB |
+| `worker-images` | `worker --queue=images` | article pictures: fetch, scale, store (one decode at a time, `IMAGES_DECODERS`) | 2 | 384 MiB |
 | `worker-scoring` | `worker --queue=enrich-preview,enrich,summaries,labels,shadow` | scoring, embeddings, summaries, labels | 2 | 512 MiB |
 | `worker-agent` | `worker agent` | the agent's answers | (its own) | 256 MiB |
 | `fetcher` | `fetcher` | (polls the feeds) | | 512 MiB |
@@ -141,6 +142,7 @@ docker compose exec web web users:make-admin <handle>
 - **Memory and garbage collection.** `GOMEMLIMIT` is a soft limit: the Go runtime collects harder as a process approaches it, rather than growing. `GOGC` sets how much garbage may grow between collections.
   - web runs with `GOGC=400` (`WEB_GOGC`) and a 1 GiB limit (`WEB_GOMEMLIMIT`): fewer collections while it ranks streams, with the limit as the backstop. The other processes keep Go's defaults.
   - The load check measured both (`docs/planning/results/phase-08b-operations.md`, "GOGC and GOMEMLIMIT").
+  - worker-images: one decode at a time takes at most 192 MiB (refused above, before decoding); measured, the largest accepted pictures peak at 171 MiB of heap and 199 MiB resident (bench process included). With the process itself (about 70 MiB resident) and the second job's download (10 MiB at most) that stays under 384 MiB. More decoders (`IMAGES_DECODERS`) need about 200 MiB more each.
 - **The database's connections.** web uses up to 40 (`DB_MAX_CONNECTIONS`); every other process uses Laravel Go's default of 10, so the stack stays far below PostgreSQL's `max_connections=200`.
 
 PostgreSQL's memory:

@@ -31,9 +31,9 @@ type TDM struct {
 	Set bool
 }
 
-// override returns t with what next sets: later techniques supersede
+// Override returns t with what next sets: later techniques supersede
 // earlier ones, and an absent field doesn't reset a value (TDMRep §3).
-func (t TDM) override(next TDM) TDM {
+func (t TDM) Override(next TDM) TDM {
 	if !next.Set {
 		return t
 	}

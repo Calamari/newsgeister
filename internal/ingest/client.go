@@ -103,6 +103,12 @@ func NewClient(cfg Config, turns HostTurns) *Client {
 // A redirect within the host waits out the host delay in the same turn; a
 // redirect to another host ends the turn and waits for one at that host.
 func (c *Client) Get(ctx context.Context, rawURL string, header http.Header, maxWait time.Duration) (*Response, error) {
+	return c.GetUpTo(ctx, rawURL, header, maxWait, c.cfg.MaxBodyBytes)
+}
+
+// GetUpTo is Get with a body limit of its own instead of MaxBodyBytes:
+// pictures may be larger than pages.
+func (c *Client) GetUpTo(ctx context.Context, rawURL string, header http.Header, maxWait time.Duration, maxBytes int64) (*Response, error) {
 	u, err := webTarget(rawURL)
 	if err != nil {
 		return nil, err
@@ -118,7 +124,7 @@ func (c *Client) Get(ctx context.Context, rawURL string, header http.Header, max
 		if err := c.checkRobots(ctx, u); err != nil {
 			return nil, err
 		}
-		res, next, err := c.do(ctx, u, header)
+		res, next, err := c.do(ctx, u, header, maxBytes)
 		if err != nil || next == nil {
 			return res, err
 		}
@@ -154,7 +160,7 @@ func webTarget(rawURL string) (*url.URL, error) {
 }
 
 // do sends one request. A redirect comes back as the URL to go to next.
-func (c *Client) do(ctx context.Context, u *url.URL, header http.Header) (*Response, *url.URL, error) {
+func (c *Client) do(ctx context.Context, u *url.URL, header http.Header, maxBytes int64) (*Response, *url.URL, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, nil, err
@@ -189,15 +195,15 @@ func (c *Client) do(ctx context.Context, u *url.URL, header http.Header) (*Respo
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		return nil, nil, &HTTPError{StatusCode: res.StatusCode}
 	}
-	if res.ContentLength > c.cfg.MaxBodyBytes {
+	if res.ContentLength > maxBytes {
 		return nil, nil, ErrBodyTooLarge
 	}
 
-	body, err := io.ReadAll(io.LimitReader(res.Body, c.cfg.MaxBodyBytes+1))
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
 	if err != nil {
 		return nil, nil, err
 	}
-	if int64(len(body)) > c.cfg.MaxBodyBytes {
+	if int64(len(body)) > maxBytes {
 		return nil, nil, ErrBodyTooLarge
 	}
 

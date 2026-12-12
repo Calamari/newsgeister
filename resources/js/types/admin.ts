@@ -38,6 +38,11 @@ export interface SourceSummary {
     tdmReservedAt: string | null;
     tdmPolicy: string;
     itemsReserved: number;
+    /** The admin's switch for the source's pictures. */
+    showImages: boolean;
+    /** The window's items with a stored picture, and with one that couldn't be used. */
+    imagesReady: number;
+    imagesFailed: number;
 }
 
 export interface ItemSummary {
@@ -47,8 +52,22 @@ export interface ItemSummary {
     state: ItemState;
     publishedAt: string | null;
     createdAt: string;
+    /** When the item last changed: for a failed item, when it failed. */
+    updatedAt: string;
     readingMinutes: number;
     duplicateOf: number | null;
     error: string;
     tdmReserved: boolean;
+    /** "enrichment" when the item's enrichment failed; empty when it failed earlier (fetch, extract). */
+    failedStep: string;
+}
+
+/** A page of a paginated list, as the server's pagination sends it. */
+export interface Paginated<T> {
+    data: T[];
+    total: number;
+    current_page: number;
+    last_page: number;
+    prev_page_url: string | null;
+    next_page_url: string | null;
 }
