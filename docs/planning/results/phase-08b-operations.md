@@ -12,7 +12,7 @@ Also new: ADR 0010 "Deployment shape" (Compose with Caddy). `.env.example` has t
 
 ### §1 Deployment
 - **Image.** One multi-stage `Dockerfile`: the frontend (node 22), one static Go binary (Go 1.27.5, `CGO_ENABLED=0`, `-trimpath`), and an Alpine 3.23 runtime with `postgresql17-client` (for the backups), `tzdata` and CA certificates. It runs as uid 10001 with a read-only filesystem except `storage/` and `/tmp`, and logs JSON.
-  - **One binary, four names.** `web`, `worker`, `fetcher` and `eval` are symlinks to one binary; the new `entry` package picks the program from the name it is called by. Four separate binaries made a 1.4 GB image; this one is about 370 MB.
+  - **One binary, four names.** `web`, `worker`, `fetcher` and `eval` are symlinks to one binary; the new `entry` package picks the program from the name it is called by. Four separate binaries made a 1.4 GB image; this one is about 375 MB. `age-keygen` (from filippo.io/age) ships in the image too, so the backup keys are made on the VM without Go.
   - The build takes an optional CA bundle as a BuildKit secret, for builds behind a TLS-inspecting proxy; it is not left in the image.
 - **Processes** (`deploy/compose.yml`, `deploy/Caddyfile`, ADR 0010): Caddy (TLS), web, `migrate` (a one-off step everything else waits for), six worker groups, the fetcher, exactly one scheduler, and Laya behind an opt-in profile.
 
@@ -27,61 +27,74 @@ Also new: ADR 0010 "Deployment shape" (Compose with Caddy). `.env.example` has t
 
   PostgreSQL is `pgvector/pgvector:pg17`, pinned to 17. The database has no published port; only Caddy is on the public network.
 - **`GOGC` and `GOMEMLIMIT`** per process, measured (Benchmarks): web `GOGC=400` with a 1 GiB limit; the workers, the fetcher and the scheduler keep `GOGC=100` with 256 or 512 MiB.
-- **`app:doctor`** checks a production configuration without side effects: it doesn't migrate, send, write or start anything. It reads `--env-file` (`.env` plays no part) with the process environment on top.
-  - Problems: everything `laravel.New` refuses (missing `LEGAL_*`, stub legal pages, a Mollie test key, SMTP to Mailpit, …), `APP_ENV`, `APP_DEBUG`, `APP_KEY` and `EMAIL_HMAC_KEY`, an `APP_URL` that isn't public https, the database URL, the backups and their key file, the mailer and sender, a missing webhook secret, invalid DSNs, the metrics address.
-  - Notes: `LEGAL_ALLOW_STUBS`, billing off, no DSN, no metrics or metrics without a token, SES needs SNS, local disks.
+- **`app:doctor`** checks a production configuration without side effects: it doesn't migrate, send, write or start anything. It reads `--env-file`, one file or several separated by commas (`deploy/.env,deploy/backup.env`; `.env` plays no part), with the process environment on top.
+  - Problems: everything `laravel.New` refuses (missing `LEGAL_*`, stub legal pages, a Mollie test key, SMTP to Mailpit, …), `APP_ENV`, `APP_DEBUG`, an `APP_URL` that isn't public https, the database URL, the backups and their key file, the mailer and sender, a missing webhook secret, invalid DSNs, the metrics address.
+  - The keys: any value still marked `REPLACE`; an `APP_KEY` that is published in this repository (the example's, CI's old one, a test's) or isn't 32 bytes; an `EMAIL_HMAC_KEY` under 32 bytes or equal to `APP_KEY` (compared after decoding); a `METRICS_TOKEN` under 24 characters; a `POSTGRES_PASSWORD` under 16; the example's all-zero age recipient. A production boot refuses the same keys.
+  - Notes: `LEGAL_ALLOW_STUBS`, billing off, no DSN, no metrics or metrics without a token, SES needs SNS, local disks, pending migrations (before the first deploy that is expected; `--require-migrated` makes them a problem, for after the deploy).
   - Online (without `--offline`): `/ready`'s checks, each storage disk, and that the restore test's key file matches a backup recipient.
   - It never prints a key's value (`TestTheDoctorNeverPrintsAKey`), and exits 1 on any problem.
-  - CI runs it against the committed `deploy/env.production.example` (obviously fake values, no `LEGAL_ALLOW_STUBS`; the CI step sets that).
-- **Health.** `/up` (the process answers) and `/ready` (the database answers and every migration has run). Neither is rate-limited; the body is "Ready." or "Not ready." and nothing else.
+  - CI runs it twice: the committed `deploy/env.production.example` must fail (its `REPLACE` markers), and the same example with throwaway values from `openssl rand` and `age-keygen` must pass.
+- **Health.** `/up` answers `OK` as `text/plain` (our own route: the framework's returned an HTML page); `/ready` answers "Ready." or "Not ready." (the database answers and every migration has run), cached for 2 seconds. Neither is rate-limited, and the body says nothing else.
 - **Migrations** run as `docker compose run --rm migrate` before new processes start; `deploy.md` has the zero-downtime rules (additive first, drop later) and how to build a large index `CONCURRENTLY` by hand.
 - **New migration** `2026_12_29_000001_add_subscription_readers_index`: a partial index on `subscriptions (source_id) where not paused`, found by the load check (the Sources page, below).
 - **CI.**
-  - New step: "The production example passes app:doctor".
+  - New steps: the unfilled production example fails `app:doctor`, the filled-in one passes. CI makes its own `APP_KEY` and `EMAIL_HMAC_KEY` per run with `openssl` (masked); no key is committed for it.
   - The Go tests get `BACKUP_PG_TOOLS=scripts/pg-tools.sh`, which runs `pg_dump`/`pg_restore` 17 from the `pgvector/pgvector:pg17` image; the runner's own client is older.
-  - **A separate job `image`** builds the image, migrates a service Postgres with it, starts web read-only and waits for `/ready`, and checks that `pg_dump` in the image is 17. It is a separate job because the image build alone took 4–6 minutes here and runs in parallel with the Go job.
+  - **A separate job `image`** builds the image, migrates a service Postgres with it, starts web read-only and waits for `/ready`, and checks that `pg_dump` in the image is 17. It builds with Buildx and the GitHub Actions layer cache. It is a separate job because the image build alone took 4–6 minutes here and runs in parallel with the Go job.
 
 ### §2 Backups and restore test
 - **`backup:run`** (daily at 02:47): `pg_dump --format=custom`, streamed through age to the `backups` disk (any S3-compatible bucket) as `postgres/YYYY/MM/DD/newsgeister-<time>.dump.age`. Nothing unencrypted touches the disk.
+  - If the upload fails, `pg_dump` is stopped and its output drained; the whole run has a timeout (`BACKUP_TIMEOUT`, 2 hours).
+  - A backup over 64 GiB goes on in further objects (`.2`, `.3`, …), because one S3 upload holds at most 10,000 parts of 8 MiB.
+- **Only the scheduler holds the backup secrets:** the bucket credentials in `deploy/backup.env` and the restore test's key as a compose secret. Web and the workers never see them. `backups.md` gives a bucket policy for put, get, list and delete on that bucket alone.
 - **Two age recipients.** The operator's key, whose secret half stays offline, and the restore test's key, which lives on the VM. Both X25519 and the post-quantum hybrid keys `age-keygen` makes by default are accepted; a mix is refused.
-- **Rotation** after every good backup: 7 daily, 4 weekly, 6 monthly (configurable). The app refuses a rotation that keeps backups longer than the 217 days the privacy policy names (`RetainBackups`).
+- **Rotation** after every good backup: 7 daily, 4 weekly, 6 monthly (configurable). The bound counts every slot, and a backup older than the longest slot is deleted whatever the slots say (after a gap in the backups they would reach further back); its further pieces go with it. The app refuses a rotation that keeps backups longer than the 217 days the privacy policy names (`RetainBackups`).
 - **`backup:restore-test`** (Sundays 04:41; `make restore-test` locally): fetches the newest backup, decrypts it with the restore test's key, restores it into a temporary database, checks the migrations table (every migration present), the row counts of users, sources and items, and the newest item's time, then drops the database and reports. It needs `CREATEDB`.
+  - It fails when users, sources or items are empty, or the newest item is more than 7 days older than the backup (`BACKUP_RESTORE_ITEMS_MAX_AGE`).
+  - It doesn't start unless the database's disk (`BACKUP_RESTORE_DATA_DIR`, the data volume mounted read-only into the scheduler) has three times the backup's size free.
+  - It first drops restore-test databases that an interrupted run left behind (older than 24 hours).
+- **`backup:restore`** restores a given backup into a named database: the real restore in `launch.md` and `deploy.md`.
 - **`backup_runs`** keeps each run. The `/admin` overview warns when no backup is newer than 26 hours, the newest run failed, or no restore test passed in 8 days; `monitor:check` mails those warnings.
 - **The storage bucket is not backed up** (decision 4).
-- **RPO 24 hours, RTO about 2 hours** for a database of the load check's size (`backups.md`); there the nightly backup took 27 minutes and is 8.6 GB (Benchmarks).
+- **RPO 24 hours, RTO about 1½ hours** for a database of the load check's size (`backups.md`); there the nightly backup took 27 minutes and is 8.6 GB (Benchmarks).
 - **Locally:** `make backup` and `make restore-test` against the dev Postgres and MinIO (new bucket `newsgeister-backups`, made by `minio-setup` in `docker-compose.yml`), with a throwaway key in `storage/backup-keys/`.
 
 ### §3 Monitoring, alerting, error tracking
 - **Error tracking** with `sentry-go` and `@sentry/browser`, each with its own optional DSN (`SENTRY_DSN`, `SENTRY_BROWSER_DSN`). Without one nothing is sent, and the browser SDK isn't even loaded (a lazy chunk).
-  - Server: errors the framework reports, and error log lines. `Scrub` empties the user, breadcrumbs, cookies, query string, request body and environment; keeps only the `Accept` and `Content-*` headers and the URL's path; and runs the log redaction over the message, exception values, tags, contexts and log bodies.
-  - Browser: no user info, cookies, headers, bodies, query parameters, breadcrumbs or traces; the same redaction in TypeScript.
+  - Server: errors the framework reports, and error log lines. `Scrub` empties the user, breadcrumbs, cookies, query string, request body and environment; keeps only the `Accept` and `Content-*` headers and the URL's route pattern (`/reset-password/{token}`, never the token itself); and runs the log redaction over the message, exception values, tags, contexts and log bodies.
+  - Browser: no user info, cookies, headers, bodies, query parameters, breadcrumbs or traces; the URL as its route pattern; the same redaction in TypeScript.
   - The CSP's `connect-src` gets the browser DSN's origin only when it is set.
   - `monitoring.md` names EU and self-hosted options (Sentry's EU region, GlitchTip, Bugsink).
 - **Metrics** with `client_golang`, per process on `METRICS_ADDR` (internal network only), behind `METRICS_TOKEN` (bearer).
   - Requests and latency per route group (a fixed list, never a raw path), method and status class.
   - Queue depth and oldest waiting age per queue, failed jobs, the fetcher's successes and failures, the model spend today, digests sent and failed, mail sent, bounced and complained, webhook calls by result, the backup's and restore test's last success, and the database pool. No label holds an id, a path or an address.
-- **Alerts.** `monitor:check` runs every five minutes. It evaluates the same warnings as the `/admin` overview (`admin/warnings.go`, now shared) and emails every admin when a warning starts and when it clears, at most once an hour per warning (`monitor_alerts`).
+- **Alerts.** `monitor:check` runs every five minutes. It evaluates the same warnings as the `/admin` overview (`admin/warnings.go`, now shared) and emails every admin when a warning starts and when it clears, at most once an hour per warning.
+  - Each admin is mailed on their own and recorded per recipient (`monitor_alert_recipients`): a send that fails for one admin is retried on the next run without mailing the others again.
+  - Alerts go out even to an address that bounced.
+  - With no verified admin, or only bounced ones, `monitor:check` logs at error level and the overview shows the warning "admins-unreachable".
 - **The overview** gained warnings for the bounce rate (over 2 %) and the complaint rate (over 0.1 %) over 7 days once 100 emails went out, backups that aren't set up (production only), a failed or missing backup, and a failed or missing restore test.
 - **Uptime.** `monitoring.md` documents an external check on `/up` every minute and `/ready` every 5 minutes (Better Stack, UptimeRobot, a self-hosted Uptime Kuma).
-- **Logs.** JSON in production. A redacting `slog` handler sits in front of every handler: addresses, keys and tokens become `[redacted]` in messages, attributes and errors, Sentry or not. The redaction now also knows age secret keys, Svix secrets and Resend keys.
+- **Logs.** JSON in production. A redacting `slog` handler sits in front of every handler: addresses, keys and tokens become `[redacted]` in messages, attributes and errors, Sentry or not. The redaction now also knows age secret keys (classic and post-quantum), Svix secrets and Resend keys, redacts values logged as `Stringer`s or structs, and logs the paths that carry a token (password resets, invites, opt-outs, digest links, verification and email-change links) as their route pattern.
 
 ### §4 Mail provider with bounces and complaints
 - **`POST /webhooks/mail/resend` and `/webhooks/mail/eusend`.** Each exists only when its secret is set (`MAIL_RESEND_WEBHOOK_SECRET`, `MAIL_EUSEND_WEBHOOK_SECRET`). Signatures follow the providers' documentation:
   - Resend signs with Svix (`svix-id`, `svix-timestamp`, `svix-signature`, the `whsec_` secret base64-decoded).
   - eusend signs the same way under `webhook-*` headers with the raw secret as the key.
-  - The timestamp must be within 5 minutes. A delivery id seen before is answered 200 and not processed again (`mail_webhook_deliveries`, kept 7 days).
+  - The timestamp must be within 5 minutes. A delivery id seen before is answered 200 and not processed again (`mail_webhook_deliveries`, kept 7 days); each event of a delivery is applied once even when its job is retried.
+  - Events: bounced, complained and suppressed (an address on the provider's suppression list counts as a hard bounce). `email.failed` (for example a daily quota reached) is about the sender, changes nothing for the address, and is logged at warning level.
   - A bad signature or old timestamp gets 401 and is counted for the overview. The handler only verifies, records and queues; the work runs on the `mail` queue.
 - **Effects.**
 
-  | Event | Morning digest | Invites | Other mail (friends, recommendations, notices) | Password reset, security notices |
+  | Event | Morning digest | Invites | Other mail (friends, recommendations, notices) | Password reset, address verification, email-change link, admin alerts |
   | --- | --- | --- | --- | --- |
-  | Hard bounce | stops (`digest.SuppressFor`, reason "bounce") | stop | stops | **stops**, and Settings says "Your email bounces" |
-  | Complaint | stops (reason "complaint") | stop | goes on | goes on |
-  | Soft bounce, delivery delay | nothing | nothing | nothing | nothing |
+  | Hard bounce or suppressed | stops (`digest.SuppressFor`, reason "bounce") | stop | stops | **go out**; Settings says "Your email bounces" |
+  | Complaint | stops (reason "complaint") until the person turns it on again in Settings | stop | goes on | go out |
+  | Soft bounce, delivery delay, `email.failed` | nothing | nothing | nothing | nothing |
 
   An eusend bounce with `counts_toward_reputation: false` is about the sender, not the address, and changes nothing.
 - **Keyed hashes only.** `email_bounces` holds `EMAIL_HMAC_KEY` hashes of the address, as the other suppressions do; no address is stored or logged.
-- **Settings.** "Your email bounces" shows the address and **Try my address again**, which clears the bounce and turns the digest back on if the bounce had stopped it. Changing the address clears it too.
+- **Settings.** "Your email bounces" shows the address, says that reset and verification links still go out, and offers **Try my address again**, which clears the bounce and turns the digest back on if the bounce had stopped it. Changing the address clears it too.
+- **Admins** clear a bounce from `/admin/people` ("Clear bounce", logged with the admin's and the person's handle); `bounces:forget <handle>` does the same from the console. Both turn the digest back on as above.
 - **Stats.** `mail_stats_daily` counts sent, bounced and complained per day, for the overview's rates.
 - **`mail.md`:** setting up each provider's webhook, the DNS records (SPF, DKIM, return path, DMARC), and that SES would need SNS, which isn't built.
 
@@ -104,13 +117,14 @@ Also new: ADR 0010 "Deployment shape" (Compose with Caddy). `.env.example` has t
 - `72e6be5` feat(ops): deployment, backups, monitoring and mail webhooks
 - `89f87ce` feat(loadcheck): load check tool and a resumable stats rollup
 - `1c8f4aa` test(backups): the round trip can run again on the committing database
-- this commit: docs(planning), the result, the screenshots and the plan's boxes
+- `856f3ac` docs(planning), the result, the screenshots and the plan's boxes
+- The review fixes: see "Review findings and fixes" below.
 
 ## Decisions taken without the product owner
 
 1. **Compose with Caddy, not systemd units or a platform** (ADR 0010). One VM, one file that lists every process, the same image for everything, Caddy's automatic TLS, and the same stack runs on a laptop. systemd would need Go, Node and Postgres installed and upgraded on the VM; a platform ties us to a provider.
 2. **One binary under four names.** It keeps the image at about 370 MB instead of 1.4 GB. `cmd/worker`, `cmd/fetcher` and `cmd/eval` still build separately for local use.
-3. **A complaint stops the digest and invites only; a hard bounce stops all mail**, password resets included: they can't arrive. A person who marks the digest as spam still gets their password reset; an address that doesn't exist gets nothing until they press "Try my address again".
+3. **A complaint stops the digest and invites only; a hard bounce stops all mail except what lets the person back in.** Password resets, address verification, email-change links and the admins' alerts always go out: a bounce can be wrong (a full mailbox reported as permanent, a provider's mistake), and holding these would lock the person out with no way back. A person who marks the digest as spam and later turns it on again in Settings gets it again.
 4. **The files bucket isn't backed up** (`backups.md`). Raw HTML is kept 30 days and can be fetched again, the text that matters is in the database, an export is made again in a minute, and the bucket is already off the VM. Backing it up would copy third-party pages to a second place (ADR 0009 keeps them as few as possible).
 5. **Two age keys.** The operator's (offline) can restore anything; the restore test's lives on the VM so the weekly test can run unattended. Someone who takes the VM can read the backups, but they could read the database anyway.
 6. **`email_bounces` is kept for as long as the app runs**, as a keyed hash, like the other suppressions; `legal.md` says so.
@@ -140,6 +154,7 @@ The production image and `deploy/compose.yml` with a local override (MinIO, Mail
   - `settings-email-bounces.png` and `settings-email-bounces-phone.png`: the "Your email bounces" notice;
   - `admin-overview-warnings.png`: the bounce (3.4 %) and complaint (0.24 %) warnings and the backup warnings.
 - **Locally,** `make backup` and `make restore-test` against the dev Postgres and MinIO passed: a 7.19 MB dump; the restore found 1,388 items.
+- **After the review fixes** a second smoke run (same setup, Caddy left out because Docker Hub rate-limited its image; web published on `127.0.0.1:18080`): every service healthy; only the scheduler had `BACKUP_ACCESS_KEY_ID`, `BACKUP_SECRET_ACCESS_KEY`, `BACKUP_AGE_IDENTITY_FILE` and the key file (web, worker-mail, worker-ingest and the fetcher had none); `/up` 200 `text/plain` "OK"; a signed eusend bounce for a new account was recorded, and the password reset asked for afterwards arrived in Mailpit.
 
 ## Benchmarks: the load check
 
@@ -246,7 +261,7 @@ The phase 3 benchmark found that `GOGC=400` removes the stream's p95 tail in a s
 The nightly `backup:run` ran on its own at 02:47 in the load stack, on the full database (19 GB on disk after the stats catch-up):
 - **8.6 GB** encrypted (8,603,967,459 bytes), **26 min 55 s**, written to the stack's MinIO. A second `pg_dump --format=custom` of the same database, run by hand at the same time and counted without writing it, came to 8.6 GB in 26 minutes; each slowed the other for about 20 minutes, so a backup alone is somewhat faster.
 - Most of it is `item_enrichments`' embeddings, which don't compress (in the seed they are random; real ones barely compress either).
-- The restore was **not** measured: the machine lacked the disk for a second 19 GB copy. `backups.md` estimates 30–60 minutes for `pg_restore` with the indexes, which keeps the RTO at about 2 hours. The weekly restore test records the real time in `backup_runs`.
+- The restore was **not** measured here: the machine lacked the disk for a second 19 GB copy. The review restored a 0.9 GB backup of a smaller load database in 32 seconds, indexes included; at that rate the 8.6 GB backup takes about 5 minutes, and `backups.md` says to allow 15, which puts the RTO at about 1½ hours (mostly the new VM and DNS). The weekly restore test records the real time in `backup_runs`.
 
 ### Reproducing it
 ```sh
@@ -283,7 +298,7 @@ go build -o /tmp/loadcheck ./cmd/loadcheck
 2. **The mail provider.** eusend or Resend. The eusend driver and webhook follow eusend's documentation and have never talked to eusend itself: the checklist has one real send. Ask eusend how long its idempotency keys are kept.
 3. **The operator's backup key.** Its secret half must live offline (password manager and paper). Without it, the backups can only be read on the VM.
 4. **RPO 24 hours.** A day's votes, saves and sign-ups can be lost if the VM's disk is lost between backups. Point-in-time recovery (WAL archiving) would bring that to minutes, at the cost of another tool to run; not built.
-5. **The bounce rules** (decision 3): a complaint stops only the digest and invites; a hard bounce stops all mail until the person presses "Try my address again".
+5. **The bounce rules** (decision 3): a complaint stops only the digest and invites; a hard bounce stops all mail except password resets, verification and email-change links and admin alerts, until the person presses "Try my address again" or an admin clears it.
 6. **The alert thresholds:** 2 % bounces and 0.1 % complaints over 7 days once 100 emails went out; a backup older than 26 hours; no restore test in 8 days.
 7. **Size.** The load check says 4 vCPUs and 16 GB carry 200 people at once with room, and 500 with the first stream page at the 150 ms edge. Where the business expects to be in a year decides whether to start larger.
 8. **The screenshots** in `docs/planning/results/phase-08b/`.
@@ -291,7 +306,7 @@ go build -o /tmp/loadcheck ./cmd/loadcheck
 ## How to test it
 
 1. `make start` and `make migrate` (two new migrations), then `make dev` and `make worker`.
-2. **Doctor:** `go run . app:doctor --env-file=deploy/env.production.example --offline` lists the stubs as a problem; with `LEGAL_ALLOW_STUBS=true` in front it passes.
+2. **Doctor:** `go run . app:doctor --env-file=deploy/env.production.example,deploy/backup.env.example --offline` lists every `REPLACE` value and the stubs as problems. The CI step "The filled-in production example passes app:doctor" shows how to fill it with throwaway values; then it passes.
 3. **Backups:** `make backup`, then `make restore-test` (dev MinIO's `newsgeister-backups`; run `make start` once so `minio-setup` makes it). `/admin` shows the backup state.
 4. **Webhooks:** set `MAIL_RESEND_WEBHOOK_SECRET=whsec_…` in `.env` and post a signed bounce (`docs/how-to/mail.md`, "Testing it"); the address's Settings page then says "Your email bounces".
 5. **Alerts:** `go run . monitor:check` mails the admins in Mailpit (http://127.0.0.1:8125) about each warning on `/admin`, once.
@@ -303,7 +318,7 @@ go build -o /tmp/loadcheck ./cmd/loadcheck
 
 - **SES** would need an SNS subscription endpoint; not built (`mail.md`).
 - **Point-in-time recovery** is not built; RPO is 24 hours.
-- **Restore time** at production size is estimated, not measured on this machine (it lacked the disk for a second 15 GB copy); the weekly restore test logs its duration in `backup_runs`, which gives the real number after launch.
+- **Restore time** at production size is estimated from the review's 0.9 GB restore (about 5 minutes for 8.6 GB), not measured on this machine (it lacked the disk for a second 19 GB copy); the weekly restore test logs its duration in `backup_runs`, which gives the real number after launch.
 - **Clustering** scales with the number of recent items (above).
 - **The stats rollup's catch-up** over months of history takes several runs; in normal use it isn't needed.
 - **Two lines at start-up** ("AI provider disabled") are logged as plain text before the JSON logger exists. They contain no address.
@@ -311,3 +326,89 @@ go build -o /tmp/loadcheck ./cmd/loadcheck
 - **Not seeded:** item scores, labels and the stats table; they are filled by the running app (scoring and the rollup).
 
 ## Review findings and fixes
+
+An independent review found 7 majors, about 10 minors and some nits. Each is fixed on this branch. The reviewer's reproductions (R1–R6) are now regression tests in the repository's style.
+
+### Majors
+- **M1. A failed upload left `pg_dump` running.** `pg_dump` is now stopped and its output drained when the upload fails, and the run has a 2-hour timeout (`BACKUP_TIMEOUT`). Regression: `TestAFailedUploadStopsPgDump` (R6). `985f1a8`
+- **M2. Turning the digest back on after a complaint did nothing.** The complaint stays recorded, the opt-in is recorded with it (`email_bounces.digest_opt_in_at`, new migration), and the hold lets the digest through; a new complaint clears the opt-in. Regression: `TestTurningTheDigestBackOnAfterAComplaintLetsItThrough` (R1). `7dfc0b4`
+- **M3. A bounce locked people out.**
+  - Password resets, address verification, email-change links and admin alerts always go out, and forgot-password answers the same either way.
+  - "Try my address again" turns the digest back on.
+  - Admins can clear a bounce from `/admin/people` ("Clear bounce", logged), and operators with `bounces:forget <handle>`.
+  - `mail.md` and Settings say so.
+  - Regressions: `TestTryingTheAddressAgainTurnsTheDigestBackOn` (R2), `TestAPasswordResetReachesAnAddressThatBounced` and `TestAnAdminOrAnOperatorClearsABounce`.
+  - `7dfc0b4`
+- **M4. Tokens in URL paths reached the logs and the error tracker.** Every token route is logged, and sent to Sentry (server and browser), as its route pattern. Regressions: `TestATokenInThePathNeverReachesTheTracker` (R5); `TestEveryTokenRouteIsRedacted` checks `routes/web.go` for token routes the redaction doesn't know. `30beda3`
+- **M5. The doctor passed weak or published keys.**
+  - It refuses `REPLACE` values, `APP_KEY`s found in the repository, short keys and an `EMAIL_HMAC_KEY` equal to `APP_KEY` (compared decoded).
+  - A production boot refuses the same keys.
+  - CI generates throwaway keys with `openssl` per run, and the example keeps its `REPLACE` markers (CI checks it fails unfilled and passes filled in).
+  - Regressions: `TestEveryAppKeyInTheRepositoryIsRefused`, `TestTheUnfilledExampleFailsTheDoctor` and `TestTheProductionExamplePassesTheDoctorFilledIn`.
+  - `6967dcf`
+- **M6. Retention could exceed 217 days.** The guard counts the daily and weekly slots too, and rotation deletes anything older than the longest slot even after a gap. Regressions: `TestLongestCountsEverySlot` (R3) and `TestARotationAfterAGapKeepsNothingOlderThanThePolicy` (R4). `985f1a8`
+- **M7. The restore test could fill the database's disk and left databases behind.** It needs three times the backup's size free on `BACKUP_RESTORE_DATA_DIR`, and drops restore-test databases older than 24 hours first. Regression: `TestTheRestoreTestNeedsRoomOnTheDisk`. `985f1a8`
+
+### Minors
+- **Doctor and migrations.** Pending migrations are a note; `--require-migrated` makes them a problem. `deploy.md` and `launch.md` §4 now run the doctor before the first migration and with the flag after. Regression: `TestTheDoctorNotesMigrationsUnlessTheyMustHaveRun`. `6967dcf`
+- **`/up` returned HTML.** It is now our own route: plain-text `OK`. `16c2d55`
+- **An unknown program name ran web.** `entry.Args` refuses it and the program exits 2. Regressions: `TestAnUnknownNameIsRefused` and `TestTheProgramExitsWith2UnderAnUnknownName`. `16c2d55`
+- **Every process held the backup secrets.** Only the scheduler does now (`deploy/backup.env` and the compose secret); `backups.md` gives the bucket policy. `985f1a8`, `6967dcf`
+- **The restore test passed on an empty database.** It fails on empty users, sources or items, or a newest item older than 7 days before the backup. `985f1a8`
+- **`monitor:check` mailed admins as a group.**
+  - Each admin is now sent and recorded on their own; a failure is retried for that admin alone.
+  - No verified or reachable admin logs at error level and shows "admins-unreachable" on `/admin`.
+  - Alerts bypass the bounce hold.
+  - Regression: `TestMonitorCheckTriesAFailedAdminAgainAlone`.
+  - `7dfc0b4`
+- **`/ready` hit the database on every call.** It caches its answer for 2 seconds. `16c2d55`
+- **The CI image build had no cache.** It now uses Buildx with the GitHub Actions cache. `6967dcf`
+- **Doc gaps.**
+  - `deploy.md`: `backup.env`, key lengths, keys made with the image's `age-keygen`, the restore disk, the doctor through the scheduler, the order of steps, and the bodies of `/up` and `/ready`.
+  - `launch.md`: the real restore with `backup:restore`.
+  - `mail.md`: the effects and recovery.
+  - `admin.md`: "Clear bounce" and the new warning.
+  - ADR 0010.
+  - Commits: `985f1a8`, `7dfc0b4`, `16c2d55`, `6967dcf`.
+- **The restore estimate was 30–60 minutes.** It is now recalibrated from the review's measurement: about 5 minutes for 8.6 GB (allow 15), with an RTO of about 1½ hours. `985f1a8`
+
+### Nits
+- **Redaction of `Stringer`s and structs.** The redaction handler now redacts both. Regression: `TestTheHandlerRedactsEveryKindOfValue`. `30beda3`
+- **`.dockerignore`.** It now excludes every `.env*` file, dumps, `.age` files and keys. `985f1a8`
+- **Webhooks.**
+  - `email.suppressed` counts as a hard bounce. `email.failed` is logged and changes nothing.
+  - Resend events take every address in `data.to`.
+  - Each event is applied once even when its job is retried.
+  - Regressions: `TestASuppressedEmailCountsAsABounceAndAFailedOneChangesNothing` and `TestARetriedReportJobCountsOnce`.
+  - `7dfc0b4`
+- **The metrics server had no timeouts.** It now has read, write and idle timeouts. `16c2d55`
+- **A large backup could pass S3's part limit.** A backup over 64 GiB continues in further objects. Regression: `TestPieces`. `985f1a8`
+- **Compose hardening.**
+  - The app containers and Caddy run with `cap_drop: [ALL]`, `no-new-privileges` and `pids_limit`; Caddy keeps only `NET_BIND_SERVICE`.
+  - The unneeded `flush_interval` is gone: the app has no event stream.
+  - `985f1a8`
+- `ec4c483`: `make backup` honours a preset `BACKUP_BUCKET` (used for the check below).
+
+### Decisions in the fix round
+1. **Resend's `data.to` is taken whole.** The documentation calls it the impacted recipients and has no per-recipient field.
+2. **`age-keygen` ships in the image** instead of a `backup:keygen` command. The command couldn't run on an unconfigured image, because the boot checks refuse it.
+3. **`DigestSuppressed` leaves a digest the person turned off alone.** A later "Try my address again" doesn't turn on what they turned off.
+4. **The always-sent list includes email-change links and admin alerts**, as well as resets and verification.
+5. **The `/ready` cache uses `date.Now`**, so tests can move the clock.
+6. **`main` is an accepted program name**, so `go run .` and `go build` binaries still work.
+7. **Pieces of 64 GiB**, below S3's 80 GiB ceiling at 8 MiB parts.
+8. **CI keys are generated per run.** The old committed CI key stays in the refused list.
+
+### Before and after
+| Check | Before (this file, above) | After the fixes |
+| --- | --- | --- |
+| `make lint` | pass | pass |
+| `make test` (clean copy, 22 packages) | pass, `tests/feature` 42.8 s | pass three times: 171 s / 71 s / 59 s in all, `tests/feature` 55.8 / 53.0 / 43.9 s |
+| `go test -race -count=1` (`tests/feature`, `internal/backup`, `redact`, `mailhooks`, `store`, `entry`, `mailers`, `digest`) | pass, `tests/feature` 72.7 s | pass, `tests/feature` 69.5 s |
+| Image from a clean `git archive` | about 370 MB, uid 10001 | 374 MB (373,543,551 bytes), user `app` uid 10001, no `.env`, keys or dumps inside; built in 179 s |
+| CI image job, replayed | 47 migrations, "Ready.", `pg_dump` 17.12 | 48 migrations, "Ready.", `/up` 200 `text/plain` "OK", `pg_dump` 17.12 |
+| CI go-job steps, replayed | pass | pass, including the unfilled example failing and the filled-in one passing the doctor |
+| `make backup` / `make restore-test` (temporary database, scratch bucket) | 7.19 MB | 7.23 MB in 2.6 s; restore 1.0 s, "migrations 48 of 48, users 8, sources 29, items 1388"; a second backup the same day pruned the first, as one daily slot should |
+| Compose smoke run | above | above ("After the review fixes") |
+
+Everything made for these checks is removed: containers, volumes, the image, the temporary databases, the scratch bucket, and the Go build cache.
