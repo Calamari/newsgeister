@@ -35,6 +35,10 @@ A scorer name instead of `auto` wins (`SIGNALS_SHADOW_SCORER=none` turns the sha
 
 When the LLM gives no usable answer (it refuses, or its answer is cut off or malformed twice), the item is scored by the fallback (`tasks.signals.fallback` in `internal/ai/defaults.json`). Without a fallback the item becomes `ready` without signals and is routed to `review`. Either way the failure is stored in `item_scores.error` and the call in `ai_calls`.
 
+The same happens when the API doesn't know the scorer's model (HTTP 404 or the error type `not_found_error`, for example a typo in the config or a retired model). That answer is not retried, and the item is scored by the fallback (Laya) instead of failing. The scorer's row in `item_scores` gets route `review`, and its error says "the model is unavailable". `/admin` warns "The configured scoring model is unavailable" while such answers came in the last hour, and `monitor:check` emails the warning (`docs/how-to/admin.md`). Such a stored failure doesn't count as a score, unlike a refusal. After you fix the model, `make score-backfill` scores these items again with the LLM, and a retried job asks the model again.
+
+A summary job whose model the API doesn't know (`SUMMARY_MODEL` or the config) fails once, without retries, and the item stays without a summary. `/admin` warns "The configured summary model is unavailable". After you fix the model, use "Retry all" on the `summaries` queue in `/admin/jobs`.
+
 ## What happens to an item
 
 `extracted` (text stored, passed dedup) → `enriched` (signals stored) → `ready` (embedding and cluster stored). The summary and the shadow score are separate jobs; an item doesn't wait for them.

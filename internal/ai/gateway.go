@@ -17,6 +17,12 @@ import (
 // such as Anthropic without an API key.
 var ErrDisabled = errors.New("provider disabled")
 
+// ErrModelUnavailable is a provider's answer that it doesn't know the
+// configured model or doesn't serve it (a typo, or a retired model). It
+// won't change on a retry; callers fall back or give up, and /admin warns
+// while such answers keep coming (ai_calls.error carries its text).
+var ErrModelUnavailable = errors.New("the model is unavailable")
+
 // StatusError is an HTTP error answer from a provider.
 type StatusError struct {
 	Provider   string
@@ -24,14 +30,29 @@ type StatusError struct {
 	Message    string
 	// RetryAfter is the provider's Retry-After, if it sent one.
 	RetryAfter time.Duration
+	// ModelUnavailable: the provider doesn't know or serve the model.
+	ModelUnavailable bool
 }
 
 func (e *StatusError) Error() string {
-	if e.Message == "" {
-		return fmt.Sprintf("%s: HTTP %d", e.Provider, e.StatusCode)
+	msg := fmt.Sprintf("%s: HTTP %d", e.Provider, e.StatusCode)
+	if e.ModelUnavailable {
+		msg += ": " + ErrModelUnavailable.Error()
+	}
+	if e.Message != "" {
+		msg += ": " + e.Message
 	}
 
-	return fmt.Sprintf("%s: HTTP %d: %s", e.Provider, e.StatusCode, e.Message)
+	return msg
+}
+
+// Unwrap makes a model the provider doesn't know ErrModelUnavailable.
+func (e *StatusError) Unwrap() error {
+	if e.ModelUnavailable {
+		return ErrModelUnavailable
+	}
+
+	return nil
 }
 
 // Retryable reports whether trying again may help: rate limits, overload and

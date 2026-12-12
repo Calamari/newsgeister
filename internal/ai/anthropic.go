@@ -130,7 +130,11 @@ func statusError(err error) error {
 	if !errors.As(err, &apiErr) {
 		return err
 	}
-	status := &StatusError{Provider: "anthropic", StatusCode: apiErr.StatusCode, Message: apiErr.Message}
+	status := &StatusError{Provider: "anthropic", StatusCode: apiErr.StatusCode, Message: apiErr.Message,
+		// The Messages API answers a model it doesn't know or no longer
+		// serves with 404 not_found_error; nothing else in a request is
+		// looked up.
+		ModelUnavailable: apiErr.StatusCode == http.StatusNotFound || apiErr.Type() == anthropic.ErrorTypeNotFoundError}
 	if apiErr.Response != nil {
 		status.RetryAfter = retryAfter(apiErr.Response.Header.Get("Retry-After"))
 	}

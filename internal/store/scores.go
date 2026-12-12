@@ -26,6 +26,41 @@ func (s *Store) LogCall(ctx context.Context, call ai.Call) error {
 	return err
 }
 
+// UnavailableModel is a task's model that the provider answered it doesn't
+// know or serve (ai.ErrModelUnavailable), with how often and when last.
+type UnavailableModel struct {
+	Task  string
+	Model string
+	Calls int64
+	Last  time.Time
+}
+
+// UnavailableModels lists the tasks and models whose calls since `since`
+// were answered that the model is unavailable. It reads the hour or so of
+// ai_calls_at_index from since.
+func (s *Store) UnavailableModels(ctx context.Context, since time.Time) ([]UnavailableModel, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select task, model, count(*), max(at) from ai_calls
+		where at >= $1 and error is not null and strpos(error, $2) > 0
+		group by task, model
+		order by task, model`, since, ai.ErrModelUnavailable.Error())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var list []UnavailableModel
+	for rows.Next() {
+		var m UnavailableModel
+		if err := rows.Scan(&m.Task, &m.Model, &m.Calls, &m.Last); err != nil {
+			return nil, err
+		}
+		list = append(list, m)
+	}
+
+	return list, rows.Err()
+}
+
 // Labels are the labels the signals rubric asks about: the ones it was
 // built with, so that new labels leave rubric_version as it is.
 func (s *Store) Labels(ctx context.Context) ([]rubric.Label, error) {

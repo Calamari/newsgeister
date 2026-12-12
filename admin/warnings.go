@@ -2,6 +2,7 @@ package admin
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"context"
@@ -35,7 +36,12 @@ var (
 	peoplePage  = [2]string{"/admin/people", "Open the people"}
 	sourcesPage = [2]string{"/admin/sources", "Open the sources"}
 	reportsPage = [2]string{"/admin/reports", "Open the reports"}
+	costsPage   = [2]string{"/admin/costs", "Open the costs"}
 )
+
+// ModelWindow is how long a provider's answer that a configured model is
+// unavailable keeps its warning up.
+const ModelWindow = time.Hour
 
 // The mail rates over MailWindow above which the overview warns, once at
 // least MailMinimum emails went out: mailbox providers start refusing a
@@ -65,6 +71,9 @@ type State struct {
 	// Admins counts the admins monitor:check emails, BouncedAdmins those
 	// of them whose address hard-bounced.
 	Admins, BouncedAdmins int
+	// UnavailableModels are the tasks whose model the provider said it
+	// doesn't know or serve, within ModelWindow.
+	UnavailableModels []store.UnavailableModel
 }
 
 // Load reads the state the warnings need.
@@ -85,6 +94,9 @@ func Load(ctx context.Context, now time.Time) (State, error) {
 		return s, err
 	}
 	if s.Admins, s.BouncedAdmins, err = st.AdminReach(ctx); err != nil {
+		return s, err
+	}
+	if s.UnavailableModels, err = st.UnavailableModels(ctx, now.Add(-ModelWindow)); err != nil {
 		return s, err
 	}
 
@@ -121,6 +133,7 @@ func (s State) Warnings() []Warning {
 	if failed > 0 {
 		add("failed-jobs", jobsPage, plural(failed, "job", "jobs")+" failed in the last 24 hours.")
 	}
+	warnings = append(warnings, s.modelWarnings()...)
 	if c.DigestsFailed24h > 0 {
 		add("digests", [2]string{}, plural(c.DigestsFailed24h, "digest", "digests")+
 			" failed to send in the last 24 hours. The reasons are in digest_sends.error and the logs.")
@@ -153,6 +166,48 @@ func (s State) Warnings() []Warning {
 				c.LateReports, int(moderation.DecideWithin.Hours()/24))
 		}
 		add("reports", reportsPage, text)
+	}
+
+	return warnings
+}
+
+// modelTasks word the warning for a task whose model is unavailable: what
+// the model is called, and what happens meanwhile.
+var modelTasks = map[string][2]string{
+	"signals": {"scoring", "Laya scores new items meanwhile and sends them to review. " +
+		"Fix the scorer’s model in the AI config, then run scoring:backfill (docs/how-to/scoring.md)."},
+	"summary": {"summary", "New items get no summary meanwhile. " +
+		"Fix SUMMARY_MODEL or the AI config, then retry the failed summary jobs."},
+	"translation": {"translation", "Summaries stay in the article’s language meanwhile. Fix the model in the AI config."},
+	"agent": {"agent", "People who write to the agent are told it is unavailable. " +
+		"Fix AGENT_MODEL or the AI config (docs/how-to/agent.md)."},
+	"labels": {"labeller", "Labelling waits meanwhile. Fix the model in the AI config."},
+}
+
+func (s State) modelWarnings() []Warning {
+	var warnings []Warning
+	var tasks []string
+	byTask := map[string][]store.UnavailableModel{}
+	for _, m := range s.UnavailableModels {
+		if _, seen := byTask[m.Task]; !seen {
+			tasks = append(tasks, m.Task)
+		}
+		byTask[m.Task] = append(byTask[m.Task], m)
+	}
+	for _, task := range tasks {
+		var models []string
+		var calls int64
+		for _, m := range byTask[task] {
+			models = append(models, m.Model)
+			calls += m.Calls
+		}
+		name, then := "“"+task+"” task’s", "Fix the model in the AI config."
+		if wording, ok := modelTasks[task]; ok {
+			name, then = wording[0], wording[1]
+		}
+		warnings = append(warnings, Warning{Key: "model-" + task, Href: costsPage[0], Label: costsPage[1], Text: fmt.Sprintf(
+			"The configured %s model is unavailable: the provider answered that it doesn’t know %s (%s in the last hour). %s",
+			name, strings.Join(models, ", "), plural(calls, "call", "calls"), then)})
 	}
 
 	return warnings

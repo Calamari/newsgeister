@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"app/internal/ai"
 	"app/internal/ai/rubric"
 	"app/internal/evals"
 )
@@ -610,19 +611,22 @@ func (s *Store) Costs(ctx context.Context, since time.Time) ([]CostRow, error) {
 
 // ItemsToScore lists items created since `since` that passed dedup and lack
 // scorer's score for the current rubric (or, with embeddings, an
-// embedding). Sources take turns, so a limited backfill covers all of them.
+// embedding). A score stored while the scorer's model was unavailable
+// doesn't count, so the backfill asks again once the model is fixed.
+// Sources take turns, so a limited backfill covers all of them.
 func (s *Store) ItemsToScore(ctx context.Context, since time.Time, scorer string, embeddings bool, limit int) ([]int64, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		select id from (
 			select i.id, row_number() over (partition by i.source_id order by i.id) as turn
 			from items i
 			where i.created_at >= $1 and `+passedDedup+`
-				and (not exists (select from item_scores sc where sc.item_id = i.id and sc.scorer = $2 and sc.rubric_version = $3)
+				and (not exists (select from item_scores sc where sc.item_id = i.id and sc.scorer = $2 and sc.rubric_version = $3
+						and (sc.error is null or strpos(sc.error, $6) = 0))
 					or ($4 and not exists (select from item_enrichments e where e.item_id = i.id and e.embedding is not null)))
 		) t
 		order by turn, id
 		limit $5`,
-		since, scorer, rubric.Version, embeddings, limit)
+		since, scorer, rubric.Version, embeddings, limit, ai.ErrModelUnavailable.Error())
 	if err != nil {
 		return nil, err
 	}

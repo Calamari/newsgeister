@@ -10,6 +10,7 @@ At the top is one warning for each thing that needs an admin now. A warning stay
 | --- | --- | --- |
 | The <queue> queue's oldest job has waited … | The oldest waiting job became due longer ago than the queue allows (below) | `/admin/jobs` |
 | N jobs failed in the last 24 hours | `failed_jobs.failed_at` in the last 24 h | `/admin/jobs` |
+| The configured scoring / summary / agent model is unavailable | A call of the task was answered that the API doesn't know the model (404 or `not_found_error`) in the last hour (`ai_calls.error`); one warning per task, naming the model. Meanwhile Laya scores new items and they go to review, summaries aren't written, and the agent tells people it is unavailable | `/admin/costs`; fix the model in the AI config or `SUMMARY_MODEL` / `AGENT_MODEL` (`docs/how-to/scoring.md`, `docs/how-to/agent.md`) |
 | N digests failed to send in the last 24 hours | `digest_sends` rows `failed`, updated in the last 24 h | `digest_sends.error` and the logs (`docs/how-to/digest.md`) |
 | N refunds of a duplicate payment failed at Mollie | `billing_duplicates.refund_error` set; the hourly check tries again | `/admin/people` |
 | N duplicate subscriptions flagged in the last 7 days | `billing_duplicates` of kind `subscription` | `/admin/people` |

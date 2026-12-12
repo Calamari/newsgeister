@@ -30,6 +30,7 @@ The key is read from `NEWSGEISTER_ANTHROPIC_API_KEY`, then `ANTHROPIC_API_KEY` (
 
 - The `agent` queue is checked about every 0.25 s by the agent worker (`laravel agent:work`, run by `make worker` and `make dev`; in production `worker agent --sleep=250ms`, `docs/how-to/local-setup.md`), so a reply doesn't wait seconds for a worker to look.
 - Prompt caching: each call carries the automatic cache breakpoint on its last block, so the system prompt, the tools and the turn so far are read from the cache by the next call of the turn. `ai_calls` logs the cache reads and writes of every call next to the other tokens, and Admin → Costs prices them.
+- A model the API doesn't know (404 `not_found_error`, for example a typo in `AGENT_MODEL` or a retired model) ends the reply with the notice "The assistant is unavailable right now. The quick answers still work." and no retry. `/admin` warns "The configured agent model is unavailable" while such answers came in the last hour (`docs/how-to/admin.md`).
 - Server-side refusal fallbacks are on (task param `fallbacks: "default"`): a request the model declines is answered by the fallback model where the category allows it; one the fallback declines too becomes the notice "The agent can't help with that".
 
 - Tools: `get_story`, `list_labels`, `list_my_rules`, `list_my_sources`, `simulate_rule`, `propose_rules` (`internal/ai/agent`). All but `propose_rules` read; `propose_rules` only proposes.
