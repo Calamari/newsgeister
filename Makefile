@@ -108,7 +108,7 @@ browser-check: ## Load the pages in Chromium; fail on any request to another hos
 	@node -e "require('playwright')" 2>/dev/null || { echo "needs Playwright: npm install -g playwright && npx playwright install chromium"; exit 1; }
 	BASE_URL=$${BASE_URL:-$$(grep '^APP_URL=' .env | cut -d= -f2-)} node tests/browser/no-third-party.cjs
 
-mosaic-check: ## Measure the Mosaic blocks at phone to 1920 px; fail on a hole over 24 px (app must run with APP_ENV=local)
+mosaic-check: ## Measure the Mosaic blocks at phone to 1920 px: holes over 24 px, reading order, over 120 px blank in a tile (app must run with APP_ENV=local)
 	@node -e "require('playwright')" 2>/dev/null || { echo "needs Playwright: npm install -g playwright && npx playwright install chromium"; exit 1; }
 	BASE_URL=$${BASE_URL:-$$(grep '^APP_URL=' .env | cut -d= -f2-)} node tests/browser/mosaic-gaps.cjs
 

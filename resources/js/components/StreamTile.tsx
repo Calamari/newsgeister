@@ -204,10 +204,12 @@ type Slot = [TileVariant, string, string];
  * Arrangements for blocks of fewer than seven stories (the last page of the
  * stream, Saved, a page whose item went away). The design system's layouts
  * place seven tiles; with fewer, their empty slots leave holes. Each of
- * these fills whole rows of the 6-column grid with the same tile sizes,
- * best story first in the biggest tile: a feature (4 columns) beside a
- * tall (2), over two rows beside two stacked tiles, then rows of side (4)
- * and text (2) or of three 2-column tiles.
+ * these fills whole rows of the 6-column grid, one row at a time, best
+ * story first in the biggest tile: a feature (4 columns) beside a tall
+ * (2), then rows of a side (4) and a small (2), or of three smalls. No
+ * tile spans two rows beside shorter ones, and every tile in a row has a
+ * cover, which grows to the row's height (components.css), so no tile is
+ * left with blank space inside.
  */
 const PARTIAL: Record<number, Slot[]> = {
     1: [['feature', '1 / span 6', '1']],
@@ -216,47 +218,30 @@ const PARTIAL: Record<number, Slot[]> = {
         ['tall', '5 / span 2', '1'],
     ],
     3: [
-        ['feature', '1 / span 4', '1 / span 2'],
+        ['feature', '1 / span 4', '1'],
         ['tall', '5 / span 2', '1'],
-        ['small', '5 / span 2', '2'],
+        ['side', '1 / span 6', '2'],
     ],
     4: [
         ['feature', '1 / span 4', '1'],
         ['tall', '5 / span 2', '1'],
         ['side', '1 / span 4', '2'],
-        ['text', '5 / span 2', '2'],
+        ['small', '5 / span 2', '2'],
     ],
     5: [
         ['feature', '1 / span 4', '1'],
         ['tall', '5 / span 2', '1'],
-        ['text', '1 / span 2', '2'],
+        ['small', '1 / span 2', '2'],
         ['small', '3 / span 2', '2'],
-        ['text', '5 / span 2', '2'],
-    ],
-    6: [
-        ['feature', '1 / span 4', '1 / span 2'],
-        ['tall', '5 / span 2', '1'],
         ['small', '5 / span 2', '2'],
-        ['text', '1 / span 2', '3'],
-        ['small', '3 / span 2', '3'],
-        ['text', '5 / span 2', '3'],
-    ],
-};
-
-/** Layout 2's feature takes half the width, as in its block of seven. */
-const PARTIAL_HALF: Record<number, Slot[]> = {
-    3: [
-        ['feature', '1 / span 3', '1 / span 2'],
-        ['side', '4 / span 3', '1'],
-        ['side', '4 / span 3', '2'],
     ],
     6: [
-        ['feature', '1 / span 3', '1 / span 2'],
-        ['side', '4 / span 3', '1'],
-        ['side', '4 / span 3', '2'],
-        ['text', '1 / span 2', '3'],
-        ['small', '3 / span 2', '3'],
-        ['text', '5 / span 2', '3'],
+        ['feature', '1 / span 4', '1'],
+        ['tall', '5 / span 2', '1'],
+        ['side', '1 / span 4', '2'],
+        ['small', '5 / span 2', '2'],
+        ['small', '1 / span 2', '3'],
+        ['side', '3 / span 4', '3'],
     ],
 };
 
@@ -270,8 +255,9 @@ function mirror(column: string): string {
 
 /**
  * The slots for a block of n stories in layout (0–2): the design system's
- * for seven, else an arrangement without holes, mirrored in layout 1 like
- * its block of seven (the feature on the right).
+ * for seven, else an arrangement without holes (PARTIAL). In layout 1, as
+ * in its block of seven, the feature is on the right: its first row is
+ * mirrored, the rows below read left to right in rank order.
  */
 export function mosaicSlots(n: number, layout: number): Slot[] {
     const full = MOSAIC_LAYOUTS[layout] ?? MOSAIC_LAYOUTS[0];
@@ -281,12 +267,11 @@ export function mosaicSlots(n: number, layout: number): Slot[] {
     if (n <= 0) {
         return [];
     }
-    if (layout === 2 && PARTIAL_HALF[n]) {
-        return PARTIAL_HALF[n];
-    }
     const slots = PARTIAL[n];
 
-    return layout === 1 ? slots.map(([variant, column, row]) => [variant, mirror(column), row]) : slots;
+    return layout === 1
+        ? slots.map(([variant, column, row]) => [variant, row === '1' ? mirror(column) : column, row])
+        : slots;
 }
 
 interface MosaicProps {

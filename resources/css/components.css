@@ -212,6 +212,27 @@
     }
 }
 
+/*
+ * In the Mosaic's grid a tile is as high as its row (or rows). The height
+ * its text doesn't take goes to its cover, which grows from its own
+ * height, not to blank space inside the tile (docs/how-to/stream.md,
+ * "Mosaic"); a tile without a cover centres its text. In one column the
+ * tiles keep their own height.
+ */
+.ng-mosaic > .ng-tile > .ng-cover:not(.ng-cover--side) {
+    flex: 1 0 auto;
+}
+.ng-mosaic > .ng-tile > .ng-cover:not(.ng-cover--side) + .ng-tile__main {
+    flex: none;
+}
+/* A tile without a cover centres its text in the height it is given. */
+.ng-mosaic > .ng-tile--text .ng-tile__body {
+    justify-content: center;
+}
+.ng-mosaic > .ng-tile--text .ng-tile__signals {
+    margin-top: 0;
+}
+
 .app-columns {
     display: flex;
     flex-wrap: wrap;
