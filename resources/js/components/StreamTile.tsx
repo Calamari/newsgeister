@@ -204,9 +204,10 @@ type Slot = [TileVariant, string, string];
  * Arrangements for blocks of fewer than seven stories (the last page of the
  * stream, Saved, a page whose item went away). The design system's layouts
  * place seven tiles; with fewer, their empty slots leave holes. Each of
- * these fills whole rows of the 6-column grid, best story first and tiles
- * no bigger than the one before. Rows: B = feature (4) + tall (2), C =
- * three 2-column tiles, A = feature over two rows beside two stacked tiles.
+ * these fills whole rows of the 6-column grid with the same tile sizes,
+ * best story first in the biggest tile: a feature (4 columns) beside a
+ * tall (2), over two rows beside two stacked tiles, then rows of side (4)
+ * and text (2) or of three 2-column tiles.
  */
 const PARTIAL: Record<number, Slot[]> = {
     1: [['feature', '1 / span 6', '1']],
