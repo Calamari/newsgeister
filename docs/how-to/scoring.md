@@ -100,4 +100,4 @@ Prices are per million tokens. A model without a price gets cost `null` in `ai_c
 
 ## Costs
 
-Every model call, including failed attempts, is a row in `ai_calls` (task, provider, model, tokens, cost, latency, item, error). `/admin/costs` shows them per day, task and model.
+Every model call, including failed attempts, is a row in `ai_calls` (task, provider, model, tokens, cost, latency, item, error). `/admin/costs` shows them per day, task and model. A row says "no price", and the headline "some calls have no price", only when calls used tokens of a model without a price. Failed calls without tokens, such as a 404 for a model the API doesn't know, cost nothing and show $0.

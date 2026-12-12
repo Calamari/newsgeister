@@ -571,7 +571,8 @@ type CostRow struct {
 	CacheReadTokens  int64    `json:"cacheReadTokens"`
 	CacheWriteTokens int64    `json:"cacheWriteTokens"`
 	Cost             *float64 `json:"cost"`
-	// Unpriced counts successful calls without a cost (no price known).
+	// Unpriced counts calls that used tokens but have no cost (no price
+	// known). A failed call without tokens cost nothing and isn't one.
 	Unpriced     int64 `json:"unpriced"`
 	P95LatencyMS int64 `json:"p95LatencyMs"`
 }
@@ -582,7 +583,7 @@ func (s *Store) Costs(ctx context.Context, since time.Time) ([]CostRow, error) {
 		select to_char(at, 'YYYY-MM-DD'), task, provider, model, count(*), count(error),
 			coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0),
 			coalesce(sum(cache_read_tokens), 0), coalesce(sum(cache_write_tokens), 0), sum(cost)::float8,
-			count(*) filter (where cost is null and error is null),
+			count(*) filter (where cost is null and (input_tokens is not null or output_tokens is not null)),
 			coalesce(percentile_disc(0.95) within group (order by latency_ms), 0)
 		from ai_calls where at >= $1
 		group by 1, 2, 3, 4
@@ -602,6 +603,11 @@ func (s *Store) Costs(ctx context.Context, since time.Time) ([]CostRow, error) {
 		}
 		if cost.Valid {
 			r.Cost = &cost.Float64
+		} else if r.Unpriced == 0 {
+			// Only calls without tokens, such as failed ones: they cost
+			// nothing, and the page shows no "no price" for them.
+			zero := 0.0
+			r.Cost = &zero
 		}
 		list = append(list, r)
 	}
