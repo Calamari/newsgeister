@@ -192,6 +192,21 @@ func TestTheLLMDeciderSendsTheSchemaAndReadsTheAnswer(t *testing.T) {
 	}
 }
 
+// The schema is sent with every article and is part of the cached prompt, so
+// it must come out byte for byte the same each time.
+func TestTheSchemaIsTheSameForEveryArticle(t *testing.T) {
+	first, err := json.Marshal(decide.Schema(questions))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 100 {
+		again, _ := json.Marshal(decide.Schema(questions))
+		if string(again) != string(first) {
+			t.Fatalf("schema changed between calls:\n%s\n%s", first, again)
+		}
+	}
+}
+
 func TestAnLLMRefusalOrRepeatedMalformedAnswerIsUnusable(t *testing.T) {
 	var calls atomic.Int32
 	answer := func(stop, text string) *httptest.Server {

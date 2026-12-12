@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"html/template"
+	"os"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/auth"
@@ -11,19 +12,23 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/db/postgres"
 	"go.laravel.com/inertia"
+	"go.laravel.com/mail"
 	"go.laravel.com/middleware"
 	"go.laravel.com/web"
 
 	"app/billing"
+	"app/bounces"
 	"app/commands"
 	"app/database/migrations"
 	"app/database/schema"
 	"app/database/seeders"
+	"app/doctor"
 	"app/internal/domain"
 	"app/legal"
 	"app/listeners"
 	"app/mailers"
 	"app/models"
+	"app/monitoring"
 	"app/privacy"
 	"app/queues"
 	"app/resources"
@@ -33,16 +38,20 @@ import (
 )
 
 func Options() laravel.Options {
-	return laravel.Options{
+	options := laravel.Options{
 		Routes: laravel.Routes{
 			Web:      routes.Web,
 			API:      routes.API,
 			Channels: routes.Channels,
 			Bare:     routes.Webhooks,
-			Health:   "/up",
 		},
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
-			m.Global.Append(security.For(cfg))
+			// Behind Caddy (deploy/compose.yml): its X-Forwarded-* headers
+			// give the visitor's address and https.
+			m.Proxies = trustedProxies
+			headers := security.For(cfg)
+			headers.ReportTo = func(ctx context.Context) string { return services.From(ctx).Tracking.BrowserOrigin }
+			m.Global.Append(monitoring.Requests{}, headers)
 			m.Web.Append(auth.Session[models.User]{})
 			m.Web.Append(privacy.Deleting{})
 			m.Web.Append(legal.Locale{})
@@ -70,7 +79,11 @@ func Options() laravel.Options {
 		},
 		// Invite addresses are other people's: an invalid recommend form
 		// must not keep them in the session as old input.
-		Errors: web.Errors{DontFlash: []string{"emails"}},
+		Errors: web.Errors{DontFlash: []string{"emails"}, Report: monitoring.Report},
+		// Log lines are redacted, and errors go to SENTRY_DSN when it is set
+		// (docs/how-to/monitoring.md).
+		LogHandler: monitoring.Tracking,
+		Ticks:      monitoring.Ticks,
 
 		Drivers:    []db.Driver{postgres.Driver},
 		Migrations: migrations.All,
@@ -84,21 +97,44 @@ func Options() laravel.Options {
 
 		Services: laravel.BuildServices(services.New),
 		Configure: func(cfg *config.Config, env *config.Env) {
+			trustedProxies = env.List("TRUSTED_PROXIES")
 			services.ConfigureApp(cfg, env)
+			services.ConfigureBackups(cfg, env)
 			mailers.Configure(cfg, env)
 			security.Configure(cfg)
 		},
 		Register: func(app *laravel.Registrar) error {
 			return errors.Join(
-				mailers.Register(app, privacy.Undeliverable),
-				services.CheckEmailKey(app.Env(), app.Config().App),
+				mailers.Register(app, mailers.Hooks{Hold: hold, Sent: bounces.Sent, Kind: bounces.Kind}),
+				services.CheckKeys(app.Env(), app.Config().App),
 				services.CheckQueue(app.Config()),
+				services.CheckMailHooks(app.Env()),
+				services.CheckBackups(app.Env(), app.Config()),
 				services.CheckBilling(app.Env(), app.Config().App),
 				services.CheckLegal(app.Env(), app.Config().App),
 				legal.CheckStubs(app.Env(), app.Config().App),
 			)
 		},
 	}
+	if doctor.Requested(os.Args) {
+		doctor.Prepare(&options, os.Args)
+	}
+
+	return options
+}
+
+// trustedProxies are the proxies whose X-Forwarded-* headers count
+// (TRUSTED_PROXIES: addresses, networks, or * for whichever proxy calls).
+var trustedProxies []string
+
+// hold says why an email must not go out: to a deleted account, or to an
+// address that bounced or complained.
+func hold(ctx context.Context, email *mail.Email) string {
+	if privacy.Undeliverable(ctx, email) {
+		return "the address belongs to a deleted account"
+	}
+
+	return bounces.Hold(ctx, email)
 }
 
 // sharedUser is the signed-in person as every page sees it: the handle and
@@ -137,7 +173,13 @@ func share(r *web.Request) (inertia.Props, error) {
 		}
 	}
 
+	var tracking *services.Tracking
+	if t := services.From(r).Tracking; t.BrowserDSN != "" {
+		tracking = &t
+	}
+
 	return inertia.Props{
+		"errorTracking": tracking,
 		"name":          config.From(r).App.Name,
 		"status":        r.Session().Get("status"),
 		"auth":          inertia.Props{"user": user},

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 
 	"app/internal/ai"
@@ -143,6 +144,9 @@ func Schema(questions []Question) map[string]any {
 		for name := range answer {
 			names = append(names, name)
 		}
+		// The schema is part of the cached prompt; the map's random order
+		// would make every call miss the cache.
+		slices.Sort(names)
 		properties[q.ID] = map[string]any{
 			"type":                 "object",
 			"properties":           answer,

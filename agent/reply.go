@@ -45,6 +45,9 @@ const (
 	noticeFailed  = "The agent couldn't answer just now. Try again in a moment, or use the quick answers."
 	noticeRefused = "The agent can't help with that. The quick answers still work."
 	noticeTooLong = "The agent's answer got too long and was cut off. Try asking for less at once, or use the quick answers."
+	// noticeUnavailable: the provider doesn't know the configured model;
+	// /admin warns about it (admin.State.UnavailableModels).
+	noticeUnavailable = "The assistant is unavailable right now. The quick answers still work."
 )
 
 // replyTimeout bounds the Reply job; a turn gets less (turnTimeout), so
@@ -262,6 +265,8 @@ func (j Reply) Handle(ctx context.Context) error {
 			notice = noticeRefused
 		case errors.Is(err, ai.ErrMaxTokens):
 			notice = noticeTooLong
+		case errors.Is(err, ai.ErrModelUnavailable):
+			notice = noticeUnavailable
 		}
 		fail(ctx, conversation.ID, notice)
 		return nil

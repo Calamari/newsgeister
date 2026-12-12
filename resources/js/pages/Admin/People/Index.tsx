@@ -1,4 +1,4 @@
-import { Button, Card, Chip, DataTable, PageHeader, SegmentedControl, StatTile, TextField } from '@ds';
+import { Button, Card, Chip, DataTable, PageHeader, SegmentedControl, StatTile, StatusBadge, TextField } from '@ds';
 import { Form, router } from '@inertiajs/react';
 
 import { AdminShell } from '../../../components/AdminShell';
@@ -29,6 +29,8 @@ interface Person {
     refundFailed: boolean;
     /** The latest period whose payment the bank took back (also an older one). */
     chargedBack: { start: string; end: string; at: string | null } | null;
+    /** A provider reported the address as a hard bounce: only sign-in emails and alerts reach it. */
+    bounces: boolean;
     createdAt: string;
 }
 
@@ -91,7 +93,8 @@ const columns = [
  * Who is on which plan: the plan the app uses, the Mollie subscription
  * behind it, the end of the period paid for and a link to the customer in
  * the Mollie dashboard. Plans change through Mollie (or with `users:plan` on
- * the server), not here.
+ * the server), not here. A person whose address hard-bounced can have the
+ * bounce cleared here, once they say it works again.
  */
 export default function Index({ people, after, next, handle, paid, billing, counts, years, failedRefunds }: Props) {
     const query = (change: Record<string, string | number | boolean>) => {
@@ -103,11 +106,25 @@ export default function Index({ people, after, next, handle, paid, billing, coun
         router.get('/admin/people', params, { preserveScroll: true });
     };
 
+    const clearBounce = (p: Person) =>
+        router.delete(`/admin/people/${p.id}/bounce`, {
+            preserveScroll: true,
+            preserveState: true,
+        });
+
     const rows = people.map((p) => ({
         person: (
             <Lines>
                 <span>@{p.handle}</span>
                 <span className="meta ng-muted">since {formatDay(p.createdAt)}</span>
+                {p.bounces && (
+                    <span className="app-buttons">
+                        <StatusBadge status="warn">Address bounces</StatusBadge>
+                        <Button size="sm" onClick={() => clearBounce(p)}>
+                            Clear bounce
+                        </Button>
+                    </span>
+                )}
             </Lines>
         ),
         plan: (

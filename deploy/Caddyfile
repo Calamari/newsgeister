@@ -1,0 +1,7 @@
+# Caddy terminates HTTPS (certificates from Let's Encrypt, renewed by
+# itself) and passes every request to the web process. docs/how-to/deploy.md.
+{$APP_DOMAIN} {
+	encode zstd gzip
+	# The metrics are on their own port inside the network, never here.
+	reverse_proxy web:8000
+}

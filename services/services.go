@@ -1,14 +1,18 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"log/slog"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	laravel "go.laravel.com"
@@ -20,6 +24,7 @@ import (
 	"app/internal/ai/enrich"
 	"app/internal/domain"
 	"app/internal/ingest"
+	"app/internal/mailhooks"
 	"app/internal/store"
 	"app/mailers"
 )
@@ -49,6 +54,15 @@ type Services struct {
 	// send through: the default one when it is the log or Mailpit on this
 	// machine, otherwise the log, so a preview never reaches a real inbox.
 	PreviewMailer string
+	// MailHooks are the bounce and complaint webhooks' verifiers, one per
+	// provider whose signing secret is set.
+	MailHooks map[string]*mailhooks.Verifier
+	// Backups are the database backups' settings.
+	Backups Backups
+	// Metrics are the metrics endpoint's settings.
+	Metrics Metrics
+	// Tracking is the browser's error tracking.
+	Tracking Tracking
 }
 
 // Social holds the settings of friends, recommendations and invites.
@@ -241,6 +255,10 @@ func New(env *config.Env, app *laravel.App) Services {
 		Legal:         newLegal(env),
 		Exports:       Exports{Disk: exportsDisk(env, app.Config().Filesystems.Disks)},
 		PreviewMailer: mailers.PreviewMailer(env, app.Config().Mail.Mailer),
+		MailHooks:     newMailHooks(env),
+		Backups:       newBackups(env, app.Config().Filesystems.Disks),
+		Metrics:       newMetrics(env),
+		Tracking:      newTracking(env, app.Config().App),
 		Stream: Stream{
 			Window:        time.Duration(env.Int("STREAM_WINDOW_DAYS", 3)) * 24 * time.Hour,
 			TasteModel:    tasteModel(models.Config),
@@ -274,20 +292,89 @@ func rawConnection(ctx context.Context, fn func(conn *pgx.Conn) error) error {
 	})
 }
 
-// emailKey reads EMAIL_HMAC_KEY: required in production; elsewhere a key
-// derived from APP_KEY stands in. It must not be APP_KEY itself, so that
-// rotating APP_KEY leaves the opt-out list readable.
-// CheckEmailKey refuses EMAIL_HMAC_KEY when it is APP_KEY: the opt-out list
-// is kept under it, so it must outlive a rotation of APP_KEY. (Not an
-// env.Value parse error, which would quote the key in the startup error.)
-func CheckEmailKey(env *config.Env, app config.App) error {
-	if key := env.String("EMAIL_HMAC_KEY", ""); key != "" && key == app.Key {
-		return errors.New("config: EMAIL_HMAC_KEY is APP_KEY; it needs a key of its own, since rotating APP_KEY would make the opt-out list unreadable")
-	}
-
-	return nil
+// PublicAppKeys are the APP_KEYs written in this repository (the
+// production example, tests, an earlier CI job): anyone can read them, so
+// production refuses them. A test finds every APP_KEY in the repository
+// and fails until it is listed here.
+var PublicAppKeys = []string{
+	"base64:bm90LWEtcmVhbC1rZXktLXJlcGxhY2UtaXQtbm93ISE=",
+	"base64:Y2ktb25seS1ub3QtYS1zZWNyZXQtYXBwLWtleS0wMDA=",
+	"base64:c2FtZS1rZXktZm9yLWJvdGgtb2YtdGhlbS4uLi4uLi4=",
 }
 
+// The shortest keys production accepts, in bytes (APP_KEY decoded).
+const (
+	AppKeyBytes      = 32
+	MinEmailKeyBytes = 32
+	MinMetricsToken  = 24
+)
+
+// Placeholder marks a value of deploy/env.production.example that the
+// operator must replace.
+const Placeholder = "REPLACE"
+
+// CheckKeys refuses EMAIL_HMAC_KEY when it is APP_KEY, as written or
+// decoded: the opt-out list is kept under it, so it must outlive a
+// rotation of APP_KEY. In production it also refuses a placeholder from
+// the example, an APP_KEY published in this repository or not of
+// AppKeyBytes, an EMAIL_HMAC_KEY shorter than MinEmailKeyBytes and a
+// METRICS_TOKEN shorter than MinMetricsToken. No error quotes a key.
+func CheckKeys(env *config.Env, app config.App) error {
+	email := env.String("EMAIL_HMAC_KEY", "")
+	if email != "" && app.Key != "" && sameKey(email, app.Key) {
+		return errors.New("config: EMAIL_HMAC_KEY is APP_KEY; it needs a key of its own, since rotating APP_KEY would make the opt-out list unreadable")
+	}
+	if app.Env != config.Production {
+		return nil
+	}
+	var errs []error
+	if key := app.Key; key != "" {
+		switch {
+		case strings.Contains(key, Placeholder) || slices.Contains(PublicAppKeys, key):
+			errs = append(errs, errors.New("config: APP_KEY is a key published in the NewsGeister repository; make one of your own (`web key:generate --show`)"))
+		case len(KeyBytes(key)) != AppKeyBytes:
+			errs = append(errs, fmt.Errorf("config: APP_KEY is %d bytes; it needs %d (`web key:generate --show`)", len(KeyBytes(key)), AppKeyBytes))
+		}
+	}
+	switch {
+	case email == "":
+	case strings.Contains(email, Placeholder):
+		errs = append(errs, errors.New("config: EMAIL_HMAC_KEY is the example's placeholder; make one with `openssl rand -base64 32`"))
+	case len(email) < MinEmailKeyBytes:
+		errs = append(errs, fmt.Errorf("config: EMAIL_HMAC_KEY is %d bytes; it needs at least %d (`openssl rand -base64 32`)", len(email), MinEmailKeyBytes))
+	}
+	switch token := env.String("METRICS_TOKEN", ""); {
+	case token == "":
+	case strings.Contains(token, Placeholder):
+		errs = append(errs, errors.New("config: METRICS_TOKEN is the example's placeholder; make one with `openssl rand -hex 24`"))
+	case len(token) < MinMetricsToken:
+		errs = append(errs, fmt.Errorf("config: METRICS_TOKEN is %d characters; it needs at least %d (`openssl rand -hex 24`)", len(token), MinMetricsToken))
+	}
+
+	return errors.Join(errs...)
+}
+
+// KeyBytes is a key as the app uses it: decoded after a base64: prefix,
+// as it is otherwise.
+func KeyBytes(key string) []byte {
+	if encoded, ok := strings.CutPrefix(key, "base64:"); ok {
+		if b, err := base64.StdEncoding.DecodeString(encoded); err == nil {
+			return b
+		}
+	}
+
+	return []byte(key)
+}
+
+// sameKey reports whether the email key is the app key: as written, or
+// the same bytes once either is decoded.
+func sameKey(email, app string) bool {
+	return email == app || bytes.Equal(KeyBytes(email), KeyBytes(app)) || bytes.Equal([]byte(email), KeyBytes(app))
+}
+
+// emailKey reads EMAIL_HMAC_KEY: required in production; elsewhere a key
+// derived from APP_KEY stands in. It must not be APP_KEY itself, so that
+// rotating APP_KEY leaves the opt-out list readable (CheckKeys).
 // CheckQueue refuses the sync queue in production: invite deliveries would
 // run inside the sender's request, and how long it takes would tell the
 // sender whether an address has an account.

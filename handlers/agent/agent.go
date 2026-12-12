@@ -13,6 +13,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/agent"
+	llm "app/internal/ai/agent"
 	"app/internal/store"
 	"app/models"
 	"app/services"
@@ -101,6 +102,12 @@ func load(ctx context.Context, c store.Conversation) (*Conversation, error) {
 	messages, err := services.From(ctx).Store.Messages(ctx, c.ID)
 	if err != nil {
 		return nil, err
+	}
+	// Replies stored before the agent took Markdown out show plain too.
+	for i := range messages {
+		if messages[i].Role == store.RoleAgent {
+			messages[i].Body = llm.Plain(messages[i].Body)
+		}
 	}
 
 	return &Conversation{ID: c.ID, State: c.State, Messages: messages}, nil

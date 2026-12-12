@@ -131,14 +131,15 @@ func (a *Agent) Reply(ctx context.Context, history []Turn, tools Tools) (Reply, 
 		return Reply{}, errors.New("agent: no message from the person")
 	}
 
-	// The tools and the system prompt come first and don't change, and the
-	// conversation only grows within a turn, so the automatic cache
-	// breakpoint (on the last block) lets every call read the previous
-	// call's prompt from the cache.
+	// The tools and the system prompt come first and are the same for
+	// everyone: the breakpoint after the system prompt lets the first call
+	// of any conversation read them from the cache. The conversation only
+	// grows within a turn, so the automatic breakpoint (on the last block)
+	// lets every further call read the previous call's prompt.
 	params := anthropic.MessageNewParams{
 		Model:        anthropic.Model(a.Model),
 		MaxTokens:    int64(a.MaxTokens),
-		System:       []anthropic.TextBlockParam{{Text: system}},
+		System:       []anthropic.TextBlockParam{{Text: system, CacheControl: anthropic.NewCacheControlEphemeralParam()}},
 		Tools:        toolParams(),
 		CacheControl: anthropic.NewCacheControlEphemeralParam(),
 	}
@@ -186,7 +187,7 @@ func (a *Agent) Reply(ctx context.Context, history []Turn, tools Tools) (Reply, 
 		default:
 			// No more of an article than an excerpt, quoted or not
 			// (ADR 0009).
-			reply.Text = domain.LimitQuotes(text(res), read, domain.ExcerptLength)
+			reply.Text = Plain(domain.LimitQuotes(text(res), read, domain.ExcerptLength))
 			reply.Proposals = proposer.accepted
 			if reply.Text == "" && len(reply.Proposals) == 0 {
 				return reply, ErrNoReply
@@ -384,6 +385,24 @@ func (p *proposer) repeats(proposal Proposal) bool {
 	}
 
 	return false
+}
+
+// markdownEmphasis and markdownHeading are the Markdown the chat would show
+// as it is: bold or underline markers anywhere, heading marks at a line's
+// start.
+var (
+	markdownEmphasis = regexp.MustCompile(`\*\*|__`)
+	markdownHeading  = regexp.MustCompile(`(?m)^[ \t]{0,3}#{1,6}(?:[ \t]+|$)`)
+)
+
+// Plain takes the stray Markdown the system prompt asks the model not to
+// write out of a reply: "**" and "__", and "#" at the start of a line. The
+// chat shows plain text; this is a safety net, not a Markdown renderer.
+func Plain(text string) string {
+	text = markdownEmphasis.ReplaceAllString(text, "")
+	text = markdownHeading.ReplaceAllString(text, "")
+
+	return strings.TrimSpace(text)
 }
 
 // delimiterTag matches anything that looks like a delimiter tag, opening or

@@ -52,7 +52,8 @@ export default function Index({ rows, days, disabled }: Props) {
     const total = rows.reduce((sum, r) => sum + (r.cost ?? 0), 0);
     const calls = rows.reduce((sum, r) => sum + r.calls, 0);
     const errors = rows.reduce((sum, r) => sum + r.errors, 0);
-    const unpriced = rows.some((r) => r.cost === null || r.unpriced > 0);
+    // Only calls that used tokens without a known price; failed calls without tokens cost nothing.
+    const unpriced = rows.some((r) => r.unpriced > 0);
 
     const perDay = new Map<string, { total: number; part: number }>();
     for (const r of [...rows].reverse()) {

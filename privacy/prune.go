@@ -88,6 +88,10 @@ func Steps() []Step {
 		{"reports", func(ctx context.Context, now time.Time) (int64, error) {
 			return st(ctx).Store.PruneReports(ctx, now.Add(-domain.RetainReports))
 		}},
+		// The ids of the mail provider's webhook calls.
+		{"mail webhook calls", func(ctx context.Context, now time.Time) (int64, error) {
+			return st(ctx).Store.PruneMailDeliveries(ctx, now.Add(-domain.RetainMailWebhooks))
+		}},
 	}
 }
 

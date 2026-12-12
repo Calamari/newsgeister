@@ -88,10 +88,13 @@ The one list of how long NewsGeister keeps what. The purge (`privacy:prune`) rea
 | `RetainDeletedHandles` | 90 days | A deleted account's handle, reserved for everyone |
 | `RetainReports` | 365 days | Reports and decisions after the last decision; a reporter's name and address at most this long |
 | `RetainLogs` | 14 days | Server logs |
-| `RetainBackups` | 30 days | Backups |
+| `RetainBackups` | 217 days | Database backups: 7 daily, 4 weekly and 6 monthly are kept, so the oldest is at most 7 months old (docs/how-to/backups.md) |
+| `RetainMailWebhooks` | 7 days | The ids of the mail provider's bounce and complaint calls (to refuse one that comes twice) |
 | `RetainReceiptYears` | 8 years | Receipts, from the end of the year they were issued in |
 
 Sessions end after `SESSION_LIFETIME` minutes without activity (config, not a constant).
+
+An address that hard-bounced or complained is kept as a keyed hash (`email_bounces`), like the opt-outs from invites, for as long as the app runs: it keeps the app from mailing an address that doesn't exist or asked not to be mailed. The person clears a bounce in Settings ("Try my address again"), an admin on `/admin/people` ("Clear bounce"); the daily counts of sent, bounced and complained emails (`mail_stats_daily`) hold no address.
 
 ## Publishing new terms
 

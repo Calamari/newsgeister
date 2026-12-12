@@ -13,6 +13,7 @@ package digest
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"go.laravel.com/date"
@@ -83,8 +84,8 @@ func Current(ctx context.Context, userID int64) (settings store.DigestSettings, 
 // digest (so a change never brings a second digest the same day). When
 // the time, the days and the timezone stay as they were, the next digest
 // stays too, so saving Settings while today's is due doesn't lose it.
-// Turning it on clears a suppression (a bounce or complaint from phase 8
-// on).
+// Turning it on clears a suppression (a bounce or complaint) and, after a
+// complaint, lets the digest through to the address again.
 func Save(ctx context.Context, userID int64, c Choice) error {
 	if err := c.Validate(); err != nil {
 		return err
@@ -113,6 +114,15 @@ func Save(ctx context.Context, userID int64, c Choice) error {
 			next.NextAt, next.NextDay = current.NextAt, current.NextDay
 		default:
 			next.SuppressedReason, next.SuppressedAt = "", nil
+			// Turning it on is the person's own opt-in: it overrides an
+			// earlier complaint about their address, for the digest only.
+			optedIn, err := st.OptInToDigest(ctx, userID)
+			if err != nil {
+				return err
+			}
+			if optedIn {
+				slog.InfoContext(ctx, "A person turned the digest back on after a complaint; it goes to them again.", "user_id", userID)
+			}
 			last, err := st.LastDigestDay(ctx, userID)
 			if err != nil {
 				return err
@@ -175,6 +185,19 @@ func Answer(ctx context.Context, userID int64, turnOn bool, timezone string) (An
 // clears it.
 func SuppressFor(ctx context.Context, userID int64, reason string) error {
 	return services.From(ctx).Store.DigestSuppressed(ctx, userID, reason)
+}
+
+// Resume turns the digest back on for a person whose digest a hard bounce
+// turned off, on the schedule they had: they said their address works
+// again. A digest that is off for any other reason stays off.
+func Resume(ctx context.Context, userID int64) (bool, error) {
+	current, _, err := Current(ctx, userID)
+	if err != nil || current.Enabled || current.SuppressedReason != "bounce" {
+		return false, err
+	}
+
+	return true, Save(ctx, userID, Choice{Enabled: true, Minute: current.Minute, WeekdaysOnly: current.WeekdaysOnly,
+		Stories: current.Stories, Timezone: current.Timezone})
 }
 
 // Unsubscribe turns the person's digest off (the email's one-click link).

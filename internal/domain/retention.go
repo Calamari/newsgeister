@@ -60,10 +60,18 @@ const (
 	// RetainReports: a report, after the last decision on it (an
 	// objection is possible for 6 months, Art. 20 (1) DSA).
 	RetainReports = 365 * Day
-	// RetainLogs and RetainBackups are what the deployment must keep to
-	// (phase 8b); the app writes no log files of its own.
-	RetainLogs    = 14 * Day
-	RetainBackups = 30 * Day
+	// RetainLogs is what the deployment keeps of the server logs
+	// (deploy/compose.yml rotates them); the app writes no log files of
+	// its own.
+	RetainLogs = 14 * Day
+	// RetainBackups: the oldest database backup the rotation keeps (7
+	// daily, 4 weekly, 6 monthly: a monthly one stays for 6 months after
+	// the month it was taken in). A deleted account is gone from every
+	// backup after this. internal/backup.Keep.Longest must not exceed it.
+	RetainBackups = 7 * 31 * Day
+	// RetainMailWebhooks: the ids of the mail provider's bounce and
+	// complaint calls, kept to refuse a call that comes twice.
+	RetainMailWebhooks = 7 * Day
 	// RetainReceiptYears: receipts (invoices) are kept for 8 years after
 	// the end of the calendar year they were issued in: § 147 (1) no. 4,
 	// (3) and (4) AO, § 14b (1) UStG and § 257 (4) HGB, each as amended by

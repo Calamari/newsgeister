@@ -564,7 +564,9 @@ func (s *Store) PruneDigestSends(ctx context.Context, before time.Time) (int64, 
 }
 
 // DigestSuppressed turns the person's digest off for reason (a hard
-// bounce, a complaint) and says so in their Settings.
+// bounce, a complaint) and says so in their Settings. A digest the person
+// had turned off stays theirs, so trying the address again doesn't turn
+// it on; a complaint stays the reason when a bounce follows it.
 func (s *Store) DigestSuppressed(ctx context.Context, userID int64, reason string) error {
 	if reason == "" {
 		return fmt.Errorf("store: a digest suppression needs a reason")
@@ -572,8 +574,9 @@ func (s *Store) DigestSuppressed(ctx context.Context, userID int64, reason strin
 	now := s.now(ctx)
 	_, err := s.exec(ctx, `
 		update digest_settings set enabled = false, next_digest_at = null, next_digest_day = null,
-			suppressed_reason = $2, suppressed_at = $3, updated_at = $3
-		where user_id = $1`, userID, reason, now.UTC())
+			suppressed_reason = case when suppressed_reason = 'complaint' then 'complaint' else $2 end,
+			suppressed_at = $3, updated_at = $3
+		where user_id = $1 and (enabled or suppressed_reason is not null)`, userID, reason, now.UTC())
 
 	return err
 }

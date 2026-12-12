@@ -17,6 +17,7 @@ import (
 
 	"app/accounts"
 	"app/billing"
+	"app/bounces"
 	"app/digest"
 	core "app/internal/digest"
 	"app/internal/domain"
@@ -186,6 +187,11 @@ func Show(r *web.Request) *web.Response {
 			return exportView(ctx, user)
 		},
 		"hasPassword": user.Password != nil,
+		// The provider reported the address as a hard bounce: nothing
+		// is sent to it until it changes or the person says it works.
+		"emailBounces": func(ctx context.Context) (bool, error) {
+			return bounces.Bounces(ctx, user.Email)
+		},
 	})
 }
 

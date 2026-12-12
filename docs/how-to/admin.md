@@ -10,21 +10,31 @@ At the top is one warning for each thing that needs an admin now. A warning stay
 | --- | --- | --- |
 | The <queue> queue's oldest job has waited … | The oldest waiting job became due longer ago than the queue allows (below) | `/admin/jobs` |
 | N jobs failed in the last 24 hours | `failed_jobs.failed_at` in the last 24 h | `/admin/jobs` |
+| The configured scoring / summary / agent model is unavailable | A call of the task was answered that the API doesn't know the model (404 or `not_found_error`) in the last hour (`ai_calls.error`); one warning per task, naming the model. Meanwhile Laya scores new items and they go to review, summaries aren't written, and the agent tells people it is unavailable | `/admin/costs`; fix the model in the AI config or `SUMMARY_MODEL` / `AGENT_MODEL` (`docs/how-to/scoring.md`, `docs/how-to/agent.md`) |
 | N digests failed to send in the last 24 hours | `digest_sends` rows `failed`, updated in the last 24 h | `digest_sends.error` and the logs (`docs/how-to/digest.md`) |
 | N refunds of a duplicate payment failed at Mollie | `billing_duplicates.refund_error` set; the hourly check tries again | `/admin/people` |
 | N duplicate subscriptions flagged in the last 7 days | `billing_duplicates` of kind `subscription` | `/admin/people` |
 | N sources are failing | `sources.health = 'failing'` | `/admin/sources` |
 | N reports are open | `reports.status = 'open'` | `/admin/reports` |
+| X % of the email of the last 7 days bounced | Hard bounces above 2 % of what was sent in 7 days (at least 100 sent; `mail_stats_daily`) | The provider's dashboard; `docs/how-to/mail.md` |
+| X % of the email of the last 7 days was marked as spam | Complaints above 0.1 % (at least 100 sent) | What the digest and invites send, and how often |
+| Backups aren't set up | Production without `BACKUP_BUCKET` and `BACKUP_AGE_RECIPIENTS` | `docs/how-to/backups.md` |
+| The last backup failed / no backup yet / the last good backup is N old | `backup_runs`: the newest backup failed, or none succeeded in 26 hours | The error in the warning; `docs/how-to/backups.md` |
+| The last restore test failed / none passed in 8 days | `backup_runs`, restore tests | The same |
+| No admin has a verified address / every admin's address hard-bounced | The admins `monitor:check` emails (`email_bounces`) | `/admin/people`: "Clear bounce" once the address works (`docs/how-to/mail.md`) |
 
 How long a queue's oldest job may wait (`queues/queues.go`): `mail` 2 min, `privacy` (data exports and account deletions) 5 min, `billing` 5 min, `digest` 30 min, `discovery` 2 min, `reading` 10 min, `agent` 1 min, `default` 30 min, `enrich-preview` 5 min, `enrich`, `summaries` and `labels` 6 h, `shadow` 24 h, any other queue 30 min.
 
-Each warning's link says where it goes ("Open the jobs", "Open the people", …).
+Each warning's link says where it goes ("Open the jobs", "Open the people", …). The mail and backup warnings have no page to open; their text says what to do.
+
+`monitor:check` emails these warnings to the admins when one starts and when it clears, at most once an hour per warning (`docs/how-to/monitoring.md`).
 
 Below are the tiles, one per admin page with its headline number: sources (and how many fail), active labels, open reports, people (and how many pay), what model calls cost in the last 30 days (as on `/admin/costs`), eval entries, and jobs (failed in 24 h, waiting and running). Each tile links to its page. The cost is a sum over every model call of 30 days, so the overview keeps it for a minute (in the app's cache): the tile can be up to a minute behind `/admin/costs`. There is no daily rollup of costs to read instead (`stats_daily` holds reading, not costs). The admin navigation starts with Overview; the logo leads there too.
 
 ## Reports (`/admin/reports`) and sources
 
 - **Reports**: notices about notes, comments and pages, with the deadline state, the history and the objections. How to decide them, and what the people involved are told: `docs/how-to/moderation.md`.
+- **People** (`/admin/people`): a person whose address hard-bounced shows "Address bounces" and a **Clear bounce** button. It forgets the bounce, so mail goes to the address again, and turns back on a digest the bounce turned off; the log line "An admin cleared an address's hard bounce." names the admin (`docs/how-to/mail.md`, "Recovering an address that bounced").
 - **Sources** (`/admin/sources`): a source whose publisher reserved text and data mining (a `tdm-reservation` header or meta tag, or `/.well-known/tdmrep.json`) says it "reserves text and data mining", since when, the publisher's policy link if any, and how many of its stories are reserved. Its stories keep their title, link and a feed excerpt of at most 200 characters; their text isn't stored and no model reads it (ADR 0009, `docs/how-to/ingest.md`).
 
 ## Jobs panel (`/admin/jobs`)

@@ -200,3 +200,50 @@ func TestPagedEvalEntriesCountEveryMatch(t *testing.T) {
 		t.Errorf("page = %d entries of %d, %v; want the last 1 of 3", len(entries), total, err)
 	}
 }
+
+// A failed call without tokens cost nothing: only calls that used tokens
+// without a known price make the page say some calls have no price.
+func TestCallsWithoutTokensDontCountAsUnpriced(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	call := func(model string, tokens any, cost any, errMsg any) {
+		t.Helper()
+		if _, err := db.Exec(ctx, `
+			insert into ai_calls (task, provider, model, input_tokens, output_tokens, cost, latency_ms, error, at)
+			values ('signals', 'anthropic', $1, $2, $2, $3, 10, $4, now())`, model, tokens, cost, errMsg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type row struct {
+		Model    string   `json:"model"`
+		Cost     *float64 `json:"cost"`
+		Unpriced int64    `json:"unpriced"`
+		Errors   int64    `json:"errors"`
+	}
+	costs := func() map[string]row {
+		t.Helper()
+		rows := map[string]row{}
+		for _, r := range asAdmin(client).Get("/admin/costs").AssertOK().Prop[[]row]("rows") {
+			rows[r.Model] = r
+		}
+		return rows
+	}
+
+	call("made-up-model", nil, nil, "anthropic: HTTP 404: the model is unavailable: model: made-up-model")
+	call("made-up-model", nil, nil, "anthropic: HTTP 404: the model is unavailable: model: made-up-model")
+	call("claude-sonnet-5-5", 100, 0.002, nil)
+	rows := costs()
+	if r := rows["made-up-model"]; r.Cost == nil || *r.Cost != 0 || r.Unpriced != 0 || r.Errors != 2 {
+		t.Errorf("failed calls without tokens: %+v, want $0 and none unpriced", r)
+	}
+	if r := rows["claude-sonnet-5-5"]; r.Cost == nil || r.Unpriced != 0 {
+		t.Errorf("priced calls: %+v", r)
+	}
+
+	// A call that used tokens of a model without a price is unpriced, also
+	// when it failed (an answer cut off at max_tokens).
+	call("unpriced-model", 100, nil, "the answer was cut off at max_tokens")
+	if r := costs()["unpriced-model"]; r.Cost != nil || r.Unpriced != 1 {
+		t.Errorf("a call with tokens and no price: %+v, want it unpriced", r)
+	}
+}

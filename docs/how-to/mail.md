@@ -64,7 +64,86 @@ The driver was written from the documentation and tested against a local stand-i
   | `smtp` (any provider) | No. The `Message-ID` is the same on every delivery, and some mailbox providers show a second copy with the same `Message-ID` only once, but don't count on it. |
 
   With a provider that doesn't honour it, a rare second delivery of a digest or receipt can arrive twice.
-- **Bounces and complaints** come back through each provider's webhooks, which phase 8 sets up.
+- **Bounces and complaints** come back through the provider's webhooks (below). Only `resend` and `eusend` have them in the app; with another provider, bounces aren't seen and mail keeps going to dead addresses.
+- **Amazon SES** reports bounces and complaints only through SNS (an SNS topic subscribed to an HTTPS endpoint, with SNS's own signature scheme and a subscription handshake). That isn't built: with `ses`, set up SES's account-level suppression list instead, and add an SNS endpoint before relying on SES alone.
+
+## Bounces and complaints
+
+The provider calls `https://APP_DOMAIN/webhooks/mail/<provider>` (`resend` or `eusend`) for every hard bounce and spam complaint. The route exists only when that provider's secret is set:
+
+- `MAIL_RESEND_WEBHOOK_SECRET`: Resend's `whsec_…` signing secret;
+- `MAIL_EUSEND_WEBHOOK_SECRET`: eusend's webhook secret.
+
+`app:doctor` reports the active mailer's secret if it's missing.
+
+**Checking a call** (`internal/mailhooks`):
+
+- **The signature.** Resend signs with Svix (`svix-id`, `svix-timestamp`, `svix-signature`); eusend uses the same Standard Webhooks scheme under `webhook-*` headers, with the secret used as it is. Both are checked with the Standard Webhooks library (HMAC-SHA256 over id, timestamp and body, compared in constant time).
+- **The timestamp** must be within 5 minutes of now.
+- **Replays.** A call whose id was seen before does nothing (`mail_webhook_deliveries`, kept 7 days, `domain.RetainMailWebhooks`). Providers retry with the same id.
+
+A failed check answers 401 and is logged without the body. A good call answers 200 at once; the work goes onto the `mail` queue, so it's done before the next email goes out.
+
+**What a call does** (`bounces/bounces.go`). Only the keyed hash of the address is stored (`email_bounces`), never the address:
+
+| Event | Digest | Invites | Account mail |
+| --- | --- | --- | --- |
+| **Hard bounce** (Resend: `email.bounced` with `bounce.type` `Permanent`, or `email.suppressed`; eusend: `email.bounced` unless `counts_toward_reputation` is false, or `email.suppressed`) | Stops (`digest.SuppressFor`, reason `bounce`) | Stop (opt-out list) | Stops, except what lets the person back in: **password resets, address verification and email-change links always go out**, and so do the admins' `monitor:check` alerts. Settings shows "Your email bounces". |
+| **Complaint** (`email.complained`) | Stops (reason `complaint`) until the person turns it back on in Settings | Stop | Keeps going: every account email is one the person asked for at that moment, or a security or legal notice |
+| **Failed** (`email.failed`: the provider didn't send, a quota say) | Nothing; logged by `web` as "The mail provider couldn't send an email." with its reason | Nothing | Nothing |
+| Soft bounce, delivery, open, click | Nothing | Nothing | Nothing |
+
+- **An eusend bounce with `counts_toward_reputation: false`** is about the sender (a blocklist, our reputation), not the address, so the address stays.
+- **Which address.** Resend's `data.to` is documented as "the impacted recipient email addresses", with no per-recipient detail. Our emails each go to one person, so it is that person's address.
+- **Retries.** The provider's retry of a call does nothing (above). The queued job is one transaction that also notes the report as done (`mail_webhook_deliveries` with provider `<provider>#applied`), so a job that runs again counts nothing twice.
+- **The digest after a complaint.** Turning the digest on in Settings is the person's own opt-in: it overrides their complaint for the digest (`email_bounces.digest_opt_in_at`, logged as "A person turned the digest back on after a complaint"). Invites stay stopped. A new complaint stops the digest again.
+- **A digest the person had turned off** stays theirs: a bounce or complaint doesn't mark it, and nothing below turns it on.
+
+### Recovering an address that bounced
+
+A hard bounce can be a mailbox's bad day. Nobody is locked out by it: the password reset and the verification link still reach the address, and the answer on the page is the same whether or not it bounced. To send everything to it again:
+
+- **The person:** Settings → "Your email bounces" → "Try my address again". A new address starts clean.
+- **An admin:** `/admin/people` marks the person with "Address bounces"; "Clear bounce" clears it. The log line "An admin cleared an address's hard bounce." names the admin and the person.
+- **An operator:** `docker compose run --rm --no-deps scheduler web bounces:forget <handle>` (logged with `by=bounces:forget`).
+
+Each of them also turns the digest back on, on the schedule the person had, if the bounce had turned it off. If the address bounces again, the provider reports it and it all stops again.
+
+- **Statistics.** Each day's sends, bounces and complaints are counted in `mail_stats_daily`, without addresses. The `/admin` overview warns above a 2 % bounce rate or a 0.1 % complaint rate over 7 days (with at least 100 emails sent); `monitor:check` emails it (`docs/how-to/monitoring.md`).
+
+### Setting up the webhook
+
+- **Resend:** Dashboard → Webhooks → Add endpoint.
+  - URL: `https://APP_DOMAIN/webhooks/mail/resend`.
+  - Events: `email.bounced`, `email.complained`, `email.suppressed` and `email.failed` (others are ignored).
+  - Copy the signing secret into `MAIL_RESEND_WEBHOOK_SECRET`.
+- **eusend:** Dashboard → Webhooks (or `POST /webhooks` in its API, https://eusend.dev/docs).
+  - URL: `https://APP_DOMAIN/webhooks/mail/eusend`.
+  - Events: `email.bounced`, `email.complained`, `email.suppressed` and `email.failed`.
+  - Copy the secret it shows once into `MAIL_EUSEND_WEBHOOK_SECRET`.
+
+Then deploy, and send a test event from the provider's dashboard:
+
+- The provider should show the call answered with 200.
+- `worker-mail`'s log shows "A provider reported an address; mail to it is held back." for a bounce or complaint.
+- A refused call is logged by web as "A mail webhook call was refused." with the reason, usually a wrong secret or a clock more than 5 minutes off.
+
+A real test bounce (Resend's `bounced@resend.dev`) also counts in `mail_stats_daily`.
+
+## DNS for the sending domain
+
+The provider shows the exact records when the domain is added; set all of them before the first real email. In short:
+
+| Record | What | Example |
+| --- | --- | --- |
+| SPF | TXT on the domain (or the provider's return-path subdomain) naming the provider's senders | `v=spf1 include:<provider's SPF host> ~all` |
+| DKIM | One or more TXT or CNAME records with the provider's public keys | `resend._domainkey`, `eusend._domainkey`, … as shown |
+| Return path | A subdomain (often `bounces.` or `send.`) pointing at the provider, so bounces go to it | MX or CNAME as shown |
+| DMARC | TXT on `_dmarc`, saying what receivers do with mail that fails SPF and DKIM, and where reports go | `v=DMARC1; p=none; rua=mailto:dmarc@APP_DOMAIN` at first; `p=quarantine` once the reports are clean |
+
+- **Send from a subdomain** (`mail.example.org` or the app's own domain). Then a bad reputation of the app's mail can't touch the company's own mailboxes.
+- **Gmail and Yahoo require** SPF, DKIM, DMARC, and a one-click `List-Unsubscribe` on bulk mail. The digest and invites have it.
+- **Check** with the provider's domain page (all green) and one email to a Gmail and an Outlook address: "Show original" must say `SPF: PASS`, `DKIM: PASS`, `DMARC: PASS`. This is a launch checklist item (`docs/how-to/launch.md`).
 
 ## Adding a driver
 
@@ -123,5 +202,13 @@ Without `.env` (CI, a clean checkout) `MAIL_MAILER` is unset, which means `log`.
 
 - `mailers/smtp_test.go`: an in-process SMTP server (`internal/smtpfake`, with a CA of its own) checks the envelope (Bcc only there), the MIME parts, the headers and their folding, `Message-ID`, STARTTLS and TLS, AUTH PLAIN and LOGIN, a certificate it can't verify, refusals, a silent server, the names of this machine, and the production rules.
 - `tests/feature/mail_test.go`: sign-up, an invite and a digest (refused once, then delivered with the outbox's ID) through the SMTP mailer; the production checks at start (DNS answered by a stub); eusend against `httptest`: bare recipient addresses, and every refusal code.
+- `internal/mailhooks`: both providers' signature schemes, with payloads in the shapes of their documentation; a changed body, a wrong secret, an old or future timestamp.
+- `tests/feature/mail_webhooks_test.go`, per provider:
+  - a valid signature;
+  - an invalid one (changed body, forged signature);
+  - a replay;
+  - that a hard bounce stops all mail to the address and a complaint the digest and invites only;
+  - that the route doesn't exist without a secret;
+  - the Settings notice until "Try my address again".
 
 Feature tests otherwise run with `MAIL_MAILER=log` and the mail fake (`mailtest`).

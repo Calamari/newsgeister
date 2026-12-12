@@ -35,6 +35,10 @@ A scorer name instead of `auto` wins (`SIGNALS_SHADOW_SCORER=none` turns the sha
 
 When the LLM gives no usable answer (it refuses, or its answer is cut off or malformed twice), the item is scored by the fallback (`tasks.signals.fallback` in `internal/ai/defaults.json`). Without a fallback the item becomes `ready` without signals and is routed to `review`. Either way the failure is stored in `item_scores.error` and the call in `ai_calls`.
 
+The same happens when the API doesn't know the scorer's model (HTTP 404 or the error type `not_found_error`, for example a typo in the config or a retired model). That answer is not retried, and the item is scored by the fallback (Laya) instead of failing. The scorer's row in `item_scores` gets route `review`, and its error says "the model is unavailable". `/admin` warns "The configured scoring model is unavailable" while such answers came in the last hour, and `monitor:check` emails the warning (`docs/how-to/admin.md`). Such a stored failure doesn't count as a score, unlike a refusal. After you fix the model, `make score-backfill` scores these items again with the LLM, and a retried job asks the model again.
+
+A summary job whose model the API doesn't know (`SUMMARY_MODEL` or the config) fails once, without retries, and the item stays without a summary. `/admin` warns "The configured summary model is unavailable". After you fix the model, use "Retry all" on the `summaries` queue in `/admin/jobs`.
+
 ## What happens to an item
 
 `extracted` (text stored, passed dedup) → `enriched` (signals stored) → `ready` (embedding and cluster stored). The summary and the shadow score are separate jobs; an item doesn't wait for them.
@@ -44,13 +48,17 @@ When the LLM gives no usable answer (it refuses, or its answer is cut off or mal
 3. Embedding: Voyage `voyage-4`, 1024 dimensions, of the first 24,000 characters, stored in `item_enrichments.embedding`.
 4. Cluster: the most similar item from another source within `CLUSTER_WINDOW` (48 h) with cosine similarity at least `CLUSTER_THRESHOLD` (0.85); the item joins its cluster. The lookup compares every embedded item of other sources in the window exactly (no approximate index). Copies within a source are the simhash dedup's job.
 5. Source averages: `sources.avg_signals` over the source's last 20 items with signals.
-6. Follow-up jobs: the summary (`summaries` queue) and, for `SIGNALS_SHADOW_SHARE` of the items (default 10 %, the same items every time), the shadow score (`shadow` queue, `item_scores` only). A failing shadow never fails the item.
+6. Follow-up jobs: the summary (`summaries` queue; one short sentence, or two, see Summaries below) and, for `SIGNALS_SHADOW_SHARE` of the items (default 10 %, the same items every time), the shadow score (`shadow` queue, `item_scores` only). A failing shadow never fails the item.
 
 Each step stores its result, so a retried job skips the steps already done and repeats only the cheap writes (making a stored score the item's signals, clustering an item that isn't ready yet). One job works on an item at a time (a cache lock per item); a duplicate job is dropped.
 
 Rate limits and server errors are retried by the gateway first (`internal/ai/defaults.json`: timeout, retries, backoff, concurrency per provider). The job then retries for up to 6 hours (waits of 1, 5, 15 and 30 minutes, then hourly), so items survive a Laya restart. After that the item is `failed` with `failed_step = enrichment` and `error = enrichment: …`.
 
 A disabled provider (no key) doesn't fail items: they wait, and the sweeper (`ITEM_ENRICH_SWEEP_AFTER`, 6 h) or the backfill queues them again once the key is set.
+
+## Summaries
+
+The prompt asks for one short sentence, or two when one can't hold the main fact, at most 200 characters (`ai.SummaryTarget`). It also asks the model not to refer to the article ("Der Artikel …"). The model doesn't always keep to the length, so an answer longer than 280 characters (`ai.SummaryMaxLength`) is cut after its last whole sentence that fits (`ai.CapSummary`). When the first sentence alone is too long, or the only stop is within its first words (an abbreviation such as "Nr. 5"), it is cut at a word and ends with "…". Translations of a summary get the same cap.
 
 ## Recovering items
 
@@ -92,4 +100,4 @@ Prices are per million tokens. A model without a price gets cost `null` in `ai_c
 
 ## Costs
 
-Every model call, including failed attempts, is a row in `ai_calls` (task, provider, model, tokens, cost, latency, item, error). `/admin/costs` shows them per day, task and model.
+Every model call, including failed attempts, is a row in `ai_calls` (task, provider, model, tokens, cost, latency, item, error). `/admin/costs` shows them per day, task and model. A row says "no price", and the headline "some calls have no price", only when calls used tokens of a model without a price. Failed calls without tokens, such as a 404 for a model the API doesn't know, cost nothing and show $0.

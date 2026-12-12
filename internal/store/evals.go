@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"app/internal/ai"
 	"app/internal/ai/rubric"
 	"app/internal/evals"
 )
@@ -570,7 +571,8 @@ type CostRow struct {
 	CacheReadTokens  int64    `json:"cacheReadTokens"`
 	CacheWriteTokens int64    `json:"cacheWriteTokens"`
 	Cost             *float64 `json:"cost"`
-	// Unpriced counts successful calls without a cost (no price known).
+	// Unpriced counts calls that used tokens but have no cost (no price
+	// known). A failed call without tokens cost nothing and isn't one.
 	Unpriced     int64 `json:"unpriced"`
 	P95LatencyMS int64 `json:"p95LatencyMs"`
 }
@@ -581,7 +583,7 @@ func (s *Store) Costs(ctx context.Context, since time.Time) ([]CostRow, error) {
 		select to_char(at, 'YYYY-MM-DD'), task, provider, model, count(*), count(error),
 			coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0),
 			coalesce(sum(cache_read_tokens), 0), coalesce(sum(cache_write_tokens), 0), sum(cost)::float8,
-			count(*) filter (where cost is null and error is null),
+			count(*) filter (where cost is null and (input_tokens is not null or output_tokens is not null)),
 			coalesce(percentile_disc(0.95) within group (order by latency_ms), 0)
 		from ai_calls where at >= $1
 		group by 1, 2, 3, 4
@@ -601,6 +603,11 @@ func (s *Store) Costs(ctx context.Context, since time.Time) ([]CostRow, error) {
 		}
 		if cost.Valid {
 			r.Cost = &cost.Float64
+		} else if r.Unpriced == 0 {
+			// Only calls without tokens, such as failed ones: they cost
+			// nothing, and the page shows no "no price" for them.
+			zero := 0.0
+			r.Cost = &zero
 		}
 		list = append(list, r)
 	}
@@ -610,19 +617,22 @@ func (s *Store) Costs(ctx context.Context, since time.Time) ([]CostRow, error) {
 
 // ItemsToScore lists items created since `since` that passed dedup and lack
 // scorer's score for the current rubric (or, with embeddings, an
-// embedding). Sources take turns, so a limited backfill covers all of them.
+// embedding). A score stored while the scorer's model was unavailable
+// doesn't count, so the backfill asks again once the model is fixed.
+// Sources take turns, so a limited backfill covers all of them.
 func (s *Store) ItemsToScore(ctx context.Context, since time.Time, scorer string, embeddings bool, limit int) ([]int64, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		select id from (
 			select i.id, row_number() over (partition by i.source_id order by i.id) as turn
 			from items i
 			where i.created_at >= $1 and `+passedDedup+`
-				and (not exists (select from item_scores sc where sc.item_id = i.id and sc.scorer = $2 and sc.rubric_version = $3)
+				and (not exists (select from item_scores sc where sc.item_id = i.id and sc.scorer = $2 and sc.rubric_version = $3
+						and (sc.error is null or strpos(sc.error, $6) = 0))
 					or ($4 and not exists (select from item_enrichments e where e.item_id = i.id and e.embedding is not null)))
 		) t
 		order by turn, id
 		limit $5`,
-		since, scorer, rubric.Version, embeddings, limit)
+		since, scorer, rubric.Version, embeddings, limit, ai.ErrModelUnavailable.Error())
 	if err != nil {
 		return nil, err
 	}

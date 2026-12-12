@@ -29,7 +29,7 @@ Host ports are set in `.env` (`FORWARD_*_PORT`) and avoid the usual defaults. If
 | Service | Host port | Notes |
 | --- | --- | --- |
 | Postgres 17 + pgvector | 5436 | `DATABASE_URL`, user/password `postgres`, database `newsgeister`. `make psql` opens a shell. |
-| MinIO S3 API | 9100 | `AWS_ENDPOINT`, bucket `newsgeister` (created by `minio-setup`) |
+| MinIO S3 API | 9100 | `AWS_ENDPOINT`, bucket `newsgeister` (created by `minio-setup`); `newsgeister-backups` for `make backup` |
 | MinIO console | 9101 | http://127.0.0.1:9101, user `newsgeister` / `newsgeister-secret` |
 | Mailpit SMTP | 1125 | Receives every email the app sends (`MAIL_MAILER=smtp`, `MAIL_HOST=127.0.0.1`, `MAIL_PORT=1125`, `MAIL_ENCRYPTION=none` in `.env.example`) and delivers nothing onward |
 | Mailpit UI | 8125 | http://127.0.0.1:8125: the emails with their headers; `/api/v1/messages` for scripts (`docs/how-to/mail.md`) |
@@ -86,7 +86,11 @@ Every queue must be in some worker's list: a queue nobody works just fills up.
 
 To check the queue end to end: `go run . queue:ping`, then `go run ./cmd/worker --stop-when-empty` logs `Queue ping received.`
 
-`make build` builds the frontend and all binaries into `bin/`.
+`make build` builds the frontend and all binaries into `bin/`. `make image` builds the production image (`newsgeister:dev`; `docs/how-to/deploy.md`).
+
+`make backup` and `make restore-test` take a real backup of the dev database into MinIO and restore it into a database of their own, with a throwaway age key (`docs/how-to/backups.md`). `go run . app:doctor --env-file=deploy/env.production.example --offline` checks a production configuration without touching anything.
+
+The load check (`go run ./cmd/loadcheck`) seeds a production-sized database and plays people using the site; `docs/planning/results/phase-08b-operations.md` has the commands and the numbers.
 
 ## Component library
 

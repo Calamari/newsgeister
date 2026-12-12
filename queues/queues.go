@@ -15,6 +15,7 @@ import (
 	"app/accounts"
 	"app/agent"
 	"app/billing"
+	"app/bounces"
 	"app/digest"
 	"app/jobs"
 	"app/privacy"
@@ -27,7 +28,7 @@ import (
 var Order = slices.Concat([]string{accounts.MailQueue, privacy.Queue, billing.Queue, digest.Queue}, jobs.Queues)
 
 // Jobs are the app's job types, for laravel.Options.Jobs.
-var Jobs = slices.Concat(jobs.All, agent.Jobs, social.Jobs, billing.Jobs, digest.Jobs, privacy.Jobs)
+var Jobs = slices.Concat(jobs.All, agent.Jobs, social.Jobs, billing.Jobs, digest.Jobs, privacy.Jobs, bounces.Jobs)
 
 // defaultTimeout is the queue's timeout for a job without one of its own.
 const defaultTimeout = time.Minute

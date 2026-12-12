@@ -1,0 +1,21 @@
+# Only what the image build reads (Dockerfile): sources, not local state.
+.git
+.github
+.env
+.env.*
+node_modules
+public/build
+public/hot
+bin
+storage
+docs
+deploy
+tests
+*.log
+.idea
+.vscode
+.claude
+**/.env*
+*.dump
+*.age
+*.key

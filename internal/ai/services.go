@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -66,8 +67,17 @@ type ClaudeSummarizer struct {
 
 func (s *ClaudeSummarizer) Model() string { return s.Route.Model }
 
-const summarySystem = `You write the "what" line of a news reader: one or two plain, short sentences that say what the article reports.
-Rules: write in the requested language. State the facts the article reports; no opinion, no judgement of the article, no marketing words, no exclamation marks, no emoji. Do not start with "The article" or "This article". Use your own words: never copy a sentence of the article. Answer with the sentences only.`
+// SummaryMaxLength caps a summary, in characters: the prompt asks for
+// less (SummaryTarget), and a longer answer is cut after its last whole
+// sentence that fits (CapSummary).
+const (
+	SummaryTarget    = 200
+	SummaryMaxLength = 280
+)
+
+var summarySystem = fmt.Sprintf(`You write the "what" line of a news reader: what the article reports, in one short sentence, or two short ones only when one can't hold the main fact.
+Length: at most %d characters in all. Leave out background, quotes, numbers that don't matter and secondary details.
+Rules: write in the requested language. State the facts the article reports; no opinion, no judgement of the article, no marketing words, no exclamation marks, no emoji. Do not start with "The article" or "This article", and don't refer to the article at all ("the article says", "Der Artikel …"). Use your own words: never copy a sentence of the article. Answer with the sentences only.`, SummaryTarget)
 
 func (s *ClaudeSummarizer) Summarize(ctx context.Context, title, text, language string) (string, error) {
 	text, trimmed := Trim(text, s.Route.Int("max_chars", 24000))
@@ -91,6 +101,10 @@ func (s *ClaudeSummarizer) Summarize(ctx context.Context, title, text, language 
 	})
 	if err == nil && summary == "" {
 		err = fmt.Errorf("%s returned an empty summary", s.Route.Model)
+	}
+	if capped := CapSummary(summary, SummaryMaxLength); err == nil && capped != summary {
+		slog.InfoContext(ctx, "The summary was longer than allowed and was cut.", "chars", utf8.RuneCountInString(summary))
+		summary = capped
 	}
 
 	return summary, err
@@ -128,7 +142,42 @@ func (t *ClaudeTranslator) Translate(ctx context.Context, text, language string)
 		err = fmt.Errorf("%s returned an empty translation", t.Route.Model)
 	}
 
-	return translation, err
+	return CapSummary(translation, SummaryMaxLength), err
+}
+
+// CapSummary cuts a summary longer than limit characters after its last
+// sentence that ends within the limit. When the first sentence is already
+// too long, it is cut at a word and ends with "…".
+func CapSummary(text string, limit int) string {
+	text = strings.TrimSpace(text)
+	if utf8.RuneCountInString(text) <= limit {
+		return text
+	}
+	runes := []rune(text)
+	end := 0
+	for i := 0; i < limit; i++ {
+		if !strings.ContainsRune(".!?…", runes[i]) {
+			continue
+		}
+		j := i + 1
+		for j < len(runes) && j < limit && strings.ContainsRune(`"'”“„»«’)`, runes[j]) {
+			j++
+		}
+		if j == len(runes) || unicode.IsSpace(runes[j]) {
+			end = j
+		}
+	}
+	// A stop within the first few words is an abbreviation or a number
+	// ("Nr. 5", "z. B."), not the end of a sentence worth keeping alone.
+	if end >= limit/4 {
+		return string(runes[:end])
+	}
+	cut := runes[:limit-1]
+	if i := strings.LastIndexFunc(string(cut), unicode.IsSpace); i > 0 {
+		cut = []rune(strings.TrimRightFunc(string(cut)[:i], func(r rune) bool { return unicode.IsSpace(r) || unicode.IsPunct(r) }))
+	}
+
+	return string(cut) + "…"
 }
 
 // Trim cuts text to at most limit bytes at a word boundary and says whether

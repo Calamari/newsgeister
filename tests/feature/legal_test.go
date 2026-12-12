@@ -153,6 +153,7 @@ func TestTheRetentionTableMatchesTheCode(t *testing.T) {
 		"RetainGoneAddresses": domain.RetainGoneAddresses, "RetainClosedBillingCustomers": domain.RetainClosedBillingCustomers,
 		"RetainDeletedHandles": domain.RetainDeletedHandles, "RetainReports": domain.RetainReports,
 		"RetainLogs": domain.RetainLogs, "RetainBackups": domain.RetainBackups,
+		"RetainMailWebhooks": domain.RetainMailWebhooks,
 	} {
 		row := "| `" + name + "` | " + legal.Period("en", d) + " |"
 		if !strings.Contains(string(doc), row) {

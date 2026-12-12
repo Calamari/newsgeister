@@ -192,7 +192,10 @@ func (p *Pipeline) reserved(ctx context.Context, article Article) error {
 // may have stopped between the two writes.
 func (p *Pipeline) signals(ctx context.Context, article Article) error {
 	score, err := p.score(ctx, article, p.Scorer)
-	if errors.Is(err, decide.ErrUnusable) {
+	// A model the provider doesn't know won't come back on a retry: the
+	// item is scored like one the scorer gave no usable answer for, and
+	// /admin warns while it lasts.
+	if errors.Is(err, decide.ErrUnusable) || errors.Is(err, ai.ErrModelUnavailable) {
 		score, err = p.unusable(ctx, article, err)
 	}
 	if err != nil {
@@ -239,8 +242,9 @@ func (p *Pipeline) Label(ctx context.Context, id int64) error {
 	return Label(ctx, p.Store, p.Labeller, id)
 }
 
-// unusable records that the scorer gave no usable answer and turns to the
-// fallback scorer. Without one, the item keeps no values and goes to review.
+// unusable records that the scorer gave no usable answer (or that its model
+// is unavailable) and turns to the fallback scorer. Without one, the item
+// keeps no values and goes to review.
 func (p *Pipeline) unusable(ctx context.Context, article Article, cause error) (Score, error) {
 	failed := Score{
 		Scorer:        p.Scorer.Name(),
@@ -267,13 +271,16 @@ func (p *Pipeline) unusable(ctx context.Context, article Article, cause error) (
 }
 
 // score returns decider's stored score for the current rubric, or asks the
-// decider and stores its answer. A stored failure is ErrUnusable again.
+// decider and stores its answer. A stored failure is ErrUnusable again,
+// unless the model was unavailable.
 func (p *Pipeline) score(ctx context.Context, article Article, decider decide.Decider) (Score, error) {
 	stored, done, err := p.Store.StoredScore(ctx, article.ID, decider.Name(), rubric.Version)
 	if err != nil {
 		return Score{}, err
 	}
-	if done {
+	// A failure because the model was unavailable is asked again: the
+	// model may be fixed by now.
+	if done && !strings.Contains(stored.Error, ai.ErrModelUnavailable.Error()) {
 		if stored.Error != "" {
 			return stored, fmt.Errorf("%s: %w (stored: %s)", decider.Name(), decide.ErrUnusable, stored.Error)
 		}
