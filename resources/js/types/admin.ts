@@ -52,6 +52,8 @@ export interface ItemSummary {
     state: ItemState;
     publishedAt: string | null;
     createdAt: string;
+    /** When the item last changed: for a failed item, when it failed. */
+    updatedAt: string;
     readingMinutes: number;
     duplicateOf: number | null;
     error: string;

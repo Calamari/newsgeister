@@ -74,9 +74,10 @@ func Show(r *web.Request) *web.Response {
 	})
 }
 
-// Change is the admin's switch for a source's pictures.
+// Change is the admin's switch for a source's pictures. Without the
+// field the switch stays as it is.
 type Change struct {
-	ShowImages bool `json:"show_images"`
+	ShowImages *bool `json:"show_images"`
 }
 
 // Update turns a source's pictures on or off. Off, its tiles draw their
@@ -91,7 +92,15 @@ func Update(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	found, err := services.From(r).Store.SetShowImages(r, id, form.ShowImages)
+	st := services.From(r).Store
+	if form.ShowImages == nil {
+		if _, found, err := st.ShowImages(r, id); err != nil || !found {
+			return failOrNotFound(err)
+		}
+		return web.Back()
+	}
+	show := *form.ShowImages
+	found, err := st.SetShowImages(r, id, show)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -99,12 +108,20 @@ func Update(r *web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)
 	}
 	slog.InfoContext(r, "An admin changed a source's pictures.",
-		"admin", models.CurrentUser(r).Handle, "source", id, "show_images", form.ShowImages)
-	if form.ShowImages {
+		"admin", models.CurrentUser(r).Handle, "source", id, "show_images", show)
+	if show {
 		inertia.Flash(r, "toast", "Pictures on: new stories of this source get their picture.")
 	} else {
 		inertia.Flash(r, "toast", "Pictures off: this source's stories show the generated cover.")
 	}
 
 	return web.Back()
+}
+
+func failOrNotFound(err error) *web.Response {
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Abort(http.StatusNotFound)
 }

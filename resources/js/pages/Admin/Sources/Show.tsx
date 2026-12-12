@@ -13,7 +13,7 @@ import type { ItemSummary, Paginated, SourceSummary } from '../../../types/admin
 interface Props {
     source: SourceSummary;
     items: ItemSummary[];
-    /** The source's failed items, newest first, a page at a time (?failed=2). */
+    /** The source's failed items, most recently failed first, a page at a time (?failed=2). */
     failed: Paginated<ItemSummary>;
     windowDays: number;
     now: string;
@@ -30,7 +30,7 @@ const columns = [
 const failedColumns = [
     { key: 'item', label: 'Item', width: 55 },
     { key: 'step', label: 'Failed at' },
-    { key: 'when', label: 'Discovered' },
+    { key: 'when', label: 'Failed' },
     { key: 'actions', label: 'Actions', align: 'right' as const },
 ];
 
@@ -67,7 +67,7 @@ export default function Show({ source, items, failed, windowDays, now }: Props) 
             </Lines>
         ),
         step: failedAt(item),
-        when: fromNow(item.createdAt, now),
+        when: fromNow(item.updatedAt, now),
         actions: <RunAgain item={item} />,
     }));
 

@@ -173,12 +173,29 @@ func TestAnAdminRunsAFailedItemAgain(t *testing.T) {
 	page := fmt.Sprintf("/admin/sources/%d", sourceID)
 	admin := asAdmin(client).From(page)
 
+	// The table shows when the item failed, not when it was discovered.
+	exec(t, client.Context(), `update items set created_at = '2026-11-20 07:00:00', updated_at = '2026-12-01 08:30:00' where id = $1`, id)
+	failedAt := "2026-12-01T08:30:00Z"
 	admin.Get(page).AssertProp("failed.total", 1.0).AssertProp("failed.data.0.id", float64(id)).
-		AssertProp("failed.data.0.failedStep", "enrichment").AssertProp("items.0.failedStep", "enrichment")
+		AssertProp("failed.data.0.failedStep", "enrichment").AssertProp("items.0.failedStep", "enrichment").
+		AssertProp("failed.data.0.updatedAt", failedAt)
+
+	// The queue's record of the job that failed the item goes with the
+	// run; another item's (one whose id starts the same) stays.
+	failedJob := func(itemID int64) string {
+		jobID := newUUID(t, client.Context())
+		exec(t, client.Context(), `insert into failed_jobs (job_id, connection, queue, payload, error, failed_at)
+			values ($1, 'database', 'enrich', $2, 'queue: items.enrich has run past its RetryFor', now())`,
+			jobID, fmt.Sprintf(`{"version":1,"id":"%s","job":"items.enrich","data":{"item_id":%d},"dispatched_at":0}`, jobID, itemID))
+		return jobID
+	}
+	mine, others := failedJob(id), failedJob(id*10+1)
 
 	admin.Post(fmt.Sprintf("/admin/items/%d/runs", id), nil).AssertRedirect(page).
 		AssertFlash("toast", fmt.Sprintf("Queued: item #%d runs its enrichment again.", id))
 	client.AssertDatabaseHas("items", map[string]any{"id": id, "state": "extracted", "failed_step": nil})
+	client.AssertDatabaseMissing("failed_jobs", map[string]any{"job_id": mine})
+	client.AssertDatabaseHas("failed_jobs", map[string]any{"job_id": others})
 	client.AssertDatabaseCount("jobs", 1)
 	client.AssertDatabaseHas("jobs", map[string]any{"queue": "enrich"})
 	mu.Lock()

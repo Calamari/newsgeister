@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -486,9 +489,44 @@ func (s *Store) RunFailedItemAgain(ctx context.Context, id int64) (FailedItem, e
 		return item, ErrFailedElsewhere
 	}
 
-	_, err = s.exec(ctx, `update items i set `+runAgainSet+` where id = $1`, id, s.now(ctx))
+	if _, err = s.exec(ctx, `update items i set `+runAgainSet+` where id = $1`, id, s.now(ctx)); err != nil {
+		return item, err
+	}
 
-	return item, err
+	return item, s.forgetFailedItemJobs(ctx, id)
+}
+
+// forgetFailedItemJobs deletes the failed item jobs (itemJobSteps) whose
+// payload names item id: the item runs again, so they are done with. The
+// payload is read as the queue wrote it; one that doesn't parse, or names
+// another item, stays.
+func (s *Store) forgetFailedItemJobs(ctx context.Context, id int64) error {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select id, `+jobName+`, payload from failed_jobs
+		where `+jobName+` = any($1::text[]) and payload like $2`,
+		slices.Collect(maps.Keys(itemJobSteps)), fmt.Sprintf(`%%"item_id":%d%%`, id))
+	if err != nil {
+		return err
+	}
+	var done []int64
+	for rows.Next() {
+		var rowID int64
+		var name, payload string
+		if err := rows.Scan(&rowID, &name, &payload); err != nil {
+			rows.Close()
+			return err
+		}
+		if itemID, _ := failedItemOf(name, payload); itemID == id {
+			done = append(done, rowID)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(done) == 0 {
+		return err
+	}
+	_, err = s.exec(ctx, `delete from failed_jobs where id = any($1::bigint[])`, done)
+
+	return err
 }
 
 // runAgainSet puts failed item i ($2 is now) back to the state its failed

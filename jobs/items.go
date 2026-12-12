@@ -47,9 +47,10 @@ func (j ProcessItem) Handle(ctx context.Context) error {
 		enrich = enqueuePreviewEnrichment
 	}
 	// An item that passed dedup goes on to its enrichment and, beside it,
-	// its picture.
+	// its picture; a preview item to its enrichment only (its tile in "Add
+	// a source" shows the generated cover).
 	processor.Enrich = func(ctx context.Context, id int64) error {
-		if err := enrich(ctx, id); err != nil {
+		if err := enrich(ctx, id); err != nil || j.Preview {
 			return err
 		}
 		return EnqueueImage(ctx, id)
