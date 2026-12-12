@@ -48,13 +48,17 @@ A summary job whose model the API doesn't know (`SUMMARY_MODEL` or the config) f
 3. Embedding: Voyage `voyage-4`, 1024 dimensions, of the first 24,000 characters, stored in `item_enrichments.embedding`.
 4. Cluster: the most similar item from another source within `CLUSTER_WINDOW` (48 h) with cosine similarity at least `CLUSTER_THRESHOLD` (0.85); the item joins its cluster. The lookup compares every embedded item of other sources in the window exactly (no approximate index). Copies within a source are the simhash dedup's job.
 5. Source averages: `sources.avg_signals` over the source's last 20 items with signals.
-6. Follow-up jobs: the summary (`summaries` queue) and, for `SIGNALS_SHADOW_SHARE` of the items (default 10 %, the same items every time), the shadow score (`shadow` queue, `item_scores` only). A failing shadow never fails the item.
+6. Follow-up jobs: the summary (`summaries` queue; one short sentence, or two, see Summaries below) and, for `SIGNALS_SHADOW_SHARE` of the items (default 10 %, the same items every time), the shadow score (`shadow` queue, `item_scores` only). A failing shadow never fails the item.
 
 Each step stores its result, so a retried job skips the steps already done and repeats only the cheap writes (making a stored score the item's signals, clustering an item that isn't ready yet). One job works on an item at a time (a cache lock per item); a duplicate job is dropped.
 
 Rate limits and server errors are retried by the gateway first (`internal/ai/defaults.json`: timeout, retries, backoff, concurrency per provider). The job then retries for up to 6 hours (waits of 1, 5, 15 and 30 minutes, then hourly), so items survive a Laya restart. After that the item is `failed` with `failed_step = enrichment` and `error = enrichment: …`.
 
 A disabled provider (no key) doesn't fail items: they wait, and the sweeper (`ITEM_ENRICH_SWEEP_AFTER`, 6 h) or the backfill queues them again once the key is set.
+
+## Summaries
+
+The prompt asks for one short sentence, or two when one can't hold the main fact, at most 200 characters (`ai.SummaryTarget`). It also asks the model not to refer to the article ("Der Artikel …"). The model doesn't always keep to the length, so an answer longer than 280 characters (`ai.SummaryMaxLength`) is cut after its last whole sentence that fits (`ai.CapSummary`). When the first sentence alone is too long, or the only stop is within its first words (an abbreviation such as "Nr. 5"), it is cut at a word and ends with "…". Translations of a summary get the same cap.
 
 ## Recovering items
 
