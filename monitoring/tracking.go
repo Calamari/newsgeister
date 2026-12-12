@@ -19,8 +19,10 @@ import (
 
 // Tracking is the app's LogHandler: every log line is redacted (no
 // address, token or query string reaches a log), and with SENTRY_DSN set
-// the error lines also go to that Sentry-compatible service, scrubbed
-// again on the way out (Scrub). Without a DSN nothing is sent anywhere.
+// the error lines also go to that Sentry-compatible service, with the
+// request's path as its route pattern (/reset-password/{token}) and
+// scrubbed again on the way out (Scrub). Without a DSN nothing is sent
+// anywhere.
 func Tracking(next slog.Handler, env *config.Env) (slog.Handler, error) {
 	dsn := env.String("SENTRY_DSN", "")
 	if dsn == "" {
@@ -44,8 +46,39 @@ func Tracking(next slog.Handler, env *config.Env) (slog.Handler, error) {
 	}
 	errors := sentryslog.Option{LogLevel: []slog.Level{slog.LevelError}}.NewSentryHandler(context.Background())
 
-	return redact.NewHandler(slog.NewMultiHandler(next, web.LogHandler(errors))), nil
+	return redact.NewHandler(slog.NewMultiHandler(next, routePaths{web.LogHandler(errors)})), nil
 }
+
+// routePaths puts a log line's "path" (the framework adds the request's)
+// as its route pattern, for the error tracker.
+type routePaths struct{ next slog.Handler }
+
+func (h routePaths) Enabled(ctx context.Context, level slog.Level) bool { return h.next.Enabled(ctx, level) }
+
+func (h routePaths) Handle(ctx context.Context, r slog.Record) error {
+	out := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "path" && a.Value.Kind() == slog.KindString {
+			a = slog.String(a.Key, redact.Path(a.Value.String()))
+		}
+		out.AddAttrs(a)
+		return true
+	})
+
+	return h.next.Handle(ctx, out)
+}
+
+func (h routePaths) WithAttrs(attrs []slog.Attr) slog.Handler {
+	for i, a := range attrs {
+		if a.Key == "path" && a.Value.Kind() == slog.KindString {
+			attrs[i] = slog.String(a.Key, redact.Path(a.Value.String()))
+		}
+	}
+
+	return routePaths{h.next.WithAttrs(attrs)}
+}
+
+func (h routePaths) WithGroup(name string) slog.Handler { return routePaths{h.next.WithGroup(name)} }
 
 // Report opens an issue with a stack for each server error and each
 // failed job, command or task, when SENTRY_DSN is set.
@@ -76,7 +109,8 @@ var safeHeaders = map[string]bool{"Accept": true, "Content-Type": true, "Content
 
 // Scrub takes out of an event what must not leave the app: the user, the
 // request's body, cookies, query string and headers (but the harmless
-// ones), and any address, token or key in the texts that stay.
+// ones), the request's path but its route pattern, and any address,
+// token or key in the texts that stay.
 func Scrub(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
 	if event == nil {
 		return nil
@@ -90,6 +124,7 @@ func Scrub(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
 		r.Data, r.Cookies, r.QueryString, r.Env = "", "", "", nil
 		if u, err := url.Parse(r.URL); err == nil {
 			u.RawQuery, u.Fragment, u.User = "", "", nil
+			u.Path, u.RawPath = redact.Path(u.Path), ""
 			r.URL = redact.Text(u.String())
 		} else {
 			r.URL = ""

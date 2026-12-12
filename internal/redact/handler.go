@@ -2,12 +2,13 @@ package redact
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 )
 
 // Handler redacts every log line on its way to next: the message, string
-// values and errors, in groups too (Text). Values of other kinds pass as
-// they are.
+// values, errors, Stringers and any other value as it prints, in groups
+// too (Text). Numbers, booleans, times and durations pass as they are.
 type Handler struct{ next slog.Handler }
 
 // NewHandler returns a Handler that writes to next.
@@ -54,8 +55,14 @@ func Attr(a slog.Attr) slog.Attr {
 		}
 		return slog.Group(a.Key, clean...)
 	case slog.KindAny:
-		if err, ok := v.Any().(error); ok && err != nil {
-			return slog.Any(a.Key, redacted{err: err, text: Text(err.Error())})
+		switch x := v.Any().(type) {
+		case nil:
+		case error:
+			return slog.Any(a.Key, redacted{err: x, text: Text(x.Error())})
+		case fmt.Stringer:
+			return slog.String(a.Key, Text(x.String()))
+		default:
+			return slog.String(a.Key, Text(fmt.Sprintf("%+v", x)))
 		}
 	}
 

@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -387,5 +389,69 @@ func TestAnErrorReachesTheTrackerScrubbed(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "ana@example.com") {
 		t.Errorf("the log line has the address: %s", logs.String())
+	}
+}
+
+// A token in a request's path (a password reset, an invite, a digest
+// link) never reaches the tracker: the event's URL and the error line's
+// path are the route's pattern.
+func TestATokenInThePathNeverReachesTheTracker(t *testing.T) {
+	const token = "f3a9c2e17b5d4e0c9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f"
+	out := monitoring.Scrub(&sentry.Event{Request: &sentry.Request{URL: "https://news.example.org/reset-password/" + token + "?email=a%40b.c"}}, nil)
+	if out.Request.URL != "https://news.example.org/reset-password/{token}" {
+		t.Errorf("the event's URL: %s", out.Request.URL)
+	}
+
+	received := make(chan string, 4)
+	tracker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		received <- string(body)
+	}))
+	defer tracker.Close()
+	t.Cleanup(func() { _ = sentry.Init(sentry.ClientOptions{}) })
+	var logs bytes.Buffer
+	env := config.NewEnv(map[string]string{"SENTRY_DSN": strings.Replace(tracker.URL, "http://", "http://publickey@", 1) + "/42", "APP_ENV": "testing"})
+	handler, err := monitoring.Tracking(slog.NewJSONHandler(&logs, nil), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What the framework logs for a request that failed.
+	slog.New(handler).Error("boom", "method", "POST", "path", "/reset-password/"+token)
+	slog.New(handler).Error("boom", "method", "GET", "path", "/items/12345/open")
+	sentry.Flush(3 * time.Second)
+	var bodies []string
+	for done := false; !done; {
+		select {
+		case body := <-received:
+			bodies = append(bodies, body)
+		case <-time.After(500 * time.Millisecond):
+			done = true
+		}
+	}
+	all := strings.Join(bodies, "\n")
+	if len(bodies) == 0 || !strings.Contains(all, "/reset-password/{token}") || !strings.Contains(all, "/items/{id}/open") {
+		t.Errorf("the tracker didn't get the route patterns: %s", all)
+	}
+	if strings.Contains(all, token) || strings.Contains(logs.String(), token) {
+		t.Error("the reset token reached the tracker or the log")
+	}
+}
+
+// Every route with a secret in its path is one internal/redact knows.
+func TestEveryTokenRouteIsRedacted(t *testing.T) {
+	source, err := os.ReadFile("../../routes/web.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := regexp.MustCompile(`route\.\w+\("(/[^"]*\{(?:token|code|hash)\}[^"]*)"`)
+	found := route.FindAllStringSubmatch(string(source), -1)
+	if len(found) < 7 {
+		t.Fatalf("found %d token routes in routes/web.go", len(found))
+	}
+	for _, m := range found {
+		path := regexp.MustCompile(`\{\w+\}`).ReplaceAllString(m[1], "s3cr3t0k3n")
+		if got := redact.Text("path=" + path); strings.Contains(got, "s3cr3t0k3n") {
+			t.Errorf("%s: %s keeps its secret", m[1], got)
+		}
 	}
 }

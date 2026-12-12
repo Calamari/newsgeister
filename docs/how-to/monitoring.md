@@ -63,7 +63,7 @@ Use a separate project, and DSN, for the browser.
 
 **What is sent.** The server sends:
 
-- **Exceptions and failed requests.** Every error Laravel Go reports: a 500, a panic, a failed job. Each comes with the request's method, path and request id.
+- **Exceptions and failed requests.** Every error Laravel Go reports: a 500, a panic, a failed job. Each comes with the request's method, its route pattern (`/reset-password/{token}`, `/items/{id}/open`, never the path itself) and request id.
 - **Error log lines,** as log events.
 - The environment (`APP_ENV`) and the release (`APP_VERSION`).
 
@@ -73,7 +73,8 @@ The browser sends uncaught errors and unhandled promise rejections, with no brea
 
 - the user (id, email, IP), the server name and the breadcrumbs;
 - request bodies, cookies, the query string, the environment and every header but `Accept`, `Content-Type` and `Content-Length`;
-- in every message, exception value, tag, context value and log body: anything shaped like an email address becomes `[address]`, keys and tokens become `[secret]` (`internal/redact`).
+- the request's path, replaced by its route pattern: the token of a password reset, an invite, a digest link, an opt-out or unsubscribe link, an email change or verification (`redact.TokenRoutes`), and ids, become `{token}`, `{code}`, `{hash}`, `{id}`;
+- in every message, exception value, tag, context value and log body: anything shaped like an email address becomes `[address]`, keys and tokens become `[secret]`, the path of a token route its pattern (`internal/redact`).
 
 The browser SDK is configured to collect no user info, cookies, headers, bodies or query parameters in the first place.
 
@@ -84,7 +85,7 @@ The browser SDK is configured to collect no user info, cookies, headers, bodies 
 - an admin opening `/admin/jobs` while the database is stopped makes a server error;
 - `throw new Error('test')` in the browser console makes a browser one.
 
-Check what arrived: no address, no cookie, no query string.
+Check what arrived: no address, no cookie, no query string, no token in a URL.
 
 ## Metrics
 
@@ -134,7 +135,7 @@ Alert rules worth having:
 ## Logs
 
 - **Format.** One JSON object per line with `time`, `level`, `msg`, the request id and the attributes. `LOG_LEVEL` sets the threshold (`info` in production).
-- **Redaction.** Every line passes `internal/redact` first: addresses become `[address]`, and URL query strings, keys and tokens become `[secret]`.
+- **Redaction.** Every line passes `internal/redact` first, every value of it (strings, errors, groups, and any other value as it prints): addresses become `[address]`, URL query strings `?…`, keys and tokens `[secret]`, and a token route's path its pattern (`/reset-password/{token}`). A new route with a secret in its path goes into `redact.TokenRoutes` and the list in `errorTracking.ts`; a test fails until it does.
 - **Retention:** journald keeps the logs for 14 days (`docs/how-to/deploy.md`).
 
 Two warnings at start ("AI provider disabled") are written before the JSON logger exists and come out as plain text; they carry no personal data.
@@ -145,7 +146,8 @@ Two warnings at start ("AI provider disabled") are written before the JSON logge
 
 - the warnings and `monitor:check` (one email, nothing more within the hour, "Cleared", and again after an hour);
 - the metrics' groups, the token and the request counter;
-- the scrubbing of a server error, with a local stand-in for the tracker receiving it (no address, cookie, token or body arrives);
+- the scrubbing of a server error, with a local stand-in for the tracker receiving it (no address, cookie, token or body arrives), and a reset token in a failed request's path arriving as `/reset-password/{token}`;
+- every `{token}`, `{code}` and `{hash}` route in `routes/web.go` known to `internal/redact`;
 - log lines without an address or a key;
 - the browser DSN in the page props and the CSP.
 
