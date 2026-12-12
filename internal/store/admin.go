@@ -43,6 +43,14 @@ type SourceSummary struct {
 	ShowImages   bool  `json:"showImages"`
 	ImagesReady  int64 `json:"imagesReady"`
 	ImagesFailed int64 `json:"imagesFailed"`
+	// Readers counts the people subscribed to the source who haven't
+	// paused it, PausedReaders those who have. Admins see the exact
+	// counts; the catalogue doesn't (minReaders).
+	Readers       int64 `json:"readers"`
+	PausedReaders int64 `json:"pausedReaders"`
+	// FailedItems counts all the source's failed items, also those older
+	// than the window: what "Retry failed" runs again.
+	FailedItems int64 `json:"failedItems"`
 }
 
 // ItemSummary is one item in a source's list on the admin page.
@@ -76,7 +84,10 @@ const summaryQuery = `
 		count(i.id) filter (where i.state = 'skipped'),
 		count(i.id) filter (where i.state in ('discovered', 'fetched', 'extracted', 'enriched')),
 		s.tdm_reserved_at, coalesce(s.tdm_policy, ''), count(i.id) filter (where i.tdm_reserved),
-		s.show_images, count(im.item_id) filter (where im.status = 'ready'), count(im.item_id) filter (where im.status = 'failed')
+		s.show_images, count(im.item_id) filter (where im.status = 'ready'), count(im.item_id) filter (where im.status = 'failed'),
+		(select count(*) from subscriptions r where r.source_id = s.id and not r.paused),
+		(select count(*) from subscriptions r where r.source_id = s.id and r.paused),
+		(select count(*) from items f where f.source_id = s.id and f.state = 'failed')
 	from sources s
 	left join items i on i.source_id = s.id and i.created_at >= $1
 	left join item_images im on im.item_id = i.id`
@@ -138,6 +149,70 @@ func (s *Store) ShowImages(ctx context.Context, id int64) (show, found bool, err
 	}
 
 	return show, err == nil, err
+}
+
+// DeleteSources deletes the sources ids with their items and everything
+// that hangs on those (enrichments, votes, saves, recommendations…, by the
+// foreign keys' cascades). It returns how many sources it deleted and the
+// people who were subscribed to them, whose cached streams are now stale.
+// Reading events and picture records of the items stay behind without a
+// match; the privacy prune and the picture purge remove them in their time.
+// Run it in a transaction.
+func (s *Store) DeleteSources(ctx context.Context, ids []int64) (deleted int64, readers []int64, err error) {
+	rows, err := s.db(ctx).QueryContext(ctx,
+		`delete from subscriptions where source_id = any($1::bigint[]) returning user_id`, ids)
+	if err != nil {
+		return 0, nil, err
+	}
+	seen := map[int64]bool{}
+	for rows.Next() {
+		var userID int64
+		if err := rows.Scan(&userID); err != nil {
+			rows.Close()
+			return 0, nil, err
+		}
+		if !seen[userID] {
+			seen[userID] = true
+			readers = append(readers, userID)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, nil, err
+	}
+	if _, err := s.exec(ctx, `delete from items where source_id = any($1::bigint[])`, ids); err != nil {
+		return 0, nil, err
+	}
+	deleted, err = s.exec(ctx, `delete from sources where id = any($1::bigint[])`, ids)
+
+	return deleted, readers, err
+}
+
+// FailedItemIDs lists up to limit failed items of the sources ids that
+// can be run again (RunFailedItemAgain), most recently failed first.
+func (s *Store) FailedItemIDs(ctx context.Context, sourceIDs []int64, limit int) ([]int64, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select id from items
+		where source_id = any($1::bigint[]) and state = 'failed'
+			and (failed_step is null or failed_step = 'enrichment')
+		order by updated_at desc, id desc
+		limit $2`,
+		sourceIDs, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+
+	return ids, rows.Err()
 }
 
 // LatestItems lists a source's newest items.
@@ -219,7 +294,8 @@ func scanSummary(row scanner) (SourceSummary, error) {
 	err := row.Scan(&s.ID, &title, &s.URL, &siteURL, &s.Kind, &language, &s.Health, &lastFetchedAt,
 		&lastError, &nextFetchAt, &interval, &s.ConsecutiveFailures,
 		&s.ItemsInWindow, &s.ItemsLast24h, &s.ItemsReady, &s.ItemsFailed, &s.ItemsDuplicate, &s.ItemsSkipped, &s.ItemsPending,
-		&tdmAt, &s.TDMPolicy, &s.ItemsReserved, &s.ShowImages, &s.ImagesReady, &s.ImagesFailed)
+		&tdmAt, &s.TDMPolicy, &s.ItemsReserved, &s.ShowImages, &s.ImagesReady, &s.ImagesFailed,
+		&s.Readers, &s.PausedReaders, &s.FailedItems)
 	if err != nil {
 		return s, err
 	}

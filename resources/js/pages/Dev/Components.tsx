@@ -40,6 +40,7 @@ import type { ReactNode } from 'react';
 import { AccountDeletion, DataExport } from '../../components/AccountData';
 import { AdminShell } from '../../components/AdminShell';
 import { AdminTile, AdminTiles } from '../../components/AdminTile';
+import { BulkBar, RowCheck } from '../../components/BulkActions';
 import { UpgradeChoice } from '../../components/Billing';
 import { PlanBox } from '../../components/PlanBox';
 import { ArticleText } from '../../components/ArticleText';
@@ -58,6 +59,7 @@ import { CardHeading, Lines, Row, Stack } from '../../components/Layout';
 import { LinkedText } from '../../components/LinkedText';
 import { PublicStoryBody, RecommendationCard } from '../../components/RecommendationCard';
 import { RecommendDialog } from '../../components/RecommendDialog';
+import { ReloadButton } from '../../components/ReloadButton';
 import { ReportDialog } from '../../components/ReportDialog';
 import { TextArea } from '../../components/TextArea';
 import { TextInput } from '../../components/TextInput';
@@ -461,6 +463,57 @@ function Sample({ name, column, children }: { name: string; column?: boolean; ch
             <CardHeading as="h3">{name}</CardHeading>
             <div className={column ? 'ng-preview ng-preview--col' : 'ng-preview'}>{children}</div>
         </Card>
+    );
+}
+
+/** BulkBar over a table with RowChecks: the actions show once a row is picked. */
+function BulkActionsSample() {
+    const names = ['Harbour Daily', 'Volt Weekly', 'Commit Log'];
+    const [picked, setPicked] = useState<string[]>(['Volt Weekly']);
+
+    return (
+        <Stack>
+            <BulkBar
+                selected={`${picked.length} selected`}
+                all={picked.length === names.length}
+                onAll={(on) => setPicked(on ? names : [])}
+                any={picked.length > 0}
+            >
+                <Button size="sm">Retry 4 failed items</Button>
+                <Button size="sm" variant="danger">
+                    Delete
+                </Button>
+            </BulkBar>
+            <Card padding="none">
+                <DataTable
+                    columns={[
+                        { key: 'pick', label: '' },
+                        { key: 'name', label: 'Source' },
+                        { key: 'state', label: 'State' },
+                    ]}
+                    rowHeader="name"
+                    rows={names.map((name, i) => ({
+                        pick: (
+                            <RowCheck
+                                label={`Select ${name}`}
+                                checked={picked.includes(name)}
+                                onChange={(on) => setPicked(on ? [...picked, name] : picked.filter((n) => n !== name))}
+                            />
+                        ),
+                        name,
+                        state:
+                            i === 1 ? (
+                                <span className="app-inline">
+                                    <ItemStatus value="failed" />
+                                    <ReloadButton label="Run again" />
+                                </span>
+                            ) : (
+                                <ItemStatus value="ready" />
+                            ),
+                    }))}
+                />
+            </Card>
+        </Stack>
     );
 }
 
@@ -1152,6 +1205,9 @@ export default function Components() {
                         <ItemStatus value="failed" />
                         <ItemStatus value="duplicate" />
                         <ItemStatus value="skipped" />
+                    </Sample>
+                    <Sample name="BulkBar and RowCheck (BulkActions), ReloadButton" column>
+                        <BulkActionsSample />
                     </Sample>
                     <Sample name="ArticleText" column>
                         <Card>

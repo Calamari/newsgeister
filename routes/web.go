@@ -27,6 +27,7 @@ import (
 	"app/handlers/adminqueueretries"
 	"app/handlers/adminreports"
 	"app/handlers/adminsourcefetches"
+	"app/handlers/adminsourceitemruns"
 	"app/handlers/adminsources"
 	"app/handlers/agent"
 	"app/handlers/agentapplications"
@@ -293,6 +294,10 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Prefix("/admin").Name("admin.").Middleware(admin.Admins{}).Group(func(route *routing.Router) {
 			route.Get("", adminoverview.Index).Name("overview")
 			route.Get("/sources", adminsources.Index).Name("sources.index")
+			// Bulk actions on the sources ticked in the list.
+			sourceActions := middleware.ThrottlePerMinute(30).WithBucket("admin-source-actions")
+			route.Delete("/sources", adminsources.Destroy).Name("sources.destroy").Middleware(sourceActions)
+			route.Post("/sources/item-runs", adminsourceitemruns.Store).Name("sources.item-runs.store").Middleware(sourceActions)
 			route.Get("/sources/{source}", adminsources.Show).Name("sources.show")
 			route.Patch("/sources/{source}", adminsources.Update).Name("sources.update").
 				Middleware(middleware.ThrottlePerMinute(30).WithBucket("admin-sources"))
