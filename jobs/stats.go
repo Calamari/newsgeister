@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.laravel.com/date"
+	"go.laravel.com/queue"
 
 	"app/internal/domain"
 	"app/internal/store"
@@ -28,6 +29,14 @@ const (
 type RollUpStats struct{}
 
 func (RollUpStats) JobName() string { return "stats.rollup" }
+
+// JobOptions give the rollup a quarter of an hour. One run takes seconds
+// once it is up to date; catching up on weeks (a scheduler that was down,
+// a large import) takes minutes, and goes on from where a run that
+// stopped left off.
+func (RollUpStats) JobOptions() queue.Options {
+	return queue.Options{Timeout: 15 * time.Minute}
+}
 
 func (RollUpStats) Handle(ctx context.Context) error {
 	svc := services.From(ctx)
@@ -65,8 +74,16 @@ func (RollUpStats) Handle(ctx context.Context) error {
 
 		return nil
 	}
-	if err := rollUp(everyone, rolled, today); err != nil {
-		return err
+	// The days not rolled up yet, for everyone, a piece at a time: the
+	// progress is kept after each piece.
+	for from := rolled; from.Before(today); from = from.AddDate(0, 0, statsDaysPerRun) {
+		to := minTime(from.AddDate(0, 0, statsDaysPerRun), today)
+		if err := rollUp(everyone, from, to); err != nil {
+			return err
+		}
+		if err := svc.Store.SetStatsRollupState(ctx, store.StatsRollup{RolledUntil: to, EventsUntil: state.EventsUntil}); err != nil {
+			return err
+		}
 	}
 	if !state.EventsUntil.IsZero() {
 		active, err := svc.Store.ActiveStatsUsers(ctx, state.EventsUntil, now)
