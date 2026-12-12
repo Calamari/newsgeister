@@ -23,7 +23,7 @@ const (
 	ExportEvery = Day
 	// RetainPasswordResets: a password reset token.
 	RetainPasswordResets = time.Hour
-	// RetainDigestSends: the record of a morning digest (and the email
+	// RetainDigestSends: the record of a digest (and the email
 	// while it is being sent).
 	RetainDigestSends = 90 * Day
 	// RetainDigestLinkHits: the recent hits of the digest's story links.

@@ -185,14 +185,14 @@ var Sections = []Section{
 		Query: `select row_to_json(t) from (select s.created_at as sent_at from invite_sends s where s.inviter_id = $1
 			order by s.created_at) t`},
 	{File: "digest_settings.json",
-		About:   "Your morning digest settings.",
-		AboutDE: "Deine Einstellungen für den Morgen-Digest.",
+		About:   "Your settings for The Digest.",
+		AboutDE: "Deine Einstellungen für den Digest.",
 		Query: `select row_to_json(t) from (select d.enabled, d.minute as minute_of_day, d.weekdays_only, d.stories,
 			d.timezone, d.suppressed_reason, d.suppressed_at, d.created_at, d.updated_at from digest_settings d
 			where d.user_id = $1) t`},
 	{File: "digest_sends.json",
-		About:   "The morning digests sent to you (or skipped, and why).",
-		AboutDE: "Die Morgen-Digests, die an dich gingen (oder ausfielen, und warum).",
+		About:   "The Digests sent to you (or skipped, and why).",
+		AboutDE: "Die Digests, die an dich gingen (oder ausfielen, und warum).",
 		Query: `select row_to_json(t) from (select d.local_date, d.status, d.reason, d.stories, d.recommendations,
 			d.sent_at, d.created_at from digest_sends d where d.user_id = $1 order by d.local_date, d.id) t`},
 	{File: "billing_customer.json",

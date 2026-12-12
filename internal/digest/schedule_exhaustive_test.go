@@ -9,20 +9,23 @@ import (
 )
 
 // bruteAt is the earliest moment of local day d whose wall clock reads the
-// target minute or later, found minute by minute.
+// target minute or later, found minute by minute; the day's last minute
+// when the day never reaches it (a gap up to midnight).
 func bruteAt(d Day, minute int, loc *time.Location) time.Time {
 	start := time.Date(d.Year, d.Month, d.Day, 0, 0, 0, 0, time.UTC).Add(-15 * time.Hour)
-	for t := start; t.Before(start.Add(40 * time.Hour)); t = t.Add(time.Minute) {
+	var last time.Time
+	for t := start; t.Before(start.Add(52 * time.Hour)); t = t.Add(time.Minute) {
 		l := t.In(loc)
 		if DayOf(t, loc) != d {
 			continue
 		}
+		last = t
 		if l.Hour()*60+l.Minute() >= minute {
 			return t
 		}
 	}
 
-	return time.Time{}
+	return last
 }
 
 // systemZones are the IANA zones of the system's database that
@@ -53,13 +56,13 @@ func systemZones(t *testing.T) []string {
 
 // At agrees with a minute-by-minute search in every zone, for every digest
 // time, on every day of 2026 to 2028 where the zone's offset changes, and
-// on the 15th of each month. About ten seconds, so only with
+// on the 15th of each month. About a minute, so only with
 // DIGEST_EXHAUSTIVE=1:
 //
 //	DIGEST_EXHAUSTIVE=1 go test ./internal/digest -run Exhaustive
 func TestExhaustiveAtMatchesAMinuteByMinuteSearch(t *testing.T) {
 	if os.Getenv("DIGEST_EXHAUSTIVE") == "" {
-		t.Skip("set DIGEST_EXHAUSTIVE=1 to check every zone (about ten seconds)")
+		t.Skip("set DIGEST_EXHAUSTIVE=1 to check every zone (about a minute)")
 	}
 	zones := systemZones(t)
 	if len(zones) < 300 {

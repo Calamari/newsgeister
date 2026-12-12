@@ -32,25 +32,31 @@ export function timezones(current: string): string[] {
 }
 
 interface OfferProps {
+    /** The times on offer, every half hour of the day. */
+    times: string[];
     /** Called instead of answering the server, on the component page. */
-    onAnswer?: (turnOn: boolean) => void;
+    onAnswer?: (turnOn: boolean, time: string) => void;
 }
 
+const defaultTime = '07:00';
+
 /**
- * The stream's one-time card that offers the morning digest. "Turn on"
- * starts it at 07:00 in the browser's timezone, "No thanks" says no; either
- * answer puts the card away for good.
+ * The stream's one-time card that offers The Digest, with the time to pick
+ * right there (07:00 to start with). "Turn on" starts it at that time in
+ * the browser's timezone, "No thanks" says no; either answer puts the card
+ * away for good.
  */
-export function DigestOffer({ onAnswer }: OfferProps) {
+export function DigestOffer({ times, onAnswer }: OfferProps) {
     const [sending, setSending] = useState(false);
+    const [time, setTime] = useState(times.includes(defaultTime) ? defaultTime : (times[0] ?? defaultTime));
     const answer = (turnOn: boolean) => {
         if (onAnswer) {
-            onAnswer(turnOn);
+            onAnswer(turnOn, time);
             return;
         }
         router.post(
             '/digest/offer',
-            { turnOn, timezone: browserTimezone() },
+            { turnOn, time, timezone: browserTimezone() },
             { preserveScroll: true, onStart: () => setSending(true), onFinish: () => setSending(false) },
         );
     };
@@ -58,11 +64,20 @@ export function DigestOffer({ onAnswer }: OfferProps) {
     return (
         <Card padding="sm">
             <div className="app-stack app-stack--tight">
-                <CardHeading>Get your top stories every morning?</CardHeading>
+                <CardHeading>Get The Digest?</CardHeading>
                 <p className="body ng-soft">
-                    One email at 07:00 with the best new stories from your sources, in the order of your stream. You can
-                    change the time or turn it off in Settings.
+                    One email a day with the best new stories from your sources, in the order of your stream, at the
+                    time you pick. You can change it or turn it off in Settings.
                 </p>
+                <div className="app-fields">
+                    <SelectField
+                        label="Time"
+                        options={times.map((t) => ({ value: t, label: t }))}
+                        value={time}
+                        disabled={sending}
+                        onChange={(event) => setTime(event.target.value)}
+                    />
+                </div>
                 <div className="app-buttons">
                     <Button variant="primary" onClick={() => answer(true)} disabled={sending}>
                         Turn on
@@ -87,7 +102,7 @@ export interface DigestChoice {
 interface FieldsProps {
     value: DigestChoice;
     onChange: (value: DigestChoice) => void;
-    /** The times on offer, 05:00 to 11:00. */
+    /** The times on offer, every half hour of the day. */
     times: string[];
     /** When the next one comes ("tomorrow at 07:00"), as the server last saved it; empty while off. */
     next: string;
@@ -101,7 +116,7 @@ interface FieldsProps {
 const storyCounts = ['5', '7', '10'];
 
 /**
- * The "Morning digest" fields of Settings: on or off, the time, every day
+ * The "The Digest" fields of Settings: on or off, the time, every day
  * or weekdays only, how many stories and the timezone (the browser's until
  * one is saved). It says when the next one comes as last saved.
  */
@@ -113,7 +128,7 @@ export function DigestFields({ value, onChange, times, next, savedTimezone, supp
     return (
         <div className="app-stack">
             <Checkbox
-                label="Send me the morning digest"
+                label="Send me The Digest"
                 description="An email with your top new stories, in the order of your stream. No tracking pixel."
                 checked={value.enabled}
                 onChange={(event) => set({ enabled: event.target.checked })}

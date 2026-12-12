@@ -201,7 +201,7 @@ Without `ANTHROPIC_API_KEY` there are no summaries or translations: tiles show a
 - **The Friends link shows "99+"**: the unread count stops counting at 100.
 - **The Friends feed says it's for the paid plan**: `go run . users:plan <handle> paid` (`docs/how-to/social.md`), or subscribe (`docs/how-to/billing.md`).
 
-## My morning digest didn't come
+## My Digest didn't come
 
 Look up what the app recorded: `select local_date, status, reason, due_at, attempts, error, sent_at from digest_sends where user_id = … order by local_date desc limit 5`, and `select enabled, minute, weekdays_only, timezone, next_digest_at, next_digest_day, suppressed_reason from digest_settings where user_id = …`. Then:
 
@@ -209,7 +209,7 @@ Look up what the app recorded: `select local_date, status, reason, due_at, attem
 - **No `digest_sends` row for today, `next_digest_at` in the past**: the scheduler isn't running. `make scheduler` (in production `schedule:work`) runs `digest:queue-due` every minute.
 - **`queued` and it stays so**: no worker works the `digest` queue. `make worker` does; a worker with its own `--queue` list must include `digest`. `select count(*) from jobs where queue = 'digest'` shows the backlog. A row queued for more than 15 minutes is queued again by the scheduler. The production digest worker is `worker digest` (2 job slots).
 - **`skipped nothing_new`**: no new recommendation and no new ready story since the previous digest, after the rules, filters and what was already read, saved or in an earlier digest. Check that the fetcher and the scoring workers run (stories only count once they are `ready`).
-- **`skipped late`**: it would have gone out more than 3 hours after its time (scheduler or workers were down). The next morning's goes out as usual.
+- **`skipped late`**: it would have gone out more than 3 hours after its time (scheduler or workers were down). The next day's goes out as usual.
 - **`skipped off`**: the digest was turned off after it was queued. **`skipped no_address`**: the account has no email address.
 - **`sending` and it stays so**: the email is built and stored (`digest_sends.email`) and waits for the mailer. `attempts` counts the refused deliveries and `error` holds the last one, with `[address]` for the address. The job retries with backoff, and the scheduler queues another delivery for a row stuck 40 minutes after a failure (15 without one); each delivery uses the same email ID, so the provider sends it once.
 - **`failed mailer`**: still `sending` 3 hours after its time: the mailer refused all along. `error` says why, without the address; check `MAIL_MAILER` and its key. In development the mail goes to Mailpit (or, with `MAIL_MAILER=log`, to the worker's log). **`failed error`**: the job failed for another reason before the email was stored; the worker's log has it.

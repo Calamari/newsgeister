@@ -1,4 +1,4 @@
-// Package digestunsubscribes turns the morning digest off from the email.
+// Package digestunsubscribes turns the digest off from the email.
 // The link opens a page with a button (GET changes nothing, so link
 // scanners can't unsubscribe anyone); the button, and a mail client's
 // RFC 8058 one-click request, POST. The code is signed per person with the
@@ -59,7 +59,7 @@ func Store(r *web.Request) *web.Response {
 	}
 	if r.Header.Get("X-Inertia") == "" {
 		// A mail client's one-click request: it only reads the status.
-		return web.Text("The morning digest is off.")
+		return web.Text("The Digest is off.")
 	}
 	language, err := languageOf(r, userID)
 	if err != nil {

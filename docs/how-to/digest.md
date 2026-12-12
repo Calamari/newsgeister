@@ -1,13 +1,13 @@
-# Morning digest
+# The Digest
 
-An email in the morning with the top new stories from a person's sources, in the order their stream ranks them. It is **opt-in**: nobody gets one until they turn it on. Both plans include it (`domain.Plan.Entitlements().MorningDigest`).
+An email once a day, at the time the person picks, with the top new stories from a person's sources, in the order their stream ranks them. It is **opt-in**: nobody gets one until they turn it on. Both plans include it (`domain.Plan.Entitlements().MorningDigest`).
 
 ## What the reader sees
 
-- **Stream card.** The first page of the stream shows a card once: "Get your top stories every morning?". *Turn on* saves 07:00, every day, 7 stories, in the timezone the browser reports (UTC when the server doesn't know the name), and the toast says which ("The morning digest is on, at 07:00 Europe/Berlin time.", or "… at 07:00 UTC: your browser didn't tell us your timezone.") with a link to Settings. *No thanks* records the answer and the digest stays off. Either way the card never comes back; Settings can change it at any time.
-- **Settings → Morning digest** (`/settings#digest`): on or off, the time (05:00 to 11:00 in 30-minute steps), every day or weekdays only, 5, 7 or 10 stories, and the timezone (filled in from the browser, checked against the IANA database on the server). Time, timezone, days and stories are disabled while the digest is off. Under them: "Next one: tomorrow at 07:00, Europe/Berlin". Saving Settings without changing the time, the days or the timezone keeps the next digest as it is, even one that is due and not yet taken by the scheduler; changing them sets the next one from now.
+- **Stream card.** The first page of the stream shows a card once: "Get The Digest?", with a Time select (every half hour of the day, 07:00 to start with). *Turn on* saves the picked time, every day, 7 stories, in the timezone the browser reports (UTC when the server doesn't know the name), and the toast says which ("The Digest is on, at 07:00 Europe/Berlin time.", or "… at 07:00 UTC: your browser didn't tell us your timezone.") with a link to Settings. *No thanks* records the answer and the digest stays off. Either way the card never comes back; Settings can change it at any time.
+- **Settings → The Digest** (`/settings#digest`): on or off, the time (00:00 to 23:30 in 30-minute steps), every day or weekdays only, 5, 7 or 10 stories, and the timezone (filled in from the browser, checked against the IANA database on the server). Time, timezone, days and stories are disabled while the digest is off. Under them: "Next one: tomorrow at 07:00, Europe/Berlin". Saving Settings without changing the time, the days or the timezone keeps the next digest as it is, even one that is due and not yet taken by the scheduler; changing them sets the next one from now.
 - **The email**, in the person's summary language (English or German):
-  - Subject: "Your morning: <top title> and 6 more" ("Dein Morgen: … und 6 weitere"). Line breaks and tabs from feeds are folded into single spaces in every field.
+  - Subject: "The Digest: <top title> and 6 more" ("Der Digest: … und 6 weitere"). Line breaks and tabs from feeds are folded into single spaces in every field.
   - Per story: title, source and time, the summary (the excerpt when there is none yet; the summary in the article's language when the translation isn't there yet), the three signals with "not scored" for a missing one, the Why? line when Settings → Ranking and signals → "Show "Why?" on every tile" is on, and the title as a link.
   - "Recommended to you": how many new recommendations from friends, and up to three of them, with a link to Friends. Friends never change which stories are in the list or their order.
   - Footer: why they get it, a link to change the time, and an unsubscribe link.
@@ -27,7 +27,7 @@ Left out:
 
 A digest counts as an impression for each story ("shown" in Stats) with `meta.from=digest`, but not as read: the stream still shows those stories as new.
 
-**Nothing new: no email.** With no new story and no new recommendation, the digest is recorded as `skipped` with reason `nothing_new`. New recommendations alone still send it (subject "Your morning: 2 new recommendations from friends").
+**Nothing new: no email.** With no new story and no new recommendation, the digest is recorded as `skipped` with reason `nothing_new`. New recommendations alone still send it (subject "The Digest: 2 new recommendations from friends").
 
 ## Scheduling
 
@@ -35,7 +35,7 @@ Every minute the scheduler runs `digest:queue-due` (`make scheduler`, on one run
 
 1. It claims up to 500 people whose `digest_settings.next_digest_at` has come (`FOR UPDATE SKIP LOCKED`, so two schedulers never take the same person), and repeats while batches are full.
 2. For each it inserts a `queued` row in `digest_sends`. `(user_id, local_date)` is unique, so a person gets at most one digest per local day, whatever runs twice.
-3. It moves `next_digest_at` to the next local morning.
+3. It moves `next_digest_at` to the person's time on the next local day.
 4. After the commit it pushes one `digest.send` job per new row on the `digest` queue.
 
 The job works as an **outbox**, so a retry never sends a second email and no transaction waits on the provider:
@@ -48,7 +48,7 @@ The email ID goes to the provider as its idempotency key (Resend's `Idempotency-
 
 **Time zones and daylight saving** (`internal/digest`, table tests in `schedule_test.go`): the time is local. On the day the clocks spring forward, a time in the gap (02:30 doesn't exist) moves to the first minute after it. On the day they fall back, a time that happens twice is the first one, so the digest goes out once. Weekdays only means Monday to Friday local.
 
-**Late:** a digest more than 3 hours after its time (scheduler or workers down, a long backlog) is skipped with reason `late`; nobody wants the morning email at noon.
+**Late:** a digest more than 3 hours after its time (scheduler or workers down, a long backlog) is skipped with reason `late`; nobody wants the 07:00 email at noon. A time that a daylight saving gap skips moves to the first minute after the gap, or to the last minute before it when the gap runs to midnight (Greenland: 23:00 and 23:30 go out at 22:59 that day).
 
 **Lost jobs:** the next scheduler run queues a job again for rows of the last 48 hours that seem lost (a worker crashed, the queue lost the job): a row still `queued` 15 minutes after it was queued or last re-queued, a `sending` row whose delivery never failed and holds no lease after 15 minutes, and a `sending` row whose delivery failed after 40 minutes (longer than the longest backoff, so the sweep doesn't run ahead of the job's own retries). Only open rows are read, through a partial index (`digest_sends (due_at) where status in ('queued', 'sending')`): about a millisecond on 3 million rows (phase 7 result file). A backlog longer than 15 minutes also re-queues: that adds jobs that find the row sent and do nothing.
 

@@ -320,6 +320,11 @@ const streamStories: StreamStory[] = [
     }),
 ];
 
+const digestTimes = Array.from(
+    { length: 48 },
+    (_, i) => `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 === 0 ? '00' : '30'}`,
+);
+
 function Group({ id, title, children }: { id: string; title: string; children: ReactNode }) {
     return (
         <section id={id} className="app-stack">
@@ -439,16 +444,11 @@ function DigestSample() {
         stories: 7,
         timezone: 'Europe/Berlin',
     });
-    const times: string[] = [];
-    for (let minute = 300; minute <= 660; minute += 30) {
-        times.push(`${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`);
-    }
-
     return (
         <DigestFields
             value={choice}
             onChange={setChoice}
-            times={times}
+            times={digestTimes}
             next="tomorrow at 07:00"
             savedTimezone="Europe/Berlin"
         />
@@ -1116,7 +1116,7 @@ export default function Components() {
                         />
                     </Sample>
                     <Sample name="DigestOffer (Digest)" column>
-                        <DigestOffer onAnswer={() => undefined} />
+                        <DigestOffer times={digestTimes} onAnswer={() => undefined} />
                     </Sample>
                     <Sample name="DigestFields (Digest)" column>
                         <DigestSample />
@@ -1125,7 +1125,7 @@ export default function Components() {
                         <Notice>Queued: the fetcher picks this source up in its next round.</Notice>
                         <Notice status="warn">Last error: HTTP 403 Forbidden</Notice>
                         <Notice link={{ href: '/settings#digest', label: 'Change it in Settings' }}>
-                            The morning digest is on, at 07:00 Europe/Berlin time.
+                            The Digest is on, at 07:00 Europe/Berlin time.
                         </Notice>
                     </Sample>
                     <Sample name="NoticeBox" column>

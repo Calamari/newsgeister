@@ -564,7 +564,7 @@ func (s *seeder) friends(ctx context.Context) error {
 	return nil
 }
 
-// DigestPeople is how many people get the morning digest; the peak sends
+// DigestPeople is how many people get the digest; the peak sends
 // the first PeakDigests of them at once.
 const (
 	DigestPeople = 1500

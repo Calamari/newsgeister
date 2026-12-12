@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// peak makes PeakDigests morning digests due now, as at 7:00 when most
+// peak makes PeakDigests digests due now, as at 7:00 when most
 // people keep the default time, and follows them until all are sent.
 func peak(ctx context.Context, url string) error {
 	conn, err := pgx.Connect(ctx, url)

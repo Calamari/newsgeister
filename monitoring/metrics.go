@@ -108,7 +108,7 @@ var (
 		Name: "newsgeister_model_spend_today_usd", Help: "What the model calls of the current UTC day cost, in US dollars.",
 	})
 	digests = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: "newsgeister_digests_24h", Help: "Morning digests in the last 24 hours, by status (sent, failed).",
+		Name: "newsgeister_digests_24h", Help: "Digests in the last 24 hours, by status (sent, failed).",
 	}, []string{"status"})
 	mailToday = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "newsgeister_mail_today", Help: "Emails handed to the provider, bounces and complaints of the current UTC day.",

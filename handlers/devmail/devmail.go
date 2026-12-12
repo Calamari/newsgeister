@@ -1,4 +1,4 @@
-// Package devmail previews the morning digest email in the browser, for the
+// Package devmail previews the digest email in the browser, for the
 // signed-in person with their real stories (local environment only). It
 // records nothing: no digest row, no impressions.
 //

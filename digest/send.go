@@ -67,7 +67,7 @@ func QueueDueAt(ctx context.Context, now time.Time) ([]Send, error) {
 	for i, d := range lost {
 		jobs[i] = Send{UserID: d.UserID, Day: d.Day.String()}
 	}
-	slog.InfoContext(ctx, "Queued morning digests again whose job seems lost.", "count", len(lost))
+	slog.InfoContext(ctx, "Queued digests again whose job seems lost.", "count", len(lost))
 	_, err = queue.Bulk(ctx, jobs)
 
 	return append(queued, jobs...), err
@@ -176,7 +176,7 @@ func (j Send) Handle(ctx context.Context) error {
 		return err
 	}
 
-	return errors.New("delivering a morning digest failed; the mailer's error is on its digest_sends row")
+	return errors.New("delivering a digest failed; the mailer's error is on its digest_sends row")
 }
 
 // Failed records the digest as failed when its retries ran out: a
@@ -200,7 +200,7 @@ func (j Send) Failed(ctx context.Context, err error) error {
 	default:
 		return nil
 	}
-	slog.WarnContext(ctx, "A morning digest failed for good.", "user", j.UserID, "day", j.Day, "reason", reason)
+	slog.WarnContext(ctx, "A digest failed for good.", "user", j.UserID, "day", j.Day, "reason", reason)
 	_, failErr := st.FailDigest(ctx, row.ID, reason)
 
 	return failErr
@@ -239,7 +239,7 @@ func claim(ctx context.Context, row store.DigestSend, now time.Time) (*mail.Emai
 		return nil, err
 	}
 	if core.Late(row.DueAt, now) {
-		slog.InfoContext(ctx, "A morning digest came too late and was skipped.", "user", row.UserID, "day", row.Day.String(),
+		slog.InfoContext(ctx, "A digest came too late and was skipped.", "user", row.UserID, "day", row.Day.String(),
 			"late", now.Sub(row.DueAt).Round(time.Second).String())
 		return finish(store.DigestOutcome{Status: store.DigestSkipped, Reason: store.DigestLate})
 	}
@@ -346,7 +346,7 @@ func digestOn(ctx context.Context, user *models.User, day core.Day) (store.Diges
 func redeliver(ctx context.Context, row store.DigestSend, now time.Time) error {
 	st := services.From(ctx).Store
 	if core.Late(row.DueAt, now) {
-		slog.WarnContext(ctx, "A morning digest couldn't be delivered in time and failed.", "user", row.UserID, "day", row.Day.String())
+		slog.WarnContext(ctx, "A digest couldn't be delivered in time and failed.", "user", row.UserID, "day", row.Day.String())
 		_, err := st.FailDigest(ctx, row.ID, store.DigestMailer)
 		return err
 	}
@@ -370,7 +370,7 @@ func deliver(ctx context.Context, row store.DigestSend, email *mail.Email) error
 		// The provider's error may quote the address; keep it out of the
 		// logs and the table.
 		message := redact.Text(err.Error())
-		slog.WarnContext(ctx, "Delivering a morning digest failed; it is tried again.", "user", row.UserID, "day", row.Day.String(),
+		slog.WarnContext(ctx, "Delivering a digest failed; it is tried again.", "user", row.UserID, "day", row.Day.String(),
 			"error", message)
 		if err := st.DigestDeliveryFailed(ctx, row.ID, message); err != nil {
 			return err
