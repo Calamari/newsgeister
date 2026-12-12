@@ -81,12 +81,37 @@ func runDoctor(t *testing.T, args ...string) (string, error) {
 
 const exampleEnv = "--env-file=../../deploy/env.production.example,../../deploy/backup.env.example"
 
+// clearExampleEnv takes every variable the production examples set out of
+// the environment for this test, so the doctor reads the examples' values:
+// an env file never overrides a variable that is already set, and CI sets
+// DATABASE_URL for the whole job.
+func clearExampleEnv(t *testing.T) {
+	t.Helper()
+	for _, file := range []string{"../../deploy/env.production.example", "../../deploy/backup.env.example"} {
+		vars, err := godotenv.Read(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name := range vars {
+			old, had := os.LookupEnv(name)
+			if !had {
+				continue
+			}
+			if err := os.Unsetenv(name); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Setenv(name, old) })
+		}
+	}
+}
+
 // fillIn sets, for this test, what an operator fills into the production
 // example: every REPLACE value (the same one to the same value, so the
 // database password matches DATABASE_URL's), a fresh APP_KEY and an age
 // key of its own, all made now and thrown away, as CI does.
 func fillIn(t *testing.T) {
 	t.Helper()
+	clearExampleEnv(t)
 	random := func(n int) []byte {
 		b := make([]byte, n)
 		if _, err := rand.Read(b); err != nil {
@@ -140,6 +165,7 @@ func TestTheProductionExamplePassesTheDoctorFilledIn(t *testing.T) {
 
 // The example as committed, its placeholders in place, fails.
 func TestTheUnfilledExampleFailsTheDoctor(t *testing.T) {
+	clearExampleEnv(t)
 	t.Setenv("LEGAL_ALLOW_STUBS", "true")
 	out, err := runDoctor(t, exampleEnv, "--offline")
 	if err == nil {
