@@ -7,7 +7,7 @@ RUN := scripts/run.sh
 .DEFAULT_GOAL := help
 .PHONY: help setup start laya stop logs psql dev web components mollie-fake worker fetcher scheduler fetch-once scoring \
 	score-backfill images-backfill eval digest-preview migrate migrate-fresh db-reset seed seed-social test lint check-internal build \
-	browser-check backup restore-test image
+	browser-check mosaic-check backup restore-test image
 
 help: ## List the make targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -107,6 +107,10 @@ test: ## Run all tests: Go (needs `make start`) and frontend type check
 browser-check: ## Load the pages in Chromium; fail on any request to another host or CSP violation (app must run; EMAIL= PASSWORD= for signed-in pages)
 	@node -e "require('playwright')" 2>/dev/null || { echo "needs Playwright: npm install -g playwright && npx playwright install chromium"; exit 1; }
 	BASE_URL=$${BASE_URL:-$$(grep '^APP_URL=' .env | cut -d= -f2-)} node tests/browser/no-third-party.cjs
+
+mosaic-check: ## Measure the Mosaic blocks at phone to 1920 px; fail on a hole over 24 px (app must run with APP_ENV=local)
+	@node -e "require('playwright')" 2>/dev/null || { echo "needs Playwright: npm install -g playwright && npx playwright install chromium"; exit 1; }
+	BASE_URL=$${BASE_URL:-$$(grep '^APP_URL=' .env | cut -d= -f2-)} node tests/browser/mosaic-gaps.cjs
 
 lint: ## gofmt, go vet, internal/ import rule, frontend lint and format
 	@out=$$(gofmt -l $$(go list -f '{{.Dir}}' ./...)); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi

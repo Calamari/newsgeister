@@ -332,6 +332,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 	if cfg.App.Env == config.Local {
 		route.Get("/dev/components", devcomponents.Index).Name("dev.components.index")
+		route.Get("/dev/mosaic", devcomponents.Mosaic).Name("dev.mosaic")
 		route.Get("/dev/mail/digest", devmail.Digest).Name("dev.mail.digest").
 			Middleware(auth.Authenticate{}, auth.RequireVerifiedEmail{})
 	}

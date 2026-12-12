@@ -198,6 +198,96 @@ export function StoryActions({ story, agent = true, onRecommend }: ActionsProps)
     );
 }
 
+type Slot = [TileVariant, string, string];
+
+/**
+ * Arrangements for blocks of fewer than seven stories (the last page of the
+ * stream, Saved, a page whose item went away). The design system's layouts
+ * place seven tiles; with fewer, their empty slots leave holes. Each of
+ * these fills whole rows of the 6-column grid, best story first and tiles
+ * no bigger than the one before. Rows: B = feature (4) + tall (2), C =
+ * three 2-column tiles, A = feature over two rows beside two stacked tiles.
+ */
+const PARTIAL: Record<number, Slot[]> = {
+    1: [['feature', '1 / span 6', '1']],
+    2: [
+        ['feature', '1 / span 4', '1'],
+        ['tall', '5 / span 2', '1'],
+    ],
+    3: [
+        ['feature', '1 / span 4', '1 / span 2'],
+        ['tall', '5 / span 2', '1'],
+        ['small', '5 / span 2', '2'],
+    ],
+    4: [
+        ['feature', '1 / span 4', '1'],
+        ['tall', '5 / span 2', '1'],
+        ['side', '1 / span 4', '2'],
+        ['text', '5 / span 2', '2'],
+    ],
+    5: [
+        ['feature', '1 / span 4', '1'],
+        ['tall', '5 / span 2', '1'],
+        ['text', '1 / span 2', '2'],
+        ['small', '3 / span 2', '2'],
+        ['text', '5 / span 2', '2'],
+    ],
+    6: [
+        ['feature', '1 / span 4', '1 / span 2'],
+        ['tall', '5 / span 2', '1'],
+        ['small', '5 / span 2', '2'],
+        ['text', '1 / span 2', '3'],
+        ['small', '3 / span 2', '3'],
+        ['text', '5 / span 2', '3'],
+    ],
+};
+
+/** Layout 2's feature takes half the width, as in its block of seven. */
+const PARTIAL_HALF: Record<number, Slot[]> = {
+    3: [
+        ['feature', '1 / span 3', '1 / span 2'],
+        ['side', '4 / span 3', '1'],
+        ['side', '4 / span 3', '2'],
+    ],
+    6: [
+        ['feature', '1 / span 3', '1 / span 2'],
+        ['side', '4 / span 3', '1'],
+        ['side', '4 / span 3', '2'],
+        ['text', '1 / span 2', '3'],
+        ['small', '3 / span 2', '3'],
+        ['text', '5 / span 2', '3'],
+    ],
+};
+
+/** "1 / span 4" → "3 / span 4": the same place counted from the right. */
+function mirror(column: string): string {
+    const [start, span] = column.split(' / span ').map(Number);
+    const width = span || 1;
+
+    return `${7 - (start + width - 1)} / span ${width}`;
+}
+
+/**
+ * The slots for a block of n stories in layout (0–2): the design system's
+ * for seven, else an arrangement without holes, mirrored in layout 1 like
+ * its block of seven (the feature on the right).
+ */
+export function mosaicSlots(n: number, layout: number): Slot[] {
+    const full = MOSAIC_LAYOUTS[layout] ?? MOSAIC_LAYOUTS[0];
+    if (n >= full.length) {
+        return full as Slot[];
+    }
+    if (n <= 0) {
+        return [];
+    }
+    if (layout === 2 && PARTIAL_HALF[n]) {
+        return PARTIAL_HALF[n];
+    }
+    const slots = PARTIAL[n];
+
+    return layout === 1 ? slots.map(([variant, column, row]) => [variant, mirror(column), row]) : slots;
+}
+
 interface MosaicProps {
     /** Up to seven stories, best first: the first gets the biggest tile. */
     stories: StreamStory[];
@@ -209,15 +299,19 @@ interface MosaicProps {
 
 /**
  * The design system's Mosaic for stream stories: one block of seven in one
- * of the three layouts. In the one-column layout of narrow screens a side
- * tile puts its picture above the text (app-tile--side, in CSS).
+ * of the three layouts, or, for fewer stories, an arrangement that fills
+ * its rows (mosaicSlots). The tiles are in rank order in the DOM, so on
+ * narrow screens, where the Mosaic is one column, they read best first. In
+ * that layout a side tile puts its picture above the text (app-tile--side,
+ * in CSS).
  */
 export function StreamMosaic({ stories, layout = 0, showWhyEverywhere, tileRef, onRecommend }: MosaicProps) {
-    const slots = MOSAIC_LAYOUTS[layout] ?? MOSAIC_LAYOUTS[0];
+    const shown = stories.slice(0, MOSAIC_LAYOUTS[0].length);
+    const slots = mosaicSlots(shown.length, layout);
 
     return (
         <div className="ng-mosaic">
-            {stories.slice(0, slots.length).map((story, i) => (
+            {shown.map((story, i) => (
                 <StreamTile
                     key={story.id}
                     story={story}

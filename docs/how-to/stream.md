@@ -71,6 +71,7 @@ The taste update after a vote runs on the `reading` queue, ahead of ingest and s
 ## Tiles
 
 - Type and label chips show only when an LLM scorer gave them, or the scorer was at least 0.8 sure of that label (`domain.LabelConfidenceMin`). Laya's labels are usually that sure, so this mostly hides its rare unsure ones.
+- **Mosaic blocks.** One block per page of seven, cycling the design system's three layouts. A block of fewer stories (the last page, Saved) gets an arrangement of its own that fills whole rows (`mosaicSlots` in `StreamTile.tsx`; why: `docs/planning/design-changes.md`), so no block leaves a hole. Tiles are in rank order in the DOM, best story first and biggest. `/dev/mosaic` (local only) shows every block size in each layout; `make mosaic-check` (app running, `npm run build` first) measures them at 390, 768, 1280, 1440 and 1920 px and fails on an empty area over 24 × 24 px or tiles out of rank order.
 - On phones (below 720 px, the design system's own breakpoint) the Mosaic is one column; a side tile then puts its picture on top. That is CSS (`app-tile--side` in `resources/css/components.css`), so the first render is already right. The side nav folds behind a Menu button at the same width.
 
 ## Summaries and translations

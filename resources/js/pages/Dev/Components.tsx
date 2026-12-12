@@ -1278,6 +1278,10 @@ export default function Components() {
                     <Sample name="StreamMosaic" column>
                         <StreamMosaic stories={streamStories} layout={0} />
                     </Sample>
+                    <Sample name="StreamMosaic with fewer than seven (mosaicSlots; every size: /dev/mosaic)" column>
+                        <StreamMosaic stories={streamStories.slice(0, 4)} layout={1} />
+                        <StreamMosaic stories={streamStories.slice(0, 3)} layout={2} />
+                    </Sample>
                     <Sample name="StreamGrid (paid)" column>
                         <StreamGrid stories={streamStories.slice(0, 6)} />
                     </Sample>

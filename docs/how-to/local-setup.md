@@ -95,7 +95,7 @@ The load check (`go run ./cmd/loadcheck`) seeds a production-sized database and 
 
 ## Component library
 
-`make components` builds the frontend, starts the web server and prints the URL of `/dev/components`: every design system component and every one of our own (`resources/js/components/`) with a few variants. The page exists only with `APP_ENV=local`. With `make dev` running, open http://127.0.0.1:8000/dev/components instead; it reloads on changes. Add every new component there.
+`make components` builds the frontend, starts the web server and prints the URL of `/dev/components`: every design system component and every one of our own (`resources/js/components/`) with a few variants. The page exists only with `APP_ENV=local`. With `make dev` running, open http://127.0.0.1:8000/dev/components instead; it reloads on changes. Add every new component there. `/dev/mosaic` shows every Mosaic block size in each layout; `make mosaic-check` measures it for holes (`docs/how-to/stream.md`, "Tiles").
 
 ## Checks
 

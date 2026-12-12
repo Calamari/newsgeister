@@ -61,3 +61,9 @@ Treat the list below as things to consider while implementing, not a finished sp
 - Checkboxes **"Show friends which stories I liked"** and **"Let friends add sources from my list"** → remove.
 - Plan box: "You are on Free: public feed, with ads later on" and "Private adds a hidden feed…" → rewrite for: free = ads later, recommendations always public; paid = no ads, recipients-only recommendations, combined friends' feed, presentation styles, Morning PDF. Button "Go private · price" → "Upgrade · price".
 - New: email preferences for invites/recommendation notifications, and a blocked-users list.
+
+## Mosaic blocks of fewer than seven stories (follow-up, 2026-12-12)
+
+Not a privacy change: a layout gap. The design system's Mosaic places seven tiles on fixed slots; a block with fewer stories (the stream's last page, Saved, a page whose item went away) leaves those slots empty, which shows as holes of up to a third of the grid. `StreamMosaic` (`resources/js/components/StreamTile.tsx`, `mosaicSlots`) keeps the design system's layouts for seven and uses its own arrangements of the same tile sizes for one to six, filling whole rows, best story first; layout 1 mirrors them as its seven-block does, layout 2 keeps its half-width feature where it fits. The design system's files are unchanged. Proposed addition to `components/Mosaic/README.md`, for the design system's owner:
+
+> - A block of fewer than seven stories must not use the seven-story slots, which leave holes. Fill whole rows instead: one story as a full-width feature; two as feature (4 columns) and tall (2); three as a feature over two rows beside a tall and a small; more by adding rows of feature-and-tall, side-and-text or three 2-column tiles. Keep the tiles in match order and no tile bigger than the one before.
