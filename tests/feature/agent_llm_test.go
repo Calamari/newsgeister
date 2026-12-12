@@ -375,3 +375,26 @@ func TestAFailedReplyJobEndsWithANotice(t *testing.T) {
 		t.Errorf("conversation %+v", c)
 	}
 }
+
+func TestAgentRepliesAreShownAsPlainText(t *testing.T) {
+	claude := newFakeClaude(t, reply(claudeMessage("end_turn", textBlock("## Options\n**Two ways** to turn it down, __both__ below."))))
+	client := tests.New(t, claude.env())
+	user := client.Create(factories.User)
+	reader := client.ActingAs(&user)
+
+	reader.From("/agent").PostJSON("/agent/messages", map[string]any{"text": "Less crypto"}).AssertRedirectContains("/agent?conversation=")
+
+	c := latestConversation(t, client, reader, user.ID)
+	if want := "Options\nTwo ways to turn it down, both below."; c.Messages[1].Body != want {
+		t.Errorf("reply = %q, want %q", c.Messages[1].Body, want)
+	}
+	client.AssertDatabaseHas("agent_messages", db.Values{"role": "agent", "body": "Options\nTwo ways to turn it down, both below."})
+	var request struct {
+		System []struct {
+			CacheControl *struct{} `json:"cache_control"`
+		} `json:"system"`
+	}
+	if err := json.Unmarshal([]byte(claude.requests[0]), &request); err != nil || len(request.System) != 1 || request.System[0].CacheControl == nil {
+		t.Errorf("the system prompt has no cache breakpoint (%v): %.300s", err, claude.requests[0])
+	}
+}
