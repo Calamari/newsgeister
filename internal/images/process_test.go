@@ -83,6 +83,9 @@ func TestANarrowPictureIsNotScaledUp(t *testing.T) {
 	if got := p.Widths(); len(got) != 2 || got[0] != 480 || got[1] != 600 {
 		t.Errorf("widths %v, want 480 and its own 600", got)
 	}
+	if p.Variants[0].Slot != 480 || p.Variants[1].Slot != 960 {
+		t.Errorf("the 600 px variant is stored as %d, want in the 960 slot", p.Variants[1].Slot)
+	}
 	p, err = Process(context.Background(), encoded(t, "png", picture(560, 400)), DefaultLimits())
 	if got := p.Widths(); err != nil || len(got) != 1 || got[0] != 480 {
 		t.Errorf("a 560 px picture: widths %v, %v, want 480 only", got, err)
@@ -227,12 +230,21 @@ func TestNamesAndPaths(t *testing.T) {
 	if p, ok := PathOf(key + "-480.webp"); !ok || p != "images/ab/"+key+"-480.webp" {
 		t.Errorf("PathOf = %q, %v", p, ok)
 	}
-	for _, bad := range []string{"../etc/passwd", key + "-480.jpg", key + ".webp", strings.ToUpper(key) + "-480.webp", key + "-480.webp/x"} {
+	for _, bad := range []string{"../etc/passwd", key + "-480.jpg", key + ".webp", strings.ToUpper(key) + "-480.webp", key + "-480.webp/x",
+		key + "-0960.webp", key + "-0480.webp", key + "-481.webp", key + "-600.webp", key + "-96.webp"} {
 		if _, ok := PathOf(bad); ok {
 			t.Errorf("PathOf(%q) took it", bad)
 		}
 	}
 	if URL(key, 960) != "/img/"+key+"-960.webp" {
 		t.Error(URL(key, 960))
+	}
+	if k, ok := KeyOf(Path(key, 960)); !ok || k != key {
+		t.Errorf("KeyOf = %q, %v", k, ok)
+	}
+	for _, bad := range []string{"images/cd/" + key + "-960.webp", "images/ab/" + key + "-600.webp", "raw/" + key + "-480.webp", key + "-480.webp"} {
+		if _, ok := KeyOf(bad); ok {
+			t.Errorf("KeyOf(%q) took it", bad)
+		}
 	}
 }

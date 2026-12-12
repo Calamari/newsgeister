@@ -32,10 +32,10 @@ func TestTDMReservationsAreReadAsTDMRepSays(t *testing.T) {
 
 	// Later techniques supersede earlier ones; an unset value doesn't reset.
 	file := TDM{Reserved: true, Set: true}
-	if got := file.override(TDM{}); !got.Reserved {
+	if got := file.Override(TDM{}); !got.Reserved {
 		t.Error("an absent header reset the file's reservation")
 	}
-	if got := file.override(TDM{Set: true}); got.Reserved {
+	if got := file.Override(TDM{Set: true}); got.Reserved {
 		t.Error("a header saying 0 didn't supersede the file")
 	}
 }

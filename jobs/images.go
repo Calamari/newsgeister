@@ -30,7 +30,8 @@ type FetchItemImage struct {
 func (FetchItemImage) JobName() string { return "items.image" }
 
 // JobOptions: three tries for a network or server error, then the
-// generated cover stays. Releases for a busy host don't count.
+// generated cover stays. Releases for a busy host or busy decoders don't
+// count.
 func (FetchItemImage) JobOptions() queue.Options {
 	return queue.Options{
 		Queue:     QueueImages,
@@ -44,8 +45,13 @@ func (FetchItemImage) JobOptions() queue.Options {
 func (j FetchItemImage) Handle(ctx context.Context) error {
 	err := services.From(ctx).Images.Fetch(ctx, j.ItemID)
 	var busy *ingest.BusyError
-	if errors.As(err, &busy) {
+	switch {
+	case errors.As(err, &busy):
 		return queue.Release(busy.RetryAfter + rand.N(time.Minute))
+	case errors.Is(err, images.ErrBusy):
+		// Every decoder of this worker is taken (a slow picture holds
+		// its slot to the end): another worker or a later turn.
+		return queue.Release(30*time.Second + rand.N(time.Minute))
 	}
 
 	return err

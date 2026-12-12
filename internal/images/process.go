@@ -18,6 +18,7 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"net/http"
 	"time"
 
@@ -33,42 +34,68 @@ var (
 	ErrPixels   = errors.New("picture has too many pixels")
 	ErrDecode   = errors.New("picture can't be decoded")
 	ErrTimeout  = errors.New("decoding the picture took too long")
+	// ErrBusy: every decode slot stayed taken while the picture waited;
+	// another try later will do.
+	ErrBusy = errors.New("all picture decoders are busy")
 )
+
+// Slots are the sizes a picture is stored in, by the name of its file
+// (-480.webp, -960.webp): the 480 file is at most 480 px wide, the 960
+// file at most 960. The stream's widest tile (the feature at 1920 px) is
+// about 1,250 CSS px, a phone tile about 400.
+var Slots = [2]int{480, 960}
 
 // Limits are what a picture may be.
 type Limits struct {
 	// MaxPixels bounds width × height before anything is decoded, against
 	// decompression bombs: a small file can declare a huge picture.
 	MaxPixels int
+	// MaxDensePixels is the stricter bound for progressive and CMYK/YCCK
+	// JPEGs, whose decoder keeps 4 bytes per sample of coefficients (12 a
+	// pixel at 4:4:4) or converts to CMYK besides; their memory then
+	// stays near an ordinary picture's at MaxPixels.
+	MaxDensePixels int
+	// MaxScans bounds a JPEG's scans. Each progressive scan is a pass
+	// over every coefficient (about 45 ms at 32 MP), and a file may repeat
+	// them without limit; real progressive JPEGs have about 10.
+	MaxScans int
+	// MaxMemory bounds the estimated working memory of one picture
+	// (shape.estimate), whatever the format.
+	MaxMemory int64
 	// MinWidth and MinHeight: anything smaller is an icon, a logo or a
 	// tracking pixel, not a cover.
 	MinWidth, MinHeight int
-	// Widths are the widths stored, smallest first; a picture narrower
-	// than one isn't scaled up.
-	Widths []int
 	// Quality is the WebP quality (0–100).
 	Quality int
 	// DecodeTimeout bounds decoding, scaling and encoding together.
 	DecodeTimeout time.Duration
+	// SlotWait is how long a picture waits for a decode slot before
+	// Process gives up with ErrBusy.
+	SlotWait time.Duration
 }
 
-// DefaultLimits suit the stream's tiles: the widest (the feature tile at
-// 1920 px) is about 1,250 CSS px, a phone tile about 400.
+// DefaultLimits suit the stream's tiles. With them no accepted picture
+// takes more than MaxMemory (192 MiB) while it is processed (measured in
+// the follow-up's result file).
 func DefaultLimits() Limits {
 	return Limits{
-		MaxPixels:     32_000_000,
-		MinWidth:      200,
-		MinHeight:     100,
-		Widths:        []int{480, 960},
-		Quality:       75,
-		DecodeTimeout: 15 * time.Second,
+		MaxPixels:      16_000_000,
+		MaxDensePixels: 10_000_000,
+		MaxScans:       64,
+		MaxMemory:      192 << 20,
+		MinWidth:       200,
+		MinHeight:      100,
+		Quality:        75,
+		DecodeTimeout:  15 * time.Second,
+		SlotWait:       10 * time.Second,
 	}
 }
 
-// Variant is one stored size of a picture.
+// Variant is one stored size of a picture: Slot names its file, Width
+// and Height are its real size (at most the slot's width).
 type Variant struct {
-	Width, Height int
-	Data          []byte
+	Slot, Width, Height int
+	Data                []byte
 }
 
 // Picture is a processed picture: its key (a hash of the largest
@@ -92,7 +119,7 @@ func (p Picture) Bytes() int {
 	return n
 }
 
-// Widths are the widths of the picture's variants.
+// Widths are the real widths of the picture's variants, in slot order.
 func (p Picture) Widths() []int {
 	widths := make([]int, len(p.Variants))
 	for i, v := range p.Variants {
@@ -103,12 +130,8 @@ func (p Picture) Widths() []int {
 }
 
 type format struct {
-	config func([]byte) (image.Config, error)
-	decode func([]byte) (image.Image, error)
-}
-
-func reader[T any](f func(r *bytes.Reader) (T, error)) func([]byte) (T, error) {
-	return func(b []byte) (T, error) { return f(bytes.NewReader(b)) }
+	config func(io.Reader) (image.Config, error)
+	decode func(io.Reader) (image.Image, error)
 }
 
 // formats are the pictures we read, by the media type their first bytes
@@ -116,14 +139,10 @@ func reader[T any](f func(r *bytes.Reader) (T, error)) func([]byte) (T, error) {
 // gives its first frame; AVIF is left out (its only Go decoder would add
 // about 7 MB to the binary, and no source of ours sends it to us).
 var formats = map[string]format{
-	"image/jpeg": {reader(func(r *bytes.Reader) (image.Config, error) { return jpeg.DecodeConfig(r) }),
-		reader(func(r *bytes.Reader) (image.Image, error) { return jpeg.Decode(r) })},
-	"image/png": {reader(func(r *bytes.Reader) (image.Config, error) { return png.DecodeConfig(r) }),
-		reader(func(r *bytes.Reader) (image.Image, error) { return png.Decode(r) })},
-	"image/gif": {reader(func(r *bytes.Reader) (image.Config, error) { return gif.DecodeConfig(r) }),
-		reader(func(r *bytes.Reader) (image.Image, error) { return gif.Decode(r) })},
-	"image/webp": {reader(func(r *bytes.Reader) (image.Config, error) { return xwebp.DecodeConfig(r) }),
-		reader(func(r *bytes.Reader) (image.Image, error) { return xwebp.Decode(r) })},
+	"image/jpeg": {jpeg.DecodeConfig, jpeg.Decode},
+	"image/png":  {png.DecodeConfig, png.Decode},
+	"image/gif":  {gif.DecodeConfig, gif.Decode},
+	"image/webp": {xwebp.DecodeConfig, xwebp.Decode},
 }
 
 // Sniff is the media type of a picture's bytes, as Process reads it.
@@ -131,33 +150,50 @@ func Sniff(data []byte) string {
 	return http.DetectContentType(data)
 }
 
-// Process checks, decodes, crops, scales and encodes a picture. Only
-// pixels make it through: EXIF (GPS included), ICC profiles, comments and
-// XMP stay behind, as the encoder only ever sees the decoded image.
+// Processor checks, decodes, crops, scales and encodes pictures, at most
+// as many at a time as it has slots. A decode holds its slot until it has
+// really ended, also when Process has long returned ErrTimeout: so the
+// decodes in flight never outnumber the slots, and their memory adds up
+// to at most slots × Limits.MaxMemory.
+type Processor struct {
+	Limits Limits
+	slots  chan struct{}
+}
+
+// NewProcessor returns a processor with n decode slots.
+func NewProcessor(limits Limits, n int) *Processor {
+	return &Processor{Limits: limits, slots: make(chan struct{}, max(n, 1))}
+}
+
+// InFlight is the number of decodes running, timed-out ones included.
+func (p *Processor) InFlight() int {
+	return len(p.slots)
+}
+
+// Process processes one picture on a processor of its own (one slot).
 func Process(ctx context.Context, data []byte, limits Limits) (Picture, error) {
-	kind := Sniff(data)
-	f, ok := formats[kind]
-	if !ok {
-		return Picture{}, fmt.Errorf("%w (%s)", ErrType, kind)
-	}
-	cfg, err := f.config(data)
+	return NewProcessor(limits, 1).Process(ctx, data)
+}
+
+// Process checks the picture's headers, waits for a decode slot and
+// processes it. Only pixels make it through: EXIF (GPS included), ICC
+// profiles, comments and XMP stay behind, as the encoder only ever sees
+// the decoded image.
+func (p *Processor) Process(ctx context.Context, data []byte) (Picture, error) {
+	limits := p.Limits
+	kind, f, orientation, w, h, err := check(data, limits)
 	if err != nil {
-		return Picture{}, fmt.Errorf("%w: %w", ErrDecode, err)
+		return Picture{}, err
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > limits.MaxPixels ||
-		cfg.Width > 1<<15 || cfg.Height > 1<<15 {
-		return Picture{}, fmt.Errorf("%w (%d×%d)", ErrPixels, cfg.Width, cfg.Height)
-	}
-	orientation := 1
-	if kind == "image/jpeg" {
-		orientation = jpegOrientation(data)
-	}
-	w, h := cfg.Width, cfg.Height
-	if orientation >= 5 {
-		w, h = h, w
-	}
-	if w < limits.MinWidth || h < limits.MinHeight {
-		return Picture{}, fmt.Errorf("%w (%d×%d)", ErrTooSmall, w, h)
+
+	wait := time.NewTimer(limits.SlotWait)
+	defer wait.Stop()
+	select {
+	case p.slots <- struct{}{}:
+	case <-wait.C:
+		return Picture{}, ErrBusy
+	case <-ctx.Done():
+		return Picture{}, ctx.Err()
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, limits.DecodeTimeout)
@@ -167,10 +203,11 @@ func Process(ctx context.Context, data []byte, limits Limits) (Picture, error) {
 		err     error
 	}
 	done := make(chan result, 1)
-	// Decoding can't be interrupted; a picture past the timeout finishes
-	// in the background within the pixel limit and is dropped.
 	go func() {
-		picture, err := encode(f, data, orientation, limits)
+		// The slot is the decode's, not the caller's: it is given back
+		// only when the work has stopped.
+		defer func() { <-p.slots }()
+		picture, err := encode(ctx, f, data, orientation, limits)
 		done <- result{picture, err}
 	}()
 	select {
@@ -178,6 +215,9 @@ func Process(ctx context.Context, data []byte, limits Limits) (Picture, error) {
 		r.picture.Source, r.picture.Width, r.picture.Height = kind, w, h
 		return r.picture, r.err
 	case <-ctx.Done():
+		// The cancelled context stops the decoder at its next read of
+		// the data and the work between steps; what can't be cut short
+		// (one scan, one encode) ends on its own, still in its slot.
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return Picture{}, ErrTimeout
 		}
@@ -185,29 +225,91 @@ func Process(ctx context.Context, data []byte, limits Limits) (Picture, error) {
 	}
 }
 
-func encode(f format, data []byte, orientation int, limits Limits) (Picture, error) {
-	img, err := f.decode(data)
+// check reads everything that can be known without decoding: the type,
+// the size, the orientation, and the shape (scans, mode, memory), and
+// refuses what is over the limits.
+func check(data []byte, limits Limits) (kind string, f format, orientation, w, h int, err error) {
+	kind = Sniff(data)
+	f, ok := formats[kind]
+	if !ok {
+		return kind, f, 0, 0, 0, fmt.Errorf("%w (%s)", ErrType, kind)
+	}
+	cfg, err := f.config(bytes.NewReader(data))
+	if err != nil {
+		return kind, f, 0, 0, 0, fmt.Errorf("%w: %w", ErrDecode, err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > limits.MaxPixels ||
+		cfg.Width > 1<<15 || cfg.Height > 1<<15 {
+		return kind, f, 0, 0, 0, fmt.Errorf("%w (%d×%d)", ErrPixels, cfg.Width, cfg.Height)
+	}
+	s, err := inspect(kind, data, cfg.Width, cfg.Height, limits.MaxScans)
+	if err != nil {
+		return kind, f, 0, 0, 0, err
+	}
+	if s.dense && cfg.Width*cfg.Height > limits.MaxDensePixels {
+		return kind, f, 0, 0, 0, fmt.Errorf("%w (%d×%d, progressive or CMYK)", ErrPixels, cfg.Width, cfg.Height)
+	}
+	if need := s.estimate(len(data)); need > limits.MaxMemory {
+		return kind, f, 0, 0, 0, fmt.Errorf("%w (about %d MB)", ErrMemory, need>>20)
+	}
+	orientation = 1
+	if kind == "image/jpeg" {
+		orientation = jpegOrientation(data)
+	}
+	w, h = cfg.Width, cfg.Height
+	if orientation >= 5 {
+		w, h = h, w
+	}
+	if w < limits.MinWidth || h < limits.MinHeight {
+		return kind, f, 0, 0, 0, fmt.Errorf("%w (%d×%d)", ErrTooSmall, w, h)
+	}
+
+	return kind, f, orientation, w, h, nil
+}
+
+// ctxReader stops a decoder once ctx is done: its next read fails.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(b []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+
+	return c.r.Read(b)
+}
+
+func encode(ctx context.Context, f format, data []byte, orientation int, limits Limits) (Picture, error) {
+	img, err := f.decode(ctxReader{ctx, bytes.NewReader(data)})
+	if ctx.Err() != nil {
+		return Picture{}, ErrTimeout
+	}
 	if err != nil {
 		return Picture{}, fmt.Errorf("%w: %w", ErrDecode, err)
 	}
 	if orientation > 1 {
 		// Turning reads every pixel one by one: do it on a picture
 		// already shrunk near the largest width.
-		img = orient(shrink(img, 2*limits.Widths[len(limits.Widths)-1]), orientation)
+		img = orient(shrink(img, 2*Slots[len(Slots)-1]), orientation)
 	}
 	img = crop(img)
 	b := img.Bounds()
-
 	var picture Picture
-	for _, width := range widths(b.Dx(), limits) {
-		height := max(1, (b.Dy()*width+b.Dx()/2)/b.Dx())
-		dst := image.NewRGBA(image.Rect(0, 0, width, height))
+	for _, v := range variants(b.Dx()) {
+		if ctx.Err() != nil {
+			return Picture{}, ErrTimeout
+		}
+		height := max(1, (b.Dy()*v.Width+b.Dx()/2)/b.Dx())
+		dst := image.NewRGBA(image.Rect(0, 0, v.Width, height))
 		scale(dst, img)
 		var buf bytes.Buffer
 		if err := webp.Encode(&buf, dst, webp.Options{Quality: limits.Quality}); err != nil {
 			return Picture{}, fmt.Errorf("encode: %w", err)
 		}
-		picture.Variants = append(picture.Variants, Variant{Width: width, Height: height, Data: buf.Bytes()})
+		v.Height, v.Data = height, buf.Bytes()
+		picture.Variants = append(picture.Variants, v)
 	}
 	sum := sha256.Sum256(picture.Variants[len(picture.Variants)-1].Data)
 	picture.Key = hex.EncodeToString(sum[:16])
@@ -215,23 +317,15 @@ func encode(f format, data []byte, orientation int, limits Limits) (Picture, err
 	return picture, nil
 }
 
-// widths are the widths to store for a picture width px wide: each of
-// limits.Widths it reaches, or its own width when it reaches none. A
-// picture between two of them also keeps its own width when that is at
-// least a quarter wider than the last reached (a 900 px picture gets 480
-// and 900), so a wide tile on a sharp screen isn't left with the smaller.
-func widths(width int, limits Limits) []int {
-	var out []int
-	for _, w := range limits.Widths {
-		if w <= width {
-			out = append(out, w)
-		}
-	}
-	switch {
-	case len(out) == 0:
-		out = []int{width}
-	case len(out) < len(limits.Widths) && width*4 >= out[len(out)-1]*5:
-		out = append(out, width)
+// variants are the slots a picture width px wide is stored in, with
+// their widths: the 480 slot always, at most 480 wide (never scaled up);
+// the 960 slot when the picture is at least a quarter wider than 480, at
+// its own width up to 960 (a 900 px picture gets 480 and 900), so a wide
+// tile on a sharp screen isn't left with the smaller.
+func variants(width int) []Variant {
+	out := []Variant{{Slot: Slots[0], Width: min(width, Slots[0])}}
+	if width*4 >= Slots[0]*5 {
+		out = append(out, Variant{Slot: Slots[1], Width: min(width, Slots[1])})
 	}
 
 	return out

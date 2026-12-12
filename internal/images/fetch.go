@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"code.dny.dev/ssrf"
@@ -43,11 +45,24 @@ type Stored struct {
 	Took time.Duration
 }
 
+// Failure is an earlier try at a picture URL that failed for a reason
+// of the picture's own (Cached), which another try would meet again.
+type Failure struct {
+	Status, Reason, Message string
+	// CheckedAt is when the picture itself was fetched and checked.
+	CheckedAt time.Time
+}
+
 // Store keeps the pictures' records.
 type Store interface {
 	ImageCandidate(ctx context.Context, itemID int64) (Candidate, error)
+	// LastFailure is the latest failure of sourceURL, of one of the
+	// reasons given, checked since since; ok is false without one.
+	LastFailure(ctx context.Context, sourceURL string, reasons []string, since time.Time) (Failure, bool, error)
+	// LockImage holds picture key's lock until ctx's transaction ends.
+	LockImage(ctx context.Context, key string) error
 	SaveImage(ctx context.Context, stored Stored) error
-	FailImage(ctx context.Context, itemID int64, sourceURL, status, reason, message string) error
+	FailImage(ctx context.Context, itemID int64, sourceURL string, failure Failure) error
 }
 
 // Disk is where the variants go (the IMAGES_DISK storage disk).
@@ -57,25 +72,32 @@ type Disk interface {
 
 // Fetcher fetches an item's picture and stores it ready to serve.
 type Fetcher struct {
-	Client *ingest.Client
-	Store  Store
-	Disk   Disk
-	Limits Limits
+	Client    *ingest.Client
+	Store     Store
+	Disk      Disk
+	Processor *Processor
+	// Transaction runs fn in a database transaction: the picture's lock
+	// is held while its files are written and its record saved.
+	Transaction func(ctx context.Context, fn func(ctx context.Context) error) error
 	// MaxBytes is the most a picture's download may be.
 	MaxBytes int64
 	// MaxWait is how long to wait for a busy host before giving the job
 	// back (ingest.BusyError), as for articles.
 	MaxWait time.Duration
-	// slots lets one picture at a time be decoded in a process: a picture
-	// at the pixel limit takes about 128 MB while it is decoded.
-	slots chan struct{}
+	// FailureTTL is how long a picture URL that failed for a reason of
+	// its own (Cached) isn't fetched again, for any item.
+	FailureTTL time.Duration
+	// Now is the clock for FailureTTL.
+	Now func(ctx context.Context) time.Time
 }
 
-// NewFetcher returns a fetcher that decodes one picture at a time.
-func NewFetcher(client *ingest.Client, store Store, disk Disk, limits Limits, maxBytes int64, maxWait time.Duration) *Fetcher {
-	return &Fetcher{Client: client, Store: store, Disk: disk, Limits: limits, MaxBytes: maxBytes, MaxWait: maxWait,
-		slots: make(chan struct{}, 1)}
-}
+// FailureTTL is how long a picture URL's failure is kept by default: a
+// week, so that a picture the site has since fixed gets another try.
+const FailureTTL = 7 * 24 * time.Hour
+
+// Cached are the reasons a failure is kept by its URL for FailureTTL:
+// those of the picture itself, not of the network or the host.
+var Cached = []string{"type", "size", "small", "pixels", "scans", "memory", "decode", "timeout", "picture_tdm"}
 
 // accept asks for the formats we read. AVIF isn't among them: some CDNs
 // (zdfheute's) answer a browser's Accept with AVIF, and would answer ours
@@ -84,11 +106,13 @@ const accept = "image/webp,image/png,image/jpeg,image/gif;q=0.9,*/*;q=0.1"
 
 // Fetch fetches, processes and stores item id's picture. An item without
 // a picture URL, of a source whose pictures are off, with a TDM
-// reservation, or whose picture is stored already is left alone or
-// skipped. A picture that can't be used is recorded as failed with its
-// reason, and Fetch returns nil: the tile shows its generated cover.
-// Errors that another try may fix (the network, a server error, a busy
-// host) are returned for the queue to retry.
+// reservation on the article or the picture, or whose picture is stored
+// already is left alone or skipped. A picture that can't be used is
+// recorded as failed with its reason, and Fetch returns nil: the tile
+// shows its generated cover. A URL that failed for a reason of the
+// picture's own within FailureTTL isn't fetched again. Errors that
+// another try may fix (the network, a server error, a busy host, busy
+// decoders) are returned for the queue to retry.
 func (f *Fetcher) Fetch(ctx context.Context, id int64) error {
 	c, err := f.Store.ImageCandidate(ctx, id)
 	if errors.Is(err, ingest.ErrNotFound) {
@@ -97,15 +121,33 @@ func (f *Fetcher) Fetch(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
+	now := f.Now(ctx)
+	skip := func(reason, message string) error {
+		return f.Store.FailImage(ctx, id, c.ImageURL, Failure{Status: StatusSkipped, Reason: reason, Message: message, CheckedAt: now})
+	}
 	switch {
 	case c.ImageURL == "" || c.Status == StatusReady:
 		return nil
 	case !c.ShowImages:
-		return f.Store.FailImage(ctx, id, c.ImageURL, StatusSkipped, "off", "the source's pictures are off")
+		return skip("off", "the source's pictures are off")
 	case c.TDMReserved:
-		return f.Store.FailImage(ctx, id, c.ImageURL, StatusSkipped, "tdm", "the article reserves text and data mining")
+		return skip("tdm", "the article reserves text and data mining")
+	}
+	if failure, ok, err := f.Store.LastFailure(ctx, c.ImageURL, Cached, now.Add(-f.FailureTTL)); err != nil {
+		return err
+	} else if ok {
+		return f.Store.FailImage(ctx, id, c.ImageURL, failure)
 	}
 
+	// The picture's own reservation: its origin's tdmrep.json, then its
+	// response's headers (TDMRep), as for articles.
+	tdm, err := f.Client.TDMFile(ctx, c.ImageURL, f.MaxWait)
+	if err != nil && !ingest.IsPermanent(err) {
+		return err
+	}
+	if tdm.Reserved {
+		return skip("picture_tdm", "the picture's site reserves text and data mining")
+	}
 	header := http.Header{}
 	header.Set("Accept", accept)
 	res, err := f.Client.GetUpTo(ctx, c.ImageURL, header, f.MaxWait, f.MaxBytes)
@@ -115,49 +157,61 @@ func (f *Fetcher) Fetch(ctx context.Context, id int64) error {
 		}
 		return f.Fail(ctx, id, c.ImageURL, err)
 	}
-
-	if err := f.acquire(ctx); err != nil {
-		return err
+	if origin(res.URL) != origin(mustParse(c.ImageURL)) {
+		// Redirected to another site: its file applies.
+		if tdm, err = f.Client.TDMFile(ctx, res.URL.String(), f.MaxWait); err != nil && !ingest.IsPermanent(err) {
+			return err
+		}
 	}
+	if tdm = tdm.Override(ingest.TDMFromHeader(res.Header)); tdm.Reserved {
+		return skip("picture_tdm", "the picture reserves text and data mining")
+	}
+
 	start := time.Now()
-	picture, err := Process(ctx, res.Body, f.Limits)
+	picture, err := f.Processor.Process(ctx, res.Body)
 	took := time.Since(start)
-	f.release()
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrBusy), err != nil && ctx.Err() != nil:
+		return err
+	case err != nil:
 		return f.Fail(ctx, id, c.ImageURL, err)
 	}
 
-	for _, v := range picture.Variants {
-		if err := f.Disk.Put(ctx, Path(picture.Key, v.Width), v.Data); err != nil {
-			return fmt.Errorf("store picture: %w", err)
+	// Under the picture's lock, so that the purge can't delete the files
+	// between their writing and the record that names them.
+	return f.Transaction(ctx, func(ctx context.Context) error {
+		if err := f.Store.LockImage(ctx, picture.Key); err != nil {
+			return err
 		}
-	}
+		for _, v := range picture.Variants {
+			if err := f.Disk.Put(ctx, Path(picture.Key, v.Slot), v.Data); err != nil {
+				return fmt.Errorf("store picture: %w", err)
+			}
+		}
 
-	return f.Store.SaveImage(ctx, Stored{ItemID: id, SourceURL: c.ImageURL, Picture: picture, Took: took})
+		return f.Store.SaveImage(ctx, Stored{ItemID: id, SourceURL: c.ImageURL, Picture: picture, Took: took})
+	})
 }
 
 // Fail records that item id's picture can't be used, with the reason
 // err gives.
 func (f *Fetcher) Fail(ctx context.Context, id int64, sourceURL string, err error) error {
-	return f.Store.FailImage(ctx, id, sourceURL, StatusFailed, Reason(err), err.Error())
+	return f.Store.FailImage(ctx, id, sourceURL,
+		Failure{Status: StatusFailed, Reason: Reason(err), Message: err.Error(), CheckedAt: f.Now(ctx)})
 }
 
-func (f *Fetcher) acquire(ctx context.Context) error {
-	if f.slots == nil {
-		return nil
+func origin(u *url.URL) string {
+	if u == nil {
+		return ""
 	}
-	select {
-	case f.slots <- struct{}{}:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+
+	return u.Scheme + "://" + u.Host
 }
 
-func (f *Fetcher) release() {
-	if f.slots != nil {
-		<-f.slots
-	}
+func mustParse(raw string) *url.URL {
+	u, _ := url.Parse(raw)
+
+	return u
 }
 
 // Retryable reports whether another try may fetch the picture: a busy
@@ -172,9 +226,9 @@ func Retryable(err error) bool {
 }
 
 // Reason is a short word for why a picture failed, for counting:
-// robots, http_403 (any status), type, size, small, pixels, decode,
-// timeout, address (a private or otherwise refused address), url,
-// redirects or network.
+// robots, http_403 (any status), type, size, small, pixels, scans,
+// memory, decode, timeout, busy, address (a private or otherwise refused
+// address), url, redirects or network.
 func Reason(err error) string {
 	var status *ingest.HTTPError
 	var netErr net.Error
@@ -191,6 +245,12 @@ func Reason(err error) string {
 		return "small"
 	case errors.Is(err, ErrPixels):
 		return "pixels"
+	case errors.Is(err, ErrScans):
+		return "scans"
+	case errors.Is(err, ErrMemory):
+		return "memory"
+	case errors.Is(err, ErrBusy):
+		return "busy"
 	case errors.Is(err, ErrDecode):
 		return "decode"
 	case errors.Is(err, ErrTimeout), errors.Is(err, context.DeadlineExceeded),
@@ -207,17 +267,18 @@ func Reason(err error) string {
 	}
 }
 
-// name is a stored variant's name in /img/{name}: its key and width.
-var name = regexp.MustCompile(`^([0-9a-f]{32})-([0-9]{2,4})\.webp$`)
+// name is a stored variant's name in /img/{name}: its key and slot.
+var name = regexp.MustCompile(`^([0-9a-f]{32})-(480|960)\.webp$`)
 
-// Path is where variant width of picture key lives on the disk.
-func Path(key string, width int) string {
-	return fmt.Sprintf("images/%s/%s-%d.webp", key[:2], key, width)
+// Path is where the variant in slot of picture key lives on the disk.
+func Path(key string, slot int) string {
+	return fmt.Sprintf("images/%s/%s-%d.webp", key[:2], key, slot)
 }
 
-// URL is the address the browser loads variant width of picture key from.
-func URL(key string, width int) string {
-	return fmt.Sprintf("/img/%s-%d.webp", key, width)
+// URL is the address the browser loads the variant in slot of picture key
+// from.
+func URL(key string, slot int) string {
+	return fmt.Sprintf("/img/%s-%d.webp", key, slot)
 }
 
 // PathOf is the disk path of the variant a /img/{name} names, false when
@@ -227,7 +288,25 @@ func PathOf(n string) (string, bool) {
 	if m == nil {
 		return "", false
 	}
-	width, _ := strconv.Atoi(m[2])
+	slot, _ := strconv.Atoi(m[2])
 
-	return Path(m[1], width), true
+	return Path(m[1], slot), true
+}
+
+// KeyOf is the picture key of a path under images/ on the disk (Path),
+// false for anything else.
+func KeyOf(path string) (string, bool) {
+	file := path[strings.LastIndex(path, "/")+1:]
+	m := name.FindStringSubmatch(file)
+	if m == nil || path != Path(m[1], atoi(m[2])) {
+		return "", false
+	}
+
+	return m[1], true
+}
+
+func atoi(s string) int {
+	n, _ := strconv.Atoi(s)
+
+	return n
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -628,15 +629,20 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, la
 }
 
 // pictureURLs are the src (the widest variant) and srcset of a stored
-// picture, empty without one.
+// picture, empty without one: widths are the variants' real widths, in
+// slot order (images.Slots), each file named by its slot.
 func pictureURLs(key, widths string) (string, string) {
 	if key == "" {
 		return "", ""
 	}
 	var src string
 	var set []string
-	for _, w := range splitInts(widths) {
-		src = images.URL(key, w)
+	for i, part := range strings.Split(widths, ",") {
+		w, err := strconv.Atoi(part)
+		if err != nil || i >= len(images.Slots) {
+			break
+		}
+		src = images.URL(key, images.Slots[i])
 		set = append(set, fmt.Sprintf("%s %dw", src, w))
 	}
 

@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"strconv"
 	"strings"
 	"time"
 
@@ -36,12 +35,12 @@ func (s *Store) SaveImage(ctx context.Context, st images.Stored) error {
 	}
 	_, err := s.exec(ctx, `
 		insert into item_images (item_id, source_url, status, key, widths, width, height, source_type, bytes,
-			process_ms, created_at, updated_at)
-		values ($1, $2, 'ready', $3, $4::integer[], $5, $6, $7, $8, $9, $10, $10)
+			process_ms, checked_at, created_at, updated_at)
+		values ($1, $2, 'ready', $3, $4::integer[], $5, $6, $7, $8, $9, $10, $10, $10)
 		on conflict (item_id) do update set source_url = excluded.source_url, status = 'ready', key = excluded.key,
 			widths = excluded.widths, width = excluded.width, height = excluded.height,
 			source_type = excluded.source_type, bytes = excluded.bytes, process_ms = excluded.process_ms,
-			reason = null, error = null, updated_at = excluded.updated_at`,
+			reason = null, error = null, checked_at = excluded.checked_at, updated_at = excluded.updated_at`,
 		st.ItemID, st.SourceURL, p.Key, widths, p.Width, p.Height, p.Source, p.Bytes(),
 		st.Took.Milliseconds(), s.now(ctx))
 
@@ -50,19 +49,43 @@ func (s *Store) SaveImage(ctx context.Context, st images.Stored) error {
 
 // FailImage records why an item has no picture (status failed or
 // skipped). A stored picture is never replaced by a failure.
-func (s *Store) FailImage(ctx context.Context, id int64, sourceURL, status, reason, message string) error {
+func (s *Store) FailImage(ctx context.Context, id int64, sourceURL string, f images.Failure) error {
+	message := f.Message
 	if len(message) > 500 {
-		message = message[:500]
+		message = strings.ToValidUTF8(message[:500], "")
 	}
 	_, err := s.exec(ctx, `
-		insert into item_images (item_id, source_url, status, reason, error, created_at, updated_at)
-		values ($1, $2, $3, $4, $5, $6, $6)
+		insert into item_images (item_id, source_url, status, reason, error, checked_at, created_at, updated_at)
+		values ($1, $2, $3, $4, $5, $6, $7, $7)
 		on conflict (item_id) do update set source_url = excluded.source_url, status = excluded.status,
-			reason = excluded.reason, error = excluded.error, updated_at = excluded.updated_at
+			reason = excluded.reason, error = excluded.error, checked_at = excluded.checked_at,
+			updated_at = excluded.updated_at
 		where item_images.status <> 'ready'`,
-		id, sourceURL, status, reason, message, s.now(ctx))
+		id, sourceURL, f.Status, f.Reason, message, f.CheckedAt.UTC(), s.now(ctx))
 
 	return err
+}
+
+// LastFailure is sourceURL's latest failure of one of reasons checked
+// since since, for any item.
+func (s *Store) LastFailure(ctx context.Context, sourceURL string, reasons []string, since time.Time) (images.Failure, bool, error) {
+	var f images.Failure
+	err := s.db(ctx).QueryRowContext(ctx, `
+		select status, reason, coalesce(error, ''), checked_at from item_images
+		where source_url = $1 and status <> 'ready' and reason = any($2::text[]) and checked_at >= $3
+		order by checked_at desc limit 1`,
+		sourceURL, reasons, since.UTC()).Scan(&f.Status, &f.Reason, &f.Message, &f.CheckedAt)
+	if isNoRows(err) {
+		return f, false, nil
+	}
+
+	return f, err == nil, err
+}
+
+// LockImage takes picture key's lock until the transaction ends: storing
+// a picture and deleting its files take turns.
+func (s *Store) LockImage(ctx context.Context, key string) error {
+	return s.Lock(ctx, "picture "+key, 0)
 }
 
 // ItemsWithoutImages returns up to limit items created since since that
@@ -96,66 +119,75 @@ func (s *Store) ItemsWithoutImages(ctx context.Context, since time.Time, retry b
 	return ids, rows.Err()
 }
 
-func splitInts(list string) []int {
-	var out []int
-	for part := range strings.SplitSeq(list, ",") {
-		if n, err := strconv.Atoi(part); err == nil {
-			out = append(out, n)
-		}
-	}
-
-	return out
-}
-
-// PrunedImage is a stored variant whose last record the purge deleted.
-type PrunedImage struct {
+// ExpiredImage is a picture record the purge deletes.
+type ExpiredImage struct {
+	ItemID int64
 	Key    string
-	Widths []int
 }
 
-// PruneImages deletes up to limit picture records that are past their
-// retention (created before before), of items that are gone, or of
-// sources whose pictures are off, and returns how many it deleted and the
-// pictures no record names anymore, whose files the caller deletes.
-func (s *Store) PruneImages(ctx context.Context, before time.Time, limit int) (int64, []PrunedImage, error) {
+// ExpiredImages returns up to limit picture records past their retention
+// (created before before), of items that are gone, or of sources whose
+// pictures are off.
+func (s *Store) ExpiredImages(ctx context.Context, before time.Time, limit int) ([]ExpiredImage, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		with gone as (
-			delete from item_images im
-			where im.item_id in (
-				select im2.item_id from item_images im2
-				left join items i on i.id = im2.item_id
-				left join sources s on s.id = i.source_id
-				where im2.created_at < $1 or i.id is null or not s.show_images
-				limit $2)
-			returning im.item_id, im.key, im.widths
-		)
-		select g.item_id, coalesce(g.key, ''), array_to_string(g.widths, ','),
-			g.key is not null and not exists (
-				select from item_images other where other.key = g.key and other.item_id not in (select item_id from gone))
-		from gone g`,
-		before, limit)
+		select im.item_id, coalesce(im.key, '') from item_images im
+		left join items i on i.id = im.item_id
+		left join sources s on s.id = i.source_id
+		where im.created_at < $1 or i.id is null or not s.show_images
+		order by im.item_id
+		limit $2`,
+		before.UTC(), limit)
 	if err != nil {
-		return 0, nil, err
+		return nil, err
 	}
 	defer rows.Close()
 
-	var n int64
-	seen := map[string]bool{}
-	var pruned []PrunedImage
+	var out []ExpiredImage
 	for rows.Next() {
-		var id int64
-		var key string
-		var widths string
-		var unused bool
-		if err := rows.Scan(&id, &key, &widths, &unused); err != nil {
-			return n, pruned, err
+		var e ExpiredImage
+		if err := rows.Scan(&e.ItemID, &e.Key); err != nil {
+			return nil, err
 		}
-		n++
-		if unused && !seen[key] {
-			seen[key] = true
-			pruned = append(pruned, PrunedImage{Key: key, Widths: splitInts(widths)})
-		}
+		out = append(out, e)
 	}
 
-	return n, pruned, rows.Err()
+	return out, rows.Err()
+}
+
+// ImageUsedElsewhere reports whether a record of another item than
+// itemID names picture key.
+func (s *Store) ImageUsedElsewhere(ctx context.Context, key string, itemID int64) (bool, error) {
+	var used bool
+	err := s.db(ctx).QueryRowContext(ctx,
+		`select exists (select from item_images where key = $1 and item_id <> $2)`, key, itemID).Scan(&used)
+
+	return used, err
+}
+
+// DeleteImageRecord deletes item id's picture record.
+func (s *Store) DeleteImageRecord(ctx context.Context, id int64) error {
+	_, err := s.exec(ctx, `delete from item_images where item_id = $1`, id)
+
+	return err
+}
+
+// ImageKeysInUse returns which of keys a record names.
+func (s *Store) ImageKeysInUse(ctx context.Context, keys []string) (map[string]bool, error) {
+	rows, err := s.db(ctx).QueryContext(ctx,
+		`select distinct key from item_images where key = any($1::text[])`, keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	used := map[string]bool{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		used[key] = true
+	}
+
+	return used, rows.Err()
 }

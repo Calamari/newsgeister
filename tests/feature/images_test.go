@@ -52,20 +52,28 @@ type pictureSite struct {
 	*httptest.Server
 	mu       sync.Mutex
 	seen     map[string]string
+	hits     map[string]int
 	pictures map[string]http.HandlerFunc
+	// tdmFile is the site's /.well-known/tdmrep.json, none when empty.
+	tdmFile string
 }
 
 func newPictureSite(t *testing.T, robots string, slugs ...string) *pictureSite {
 	t.Helper()
-	site := &pictureSite{seen: map[string]string{}, pictures: map[string]http.HandlerFunc{}}
+	site := &pictureSite{seen: map[string]string{}, hits: map[string]int{}, pictures: map[string]http.HandlerFunc{}}
 	site.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		site.mu.Lock()
 		site.seen[r.URL.Path] = r.Header.Get("User-Agent")
+		site.hits[r.URL.Path]++
 		handler := site.pictures[strings.TrimPrefix(r.URL.Path, "/pictures/")]
+		tdmFile := site.tdmFile
 		site.mu.Unlock()
 		switch {
 		case r.URL.Path == "/robots.txt":
 			fmt.Fprint(w, robots)
+		case r.URL.Path == "/.well-known/tdmrep.json" && tdmFile != "":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, tdmFile)
 		case r.URL.Path == "/feed.xml":
 			w.Header().Set("Content-Type", "application/rss+xml")
 			var entries strings.Builder
@@ -118,6 +126,14 @@ func (s *pictureSite) serve(slug string, h http.HandlerFunc) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pictures[slug] = h
+}
+
+// hitsOf is how many requests the site saw for path.
+func (s *pictureSite) hitsOf(path string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.hits[path]
 }
 
 func (s *pictureSite) agent(path string) (string, bool) {
