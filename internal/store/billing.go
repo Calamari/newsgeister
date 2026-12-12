@@ -914,7 +914,9 @@ type BillingPerson struct {
 	// ChargedBack is the latest period whose payment the bank took back,
 	// also an older one while later renewals are paid.
 	ChargedBack *ChargedBackPeriod `json:"chargedBack"`
-	CreatedAt   time.Time          `json:"createdAt"`
+	// Bounces: a provider reported the address as a hard bounce.
+	Bounces   bool      `json:"bounces"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // ChargedBackPeriod is a paid period whose payment was charged back.
@@ -934,7 +936,8 @@ func (s *Store) BillingPeople(ctx context.Context, prefix string, paidOnly bool,
 		select u.id, u.handle::text, `+planNow("$5")+`, u.plan_override is not null, u.plan_override_until,
 			coalesce(c.provider_customer_id, ''), coalesce(c.dashboard_url, ''), coalesce(bs.status, ''),
 			coalesce(bs.interval, ''), c.paid_until, c.past_due_since,
-			coalesce(d.n, 0), coalesce(d.failed, false), cb.period_start, cb.period_end, cb.charged_back_at, u.created_at
+			coalesce(d.n, 0), coalesce(d.failed, false), cb.period_start, cb.period_end, cb.charged_back_at,
+			exists (select 1 from email_bounces eb where eb.email_hmac = u.email_hmac and eb.kind = 'bounce'), u.created_at
 		from users u
 		left join billing_customers c on c.user_id = u.id
 		left join lateral (
@@ -963,7 +966,7 @@ func (s *Store) BillingPeople(ctx context.Context, prefix string, paidOnly bool,
 		var paidUntil, pastDue, until, cbStart, cbEnd, cbAt sql.NullTime
 		if err := rows.Scan(&p.ID, &p.Handle, &p.Plan, &p.PlanOverride, &until, &p.CustomerID, &p.DashboardURL,
 			&p.SubscriptionStatus, &p.Interval, &paidUntil, &pastDue, &p.Duplicates, &p.RefundFailed, &cbStart, &cbEnd, &cbAt,
-			&p.CreatedAt); err != nil {
+			&p.Bounces, &p.CreatedAt); err != nil {
 			return nil, err
 		}
 		if cbStart.Valid && cbEnd.Valid {

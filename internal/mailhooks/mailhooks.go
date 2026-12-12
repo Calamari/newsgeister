@@ -34,12 +34,17 @@ const (
 	Bounce Kind = "bounce"
 	// Complaint is the recipient marking the email as spam.
 	Complaint Kind = "complaint"
+	// Failed is an email the provider didn't send for a reason of its own
+	// (a quota, say): nothing about the address, so it is only logged.
+	Failed Kind = "failed"
 )
 
-// Event is one bounce or complaint, for its recipients.
+// Event is one bounce or complaint, for its recipients; a failure carries
+// the provider's reason instead.
 type Event struct {
 	Kind       Kind
 	Recipients []string
+	Reason     string
 }
 
 // Delivery is a checked webhook call: its ID (the same on every retry of
@@ -150,10 +155,15 @@ func standardHeader(provider string, header http.Header) http.Header {
 	return h
 }
 
-// parseResend reads Resend's email.bounced and email.complained:
-// {"type": "email.bounced", "created_at": …, "data": {"email_id": …,
-// "to": […], "bounce": {"type": "Permanent", "subType": …}}}. A bounce
-// that isn't Permanent changes nothing.
+// parseResend reads Resend's email.bounced, email.complained,
+// email.suppressed and email.failed: {"type": "email.bounced",
+// "created_at": …, "data": {"email_id": …, "to": […], "bounce": {"type":
+// "Permanent", "subType": …}}}. A bounce that isn't Permanent changes
+// nothing. A suppressed email (the address is on the account's
+// suppression list after an earlier bounce or complaint) counts as a hard
+// bounce; a failed one ("failed": {"reason": …}) is only logged. Resend
+// gives no recipient of its own for a bounce: "to" is documented as the
+// impacted recipients, and every one of them is taken.
 func parseResend(body []byte) ([]Event, error) {
 	var payload struct {
 		Type string `json:"type"`
@@ -162,6 +172,9 @@ func parseResend(body []byte) ([]Event, error) {
 			Bounce *struct {
 				Type string `json:"type"`
 			} `json:"bounce"`
+			Failed struct {
+				Reason string `json:"reason"`
+			} `json:"failed"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
@@ -175,6 +188,10 @@ func parseResend(body []byte) ([]Event, error) {
 		return []Event{{Kind: Bounce, Recipients: payload.Data.To}}, nil
 	case "email.complained":
 		return []Event{{Kind: Complaint, Recipients: payload.Data.To}}, nil
+	case "email.suppressed":
+		return []Event{{Kind: Bounce, Recipients: payload.Data.To}}, nil
+	case "email.failed":
+		return []Event{{Kind: Failed, Reason: payload.Data.Failed.Reason}}, nil
 	}
 
 	return nil, nil
@@ -186,12 +203,15 @@ func parseResend(body []byte) ([]Event, error) {
 // only permanent bounces as email.bounced (a temporary failure is
 // email.delivery_delayed); counts_toward_reputation false means the
 // refusal was about the sender (reputation, a blocklist), not the
-// address, so the address stays.
+// address, so the address stays. email.suppressed (the address is on
+// eusend's suppression list) counts as a hard bounce; email.failed
+// ({"reason": …}) is only logged.
 func parseEusend(body []byte) ([]Event, error) {
 	var payload struct {
 		Type                   string   `json:"type"`
 		Recipients             []string `json:"recipients"`
 		CountsTowardReputation *bool    `json:"counts_toward_reputation"`
+		Reason                 string   `json:"reason"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, fmt.Errorf("mailhooks: eusend's body isn't the JSON we expect: %w", err)
@@ -204,6 +224,10 @@ func parseEusend(body []byte) ([]Event, error) {
 		return []Event{{Kind: Bounce, Recipients: payload.Recipients}}, nil
 	case "email.complained":
 		return []Event{{Kind: Complaint, Recipients: payload.Recipients}}, nil
+	case "email.suppressed":
+		return []Event{{Kind: Bounce, Recipients: payload.Recipients}}, nil
+	case "email.failed":
+		return []Event{{Kind: Failed, Reason: payload.Reason}}, nil
 	}
 
 	return nil, nil

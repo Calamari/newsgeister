@@ -24,7 +24,8 @@ func (s *Store) PruneMailDeliveries(ctx context.Context, before time.Time) (int6
 
 // RecordBounce notes a hard bounce or a complaint ("bounce", "complaint")
 // for the address with this keyed hash. A bounce outranks a complaint: an
-// address that bounced stays bounced.
+// address that bounced stays bounced. A complaint undoes the person's
+// opt-in to the digest after an earlier one.
 func (s *Store) RecordBounce(ctx context.Context, emailHMAC []byte, kind, provider string) error {
 	if kind != "bounce" && kind != "complaint" {
 		return fmt.Errorf("store: unknown bounce kind %q", kind)
@@ -34,22 +35,49 @@ func (s *Store) RecordBounce(ctx context.Context, emailHMAC []byte, kind, provid
 		insert into email_bounces (email_hmac, kind, provider, first_at, last_at) values ($1, $2, $3, $4, $4)
 		on conflict (email_hmac) do update set
 			kind = case when email_bounces.kind = 'bounce' then 'bounce' else excluded.kind end,
-			provider = excluded.provider, last_at = excluded.last_at, events = email_bounces.events + 1`,
+			provider = excluded.provider, last_at = excluded.last_at, events = email_bounces.events + 1,
+			digest_opt_in_at = case when excluded.kind = 'complaint' then null else email_bounces.digest_opt_in_at end`,
 		emailHMAC, kind, provider, now)
 
 	return err
 }
 
 // BounceKind is "bounce" or "complaint" for an address a provider reported,
-// empty for any other.
-func (s *Store) BounceKind(ctx context.Context, emailHMAC []byte) (string, error) {
-	var kind string
-	err := s.db(ctx).QueryRowContext(ctx, `select kind from email_bounces where email_hmac = $1`, emailHMAC).Scan(&kind)
+// empty for any other; digestOptIn says the person turned the digest back
+// on after their complaint.
+func (s *Store) BounceKind(ctx context.Context, emailHMAC []byte) (kind string, digestOptIn bool, err error) {
+	err = s.db(ctx).QueryRowContext(ctx, `select kind, digest_opt_in_at is not null from email_bounces where email_hmac = $1`,
+		emailHMAC).Scan(&kind, &digestOptIn)
 	if isNoRows(err) {
-		return "", nil
+		return "", false, nil
 	}
 
-	return kind, err
+	return kind, digestOptIn, err
+}
+
+// OptInToDigest notes that the person turned the digest on themselves
+// after a complaint about their address: the digest goes to it again,
+// invites still don't. It reports whether there was a complaint to
+// override.
+func (s *Store) OptInToDigest(ctx context.Context, userID int64) (bool, error) {
+	n, err := s.exec(ctx, `
+		update email_bounces set digest_opt_in_at = $2
+		where kind = 'complaint' and digest_opt_in_at is null
+			and email_hmac = (select email_hmac from users where id = $1)`, userID, s.now(ctx).UTC())
+
+	return n > 0, err
+}
+
+// AdminReach counts the admins monitor:check emails, and how many of
+// their addresses hard-bounced.
+func (s *Store) AdminReach(ctx context.Context) (admins, bounced int, err error) {
+	err = s.db(ctx).QueryRowContext(ctx, `
+		select count(*), count(*) filter (where exists (
+			select 1 from email_bounces b where b.email_hmac = u.email_hmac and b.kind = 'bounce'))
+		from users u where u.is_admin and u.email_verified_at is not null and u.deletion_requested_at is null`).
+		Scan(&admins, &bounced)
+
+	return admins, bounced, err
 }
 
 // ClearBounce forgets a hard bounce of the address (the person says it

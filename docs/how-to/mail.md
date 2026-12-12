@@ -88,23 +88,38 @@ A failed check answers 401 and is logged without the body. A good call answers 2
 
 | Event | Digest | Invites | Account mail |
 | --- | --- | --- | --- |
-| **Hard bounce** (Resend: `email.bounced` with `bounce.type` `Permanent`; eusend: `email.bounced` unless `counts_toward_reputation` is false) | Stops (`digest.SuppressFor`, reason `bounce`) | Stop (opt-out list) | **Stops, all of it**, password resets and security notices included: they can't arrive. Settings shows "Your email bounces". |
-| **Complaint** (`email.complained`) | Stops (reason `complaint`) | Stop | Keeps going: every account email is one the person asked for at that moment, or a security or legal notice |
+| **Hard bounce** (Resend: `email.bounced` with `bounce.type` `Permanent`, or `email.suppressed`; eusend: `email.bounced` unless `counts_toward_reputation` is false, or `email.suppressed`) | Stops (`digest.SuppressFor`, reason `bounce`) | Stop (opt-out list) | Stops, except what lets the person back in: **password resets, address verification and email-change links always go out**, and so do the admins' `monitor:check` alerts. Settings shows "Your email bounces". |
+| **Complaint** (`email.complained`) | Stops (reason `complaint`) until the person turns it back on in Settings | Stop | Keeps going: every account email is one the person asked for at that moment, or a security or legal notice |
+| **Failed** (`email.failed`: the provider didn't send, a quota say) | Nothing; logged by `web` as "The mail provider couldn't send an email." with its reason | Nothing | Nothing |
 | Soft bounce, delivery, open, click | Nothing | Nothing | Nothing |
 
 - **An eusend bounce with `counts_toward_reputation: false`** is about the sender (a blocklist, our reputation), not the address, so the address stays.
-- **"Try my address again".** The Settings notice shows the address and offers it. It clears the bounce for the person's address and turns the digest back on if the bounce had stopped it. Changing the address clears it too.
+- **Which address.** Resend's `data.to` is documented as "the impacted recipient email addresses", with no per-recipient detail. Our emails each go to one person, so it is that person's address.
+- **Retries.** The provider's retry of a call does nothing (above). The queued job is one transaction that also notes the report as done (`mail_webhook_deliveries` with provider `<provider>#applied`), so a job that runs again counts nothing twice.
+- **The digest after a complaint.** Turning the digest on in Settings is the person's own opt-in: it overrides their complaint for the digest (`email_bounces.digest_opt_in_at`, logged as "A person turned the digest back on after a complaint"). Invites stay stopped. A new complaint stops the digest again.
+- **A digest the person had turned off** stays theirs: a bounce or complaint doesn't mark it, and nothing below turns it on.
+
+### Recovering an address that bounced
+
+A hard bounce can be a mailbox's bad day. Nobody is locked out by it: the password reset and the verification link still reach the address, and the answer on the page is the same whether or not it bounced. To send everything to it again:
+
+- **The person:** Settings → "Your email bounces" → "Try my address again". A new address starts clean.
+- **An admin:** `/admin/people` marks the person with "Address bounces"; "Clear bounce" clears it. The log line "An admin cleared an address's hard bounce." names the admin and the person.
+- **An operator:** `docker compose run --rm --no-deps scheduler web bounces:forget <handle>` (logged with `by=bounces:forget`).
+
+Each of them also turns the digest back on, on the schedule the person had, if the bounce had turned it off. If the address bounces again, the provider reports it and it all stops again.
+
 - **Statistics.** Each day's sends, bounces and complaints are counted in `mail_stats_daily`, without addresses. The `/admin` overview warns above a 2 % bounce rate or a 0.1 % complaint rate over 7 days (with at least 100 emails sent); `monitor:check` emails it (`docs/how-to/monitoring.md`).
 
 ### Setting up the webhook
 
 - **Resend:** Dashboard → Webhooks → Add endpoint.
   - URL: `https://APP_DOMAIN/webhooks/mail/resend`.
-  - Events: `email.bounced` and `email.complained` (others are ignored).
+  - Events: `email.bounced`, `email.complained`, `email.suppressed` and `email.failed` (others are ignored).
   - Copy the signing secret into `MAIL_RESEND_WEBHOOK_SECRET`.
 - **eusend:** Dashboard → Webhooks (or `POST /webhooks` in its API, https://eusend.dev/docs).
   - URL: `https://APP_DOMAIN/webhooks/mail/eusend`.
-  - Events: `email.bounced` and `email.complained`.
+  - Events: `email.bounced`, `email.complained`, `email.suppressed` and `email.failed`.
   - Copy the secret it shows once into `MAIL_EUSEND_WEBHOOK_SECRET`.
 
 Then deploy, and send a test event from the provider's dashboard:

@@ -62,6 +62,9 @@ type State struct {
 	Backups backups.Status
 	// Production: backups that aren't set up are a warning only there.
 	Production bool
+	// Admins counts the admins monitor:check emails, BouncedAdmins those
+	// of them whose address hard-bounced.
+	Admins, BouncedAdmins int
 }
 
 // Load reads the state the warnings need.
@@ -79,6 +82,9 @@ func Load(ctx context.Context, now time.Time) (State, error) {
 		return s, err
 	}
 	if s.Backups, err = backups.State(ctx); err != nil {
+		return s, err
+	}
+	if s.Admins, s.BouncedAdmins, err = st.AdminReach(ctx); err != nil {
 		return s, err
 	}
 
@@ -118,6 +124,14 @@ func (s State) Warnings() []Warning {
 	if c.DigestsFailed24h > 0 {
 		add("digests", [2]string{}, plural(c.DigestsFailed24h, "digest", "digests")+
 			" failed to send in the last 24 hours. The reasons are in digest_sends.error and the logs.")
+	}
+	switch {
+	case s.Admins == 0:
+		add("admins-unreachable", peoplePage, "No admin has a verified address, so monitor:check emails these warnings to nobody "+
+			"(users:make-admin).")
+	case s.BouncedAdmins == s.Admins:
+		add("admins-unreachable", peoplePage, "Every admin’s address hard-bounced, so monitor:check’s emails may not arrive. "+
+			"Clear the bounce on People (or bounces:forget) once an address works.")
 	}
 	warnings = append(warnings, s.mailWarnings()...)
 	warnings = append(warnings, s.backupWarnings()...)

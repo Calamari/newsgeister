@@ -73,7 +73,7 @@ interface Props {
     dataExport: ExportView;
     /** False for an account made with a provider: deleting it is confirmed by email. */
     hasPassword: boolean;
-    /** The mail provider reported the address as a hard bounce: nothing is sent to it. */
+    /** The mail provider reported the address as a hard bounce: only password and verification links are sent to it. */
     emailBounces: boolean;
 }
 
@@ -147,7 +147,10 @@ export default function Show({
     // Before a timezone is saved, the digest starts in this browser's.
     useEffect(() => {
         if (!form.data.digest.timezone) {
-            form.setData('digest', { ...form.data.digest, timezone: browserTimezone() || 'UTC' });
+            form.setData('digest', {
+                ...form.data.digest,
+                timezone: browserTimezone() || 'UTC',
+            });
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -468,8 +471,9 @@ function EmailBounceNotice({ email }: { email: string }) {
                 </Button>
             }
         >
-            Email to {email} comes back as undeliverable, so we stopped sending to it: no morning digest and no password
-            links. Change your address below, or once it takes email again, tell us to try again.
+            Email to {email} comes back as undeliverable, so we stopped sending to it, the morning digest included.
+            Password reset and verification links still go out. Change your address below, or once it takes email again,
+            tell us to try again.
         </NoticeBox>
     );
 }

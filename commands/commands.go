@@ -22,6 +22,7 @@ var All = []laravel.Command{
 	&RestoreTest{},
 	&RestoreBackup{},
 	&BackupKeygen{},
+	&ForgetBounce{},
 	&MonitorCheck{},
 	&Doctor{},
 }

@@ -94,7 +94,7 @@ The one list of how long NewsGeister keeps what. The purge (`privacy:prune`) rea
 
 Sessions end after `SESSION_LIFETIME` minutes without activity (config, not a constant).
 
-An address that hard-bounced or complained is kept as a keyed hash (`email_bounces`), like the opt-outs from invites, for as long as the app runs: it keeps the app from mailing an address that doesn't exist or asked not to be mailed. The person clears a bounce in Settings ("Try my address again"); the daily counts of sent, bounced and complained emails (`mail_stats_daily`) hold no address.
+An address that hard-bounced or complained is kept as a keyed hash (`email_bounces`), like the opt-outs from invites, for as long as the app runs: it keeps the app from mailing an address that doesn't exist or asked not to be mailed. The person clears a bounce in Settings ("Try my address again"), an admin on `/admin/people` ("Clear bounce"); the daily counts of sent, bounced and complained emails (`mail_stats_daily`) hold no address.
 
 ## Publishing new terms
 

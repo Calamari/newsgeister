@@ -141,9 +141,15 @@ func TestAHardBounceFromEachProviderStopsMailToTheAddress(t *testing.T) {
 			if s := digestSettings(t, client, ana.ID); s.Enabled || s.SuppressedReason != "bounce" {
 				t.Errorf("the digest after a bounce: enabled %v, reason %q", s.Enabled, s.SuppressedReason)
 			}
-			for _, mailable := range []string{"notices.Email", "auth.ResetPasswordEmail", "digest.Email", "social.InviteEmail"} {
+			for _, mailable := range []string{"notices.Email", "privacy.Farewell", "digest.Email", "social.InviteEmail"} {
 				if bounces.Hold(ctx, email(mailable, "ana@example.com")) == "" {
 					t.Errorf("%s to an address that bounced goes out", mailable)
+				}
+			}
+			// What lets a person back in, and the admins' alerts, always go.
+			for _, mailable := range []string{"auth.ResetPasswordEmail", "auth.VerificationEmail", "accounts.EmailChangeLink", "monitoring.Alert"} {
+				if reason := bounces.Hold(ctx, email(mailable, "ana@example.com")); reason != "" {
+					t.Errorf("%s to an address that bounced is held: %s", mailable, reason)
 				}
 			}
 			if bounces.Hold(ctx, email("notices.Email", "bob@example.com")) != "" {
@@ -156,7 +162,9 @@ func TestAHardBounceFromEachProviderStopsMailToTheAddress(t *testing.T) {
 			if n := bounceEvents(t, client); n != 1 {
 				t.Errorf("the same call twice counted %d times", n)
 			}
-			client.AssertDatabaseCount("mail_webhook_deliveries", 1)
+			if n, err := db.SelectOne[int](ctx, `select count(*)::int from mail_webhook_deliveries where provider = $1`, provider); err != nil || n != 1 {
+				t.Errorf("deliveries taken: %d, %v", n, err)
+			}
 			// No address is stored, only its keyed hash.
 			client.AssertDatabaseMissing("email_bounces", db.Values{"provider": "ana@example.com"})
 		})

@@ -10,6 +10,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/admin"
+	"app/handlers/adminbounces"
 	"app/handlers/admincosts"
 	"app/handlers/admineval"
 	"app/handlers/adminevalentries"
@@ -310,6 +311,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Patch("/reports/{report}", adminreports.Update).Name("reports.update")
 			route.Patch("/reports/{report}/objection", adminreports.UpdateObjection).Name("reports.objection.update")
 			route.Get("/people", adminpeople.Index).Name("people.index")
+			route.Delete("/people/{user}/bounce", adminbounces.Destroy).Name("people.bounce.destroy")
 
 			// The jobs panel's actions change what workers run: throttled,
 			// and logged with the admin's handle.

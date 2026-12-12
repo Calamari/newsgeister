@@ -199,6 +199,7 @@ func TestMonitorCheckEmailsAWarningOnceAndWhenItClears(t *testing.T) {
 
 func TestTheOverviewAndTheAlertsShareTheirWarnings(t *testing.T) {
 	client := tests.New(t)
+	client.Create(factories.User.State(factories.Admin))
 	setMail(t, client, store.MailCounts{Sent: 1000, Complained: 5})
 	state, err := admin.Load(client.Context(), client.Now())
 	if err != nil {

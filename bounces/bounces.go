@@ -11,10 +11,15 @@
 //     for at that moment (a password or verification link, an email
 //     change, a data export) or a security or legal notice (someone used
 //     their address, an account deletion, a moderation decision, a
-//     receipt), and keeps going;
+//     receipt), and keeps going. Turning the digest back on in Settings
+//     is the person's own opt-in: the digest goes to them again;
 //   - a hard bounce: all of the above, and every other email to the
-//     address, password resets included, since it can't arrive. Settings
-//     tells the person their address bounces.
+//     address, except the ones that let a person back in (a password
+//     reset, an address verification, an email change link) and the
+//     admins' alerts: those always go out, so a bounce that was a
+//     mailbox's bad day never locks anyone out. Settings tells the person
+//     their address bounces; "Try my address again" there, "Clear bounce"
+//     on /admin/people or bounces:forget forgets it.
 package bounces
 
 import (
@@ -24,10 +29,12 @@ import (
 	"slices"
 	"time"
 
+	"go.laravel.com/auth"
 	"go.laravel.com/db"
 	"go.laravel.com/mail"
 	"go.laravel.com/queue"
 
+	"app/accounts"
 	"app/digest"
 	"app/internal/domain"
 	"app/internal/mailhooks"
@@ -55,8 +62,12 @@ func Receive(ctx context.Context, provider string, d mailhooks.Delivery) (fresh 
 		if err != nil || !fresh {
 			return err
 		}
-		for _, e := range d.Events {
-			job := Record{Provider: provider, Kind: string(e.Kind)}
+		for i, e := range d.Events {
+			if e.Kind == mailhooks.Failed {
+				slog.WarnContext(ctx, "The mail provider couldn't send an email.", "provider", provider, "reason", e.Reason)
+				continue
+			}
+			job := Record{Provider: provider, Kind: string(e.Kind), Event: fmt.Sprintf("%s#%d", d.ID, i)}
 			for _, address := range e.Recipients {
 				if address = domain.NormalizeEmail(address); address != "" {
 					job.Addresses = append(job.Addresses, domain.EmailHMAC(svc.Social.EmailKey, address))
@@ -80,10 +91,13 @@ func Receive(ctx context.Context, provider string, d mailhooks.Delivery) (fresh 
 	return fresh, err
 }
 
-// Record acts on one report for its addresses (keyed hashes).
+// Record acts on one report for its addresses (keyed hashes). Event names
+// the report (the delivery's id and its place in it), so a retried job
+// counts it once.
 type Record struct {
 	Provider  string   `json:"provider"`
 	Kind      string   `json:"kind"`
+	Event     string   `json:"event"`
 	Addresses [][]byte `json:"addresses"`
 }
 
@@ -93,8 +107,25 @@ func (Record) JobOptions() queue.Options {
 	return queue.Options{Queue: Queue, Tries: 5, Backoff: []time.Duration{10 * time.Second, time.Minute, 10 * time.Minute}}
 }
 
+// Handle acts on the report in one transaction, which also notes the
+// report as done: a failure leaves nothing done, and a job that runs again
+// after it went through does nothing.
 func (j Record) Handle(ctx context.Context) error {
+	return db.Transaction(ctx, func(ctx context.Context) error { return j.handle(ctx) })
+}
+
+// applied is the mail_webhook_deliveries provider under which the reports
+// a Record job acted on are noted.
+const applied = "#applied"
+
+func (j Record) handle(ctx context.Context) error {
 	st := services.From(ctx).Store
+	if j.Event != "" {
+		fresh, err := st.RecordMailDelivery(ctx, j.Provider+applied, j.Event)
+		if err != nil || !fresh {
+			return err
+		}
+	}
 	reason := "complaint"
 	if j.Kind == string(mailhooks.Bounce) {
 		reason = "bounce"
@@ -123,14 +154,18 @@ func (j Record) Handle(ctx context.Context) error {
 }
 
 // Hold says why an email must not go out to one of its recipients, empty
-// when it may: any email to an address that hard-bounced, and the digest
-// and invites to one that complained.
+// when it may: any email but the always ones to an address that
+// hard-bounced, and the digest (unless the person turned it back on) and
+// invites to one that complained.
 func Hold(ctx context.Context, email *mail.Email) string {
+	if slices.Contains(always, email.MailableName) {
+		return ""
+	}
 	st := services.From(ctx).Store
 	key := services.From(ctx).Social.EmailKey
 	for _, list := range [][]mail.Address{email.To, email.CC, email.BCC} {
 		for _, a := range list {
-			kind, err := st.BounceKind(ctx, domain.EmailHMAC(key, a.Email))
+			kind, optedIn, err := st.BounceKind(ctx, domain.EmailHMAC(key, a.Email))
 			if err != nil {
 				slog.ErrorContext(ctx, "Checking a recipient against bounces failed; the mail goes out.", "error", err)
 				continue
@@ -138,6 +173,7 @@ func Hold(ctx context.Context, email *mail.Email) string {
 			switch {
 			case kind == "bounce":
 				return "the address hard-bounced"
+			case kind == "complaint" && email.MailableName == optional[0] && optedIn:
 			case kind == "complaint" && slices.Contains(optional, email.MailableName):
 				return "the address complained about our email"
 			}
@@ -146,6 +182,20 @@ func Hold(ctx context.Context, email *mail.Email) string {
 
 	return ""
 }
+
+// always are the emails that go out even to an address that hard-bounced:
+// the ones a person needs to get back in, which they ask for at that
+// moment, and the admins' alerts (monitoring.Alert, named here since
+// monitoring sits above this package).
+var always = []string{
+	fmt.Sprintf("%T", auth.ResetPasswordEmail{}),
+	fmt.Sprintf("%T", auth.VerificationEmail{}),
+	fmt.Sprintf("%T", accounts.EmailChangeLink{}),
+	AlertMailable,
+}
+
+// AlertMailable is the name of monitor:check's email.
+const AlertMailable = "monitoring.Alert"
 
 // optional are the emails nobody asked for at that moment: they stop for
 // an address that complained.
@@ -173,17 +223,36 @@ func Sent(ctx context.Context, email *mail.Email) {
 // Bounces reports whether the address hard-bounced.
 func Bounces(ctx context.Context, address string) (bool, error) {
 	svc := services.From(ctx)
-	kind, err := svc.Store.BounceKind(ctx, domain.EmailHMAC(svc.Social.EmailKey, address))
+	kind, _, err := svc.Store.BounceKind(ctx, domain.EmailHMAC(svc.Social.EmailKey, address))
 
 	return kind == "bounce", err
 }
 
-// Forget forgets the address's hard bounce: the person says it works
-// again. The next bounce puts it back.
+// Forget forgets the address's hard bounce: the person (or an admin for
+// them) says it works again. A digest the bounce turned off comes back on.
+// The next bounce puts it all back.
 func Forget(ctx context.Context, address string) (bool, error) {
 	svc := services.From(ctx)
+	hmac := domain.EmailHMAC(svc.Social.EmailKey, address)
+	var forgot bool
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		var err error
+		if forgot, err = svc.Store.ClearBounce(ctx, hmac); err != nil || !forgot {
+			return err
+		}
+		ids, err := svc.Store.UsersByEmailHMAC(ctx, hmac)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if _, err := digest.Resume(ctx, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 
-	return svc.Store.ClearBounce(ctx, domain.EmailHMAC(svc.Social.EmailKey, address))
+	return forgot, err
 }
 
 func counts(kind string, n int) store.MailCounts {
