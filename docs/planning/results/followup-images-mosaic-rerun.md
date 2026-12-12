@@ -425,3 +425,21 @@ The independent review found one Blocker, one Major, six Minors and five nits. E
   - the load test's picture was deleted from MinIO;
   - no test rows are left in the dev database (`item_images` is empty);
   - no dev user's password was changed in this round.
+
+## Accepted by the coordinator after the fix round
+
+The independent review found one Blocker, B1: a hostile JPEG could keep a decoder running after its timeout. It also found one Major (M1, memory per picture), six Minors and five nits. All are fixed, each with a regression test.
+
+I verified the fixes myself:
+
+- `make lint` and `make test` pass (24 packages).
+- `make mosaic-check` passes at phone, tablet, 1280, 1440 and 1920 px:
+  - there are no holes;
+  - every block reads in rank order;
+  - at most 84 px of a tile is left blank.
+- I rebuilt the reviewer's hostile-input benchmark against the fixed code:
+  - every 32 MP bomb is refused in under 0.25 ms, using no heap;
+  - a typical 1200 px picture still takes about 130 ms and 35 MB.
+- I looked at the screenshots: layout 2 now reads left to right in its lower rows.
+
+Still open, for a machine with normal DNS: run the picture backfill there to get the counts per failure reason and the t3n result. This sandbox resolves every outside host to a private address, which the SSRF guard correctly refuses.
