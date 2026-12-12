@@ -412,3 +412,12 @@ An independent review found 7 majors, about 10 minors and some nits. Each is fix
 | Compose smoke run | above | above ("After the review fixes") |
 
 Everything made for these checks is removed: containers, volumes, the image, the temporary databases, the scratch bucket, and the Go build cache.
+
+### Accepted by the coordinator after the fix round
+
+- **Recovery point of 24 hours**, no point-in-time recovery. The product owner decides whether that is enough before launch (launch checklist).
+- **The provider choice (Resend or eusend)**, the real test inboxes and one real eusend send are on the launch checklist; neither webhook has seen a live delivery.
+- **Resend's `data.to` is taken whole** on a bounce, because its docs name no per-recipient field. Our mail goes to one recipient, so this marks the right address.
+- **Clustering cost grows with item volume** (about 230 ms per item at 1.5 M items). It is not on the request path; revisit when the item count grows past the load check's.
+- **A cold database after a restart** is slow until it is warm (`deploy.md` covers `pg_prewarm`).
+- **The model follow-ups from the real-model check** (fallback to Laya when a model is unavailable, plain-text agent replies, a cap on summary length, unpriced costs) were built on this branch at the same time; they are listed in `real-model-check.md` with their commits and tests. There is no summary backfill command yet: "Retry all" on the `summaries` queue brings missing summaries back.
