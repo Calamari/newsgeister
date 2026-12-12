@@ -46,8 +46,10 @@ type DiscoverSource struct {
 
 func (DiscoverSource) JobName() string { return "sources.discover" }
 
+// JobOptions allow a second attempt: after an error, or after a worker
+// stopped during the first (Ctrl+C, a deploy).
 func (DiscoverSource) JobOptions() queue.Options {
-	return queue.Options{Queue: QueueDiscovery, MaxErrors: 2, Backoff: []time.Duration{10 * time.Second}, Timeout: 2 * time.Minute}
+	return queue.Options{Queue: QueueDiscovery, Tries: 2, MaxErrors: 2, Backoff: []time.Duration{10 * time.Second}, Timeout: 2 * time.Minute}
 }
 
 func (j DiscoverSource) Handle(ctx context.Context) error {

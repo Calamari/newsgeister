@@ -93,6 +93,14 @@ To check the queue end to end: `go run . queue:ping`, then `go run ./cmd/worker 
 
 The load check (`go run ./cmd/loadcheck`) seeds a production-sized database and plays people using the site; `docs/planning/results/phase-08b-operations.md` has the commands and the numbers.
 
+## Stopping `make dev`, and a 404 at the app's address
+
+Ctrl+C ends `make dev` within a few seconds. Air sends the web server and the workers SIGINT and kills them after `kill_delay` (4 s, `.air.toml`; keep it under 5 s, after which air stops waiting and exits without the kill); `concurrently` usually ends them sooner. A job cut off this way stays reserved in the `jobs` table and runs again once its reservation lapses (a minute), as after a deploy. Jobs with a single attempt (no `Tries` or `RetryFor`: the scheduled clean-ups and roll-ups, `agent.reply`, `billing.check`) fail instead ("attempted more than its 1 Tries allow") and run again at their next scheduled time or not at all. `make worker` gives running jobs 10 s (`WORKER_STOP_GRACE`) before it kills them. `make dev-stop-check` (Linux, after `make start`) runs `make dev`, cuts off a job with Ctrl+C and checks the time, the processes and the job.
+
+If Ctrl+C hangs after air's `see you again~`, a process of the run is still alive and holds the terminal's output; find it with `ps -eo pid,ppid,etime,args | grep storage/framework` and end it with `kill`.
+
+Before it starts, `make dev` stops with the reason (`scripts/dev-preflight.sh`) when a server or worker of an earlier run is still alive, or something else listens on the web server's port, on `127.0.0.1` or on `::1`: our server listens on `127.0.0.1` only, while a browser tries `localhost` on `::1` first, so another program there answers instead of the app (often with a 404). It also notes an `APP_URL` on another port than `SERVER_PORT`. Open the app at `APP_URL`, not at Vite's `Local:` address (`http://localhost:5173`): that one always answers 404 with a "Laravel Vite" page by design.
+
 ## Component library
 
 `make components` builds the frontend, starts the web server and prints the URL of `/dev/components`: every design system component and every one of our own (`resources/js/components/`) with a few variants. The page exists only with `APP_ENV=local`. With `make dev` running, open http://127.0.0.1:8000/dev/components instead; it reloads on changes. Add every new component there. `/dev/mosaic` shows every Mosaic block size in each layout; `make mosaic-check` measures it for holes, reading order and blank space inside tiles (`docs/how-to/stream.md`, "Tiles").
@@ -101,4 +109,5 @@ The load check (`go run ./cmd/loadcheck`) seeds a production-sized database and 
 
 - `make test`: Go tests and the frontend type check.
 - `make lint`: gofmt, `go vet`, the rule that `internal/` doesn't import Laravel Go, and `npm run check`.
+- `make dev-stop-check`: Ctrl+C ends `make dev` within 15 s, leaves no process behind and keeps a cut-off job queued (Linux; needs `make start`).
 - CI (`.github/workflows/ci.yml`) runs the same plus a build and start of every binary.

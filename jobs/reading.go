@@ -24,6 +24,7 @@ func (UpdateTaste) JobName() string { return "users.taste" }
 func (UpdateTaste) JobOptions() queue.Options {
 	return queue.Options{
 		Queue:     QueueReading,
+		Tries:     3,
 		MaxErrors: 3,
 		Backoff:   []time.Duration{10 * time.Second, time.Minute},
 		Timeout:   time.Minute,

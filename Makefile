@@ -5,7 +5,7 @@ BINARIES := web worker fetcher eval
 RUN := scripts/run.sh
 
 .DEFAULT_GOAL := help
-.PHONY: help setup start laya stop logs psql dev web components mollie-fake worker fetcher scheduler fetch-once scoring \
+.PHONY: help setup start laya stop logs psql dev dev-stop-check web components mollie-fake worker fetcher scheduler fetch-once scoring \
 	score-backfill images-backfill eval digest-preview migrate migrate-fresh db-reset seed seed-social test lint check-internal build \
 	browser-check mosaic-check backup restore-test image
 
@@ -33,7 +33,11 @@ psql: ## Open a psql shell on the dev database
 	docker compose exec postgres psql -U postgres newsgeister
 
 dev: ## Run web server, queue worker and Vite dev server with reload
+	@scripts/dev-preflight.sh
 	$(RUN) dev sh -c 'if command -v laravel >/dev/null; then laravel dev; else npm run dev; fi'
+
+dev-stop-check: ## Check that Ctrl+C ends make dev within 15 s, leaves no process and keeps a cut-off job queued (Linux)
+	scripts/dev-stop-check.sh
 
 web: ## Run only the web server (no reload; build assets with `npm run build` first)
 	$(RUN) web go run ./cmd/web

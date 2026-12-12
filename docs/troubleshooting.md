@@ -45,6 +45,10 @@ Account mail waits on the `mail` queue until a worker takes it: run `make worker
 
 The web server reads `public/build/manifest.json`; after pulling new pages it may not list them yet. Run `npm run build` (the tests need it too), or use `make dev`, which serves assets from Vite.
 
+## Ctrl+C on `make dev` hangs, or the app's address answers 404
+
+See `docs/how-to/local-setup.md`, "Stopping `make dev`, and a 404 at the app's address". In short: a server or worker of the run outlived air; `make dev` now kills them after 4 s, and refuses to start while one from an earlier run, or another program on the port, is still there. Vite's own address (`http://localhost:5173`) always answers 404; open `APP_URL`.
+
 ## `make stop` didn't stop a process
 
 `make stop` only knows processes started through `make dev`, `web`, `worker`, `fetcher`, `scheduler` or `scoring` (their process groups are recorded in `storage/framework/pids/`). Stop anything else with Ctrl+C.
