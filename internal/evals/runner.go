@@ -98,6 +98,12 @@ func (r *Runner) Run(ctx context.Context, decider decide.Decider, split string) 
 		meter := &ai.Meter{}
 		score, err := enrich.Rate(ai.WithMeter(ctx, meter), r.Store, decider, entry.Title, entry.Content)
 		result := Result{EntryID: entry.ID, Latency: score.Latency, Cost: meter.Cost()}
+		if errors.Is(err, ai.ErrDisabled) {
+			// The provider is off (no key, or the day's budget is spent):
+			// every entry would fail the same way, and a run of errors
+			// would only clutter the comparison.
+			return Run{}, err
+		}
 		if err != nil {
 			result.Error = err.Error()
 			slog.WarnContext(ctx, "Eval entry not scored.", "entry", entry.ID, "scorer", decider.Name(), "error", err)

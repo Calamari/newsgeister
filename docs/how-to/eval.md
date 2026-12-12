@@ -27,6 +27,6 @@ make eval SCORER=laya-multilingual SPLIT=dev
 - per label: precision, recall, F1
 - cost (null when a call had no price) and p50/p95 latency per entry
 
-Model calls of eval runs are logged in `ai_calls` under the task `eval_signals`, so they don't mix with production costs. The LLM scorers need `ANTHROPIC_API_KEY`; the runner stops with `provider disabled` without it.
+Model calls of eval runs are logged in `ai_calls` under the task `eval_signals`, so they don't mix with production costs. The LLM scorers need `ANTHROPIC_API_KEY`; the runner stops with `provider disabled` without it, or once the day's model budget (`AI_DAILY_BUDGET_USD`, `docs/how-to/limits.md`) is spent, and stores no run.
 
 http://127.0.0.1:8000/admin/eval/runs lists the runs; pick two to compare them side by side.
