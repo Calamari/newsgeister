@@ -12,6 +12,7 @@ import (
 	"go.laravel.com/queue"
 
 	"app/internal/ingest"
+	"app/internal/store"
 	"app/services"
 )
 
@@ -130,4 +131,29 @@ func (SweepItems) Handle(ctx context.Context) error {
 
 		return EnqueueItems(ctx, ids, 0)
 	})
+}
+
+// RunFailedItemAgain sets a failed item to run again from the step it
+// failed at and queues that step's job: EnrichItem after a failed
+// enrichment, ProcessItem after a failed fetch, extraction or dedup. Both
+// scoring:backfill --item and the admin's "Run again" use it. The job is
+// pushed when the transaction commits.
+func RunFailedItemAgain(ctx context.Context, id int64) (store.FailedItem, error) {
+	var item store.FailedItem
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		var err error
+		item, err = services.From(ctx).Store.RunFailedItemAgain(ctx, id)
+		if err != nil {
+			return err
+		}
+		var job any = ProcessItem{ItemID: id}
+		if item.Step == store.StepEnrichment {
+			job = EnrichItem{ItemID: id}
+		}
+		_, err = queue.Dispatch(ctx, job)
+
+		return err
+	})
+
+	return item, err
 }

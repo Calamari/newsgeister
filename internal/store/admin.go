@@ -51,6 +51,9 @@ type ItemSummary struct {
 	DuplicateOf    *int64     `json:"duplicateOf"`
 	Error          string     `json:"error"`
 	TDMReserved    bool       `json:"tdmReserved"`
+	// FailedStep is "enrichment" for a failed item whose enrichment ran
+	// out of retries, empty for one that failed before (fetch, extract).
+	FailedStep string `json:"failedStep"`
 }
 
 const summaryQuery = `
@@ -104,10 +107,13 @@ func (s *Store) SourceSummary(ctx context.Context, id int64, windowStart, dayAgo
 	return summary, err
 }
 
+const itemSummaryColumns = `id, title, url, state, published_at, created_at, reading_minutes, duplicate_of, error,
+	tdm_reserved, coalesce(failed_step, '')`
+
 // LatestItems lists a source's newest items.
 func (s *Store) LatestItems(ctx context.Context, sourceID int64, limit int) ([]ItemSummary, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		select id, title, url, state, published_at, created_at, reading_minutes, duplicate_of, error, tdm_reserved
+		select `+itemSummaryColumns+`
 		from items
 		where source_id = $1
 		order by created_at desc, id desc
@@ -116,6 +122,35 @@ func (s *Store) LatestItems(ctx context.Context, sourceID int64, limit int) ([]I
 	if err != nil {
 		return nil, err
 	}
+
+	return scanItemSummaries(rows)
+}
+
+// FailedItems lists a page of a source's failed items, newest first, and
+// how many it has in all.
+func (s *Store) FailedItems(ctx context.Context, sourceID int64, limit, offset int) ([]ItemSummary, int, error) {
+	var total int
+	err := s.db(ctx).QueryRowContext(ctx, `select count(*) from items where source_id = $1 and state = 'failed'`,
+		sourceID).Scan(&total)
+	if err != nil || total == 0 {
+		return []ItemSummary{}, total, err
+	}
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select `+itemSummaryColumns+`
+		from items
+		where source_id = $1 and state = 'failed'
+		order by updated_at desc, id desc
+		limit $2 offset $3`,
+		sourceID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	items, err := scanItemSummaries(rows)
+
+	return items, total, err
+}
+
+func scanItemSummaries(rows *sql.Rows) ([]ItemSummary, error) {
 	defer rows.Close()
 
 	items := []ItemSummary{}
@@ -127,7 +162,7 @@ func (s *Store) LatestItems(ctx context.Context, sourceID int64, limit int) ([]I
 			readingMinutes, dup sql.NullInt64
 		)
 		err := rows.Scan(&item.ID, &title, &item.URL, &item.State, &publishedAt, &item.CreatedAt,
-			&readingMinutes, &dup, &errMsg, &item.TDMReserved)
+			&readingMinutes, &dup, &errMsg, &item.TDMReserved, &item.FailedStep)
 		if err != nil {
 			return nil, err
 		}

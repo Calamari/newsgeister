@@ -51,4 +51,16 @@ export interface ItemSummary {
     duplicateOf: number | null;
     error: string;
     tdmReserved: boolean;
+    /** "enrichment" when the item's enrichment failed; empty when it failed earlier (fetch, extract). */
+    failedStep: string;
+}
+
+/** A page of a paginated list, as the server's pagination sends it. */
+export interface Paginated<T> {
+    data: T[];
+    total: number;
+    current_page: number;
+    last_page: number;
+    prev_page_url: string | null;
+    next_page_url: string | null;
 }

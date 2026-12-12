@@ -1,5 +1,5 @@
 import { Button, Card, DataTable, PageHeader, StatTile } from '@ds';
-import { Form } from '@inertiajs/react';
+import { Form, router } from '@inertiajs/react';
 
 import { AdminShell } from '../../../components/AdminShell';
 import { FactList } from '../../../components/FactList';
@@ -8,11 +8,13 @@ import { Notice } from '../../../components/Notice';
 import { HealthStatus, ItemStatus } from '../../../components/SourceStatus';
 import { TextLink } from '../../../components/TextLink';
 import { duration, fromNow } from '../../../lib/format';
-import type { ItemSummary, SourceSummary } from '../../../types/admin';
+import type { ItemSummary, Paginated, SourceSummary } from '../../../types/admin';
 
 interface Props {
     source: SourceSummary;
     items: ItemSummary[];
+    /** The source's failed items, newest first, a page at a time (?failed=2). */
+    failed: Paginated<ItemSummary>;
     windowDays: number;
     now: string;
 }
@@ -25,8 +27,49 @@ const columns = [
     { key: 'minutes', label: 'Reading time', align: 'right' as const },
 ];
 
-export default function Show({ source, items, windowDays, now }: Props) {
+const failedColumns = [
+    { key: 'item', label: 'Item', width: 55 },
+    { key: 'step', label: 'Failed at' },
+    { key: 'when', label: 'Discovered' },
+    { key: 'actions', label: 'Actions', align: 'right' as const },
+];
+
+/** Where a failed item failed: its enrichment, or the ingest steps before it. */
+function failedAt(item: ItemSummary): string {
+    return item.failedStep === 'enrichment' ? 'Enrichment' : item.failedStep || 'Fetch or extract';
+}
+
+/** "Run again" for a failed item: queues the step it failed at again (scoring:backfill --item). */
+function RunAgain({ item }: { item: ItemSummary }) {
+    return (
+        <Button
+            size="sm"
+            aria-label={`Run item #${item.id} again`}
+            onClick={() => router.post(`/admin/items/${item.id}/runs`, {}, { preserveScroll: true })}
+        >
+            Run again
+        </Button>
+    );
+}
+
+export default function Show({ source, items, failed, windowDays, now }: Props) {
     const name = source.title || source.url;
+
+    const failedRows = failed.data.map((item) => ({
+        item: (
+            <Lines>
+                <TextLink href={item.url} external>
+                    {item.title || item.url}
+                </TextLink>
+                <span className="meta ng-muted app-break">
+                    {[`#${item.id}`, item.error].filter(Boolean).join(' · ')}
+                </span>
+            </Lines>
+        ),
+        step: failedAt(item),
+        when: fromNow(item.createdAt, now),
+        actions: <RunAgain item={item} />,
+    }));
 
     const rows = items.map((item) => ({
         item: (
@@ -46,7 +89,15 @@ export default function Show({ source, items, windowDays, now }: Props) {
                 </span>
             </Lines>
         ),
-        state: <ItemStatus value={item.state} />,
+        state:
+            item.state === 'failed' ? (
+                <Lines>
+                    <ItemStatus value={item.state} />
+                    <RunAgain item={item} />
+                </Lines>
+            ) : (
+                <ItemStatus value={item.state} />
+            ),
         published: fromNow(item.publishedAt, now),
         discovered: fromNow(item.createdAt, now),
         minutes: item.readingMinutes ? `${item.readingMinutes} min` : '–',
@@ -124,6 +175,31 @@ export default function Show({ source, items, windowDays, now }: Props) {
                     ]}
                 />
             </Card>
+
+            {failed.total > 0 && (
+                <Card>
+                    <CardHeading>Failed items</CardHeading>
+                    <p className="meta ng-muted">
+                        {failed.total === 1 ? '1 failed item' : `${failed.total} failed items`}
+                        {failed.last_page > 1 && ` · page ${failed.current_page} of ${failed.last_page}`}
+                        {failed.prev_page_url && (
+                            <>
+                                {' · '}
+                                <TextLink href={failed.prev_page_url}>Previous page</TextLink>
+                            </>
+                        )}
+                        {failed.next_page_url && (
+                            <>
+                                {' · '}
+                                <TextLink href={failed.next_page_url}>Next page</TextLink>
+                            </>
+                        )}
+                        {' · '}
+                        Run again queues the step it failed at: its enrichment, or its fetch and extraction.
+                    </p>
+                    <DataTable columns={failedColumns} rows={failedRows} minWidth={760} />
+                </Card>
+            )}
 
             <Card>
                 <CardHeading>Latest items</CardHeading>

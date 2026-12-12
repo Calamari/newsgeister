@@ -59,6 +59,7 @@ Mail goes out through the `mail` queue: `laravel.mail.deliver` jobs, 3 tries. Lo
 | Scorer, embedding, summary, labeller, shadow scorer | the fetcher's new items → jobs `items.enrich`, `items.summarize`, `items.label`, `items.shadow` | one enrichment per item (item lock); one summary per item and language; never for a TDM-reserved item (ADR 0009); the global cap | `TestReservedArticlesKeepTheirTitleLinkAndExcerptOnly`, `TestItemsWaitingForEnrichmentAreSweptOnlyAfterHours` |
 | Translation of a summary | reading the stream in another summary language → job `items.translate` | one per item and language; the global cap | `TestSummariesFallBackToTheArticlesLanguageWhileTranslated` |
 | Rescoring, eval runs | `scoring:backfill`, `eval:run` (commands), `/admin/eval` | admins and operators only; the global cap | `TestAnEvalRunScoresTheEntriesAndShowsItsMetrics` |
+| Running a failed item again | `scoring:backfill --item` (command), "Run again" (`POST /admin/items/{item}/runs`), Retry of a failed `items.enrich` job (`/admin/jobs`) | admins and operators only; 30 a minute per admin; one item per press, and only a failed one; the item lock and the global cap | `TestRunningItemsAgainIsThrottled`, `TestAnAdminRunsAFailedItemAgain` |
 
 ## Not mail, not models, but outbound
 

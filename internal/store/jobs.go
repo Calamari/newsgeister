@@ -262,15 +262,26 @@ func (s *Store) RetryFailedJob(ctx context.Context, jobID, connection string, no
 	job.Name = name
 
 	// The payload must still be the one read: a job that ran and failed
-	// again in between is a new failure, for the next press.
+	// again in between is a new failure, for the next press. An item job
+	// that failed for good had failed its item, which it would then leave
+	// alone: the item goes back to the state the job starts from, in the
+	// same statement, as with `scoring:backfill --item`.
+	itemID, step := failedItemOf(name, payload)
 	err = s.db(ctx).QueryRowContext(ctx, `
 		with taken as (
 			delete from failed_jobs where job_id = $1 and payload = $2 returning queue
+		), pushed as (
+			insert into jobs (queue, payload, attempts, available_at, created_at)
+			select queue, $3, 0, $4, $4 from taken
+			returning queue
+		), revived as (
+			update items i set `+strings.ReplaceAll(runAgainSet, "$2", "$4")+`
+			where i.id = $5 and i.state = 'failed' and exists (select from taken)
+				and (($6 = 'enrichment' and i.failed_step = 'enrichment') or ($6 = 'fetch' and i.failed_step is null))
+			returning i.id
 		)
-		insert into jobs (queue, payload, attempts, available_at, created_at)
-		select queue, $3, 0, $4, $4 from taken
-		returning queue`,
-		jobID, payload, redispatched, now.UTC()).Scan(&job.Queue)
+		select queue from pushed`,
+		jobID, payload, redispatched, now.UTC(), itemID, step).Scan(&job.Queue)
 	if isNoRows(err) {
 		return job, false, nil
 	}

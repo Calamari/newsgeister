@@ -8,6 +8,7 @@ import (
 
 	"go.laravel.com/date"
 	"go.laravel.com/inertia"
+	"go.laravel.com/pagination"
 	"go.laravel.com/web"
 
 	"app/internal/ingest"
@@ -15,6 +16,9 @@ import (
 )
 
 const latestItems = 100
+
+// failedPerPage is the length of a page of the source's failed items.
+const failedPerPage = 20
 
 // window is how far back the item counts reach.
 const window = 7 * 24 * time.Hour
@@ -53,10 +57,16 @@ func Show(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	page := r.PageNamed("failed", failedPerPage)
+	failed, total, err := st.FailedItems(r, id, page.Size, page.Offset())
+	if err != nil {
+		return web.Fail(err)
+	}
 
 	return inertia.Render("Admin/Sources/Show", inertia.Props{
 		"source":     source,
 		"items":      items,
+		"failed":     pagination.New(failed, total, page).WithQueryString(),
 		"windowDays": int(window.Hours() / 24),
 		"now":        now,
 	})

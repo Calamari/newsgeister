@@ -17,6 +17,7 @@ import (
 	"app/handlers/adminevalitems"
 	"app/handlers/adminevalruns"
 	"app/handlers/adminfailedjobs"
+	"app/handlers/adminitemruns"
 	"app/handlers/adminjobretries"
 	"app/handlers/adminjobs"
 	"app/handlers/adminlabelmerges"
@@ -294,6 +295,10 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Get("/sources", adminsources.Index).Name("sources.index")
 			route.Get("/sources/{source}", adminsources.Show).Name("sources.show")
 			route.Post("/sources/{source}/fetches", adminsourcefetches.Store).Name("sources.fetches.store")
+			// "Run again" on a failed item: throttled, and logged with the
+			// admin's handle.
+			route.Post("/items/{item}/runs", adminitemruns.Store).Name("items.runs.store").
+				Middleware(middleware.ThrottlePerMinute(30).WithBucket("admin-item-runs"))
 
 			route.Get("/eval", admineval.Index).Name("eval.index")
 			route.Get("/eval/items/{item}", adminevalitems.Show).Name("eval.items.show")

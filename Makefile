@@ -64,8 +64,8 @@ fetch-once: ## Fetch every due source once, queue new items, then exit
 scoring: ## Run two more workers for scoring alone: enrich, and summaries + shadow (needs Laya: make laya)
 	$(RUN) scoring sh -c 'go run ./cmd/worker --queue=enrich-preview,enrich & go run ./cmd/worker --queue=summaries,shadow & wait'
 
-score-backfill: ## Queue scoring for items without it (SINCE=7d, SCORER=name)
-	go run . scoring:backfill --since=$(or $(SINCE),7d) $(if $(SCORER),--scorer=$(SCORER))
+score-backfill: ## Queue scoring for items without it (SINCE=7d, SCORER=name); FAILED=1 re-runs failed enrichments, ITEM=12,13 those failed items
+	go run . scoring:backfill $(if $(ITEM),--item=$(ITEM),--since=$(or $(SINCE),7d) $(if $(SCORER),--scorer=$(SCORER)) $(if $(FAILED),--failed))
 
 eval: ## Score the eval set (SCORER=laya-multilingual SPLIT=dev) and store the run
 	go run ./cmd/eval --task signals $(if $(SCORER),--scorer $(SCORER)) --split $(or $(SPLIT),dev)
