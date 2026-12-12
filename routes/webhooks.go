@@ -34,8 +34,10 @@ func Webhooks(route *routing.Router, cfg *config.Config) {
 	route.Get("/ready", readiness.Show).Name("ready")
 
 	// Articles' pictures, stored by us (docs/how-to/ingest.md, Pictures):
-	// no session, cached by the browser for a year. Per IP, far above a
-	// page's worth; a name that isn't one of ours never reaches the disk.
+	// no session, cached by the browser for a year. Per address and in
+	// memory (no cache write per picture): 50 a second, bursts of 500, far
+	// above a page's worth; a name that isn't one of ours never reaches
+	// the disk.
 	route.Get("/img/{name}", images.Show).
-		Middleware(middleware.ThrottlePerMinute(1200).WithBucket("images")).Name("images.show")
+		Middleware(images.NewLimiter(50, 500)).Name("images.show")
 }
