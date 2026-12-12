@@ -23,7 +23,7 @@ if ! pg_dump --version 2>/dev/null | grep -Eq ' (1[7-9]|[2-9][0-9])\.'; then
 	tools="$PWD/scripts/pg-tools.sh"
 fi
 
-export BACKUP_BUCKET=newsgeister-backups
+export BACKUP_BUCKET="${BACKUP_BUCKET:-newsgeister-backups}"
 export BACKUP_ENDPOINT="http://127.0.0.1:${FORWARD_MINIO_PORT:-9100}"
 export BACKUP_USE_PATH_STYLE_ENDPOINT=true
 export BACKUP_ACCESS_KEY_ID=newsgeister
