@@ -50,7 +50,7 @@ It records the counts it found ("migrations 47 of 47, users 5,000, …"). The da
   - People's own data (votes, rules, friends, recommendations) is what a restore can't bring back; items are fetched again by the fetcher.
   - A shorter RPO would need WAL archiving (pgBackRest or WAL-G to the same bucket) or a managed PostgreSQL with point-in-time recovery. Not needed at launch.
 - **Recovery time (RTO): about 2 hours,** most of it waiting for the new VM and DNS.
-  - Measured with the load check's database (1.5 M items, 14 GB): TODO-LOADCHECK.
+  - Measured with the load check's database (1.5 M items, 5,000 people, 19 GB on disk): the nightly backup took 27 minutes and is 8.6 GB, most of it the embeddings, which don't compress. Downloading it is a few minutes; `pg_restore --jobs=4` with the index builds is estimated at 30–60 minutes on 4 vCPUs (not measured: the machine lacked the disk for a second copy). The weekly restore test records its real duration in `backup_runs`; read it after the first Sunday.
   - Steps: a new VM with Docker (15–30 min), `deploy/` and `deploy/.env` from the password manager (10 min), the restore (below), DNS and Caddy's certificate (5–60 min, depending on the DNS TTL; keep it at 300 s).
 
 ## Keys

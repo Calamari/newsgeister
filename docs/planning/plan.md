@@ -114,13 +114,13 @@ Split in two: 8a legal pages, accounts, limits, content rules (`docs/planning/re
 - [x] Privacy policy, Impressum, terms; consent at signup (8a; the texts are drafts for a lawyer).
 - [x] Data export and account deletion; deletion of expired invites (8a).
 - [x] Rate limits everywhere a user can trigger email or model calls (8a, `docs/how-to/limits.md`).
-- [ ] Backups and restore test, monitoring, alerting, error tracking (8b).
-- [ ] Load check with realistic source and user numbers (8b).
-- [ ] Carried over from phases 3–7:
-  - [ ] deployment choices, including `GOGC` for the stream's p95 tail (8b);
+- [x] Backups and restore test, monitoring, alerting, error tracking (8b, `docs/planning/results/phase-08b-operations.md`).
+- [x] Load check with realistic source and user numbers (8b, report in the 8b result file).
+- [x] Carried over from phases 3–7:
+  - [x] deployment choices, including `GOGC` for the stream's p95 tail (8b: ADR 0010, `docs/how-to/deploy.md`);
   - [x] self-hosted Lexend font (8a);
   - [x] a legal look at § 44b UrhG and at what we show of stored content (8a: ADR 0009, a draft for a lawyer);
-  - [ ] the email provider (Resend or SES) with bounce and complaint webhooks, which call `digest.SuppressFor` for the morning digest, and real invites and digests sent to test inboxes (8b);
+  - [x] the email provider (Resend or SES) with bounce and complaint webhooks, which call `digest.SuppressFor` for the morning digest, and real invites and digests sent to test inboxes (8b: Resend and eusend webhooks; the provider choice and the sends to test inboxes are on `docs/how-to/launch.md`);
   - [x] account deletion calling `billing.CloseAccount`, and the indexes for the cascades (8a);
   - [x] the reports flow checked against the notice-and-action rules (8a, `docs/how-to/moderation.md`);
   - [x] the design-system follow-ups (collapsed phone nav in AppShell, side tiles in Mosaic) (8a).
