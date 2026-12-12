@@ -14,6 +14,7 @@
 package backups
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -24,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -52,7 +54,8 @@ type Result struct {
 	Restored string
 }
 
-// Run takes a backup now, then deletes the expired ones.
+// Run takes a backup now, then deletes the expired ones. It gives up
+// after the configured timeout (BACKUP_TIMEOUT), and pg_dump with it.
 func Run(ctx context.Context) (Result, error) {
 	cfg := services.From(ctx).Backups
 	if !cfg.Configured() {
@@ -63,13 +66,15 @@ func Run(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	res, err := dump(ctx, cfg, start)
+	runCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
+	defer cancel()
+	res, err := dump(runCtx, cfg, start)
 	res.Took = time.Since(start)
 	finish(ctx, id, res, err)
 	if err != nil {
 		return res, err
 	}
-	res.Deleted, err = prune(ctx, cfg)
+	res.Deleted, err = prune(ctx, cfg, start)
 	if err != nil {
 		// The backup is there; the next night prunes.
 		slog.WarnContext(ctx, "Deleting expired backups failed.", "error", err)
@@ -80,8 +85,14 @@ func Run(ctx context.Context) (Result, error) {
 	return res, nil
 }
 
+// dump streams pg_dump through age into the backup's objects. Whatever
+// fails (the upload, the encryption, the dump, the timeout), pg_dump is
+// stopped and waited for before dump returns: a dump left blocked on its
+// output would hold its snapshot, connection and locks for good.
 func dump(ctx context.Context, cfg services.Backups, at time.Time) (Result, error) {
 	res := Result{Object: backup.Name(at)}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	cmd, err := tool(ctx, cfg, "pg_dump", "--format=custom", "--no-password")
 	if err != nil {
 		return res, err
@@ -92,13 +103,16 @@ func dump(ctx context.Context, cfg services.Backups, at time.Time) (Result, erro
 	}
 	var stderr tail
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
 		return res, fmt.Errorf("backups: starting pg_dump: %w", err)
 	}
 
 	pr, pw := io.Pipe()
 	counted := &counter{w: pw}
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		sealed, err := backup.Encrypt(counted, cfg.Recipients...)
 		if err == nil {
 			_, err = io.Copy(sealed, stdout)
@@ -106,29 +120,99 @@ func dump(ctx context.Context, cfg services.Backups, at time.Time) (Result, erro
 				err = cerr
 			}
 		}
+		if err != nil {
+			// The upload or the encryption failed: stop pg_dump rather
+			// than leave it waiting for a reader.
+			cancel()
+			_, _ = io.Copy(io.Discard, stdout)
+		}
 		if werr := cmd.Wait(); err == nil && werr != nil {
 			err = fmt.Errorf("backups: pg_dump: %w: %s", werr, stderr.String())
 		}
 		pw.CloseWithError(err)
 	}()
-	err = storage.Use(cfg.Disk).WriteStream(ctx, res.Object, pr)
+	written, err := writePieces(ctx, cfg.Disk, res.Object, pr)
+	if err != nil {
+		cancel()
+	}
 	_ = pr.CloseWithError(err)
+	<-done
 	res.Bytes = counted.n
 	if err != nil {
-		// A half-written object must not pass for a backup.
-		_ = storage.Use(cfg.Disk).Delete(context.WithoutCancel(ctx), res.Object)
+		// A half-written backup must not pass for one.
+		for _, name := range written {
+			_ = storage.Use(cfg.Disk).Delete(context.WithoutCancel(ctx), name)
+		}
 		return res, err
 	}
 
 	return res, nil
 }
 
-func prune(ctx context.Context, cfg services.Backups) ([]string, error) {
+// writePieces writes r to name, and what doesn't fit in one object
+// (backup.PieceSize) to name.2, name.3, …. It returns the objects it
+// started.
+func writePieces(ctx context.Context, disk, name string, r io.Reader) ([]string, error) {
+	in := bufio.NewReaderSize(r, 64<<10)
+	var written []string
+	for n := 1; ; n++ {
+		object := backup.Piece(name, n)
+		written = append(written, object)
+		if err := storage.Use(disk).WriteStream(ctx, object, io.LimitReader(in, backup.PieceSize)); err != nil {
+			return written, err
+		}
+		if _, err := in.Peek(1); err != nil {
+			if errors.Is(err, io.EOF) {
+				return written, nil
+			}
+			return written, err
+		}
+	}
+}
+
+// open reads the backup name back, its pieces in order.
+func open(ctx context.Context, cfg services.Backups, name string) (io.ReadCloser, error) {
 	names, err := list(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
-	expired := cfg.Keep.Expired(names)
+	var files []io.ReadCloser
+	var readers []io.Reader
+	for _, object := range append([]string{name}, backup.Pieces(name, names)...) {
+		f, err := storage.Use(cfg.Disk).ReadStream(ctx, object)
+		if err != nil {
+			for _, f := range files {
+				f.Close()
+			}
+			return nil, err
+		}
+		files = append(files, f)
+		readers = append(readers, f)
+	}
+
+	return multiCloser{Reader: io.MultiReader(readers...), files: files}, nil
+}
+
+type multiCloser struct {
+	io.Reader
+	files []io.ReadCloser
+}
+
+func (m multiCloser) Close() error {
+	var errs []error
+	for _, f := range m.files {
+		errs = append(errs, f.Close())
+	}
+
+	return errors.Join(errs...)
+}
+
+func prune(ctx context.Context, cfg services.Backups, now time.Time) ([]string, error) {
+	names, err := list(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	expired := cfg.Keep.Expired(names, now)
 	for _, name := range expired {
 		if err := storage.Use(cfg.Disk).Delete(ctx, name); err != nil {
 			return nil, err
@@ -182,7 +266,9 @@ func RestoreTest(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	res, err := restoreTest(ctx, cfg, start)
+	runCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
+	defer cancel()
+	res, err := restoreTest(runCtx, cfg, start)
 	res.Took = time.Since(start)
 	finish(ctx, id, res, err)
 	if err == nil {
@@ -192,8 +278,35 @@ func RestoreTest(ctx context.Context) (Result, error) {
 	return res, err
 }
 
+// ErrNoRoom is a restore test skipped because the database server's disk
+// hasn't room for another copy of the database.
+var ErrNoRoom = errors.New("backups: not enough free disk for the restore test")
+
+// RoomFactor is how many times the newest backup's size the restore test
+// wants free on the database server's disk: the restored tables and
+// indexes take two to three times the compressed dump.
+const RoomFactor = 3
+
+// FreeSpace reports the free bytes of the file system holding path; a
+// variable so tests can pretend.
+var FreeSpace = func(path string) (uint64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return 0, err
+	}
+
+	return st.Bavail * uint64(st.Bsize), nil
+}
+
 func restoreTest(ctx context.Context, cfg services.Backups, start time.Time) (Result, error) {
 	var res Result
+	target, err := url.Parse(cfg.DatabaseURL)
+	if err != nil || target.Path == "" {
+		return res, errors.New("backups: DATABASE_URL isn't a postgres URL")
+	}
+	base := strings.TrimPrefix(target.Path, "/")
+	dropStale(ctx, base, start)
+
 	name, takenAt, ok, err := Latest(ctx)
 	if err != nil {
 		return res, err
@@ -202,27 +315,11 @@ func restoreTest(ctx context.Context, cfg services.Backups, start time.Time) (Re
 		return res, errors.New("backups: there is no backup to restore")
 	}
 	res.Object = name
-	keyFile, err := os.Open(cfg.IdentityFile)
-	if err != nil {
-		return res, fmt.Errorf("backups: the restore test's key: %w", err)
-	}
-	defer keyFile.Close()
-	file, err := storage.Use(cfg.Disk).ReadStream(ctx, name)
-	if err != nil {
-		return res, err
-	}
-	defer file.Close()
-	counted := &countingReader{r: file}
-	plain, err := backup.Decrypt(counted, keyFile)
-	if err != nil {
+	if err := checkRoom(ctx, cfg); err != nil {
 		return res, err
 	}
 
-	target, err := url.Parse(cfg.DatabaseURL)
-	if err != nil || target.Path == "" {
-		return res, errors.New("backups: DATABASE_URL isn't a postgres URL")
-	}
-	temp := strings.TrimPrefix(target.Path, "/") + "_restore_test_" + start.UTC().Format("20060102t150405")
+	temp := base + restoreInfix + start.UTC().Format(restoreStamp)
 	res.Restored = temp
 	if _, err := db.Exec(ctx, `create database `+pgx.Identifier{temp}.Sanitize()); err != nil {
 		return res, fmt.Errorf("backups: creating the restore test's database: %w", err)
@@ -236,29 +333,158 @@ func restoreTest(ctx context.Context, cfg services.Backups, start time.Time) (Re
 
 	tempURL := *target
 	tempURL.Path = "/" + temp
-	cmd, err := toolOn(ctx, cfg, tempURL.String(), "pg_restore", "--no-owner", "--no-acl", "--exit-on-error", "--no-password",
-		"--dbname="+temp)
+	keyFile, err := os.Open(cfg.IdentityFile)
+	if err != nil {
+		return res, fmt.Errorf("backups: the restore test's key: %w", err)
+	}
+	defer keyFile.Close()
+	res.Bytes, err = restore(ctx, cfg, name, keyFile, tempURL.String())
 	if err != nil {
 		return res, err
 	}
-	cmd.Stdin = plain
-	var stderr tail
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return res, fmt.Errorf("backups: pg_restore: %w: %s", err, stderr.String())
-	}
-	res.Bytes = counted.n
 
-	details, err := check(ctx, tempURL.String(), takenAt)
+	details, err := check(ctx, tempURL.String(), takenAt, cfg.ItemsMaxAge)
 	res.Details = details
 
 	return res, err
 }
 
+// restore streams the backup name, decrypted with the key file, into
+// pg_restore for the database at databaseURL. It returns the backup's
+// size.
+func restore(ctx context.Context, cfg services.Backups, name string, keyFile io.Reader, databaseURL string) (int64, error) {
+	file, err := open(ctx, cfg, name)
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+	counted := &countingReader{r: file}
+	plain, err := backup.Decrypt(counted, keyFile)
+	if err != nil {
+		return 0, err
+	}
+	target, _ := url.Parse(databaseURL)
+	cmd, err := toolOn(ctx, cfg, databaseURL, "pg_restore", "--no-owner", "--no-acl", "--exit-on-error", "--no-password",
+		"--dbname="+strings.TrimPrefix(target.Path, "/"))
+	if err != nil {
+		return 0, err
+	}
+	cmd.Stdin = plain
+	cmd.WaitDelay = 5 * time.Second
+	var stderr tail
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return counted.n, fmt.Errorf("backups: pg_restore: %w: %s", err, stderr.String())
+	}
+
+	return counted.n, nil
+}
+
+// checkRoom refuses a restore test when the database server's disk has
+// less free than RoomFactor times the newest good backup.
+func checkRoom(ctx context.Context, cfg services.Backups) error {
+	if cfg.DataDir == "" {
+		return nil
+	}
+	sizes, err := db.Select[int64](ctx, `select bytes from backup_runs where kind = 'backup' and ok and bytes is not null order by started_at desc limit 1`)
+	if err != nil || len(sizes) == 0 {
+		return err
+	}
+	free, err := FreeSpace(cfg.DataDir)
+	if err != nil {
+		return fmt.Errorf("backups: reading the free disk of BACKUP_RESTORE_DATA_DIR: %w", err)
+	}
+	if need := uint64(sizes[0]) * RoomFactor; free < need {
+		slog.WarnContext(ctx, "The restore test was skipped: the database's disk is too full.", "free_bytes", free, "needed_bytes", need)
+		return fmt.Errorf("%w: %d MB free, %d MB needed (%d times the newest backup)", ErrNoRoom, free>>20, need>>20, RoomFactor)
+	}
+
+	return nil
+}
+
+// The restore test's databases are named <database>_restore_test_<time>.
+const (
+	restoreInfix = "_restore_test_"
+	restoreStamp = "20060102t150405"
+)
+
+// dropStale drops restore test databases left from a run more than a day
+// ago (one the process died in): each holds a whole copy of the database.
+func dropStale(ctx context.Context, base string, now time.Time) {
+	names, err := db.Select[string](ctx, `select datname from pg_database where starts_with(datname, $1)`, base+restoreInfix)
+	if err != nil {
+		slog.WarnContext(ctx, "Listing old restore test databases failed.", "error", err)
+		return
+	}
+	for _, name := range names {
+		at, err := time.Parse(restoreStamp, strings.TrimPrefix(name, base+restoreInfix))
+		if err != nil || now.Sub(at) < 24*time.Hour {
+			continue
+		}
+		if _, err := db.Exec(ctx, `drop database if exists `+pgx.Identifier{name}.Sanitize()+` with (force)`); err != nil {
+			slog.ErrorContext(ctx, "Dropping an old restore test database failed; drop it by hand.", "database", name, "error", err)
+			continue
+		}
+		slog.WarnContext(ctx, "An old restore test database was dropped.", "database", name)
+	}
+}
+
+// Restore restores the backup name (the newest when empty), decrypted
+// with the key file, into the database at databaseURL, which must be
+// empty: the real restore after losing the server (docs/how-to/backups.md).
+func Restore(ctx context.Context, name, keyPath, databaseURL string) (Result, error) {
+	cfg := services.From(ctx).Backups
+	if cfg.Disk == "" {
+		return Result{}, ErrNotConfigured
+	}
+	res := Result{Object: name}
+	if name == "" {
+		latest, _, ok, err := Latest(ctx)
+		if err != nil {
+			return res, err
+		}
+		if !ok {
+			return res, errors.New("backups: there is no backup to restore")
+		}
+		res.Object = latest
+	}
+	conn, err := pgx.Connect(ctx, databaseURL)
+	if err != nil {
+		return res, fmt.Errorf("backups: the database to restore into: %w", err)
+	}
+	tables, err := func() (int, error) {
+		defer conn.Close(context.WithoutCancel(ctx))
+		var n int
+		err := conn.QueryRow(ctx, `select count(*) from pg_tables where schemaname = 'public'`).Scan(&n)
+		return n, err
+	}()
+	if err != nil {
+		return res, err
+	}
+	if tables > 0 {
+		return res, fmt.Errorf("backups: the database to restore into has %d tables; restore into an empty one", tables)
+	}
+	keyFile, err := os.Open(keyPath)
+	if err != nil {
+		return res, fmt.Errorf("backups: the key file: %w", err)
+	}
+	defer keyFile.Close()
+	start := time.Now()
+	res.Bytes, err = restore(ctx, cfg, res.Object, keyFile, databaseURL)
+	res.Took = time.Since(start)
+	if err != nil {
+		return res, err
+	}
+	res.Details, err = check(ctx, databaseURL, time.Time{}, 0)
+
+	return res, err
+}
+
 // check looks into the restored database: every migration it ran is one
-// this binary knows, the core tables have their rows, and the newest
-// story isn't much older than the backup (a fetcher that had stopped).
-func check(ctx context.Context, databaseURL string, takenAt time.Time) (string, error) {
+// this binary knows, the core tables have rows, and the newest item is no
+// more than maxAge older than the backup (taken at takenAt; zero skips
+// that).
+func check(ctx context.Context, databaseURL string, takenAt time.Time, maxAge time.Duration) (string, error) {
 	conn, err := pgx.Connect(ctx, databaseURL)
 	if err != nil {
 		return "", err
@@ -299,25 +525,28 @@ func check(ctx context.Context, databaseURL string, takenAt time.Time) (string, 
 
 	details := fmt.Sprintf("migrations %d of %d, users %d, sources %d, items %d, subscriptions %d, votes %d",
 		len(ran), len(migrations.All), counts["users"], counts["sources"], counts["items"], counts["subscriptions"], counts["votes"])
-	if newest != nil {
+	if newest != nil && !takenAt.IsZero() {
 		details += fmt.Sprintf(", newest item %s before the backup", takenAt.Sub(newest.UTC()).Round(time.Minute))
+	}
+	var empty []string
+	for _, table := range []string{"users", "sources", "items"} {
+		if counts[table] == 0 {
+			empty = append(empty, table)
+		}
 	}
 	switch {
 	case len(ran) == 0:
 		return details, errors.New("backups: the restored database has no migrations")
 	case unknown > 0:
 		return details, fmt.Errorf("backups: the restored database ran %d migrations this version doesn't know", unknown)
-	case counts["items"] > 0 && newest != nil && takenAt.Sub(newest.UTC()) > StaleItems:
-		return details, fmt.Errorf("backups: the newest item is more than %s older than the backup", StaleItems)
+	case len(empty) > 0:
+		return details, fmt.Errorf("backups: the restored database has no %s", strings.Join(empty, ", no "))
+	case maxAge > 0 && !takenAt.IsZero() && takenAt.Sub(newest.UTC()) > maxAge:
+		return details, fmt.Errorf("backups: the newest item is more than %s older than the backup", maxAge)
 	}
 
 	return details, nil
 }
-
-// StaleItems is how much older than its backup the newest item may be.
-// Feeds publish every day; a week without a new item means the fetcher
-// had stopped, which a backup can't fix but someone should know.
-const StaleItems = 7 * 24 * time.Hour
 
 // tool is a client tool's command for the app's database.
 func tool(ctx context.Context, cfg services.Backups, name string, args ...string) (*exec.Cmd, error) {

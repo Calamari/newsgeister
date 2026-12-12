@@ -22,5 +22,6 @@
 /storage/framework/pids
 /storage/backup-keys
 /deploy/.env
+/deploy/backup.env
 /deploy/secrets
 Thumbs.db

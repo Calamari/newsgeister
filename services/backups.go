@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"filippo.io/age"
 	"go.laravel.com/config"
@@ -33,6 +34,17 @@ type Backups struct {
 	DatabaseURL string
 	// Keep is how many daily, weekly and monthly backups stay.
 	Keep backup.Keep
+	// Timeout ends a backup or restore test that runs longer
+	// (BACKUP_TIMEOUT, 2 hours): pg_dump would otherwise hold its snapshot
+	// and locks for as long as it hangs.
+	Timeout time.Duration
+	// ItemsMaxAge is how much older than its backup the restored newest
+	// item may be (BACKUP_RESTORE_ITEMS_MAX_AGE, 7 days).
+	ItemsMaxAge time.Duration
+	// DataDir is a path on the database server's disk (the postgres data
+	// volume, mounted read-only: BACKUP_RESTORE_DATA_DIR). The restore
+	// test checks there is room on it first; empty skips that check.
+	DataDir string
 }
 
 // Configured reports whether backups can run: a disk and a key.
@@ -64,6 +76,9 @@ func newBackups(env *config.Env, disks map[string]config.Disk) Backups {
 		Tools:        strings.Fields(env.String("BACKUP_PG_TOOLS", "")),
 		DatabaseURL:  env.String("DATABASE_URL", ""),
 		Keep:         keep(env),
+		Timeout:      env.Value("BACKUP_TIMEOUT", 2*time.Hour, time.ParseDuration),
+		ItemsMaxAge:  env.Value("BACKUP_RESTORE_ITEMS_MAX_AGE", 7*24*time.Hour, time.ParseDuration),
+		DataDir:      env.String("BACKUP_RESTORE_DATA_DIR", ""),
 	}
 	if _, ok := disks["backups"]; ok && b.Disk == "" {
 		b.Disk = "backups"
@@ -97,8 +112,11 @@ func CheckBackups(env *config.Env, cfg *config.Config) error {
 	if k := keep(env); k.Daily < 1 || k.Weekly < 0 || k.Monthly < 0 {
 		errs = append(errs, errors.New("config: BACKUP_KEEP_DAILY must be at least 1, BACKUP_KEEP_WEEKLY and BACKUP_KEEP_MONTHLY at least 0"))
 	} else if k.Longest() > domain.RetainBackups {
-		errs = append(errs, fmt.Errorf("config: BACKUP_KEEP_MONTHLY=%d keeps backups longer than the privacy policy says (%d days, domain.RetainBackups)",
-			k.Monthly, domain.RetainBackups/domain.Day))
+		errs = append(errs, fmt.Errorf("config: BACKUP_KEEP_DAILY=%d, BACKUP_KEEP_WEEKLY=%d and BACKUP_KEEP_MONTHLY=%d keep backups up to %d days, longer than the privacy policy says (%d days, domain.RetainBackups)",
+			k.Daily, k.Weekly, k.Monthly, k.Longest()/domain.Day, domain.RetainBackups/domain.Day))
+	}
+	if env.Value("BACKUP_TIMEOUT", 2*time.Hour, time.ParseDuration) <= 0 {
+		errs = append(errs, errors.New("config: BACKUP_TIMEOUT must be more than 0"))
 	}
 	if disk == "" && len(recipients) > 0 {
 		errs = append(errs, errors.New("config: BACKUP_AGE_RECIPIENTS is set but no backup bucket (BACKUP_BUCKET) or BACKUP_DISK"))

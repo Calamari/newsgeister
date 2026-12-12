@@ -20,6 +20,8 @@ var All = []laravel.Command{
 	&privacy.PruneCommand{},
 	&RunBackup{},
 	&RestoreTest{},
+	&RestoreBackup{},
+	&BackupKeygen{},
 	&MonitorCheck{},
 	&Doctor{},
 }

@@ -49,16 +49,23 @@ type Keep struct {
 // Default keeps 7 daily, 4 weekly and 6 monthly backups.
 var Default = Keep{Daily: 7, Weekly: 4, Monthly: 6}
 
-// Longest is how long the oldest backup Keep holds can be: a monthly one
-// is kept for Monthly months after the month it was taken in.
+// Longest is how old a backup Keep holds can be: a daily one Daily days,
+// a weekly one up to the end of the ISO week Weekly weeks back, a monthly
+// one up to the end of the month Monthly months back. Expired deletes
+// anything older, whatever the slots say.
 func (k Keep) Longest() time.Duration {
-	return time.Duration(k.Monthly+1) * 31 * 24 * time.Hour
+	day := 24 * time.Hour
+
+	return max(time.Duration(k.Daily)*day, time.Duration(k.Weekly+1)*7*day, time.Duration(k.Monthly+1)*31*day)
 }
 
-// Expired lists the backups (object names) that Keep no longer holds.
-// Names that aren't backups are left alone. The newest backup is always
-// kept.
-func (k Keep) Expired(names []string) []string {
+// Expired lists the backups (object names) that Keep no longer holds at
+// now: the newest of each of the last Daily days, Weekly ISO weeks and
+// Monthly months that have one stay, unless they are older than Longest
+// (after a gap in the backups the slots would reach further back). Names
+// that aren't backups are left alone; a backup's further pieces
+// (Pieces) go with it.
+func (k Keep) Expired(names []string, now time.Time) []string {
 	type b struct {
 		name string
 		at   time.Time
@@ -89,18 +96,44 @@ func (k Keep) Expired(names []string) []string {
 	pick(k.Daily, func(t time.Time) string { return t.Format(time.DateOnly) })
 	pick(k.Weekly, func(t time.Time) string { y, w := t.ISOWeek(); return fmt.Sprint(y, "-", w) })
 	pick(k.Monthly, func(t time.Time) string { return t.Format("2006-01") })
-	if len(all) > 0 {
-		keep[all[0].name] = true
-	}
+	oldest := now.Add(-k.Longest())
 
 	var expired []string
 	for _, x := range all {
-		if !keep[x.name] {
+		if !keep[x.name] || x.at.Before(oldest) {
 			expired = append(expired, x.name)
+			expired = append(expired, Pieces(x.name, names)...)
 		}
 	}
 
 	return expired
+}
+
+// PieceSize is the most one object of a backup holds. S3 takes at most
+// 10,000 parts in one upload, and the storage package sends 8 MiB parts,
+// so one object can't pass 80 GiB; a larger backup goes on in further
+// objects (Piece), read back in order.
+const PieceSize int64 = 64 << 30
+
+// Piece is the object that holds the nth piece of the backup name (n from
+// 1): the first is name itself, the rest name.2, name.3, ….
+func Piece(name string, n int) string {
+	if n <= 1 {
+		return name
+	}
+
+	return fmt.Sprintf("%s.%d", name, n)
+}
+
+// Pieces are the further pieces of the backup name among names (name.2,
+// name.3, …), in order.
+func Pieces(name string, names []string) []string {
+	var out []string
+	for n := 2; slices.Contains(names, Piece(name, n)); n++ {
+		out = append(out, Piece(name, n))
+	}
+
+	return out
 }
 
 // ParseRecipients reads age public keys, one or more, separated by commas

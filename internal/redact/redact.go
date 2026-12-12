@@ -25,7 +25,7 @@ var (
 	// (live_…, test_…, access_…), eusend (eu_live_…, eu_test_…), Resend
 	// (re_…), webhook signing secrets (whsec_…), age secret keys, and any
 	// bearer token.
-	secret = regexp.MustCompile(`\b(?:AGE-SECRET-KEY-1[A-Z0-9]+|whsec_[A-Za-z0-9+/=]+|re_[A-Za-z0-9_]{16,}|sk-ant-[A-Za-z0-9_\-]+|sk-[A-Za-z0-9_\-]{20,}|pa-[A-Za-z0-9_\-]{20,}|eu_(?:live|test)_[A-Za-z0-9_\-]+|(?:live|test|access)_[A-Za-z0-9]{20,})`)
+	secret = regexp.MustCompile(`\b(?:AGE-SECRET-KEY-(?:PQ-)?1[A-Z0-9]+|whsec_[A-Za-z0-9+/=]+|re_[A-Za-z0-9_]{16,}|sk-ant-[A-Za-z0-9_\-]+|sk-[A-Za-z0-9_\-]{20,}|pa-[A-Za-z0-9_\-]{20,}|eu_(?:live|test)_[A-Za-z0-9_\-]+|(?:live|test|access)_[A-Za-z0-9]{20,})`)
 	bearer = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=\-]+`)
 )
 

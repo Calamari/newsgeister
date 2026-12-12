@@ -3,7 +3,6 @@
 .github
 .env
 .env.*
-!.env.example
 node_modules
 public/build
 public/hot
@@ -16,3 +15,7 @@ tests
 .idea
 .vscode
 .claude
+**/.env*
+*.dump
+*.age
+*.key

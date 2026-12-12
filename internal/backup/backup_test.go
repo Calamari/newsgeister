@@ -40,8 +40,8 @@ func TestKeepHoldsSevenDailyFourWeeklySixMonthly(t *testing.T) {
 			names = append(names, Name(at.Add(-time.Hour)))
 		}
 	}
-	names = append(names, "postgres/README")
-	expired := Default.Expired(names)
+	names = append(names, "postgres/README", Name(now.AddDate(0, 0, -100))+".2")
+	expired := Default.Expired(names, now)
 	var kept []time.Time
 	for _, n := range names {
 		if slices.Contains(expired, n) {
@@ -53,6 +53,9 @@ func TestKeepHoldsSevenDailyFourWeeklySixMonthly(t *testing.T) {
 	}
 	if slices.Contains(expired, "postgres/README") {
 		t.Error("a file that isn't a backup was expired")
+	}
+	if !slices.Contains(expired, Name(now.AddDate(0, 0, -100))+".2") {
+		t.Error("an expired backup's second piece stayed")
 	}
 	if len(kept) > 17 || len(kept) < 13 {
 		t.Errorf("kept %d backups, want 13 to 17: %v", len(kept), kept)
@@ -73,10 +76,79 @@ func TestKeepHoldsSevenDailyFourWeeklySixMonthly(t *testing.T) {
 	}
 }
 
-func TestKeepAlwaysHoldsTheNewest(t *testing.T) {
-	names := []string{Name(time.Now())}
-	if got := (Keep{}).Expired(names); len(got) != 0 {
+func TestOneDailyHoldsTheNewest(t *testing.T) {
+	now := time.Now()
+	names := []string{Name(now)}
+	if got := (Keep{Daily: 1}).Expired(names, now); len(got) != 0 {
 		t.Errorf("expired %v", got)
+	}
+}
+
+// Every slot counts towards how long a backup can stay: 52 weekly or 365
+// daily ones keep a year, whatever the monthly ones say.
+func TestLongestCountsEverySlot(t *testing.T) {
+	day := 24 * time.Hour
+	for _, c := range []struct {
+		keep Keep
+		want time.Duration
+	}{
+		{Default, 217 * day},
+		{Keep{Daily: 365}, 365 * day},
+		{Keep{Daily: 7, Weekly: 52}, 53 * 7 * day},
+		{Keep{Daily: 7, Weekly: 4, Monthly: 0}, 35 * day},
+	} {
+		if got := c.keep.Longest(); got != c.want {
+			t.Errorf("%+v: Longest = %v days, want %v", c.keep, got/day, c.want/day)
+		}
+		now := time.Date(2026, 12, 11, 2, 47, 0, 0, time.UTC)
+		var names []string
+		for d := range 400 {
+			names = append(names, Name(now.AddDate(0, 0, -d)))
+		}
+		if age := oldestKept(names, c.keep.Expired(names, now), now); age > c.keep.Longest() {
+			t.Errorf("%+v keeps a backup %v days old, longer than its Longest", c.keep, age/day)
+		}
+	}
+}
+
+// After a gap in the backups, "the last six months that have one" would
+// reach back further than the policy: those go anyway.
+func TestARotationAfterAGapKeepsNothingOlderThanThePolicy(t *testing.T) {
+	now := time.Date(2026, 12, 11, 2, 47, 0, 0, time.UTC)
+	var names []string
+	for d := time.Date(2026, 1, 1, 2, 47, 0, 0, time.UTC); d.Before(time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)); d = d.AddDate(0, 0, 1) {
+		names = append(names, Name(d))
+	}
+	for d := time.Date(2026, 12, 1, 2, 47, 0, 0, time.UTC); !d.After(now); d = d.AddDate(0, 0, 1) {
+		names = append(names, Name(d))
+	}
+	if age := oldestKept(names, Default.Expired(names, now), now); age > Default.Longest() {
+		t.Errorf("after a gap the rotation keeps a backup %v days old (policy %v)", age/(24*time.Hour), Default.Longest()/(24*time.Hour))
+	}
+}
+
+func oldestKept(names, expired []string, now time.Time) time.Duration {
+	oldest := now
+	for _, n := range names {
+		if at, ok := Parse(n); ok && !slices.Contains(expired, n) && at.Before(oldest) {
+			oldest = at
+		}
+	}
+
+	return now.Sub(oldest)
+}
+
+func TestPieces(t *testing.T) {
+	name := Name(time.Date(2026, 12, 11, 2, 47, 0, 0, time.UTC))
+	if Piece(name, 1) != name || Piece(name, 3) != name+".3" {
+		t.Errorf("Piece: %s, %s", Piece(name, 1), Piece(name, 3))
+	}
+	if _, ok := Parse(name + ".2"); ok {
+		t.Error("a second piece passed for a backup of its own")
+	}
+	got := Pieces(name, []string{name, name + ".3", name + ".2", name + ".5"})
+	if !slices.Equal(got, []string{name + ".2", name + ".3"}) {
+		t.Errorf("Pieces = %v", got)
 	}
 }
 
