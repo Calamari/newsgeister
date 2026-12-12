@@ -18,4 +18,5 @@ var All = []any{
 	LabelItem{},
 	RollUpStats{},
 	PruneConversations{},
+	FetchItemImage{},
 }

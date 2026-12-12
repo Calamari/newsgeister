@@ -3,6 +3,7 @@ package adminsources
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/internal/ingest"
+	"app/models"
 	"app/services"
 )
 
@@ -70,4 +72,39 @@ func Show(r *web.Request) *web.Response {
 		"windowDays": int(window.Hours() / 24),
 		"now":        now,
 	})
+}
+
+// Change is the admin's switch for a source's pictures.
+type Change struct {
+	ShowImages bool `json:"show_images"`
+}
+
+// Update turns a source's pictures on or off. Off, its tiles draw their
+// generated covers at once, no new picture is fetched, and the daily
+// purge deletes the stored ones.
+func Update(r *web.Request) *web.Response {
+	id, err := r.PathInt("source")
+	if err != nil {
+		return web.Abort(http.StatusNotFound)
+	}
+	form, err := r.Validate[Change]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	found, err := services.From(r).Store.SetShowImages(r, id, form.ShowImages)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !found {
+		return web.Abort(http.StatusNotFound)
+	}
+	slog.InfoContext(r, "An admin changed a source's pictures.",
+		"admin", models.CurrentUser(r).Handle, "source", id, "show_images", form.ShowImages)
+	if form.ShowImages {
+		inertia.Flash(r, "toast", "Pictures on: new stories of this source get their picture.")
+	} else {
+		inertia.Flash(r, "toast", "Pictures off: this source's stories show the generated cover.")
+	}
+
+	return web.Back()
 }

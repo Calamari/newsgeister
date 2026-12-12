@@ -41,6 +41,7 @@ Below are the tiles, one per admin page with its headline number: sources (and h
   - a failure before it (fetch, extract, dedup; `failed_step` empty) goes back to `extracted` when its text is stored, `fetched` when its page is, else `discovered`, on the `default` queue. That is one more request to the publisher, with the usual politeness rules; a page that still answers 403 or robots.txt still forbids fails again.
 
   It is a POST with the CSRF token, throttled to 30 a minute per admin (its own bucket), and logged with the admin's handle (`An admin ran a failed item again.`, with the item, the step and the old error). An item that isn't failed anymore (a second press) gets a message and nothing is queued.
+- **Pictures** (`/admin/sources/{id}`): how many of the source's stories have our copy of their picture and how many failed, and **Turn pictures off / on**. Off: its tiles show the generated cover at once, its new stories' pictures aren't fetched, and the next prune deletes its copies. On again: new stories get pictures; `make images-backfill FAILED=1` fetches the recent ones. A PATCH with the CSRF token, 30 a minute per admin, logged as `An admin changed a source's pictures.` with the admin's handle (`docs/how-to/ingest.md`, "Pictures").
 
 ## Jobs panel (`/admin/jobs`)
 

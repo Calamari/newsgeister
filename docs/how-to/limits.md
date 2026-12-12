@@ -65,3 +65,4 @@ Mail goes out through the `mail` queue: `laravel.mail.deliver` jobs, 3 tries. Lo
 
 - **Source discovery** (`POST /sources/discoveries`): 5 a minute and 30 an hour per person (`TestAddingSourcesIsRateLimited`).
 - **Feed and article fetches** follow the politeness rules in `docs/how-to/ingest.md`: one request per host at a time, a 2 s gap, robots.txt and TDMRep.
+- **Picture fetches** share those rules and host turns, at most one per item, 10 MB each, tried at most three times. Serving them (`/img/…`) is limited to 1,200 a minute per address.

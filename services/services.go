@@ -23,6 +23,7 @@ import (
 	"app/internal/ai"
 	"app/internal/ai/enrich"
 	"app/internal/domain"
+	"app/internal/images"
 	"app/internal/ingest"
 	"app/internal/mailhooks"
 	"app/internal/store"
@@ -36,9 +37,12 @@ type Services struct {
 	Store     *store.Store
 	RawHTML   *RawHTML
 	Processor *ingest.Processor
-	Sweeper   Sweeper
-	Accounts  Accounts
-	AI        *AI
+	// Images fetches articles' pictures; Pictures is where they are kept.
+	Images   *images.Fetcher
+	Pictures Pictures
+	Sweeper  Sweeper
+	Accounts Accounts
+	AI       *AI
 	// Enricher takes items from extracted to ready (signals, embedding,
 	// clusters) and writes summaries.
 	Enricher *enrich.Pipeline
@@ -189,6 +193,8 @@ func New(env *config.Env, app *laravel.App) Services {
 		Retention: time.Duration(env.Int("RAW_HTML_RETENTION_DAYS", int(domain.RetainRawHTML/domain.Day))) * domain.Day,
 	}
 
+	pictures := newPictures(env, app.Config().Filesystems.Disks)
+
 	models := newAI(env, app.Config().App.Env, st)
 	enricher, err := models.Pipeline(st,
 		env.Value("CLUSTER_THRESHOLD", 0.85, parseShare),
@@ -221,9 +227,11 @@ func New(env *config.Env, app *laravel.App) Services {
 			Lease:       duration("FETCHER_LEASE", 10*time.Minute),
 			Idle:        duration("FETCHER_IDLE", 15*time.Second),
 		},
-		Client:  client,
-		Store:   st,
-		RawHTML: raw,
+		Client:   client,
+		Store:    st,
+		RawHTML:  raw,
+		Pictures: pictures,
+		Images:   newImageFetcher(env, client, st, pictures, cfg),
 		Processor: &ingest.Processor{
 			Config:      cfg,
 			Client:      client,

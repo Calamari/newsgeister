@@ -118,6 +118,14 @@ services:
     worker-ingest:
         <<: *app
         command: ['worker', '--queue=discovery,reading,default', '--concurrency=4']
+    # Pictures (decoding needs memory; a backfill of thousands must not
+    # hold up article fetches).
+    worker-images:
+        <<: *app
+        command: ['worker', '--queue=images', '--concurrency=2']
+        environment:
+            <<: *app-env
+            GOMEMLIMIT: 384MiB
     worker-scoring:
         <<: *app
         command: ['worker', '--queue=enrich-preview,enrich,summaries,labels,shadow', '--concurrency=2']

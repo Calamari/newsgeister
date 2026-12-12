@@ -55,7 +55,7 @@ To have an account you need to give a handle and an email address; without them 
 {{- end}}
 - **Other people** see your handle, your public recommendations and, for your friends, your comments, as the Friends page explains. They never see your email address.
 
-We don't sell data, show ads or use tracking. Opening a page makes no request to anyone but us: fonts are served by us, and we show no pictures from other websites.
+We don't sell data, show ads or use tracking. Opening a page makes no request to anyone but us: fonts are served by us, and an article's picture is a small copy we fetched and serve ourselves: your browser never loads anything from the publisher's website.
 
 ## How long we keep it
 

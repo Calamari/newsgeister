@@ -1,7 +1,5 @@
-import { CoverArt } from '@ds';
-import type { CoverPalette } from '@ds';
-
 import type { StreamStory } from '../types/stream';
+import { COVER_SIZES, StoryCover } from './StoryCover';
 import { StoryActions, StoryMeta, StreamTile } from './StreamTile';
 import { StorySignals } from './StorySignals';
 
@@ -33,8 +31,6 @@ export function StreamGrid({ stories, showWhyEverywhere, tileRef, onRecommend }:
     );
 }
 
-const palettes: CoverPalette[] = ['dawn', 'mint', 'lilac', 'harbour', 'ember', 'mist'];
-
 interface ListProps extends Props {
     /**
      * The lead story of each block of seven: like Mosaic's biggest tile, it
@@ -58,10 +54,11 @@ export function StreamList({ stories, showWhyEverywhere, leads, tileRef, onRecom
             {stories.map((story, i) => (
                 <article key={story.id} ref={tileRef} data-story={story.id} className="app-list__row">
                     <div className="app-list__cover">
-                        <CoverArt
-                            image={story.image || undefined}
-                            palette={palettes[story.id % palettes.length]}
-                            sunX={15 + ((story.id * 37) % 70)}
+                        <StoryCover
+                            storyId={story.id}
+                            image={story.image}
+                            srcSet={story.imageSrcset}
+                            sizes={COVER_SIZES.list}
                             side
                         />
                     </div>

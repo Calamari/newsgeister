@@ -1,6 +1,6 @@
 # ADR 0009: What we fetch and what we show
 
-Status: accepted for launch · 2026-12-11 (phase 8a) · **draft: needs a lawyer's check before launch.** Nothing here is legal advice. It records what the app does and why we think that is within German and EU copyright law. The open questions at the end are what we want a lawyer to answer.
+Status: accepted for launch · 2026-12-11 (phase 8a), pictures added 2026-12-12 · **draft: needs a lawyer's check before launch.** Nothing here is legal advice. It records what the app does and why we think that is within German and EU copyright law. The open questions at the end are what we want a lawyer to answer.
 
 ## Context
 
@@ -18,7 +18,8 @@ The rules that matter:
   - Hyperlinks are exempt (§ 87g (2) no. 2), as is "the use of individual words or very short extracts of a press publication" (§ 87g (2) no. 1).
   - The law gives no length for "very short".
 - **The articles themselves are works** (§ 2 UrhG). Copying them for people to read, rather than for analysis, needs a licence or an exception. The quotation right (§ 51 UrhG) needs a purpose of our own (discussion, criticism), which a news reader doesn't have.
-- **Publishers' pictures** are works too. Hotlinking them also sends the reader's address to the publisher's host (see the privacy policy).
+- **Publishers' pictures** are works too (photographs: § 2 (1) no. 5 or § 72 UrhG). Hotlinking them also sends the reader's address to the publisher's host (see the privacy policy). The Federal Court of Justice (BGH) has held that showing small preview pictures ("Vorschaubilder") of pictures that are freely on the web is not unlawful when the rightsholder put them there without technical measures against it: in *Vorschaubilder I* (29 April 2010, I ZR 69/08) by implied consent ("schlichte Einwilligung"), confirmed in *Vorschaubilder II* (19 October 2011, I ZR 140/10) and, for pictures put online without consent, *Vorschaubilder III* (21 September 2017, I ZR 11/16, after CJEU *GS Media*, C‑160/15). Those were search engines, not news readers.
+- **`og:image` and feed pictures** (`<enclosure>`, `media:content`) are what publishers name for previews: the picture they want shown when their article is shared or listed.
 - **The W3C TDM Reservation Protocol (TDMRep, Community Group Final Report)** is the machine-readable form many European publishers use for the § 44b (3) reservation. It has three techniques:
   1. `/.well-known/tdmrep.json`, a list of path rules;
   2. the `tdm-reservation` and `tdm-policy` response headers;
@@ -77,7 +78,18 @@ Everywhere the app shows an article, it shows its title, our own summary (one or
 | Recommendation emails | title and link |
 | Source previews when adding a source | title and 200-character excerpt (`store.PreviewItems`) |
 | The agent's answers | at most 200 characters of an article it read, verbatim (whitespace aside), in all of an answer: passages are kept in order until 200 are used up, the rest is cut and marked "…", so quoting in pieces doesn't get around it; runs shorter than 24 characters are not counted (`domain.LimitQuotes`) |
-| Publisher pictures | none: tiles draw generated art (phase 8a, also for privacy) |
+| Publisher pictures | a small copy we made and serve ourselves (`/img/…`, at most 960 px wide), for the stream's tiles, Saved and the story's page; else generated art. Never in the digest, emails or public pages. See "Pictures" below. |
+
+### Pictures
+
+Since 2026-12-12 a story's tile shows its article's picture again (8a had turned it off), as a preview, not as the article's picture in full:
+
+- **Which picture.** Only the one the publisher names for previews: the feed entry's picture or the page's `og:image`. Never a picture from the article body.
+- **How it's fetched.** As every other request: `NewsGeisterBot`, robots.txt obeyed (also for the picture's own host), one request per host at a time, no cookies, the same address checks (no private networks). At most 10 MB, one attempt plus two tries again for server errors, then the generated cover.
+- **What we keep.** A re-encoded WebP copy, 480 and 960 px wide, with no metadata (no EXIF, no GPS, no XMP, no captions or credits copied), stored on our disk and served from `/img/<hash>-<width>.webp`. Readers' browsers never contact the publisher, which also keeps the privacy reason of 8a.
+- **How long.** `domain.RetainItemImages` = 30 days after the copy was made, or until the item goes, whichever is first (`make prune`). A source's pictures can be turned off on its admin page; its copies are deleted at the next prune.
+- **TDM reservation.** An article that reserves text and data mining (TDMRep, above) gets **no picture**. A preview copy isn't TDM, so the reservation doesn't strictly cover it; but a publisher that opts out of machine use is unlikely to want our copy of its picture either, and showing the generated cover costs nothing. It is open question 8.
+- **No picture of our own making.** We don't crop to faces, add captions or combine pictures. The only change is the size, a cut of extreme shapes (wider than 3:1, taller than 1:2) to the middle, and the turn the picture's EXIF orientation asks for.
 
 **Why 200 characters.** It is about one or two sentences: enough to recognise the story, too little to replace reading it. It is a product decision, not a threshold from the law. The law ("very short extracts") gives no number. We kept it to a constant so that a lawyer's answer changes one line.
 
@@ -103,3 +115,4 @@ The **admin evaluation pages** (`/admin/eval`) show the stored full text to admi
 5. Is honouring TDMRep (file, header, meta) plus robots.txt enough as "machine-readable" opt-out detection? Or must we also read reservations in a site's terms of use, `X-Robots-Tag: noai`-style headers or `ai.txt`? We read none of those today.
 6. Does sending an unreserved article's text to our model providers (Anthropic, Voyage) for analysis need anything beyond § 44b? Both process it as our processors, and under their API terms neither trains on it.
 7. Feed entries: publishers syndicate them for display in feed readers. For a reserved source we still keep the title and a 200-character excerpt of the feed entry. Is that fine?
+8. **Pictures.** Is a 480/960 px copy of the publisher's `og:image` or feed picture, shown next to the title and link as a preview, covered by the BGH's *Vorschaubilder* case law (implied consent of a rightsholder who puts the picture online without protection), or does it need § 87g / a licence? Does it matter that we store and serve the copy ourselves (for the readers' privacy) instead of linking to it? Should a TDM reservation also stop the picture, as we decided, or is that unnecessary? Is 30 days a fitting retention?

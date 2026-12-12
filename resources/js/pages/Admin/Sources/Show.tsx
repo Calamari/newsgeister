@@ -176,6 +176,28 @@ export default function Show({ source, items, failed, windowDays, now }: Props) 
                 />
             </Card>
 
+            <Card>
+                <CardHeading>Pictures</CardHeading>
+                <p className="body ng-soft">
+                    {source.showImages
+                        ? `Shown. In the last ${windowDays} days ${source.imagesReady} stories got their picture and ${source.imagesFailed} pictures couldn’t be used; those stories show the generated cover. Pictures are fetched by our bot and served from our own host.`
+                        : 'Off: every story of this source shows the generated cover, no picture is fetched, and the daily purge deletes the stored ones.'}
+                </p>
+                <div className="app-buttons">
+                    <Button
+                        onClick={() =>
+                            router.patch(
+                                `/admin/sources/${source.id}`,
+                                { show_images: !source.showImages },
+                                { preserveScroll: true },
+                            )
+                        }
+                    >
+                        {source.showImages ? 'Turn pictures off' : 'Turn pictures on'}
+                    </Button>
+                </div>
+            </Card>
+
             {failed.total > 0 && (
                 <Card>
                     <CardHeading>Failed items</CardHeading>

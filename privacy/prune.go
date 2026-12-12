@@ -54,6 +54,11 @@ func Steps() []Step {
 			n, err := st(ctx).RawHTML.Prune(ctx)
 			return int64(n), err
 		}},
+		// Articles' pictures (RetainItemImages), and those of items that
+		// are gone or of sources whose pictures were turned off.
+		{"pictures", func(ctx context.Context, now time.Time) (int64, error) {
+			return st(ctx).Pictures.Prune(ctx, st(ctx).Store, now)
+		}},
 		{"data exports", pruneExports},
 		// Export folders of deleted accounts.
 		{"export folders", pruneExportFolders},

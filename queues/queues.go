@@ -70,6 +70,7 @@ var waits = map[string]time.Duration{
 	jobs.QueueAgent:         time.Minute,
 	"default":               30 * time.Minute,
 	jobs.QueueEnrichPreview: 5 * time.Minute,
+	jobs.QueueImages:        time.Hour,
 	"enrich":                6 * time.Hour,
 	"summaries":             6 * time.Hour,
 	jobs.QueueLabels:        6 * time.Hour,

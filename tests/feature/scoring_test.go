@@ -86,7 +86,7 @@ func TestTheBackfillQueuesItemsWithoutScores(t *testing.T) {
 	site := newsSite(t)
 	addSource(t, client, site.URL+"/feed.xml")
 	client.Command("fetcher:run --once").AssertSuccessful()
-	client.Command("queue:work --queue=default,enrich,summaries --stop-when-empty").AssertSuccessful()
+	client.Command("queue:work --queue=default,images,enrich,summaries --stop-when-empty").AssertSuccessful()
 
 	ctx := client.Context()
 	if _, err := db.Exec(ctx, "delete from item_scores"); err != nil {

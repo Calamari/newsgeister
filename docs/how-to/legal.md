@@ -79,6 +79,7 @@ The one list of how long NewsGeister keeps what. The purge (`privacy:prune`) rea
 | `RetainDigestSends` | 90 days | Records of morning digests |
 | `RetainDigestLinkHits` | 1 day | Hits on the digest's story links |
 | `RetainRawHTML` | 30 days | Fetched raw HTML (the default of `RAW_HTML_RETENTION_DAYS`) |
+| `RetainItemImages` | 30 days | The small copies of articles' pictures the stream shows, and the record of a picture that couldn't be used (ADR 0009) |
 | `RetainBillingEvents` | 30 days | Mollie's notices of payments |
 | `RetainFailedJobs` | 30 days | Failed jobs |
 | `RetainScheduleRuns` | 30 days | Records of scheduled runs |

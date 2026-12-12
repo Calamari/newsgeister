@@ -31,6 +31,9 @@ const (
 	// RetainRawHTML is the default of RAW_HTML_RETENTION_DAYS: the raw
 	// HTML of a fetched article page.
 	RetainRawHTML = 30 * Day
+	// RetainItemImages: the small copies of an article's picture the
+	// stream shows (ADR 0009), from when they were made.
+	RetainItemImages = 30 * Day
 	// RetainBillingEvents: Mollie's webhook calls.
 	RetainBillingEvents = 30 * Day
 	// RetainFailedJobs: a job that failed for good (its payload can name a

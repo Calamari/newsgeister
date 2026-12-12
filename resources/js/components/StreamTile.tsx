@@ -1,10 +1,11 @@
-import { Chip, CoverArt, IconButton, MOSAIC_LAYOUTS } from '@ds';
-import type { CoverPalette, TileVariant } from '@ds';
+import { Chip, IconButton, MOSAIC_LAYOUTS } from '@ds';
+import type { TileVariant } from '@ds';
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
 
 import { send } from '../lib/http';
 import type { StreamStory } from '../types/stream';
+import { COVER_SIZES, StoryCover } from './StoryCover';
 import { StorySignals } from './StorySignals';
 
 /** What each tile size shows, as in the design system's StoryTile. */
@@ -18,8 +19,6 @@ const TILE: Record<
     small: { cover: 'top', h: '72px', title: 'tile-title-sm', what: false, tags: false, why: false },
     text: { cover: 'none', h: '0', title: 'tile-title-md', what: false, tags: false, why: true },
 };
-
-const palettes: CoverPalette[] = ['dawn', 'mint', 'lilac', 'harbour', 'ember', 'mist'];
 
 /** "06:40" today, "Yesterday", else the weekday and date. */
 export function storyTime(iso: string, now = new Date()): string {
@@ -85,10 +84,11 @@ export function StreamTile({
             style={style}
         >
             {v.cover !== 'none' && (
-                <CoverArt
-                    image={story.image || undefined}
-                    palette={palettes[story.id % palettes.length]}
-                    sunX={15 + ((story.id * 37) % 70)}
+                <StoryCover
+                    storyId={story.id}
+                    image={story.image}
+                    srcSet={story.imageSrcset}
+                    sizes={COVER_SIZES[variant as keyof typeof COVER_SIZES]}
                     height={v.h}
                     side={v.cover === 'side'}
                 />

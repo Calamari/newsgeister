@@ -77,7 +77,7 @@ The taste update after a vote runs on the `reading` queue, ahead of ingest and s
 
 The tile shows the "what" summary in the person's summary language. If it exists only in another language, that one shows (marked with its language) and a `TranslateSummary` job is queued on the `summaries` queue. Without `ANTHROPIC_API_KEY` there are no summaries and no translations; the tile shows a trimmed excerpt of the feed description or the article instead.
 
-Images: the feed's or article's image when it is https; otherwise `CoverArt` with a palette from the item's id.
+Images: our copy of the article's picture (`/img/…`, 480 and 960 px in `srcset`, `StoryCover`), when there is one and the source's pictures are on; otherwise, or when it doesn't load, the generated cover with a palette from the item's id. The picture is decorative (empty `alt`, hidden from screen readers): the title next to it names the story. Pipeline: `docs/how-to/ingest.md`, "Pictures".
 
 ## Performance
 

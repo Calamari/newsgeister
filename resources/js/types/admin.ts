@@ -38,6 +38,11 @@ export interface SourceSummary {
     tdmReservedAt: string | null;
     tdmPolicy: string;
     itemsReserved: number;
+    /** The admin's switch for the source's pictures. */
+    showImages: boolean;
+    /** The window's items with a stored picture, and with one that couldn't be used. */
+    imagesReady: number;
+    imagesFailed: number;
 }
 
 export interface ItemSummary {

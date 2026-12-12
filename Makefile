@@ -6,7 +6,7 @@ RUN := scripts/run.sh
 
 .DEFAULT_GOAL := help
 .PHONY: help setup start laya stop logs psql dev web components mollie-fake worker fetcher scheduler fetch-once scoring \
-	score-backfill eval digest-preview migrate migrate-fresh db-reset seed seed-social test lint check-internal build \
+	score-backfill images-backfill eval digest-preview migrate migrate-fresh db-reset seed seed-social test lint check-internal build \
 	browser-check backup restore-test image
 
 help: ## List the make targets
@@ -66,6 +66,9 @@ scoring: ## Run two more workers for scoring alone: enrich, and summaries + shad
 
 score-backfill: ## Queue scoring for items without it (SINCE=7d, SCORER=name); FAILED=1 re-runs failed enrichments, ITEM=12,13 those failed items
 	go run . scoring:backfill $(if $(ITEM),--item=$(ITEM),--since=$(or $(SINCE),7d) $(if $(SCORER),--scorer=$(SCORER)) $(if $(FAILED),--failed))
+
+images-backfill: ## Queue picture fetches for recent items without one (SINCE=7d, FAILED=1 to try failed ones again)
+	go run . images:backfill --since=$(or $(SINCE),7d) $(if $(FAILED),--failed)
 
 eval: ## Score the eval set (SCORER=laya-multilingual SPLIT=dev) and store the run
 	go run ./cmd/eval --task signals $(if $(SCORER),--scorer $(SCORER)) --split $(or $(SPLIT),dev)

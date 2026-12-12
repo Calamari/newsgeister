@@ -42,9 +42,17 @@ func (ProcessItem) JobOptions() queue.Options {
 
 func (j ProcessItem) Handle(ctx context.Context) error {
 	processor := *services.From(ctx).Processor
-	processor.Enrich = EnqueueEnrichment
+	enrich := EnqueueEnrichment
 	if j.Preview {
-		processor.Enrich = enqueuePreviewEnrichment
+		enrich = enqueuePreviewEnrichment
+	}
+	// An item that passed dedup goes on to its enrichment and, beside it,
+	// its picture.
+	processor.Enrich = func(ctx context.Context, id int64) error {
+		if err := enrich(ctx, id); err != nil {
+			return err
+		}
+		return EnqueueImage(ctx, id)
 	}
 	err := processor.Process(ctx, j.ItemID)
 

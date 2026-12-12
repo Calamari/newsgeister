@@ -116,14 +116,14 @@ func TestTheJobsPanelCountsEachQueue(t *testing.T) {
 	asAdmin(client).Get("/admin/jobs").AssertOK().AssertInertia("Admin/Jobs/Index").
 		AssertProp("queues.0.queue", "mail").
 		AssertProp("queues.0.waiting", 0.0).
-		AssertProp("queues.13.queue", "odd").
-		AssertProp("queues.13.failed", 1.0).
-		AssertProp("queues.9.queue", "enrich").
-		AssertProp("queues.9.waiting", 3.0).
-		AssertProp("queues.9.running", 1.0).
-		AssertProp("queues.9.delayed", 1.0).
-		AssertProp("queues.9.failed", 2.0).
-		AssertProp("queues.9.failed24h", 1.0).
+		AssertProp("queues.14.queue", "odd").
+		AssertProp("queues.14.failed", 1.0).
+		AssertProp("queues.10.queue", "enrich").
+		AssertProp("queues.10.waiting", 3.0).
+		AssertProp("queues.10.running", 1.0).
+		AssertProp("queues.10.delayed", 1.0).
+		AssertProp("queues.10.failed", 2.0).
+		AssertProp("queues.10.failed24h", 1.0).
 		AssertProp("running.0.name", "items.enrich").
 		AssertProp("running.0.queue", "enrich").
 		AssertProp("running.0.attempt", 2.0).

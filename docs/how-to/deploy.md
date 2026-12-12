@@ -129,6 +129,7 @@ docker compose exec web web users:make-admin <handle>
 | `worker-privacy` | `worker --queue=privacy` | data exports, account deletions | 1 | 256 MiB |
 | `worker-billing-digest` | `worker --queue=billing,digest` | billing, the morning digests | 2 | 256 MiB |
 | `worker-ingest` | `worker --queue=discovery,reading,default` | source discovery, article fetches | 4 | 256 MiB |
+| `worker-images` | `worker --queue=images` | article pictures: fetch, scale, store (one decode at a time) | 2 | 384 MiB |
 | `worker-scoring` | `worker --queue=enrich-preview,enrich,summaries,labels,shadow` | scoring, embeddings, summaries, labels | 2 | 512 MiB |
 | `worker-agent` | `worker agent` | the agent's answers | (its own) | 256 MiB |
 | `fetcher` | `fetcher` | (polls the feeds) | | 512 MiB |

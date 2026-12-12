@@ -37,6 +37,12 @@ type SourceSummary struct {
 	TDMReservedAt *time.Time `json:"tdmReservedAt"`
 	TDMPolicy     string     `json:"tdmPolicy"`
 	ItemsReserved int64      `json:"itemsReserved"`
+	// ShowImages is the admin's switch for the source's pictures;
+	// ImagesReady and ImagesFailed count the window's items with a stored
+	// picture and with one that couldn't be used.
+	ShowImages   bool  `json:"showImages"`
+	ImagesReady  int64 `json:"imagesReady"`
+	ImagesFailed int64 `json:"imagesFailed"`
 }
 
 // ItemSummary is one item in a source's list on the admin page.
@@ -66,9 +72,11 @@ const summaryQuery = `
 		count(i.id) filter (where i.state = 'duplicate'),
 		count(i.id) filter (where i.state = 'skipped'),
 		count(i.id) filter (where i.state in ('discovered', 'fetched', 'extracted', 'enriched')),
-		s.tdm_reserved_at, coalesce(s.tdm_policy, ''), count(i.id) filter (where i.tdm_reserved)
+		s.tdm_reserved_at, coalesce(s.tdm_policy, ''), count(i.id) filter (where i.tdm_reserved),
+		s.show_images, count(im.item_id) filter (where im.status = 'ready'), count(im.item_id) filter (where im.status = 'failed')
 	from sources s
-	left join items i on i.source_id = s.id and i.created_at >= $1`
+	left join items i on i.source_id = s.id and i.created_at >= $1
+	left join item_images im on im.item_id = i.id`
 
 // SourceSummaries lists every source with the counts of its items created
 // since windowStart, and of those since dayAgo.
@@ -109,6 +117,14 @@ func (s *Store) SourceSummary(ctx context.Context, id int64, windowStart, dayAgo
 
 const itemSummaryColumns = `id, title, url, state, published_at, created_at, reading_minutes, duplicate_of, error,
 	tdm_reserved, coalesce(failed_step, '')`
+
+// SetShowImages turns a source's pictures on or off; false without such a
+// source.
+func (s *Store) SetShowImages(ctx context.Context, id int64, show bool) (bool, error) {
+	n, err := s.exec(ctx, `update sources set show_images = $2, updated_at = $3 where id = $1`, id, show, s.now(ctx))
+
+	return n == 1, err
+}
 
 // LatestItems lists a source's newest items.
 func (s *Store) LatestItems(ctx context.Context, sourceID int64, limit int) ([]ItemSummary, error) {
@@ -188,7 +204,7 @@ func scanSummary(row scanner) (SourceSummary, error) {
 	err := row.Scan(&s.ID, &title, &s.URL, &siteURL, &s.Kind, &language, &s.Health, &lastFetchedAt,
 		&lastError, &nextFetchAt, &interval, &s.ConsecutiveFailures,
 		&s.ItemsInWindow, &s.ItemsLast24h, &s.ItemsReady, &s.ItemsFailed, &s.ItemsDuplicate, &s.ItemsSkipped, &s.ItemsPending,
-		&tdmAt, &s.TDMPolicy, &s.ItemsReserved)
+		&tdmAt, &s.TDMPolicy, &s.ItemsReserved, &s.ShowImages, &s.ImagesReady, &s.ImagesFailed)
 	if err != nil {
 		return s, err
 	}

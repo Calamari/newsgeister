@@ -38,6 +38,23 @@ The worker takes `queue:work` options, e.g. `go run ./cmd/worker --concurrency=8
 
 Raw HTML lives on the `RAW_HTML_DISK` disk (MinIO locally) under `raw/YYYY/MM/DD/<item_id>.html`. The daily purge (`privacy:prune`, 03:17, `docs/how-to/accounts.md`) deletes day folders older than `RAW_HTML_RETENTION_DAYS`. Both scheduled jobs need the scheduler: `make scheduler` (`go run . schedule:work`).
 
+## Pictures
+
+After an item is extracted, its picture (the feed entry's, else the page's `og:image`) is fetched on the `images` queue (`items.image`, `internal/images`), so tiles can show it from our own host. Legal reasoning: ADR 0009, "Pictures".
+
+- **Fetch**: the article fetcher's client (bot user agent, robots.txt of the picture's host, host turns, no private addresses), at most `IMAGES_MAX_BYTES` (10 MB). Not for items whose source has pictures off (`/admin/sources/{id}`, "Pictures") or whose article reserves TDM.
+- **Process**: JPEG, PNG, GIF (first frame) and WebP; not AVIF or SVG. Refused: under 200×100 px, over 32 megapixels (checked from the header before decoding), or taking over 15 s. One picture is decoded at a time per process. EXIF orientation is applied, shapes wider than 3:1 or taller than 1:2 are cut to the middle, then it is scaled to 480 and 960 px wide (never up; a picture between the two also keeps its own width, a smaller one only that) and re-encoded as WebP (quality 75) without metadata.
+- **Store**: `images/<aa>/<key>-<width>.webp` on `IMAGES_DISK`, where the key is the first 128 bits of the SHA-256 of the largest variant, so items sharing a picture share the files. `item_images` records each item's outcome: `ready`, `failed` or `skipped`, with a `reason`. Reasons: `robots`, `http_<status>`, `size`, `type`, `small`, `pixels`, `decode`, `timeout`, `address`, `url`, `redirects`, `network`, and `off` / `tdm` for skipped.
+- **Serve**: `GET /img/<key>-<width>.webp` (no session, 1,200 a minute per address), `Content-Type: image/webp`, cached for a year (`immutable`), `nosniff`, `Cross-Origin-Resource-Policy: same-origin`. Tiles use `srcset` with both widths and fall back to the generated cover when there is no picture or it doesn't load.
+- **Errors**: 4xx, robots.txt, wrong type or size fail at once. Server and network errors are tried again after 2 and 15 min; after the third error the picture is `failed`. The item itself never fails over its picture.
+- **Prune**: `privacy:prune` deletes records older than 30 days (`domain.RetainItemImages`), of items that are gone and of sources with pictures off, and the files no record names anymore.
+- **Backfill**: `make images-backfill` (`SINCE=30d`, `FAILED=1` to try failed and skipped ones again) queues items without a picture record; then run `make worker`.
+
+```sql
+-- make psql
+select status, reason, count(*) from item_images group by 1, 2 order by 3 desc;
+```
+
 ## Sources
 
 - **Health**: `ok`; `failing` after 5 failed fetches in a row (`INGEST_FAILURES_UNTIL_FAILING`), back to `ok` after a successful one; `paused` sources are skipped. The admin page shows the last error.
@@ -68,6 +85,7 @@ All in `.env` (see `.env.example`):
 | `FETCHER_CONCURRENCY` / `FETCHER_BATCH_SIZE` | `4` / `10` | Feeds fetched at once / claimed per batch |
 | `FETCHER_LEASE` / `FETCHER_IDLE` | `10m` / `15s` | Claim lease / pause when nothing is due |
 | `RAW_HTML_DISK` / `RAW_HTML_RETENTION_DAYS` | `s3` / `30` | Where raw HTML goes and for how long. The app doesn't start when the disk doesn't exist (`s3` needs `AWS_BUCKET`) |
+| `IMAGES_DISK` / `IMAGES_MAX_BYTES` | `RAW_HTML_DISK` / `10485760` | Where our copies of pictures go / larger pictures are refused |
 | `ITEM_SWEEP_AFTER` | `15m` | Unfinished items untouched this long are re-queued |
 | `ITEM_ENRICH_SWEEP_AFTER` | `6h` | The same for items waiting for enrichment |
 
