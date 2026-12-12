@@ -53,7 +53,9 @@ func Tracking(next slog.Handler, env *config.Env) (slog.Handler, error) {
 // as its route pattern, for the error tracker.
 type routePaths struct{ next slog.Handler }
 
-func (h routePaths) Enabled(ctx context.Context, level slog.Level) bool { return h.next.Enabled(ctx, level) }
+func (h routePaths) Enabled(ctx context.Context, level slog.Level) bool {
+	return h.next.Enabled(ctx, level)
+}
 
 func (h routePaths) Handle(ctx context.Context, r slog.Record) error {
 	out := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)

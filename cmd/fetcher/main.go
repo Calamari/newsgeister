@@ -12,6 +12,6 @@ import (
 )
 
 func main() {
-	os.Args = entry.Args("fetcher", os.Args)
+	os.Args = entry.Must(entry.Args("fetcher", os.Args))
 	laravel.Run(bootstrap.Options())
 }

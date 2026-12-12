@@ -20,6 +20,7 @@ At the top is one warning for each thing that needs an admin now. A warning stay
 | Backups aren't set up | Production without `BACKUP_BUCKET` and `BACKUP_AGE_RECIPIENTS` | `docs/how-to/backups.md` |
 | The last backup failed / no backup yet / the last good backup is N old | `backup_runs`: the newest backup failed, or none succeeded in 26 hours | The error in the warning; `docs/how-to/backups.md` |
 | The last restore test failed / none passed in 8 days | `backup_runs`, restore tests | The same |
+| No admin has a verified address / every admin's address hard-bounced | The admins `monitor:check` emails (`email_bounces`) | `/admin/people`: "Clear bounce" once the address works (`docs/how-to/mail.md`) |
 
 How long a queue's oldest job may wait (`queues/queues.go`): `mail` 2 min, `privacy` (data exports and account deletions) 5 min, `billing` 5 min, `digest` 30 min, `discovery` 2 min, `reading` 10 min, `agent` 1 min, `default` 30 min, `enrich-preview` 5 min, `enrich`, `summaries` and `labels` 6 h, `shadow` 24 h, any other queue 30 min.
 
@@ -32,6 +33,7 @@ Below are the tiles, one per admin page with its headline number: sources (and h
 ## Reports (`/admin/reports`) and sources
 
 - **Reports**: notices about notes, comments and pages, with the deadline state, the history and the objections. How to decide them, and what the people involved are told: `docs/how-to/moderation.md`.
+- **People** (`/admin/people`): a person whose address hard-bounced shows "Address bounces" and a **Clear bounce** button. It forgets the bounce, so mail goes to the address again, and turns back on a digest the bounce turned off; the log line "An admin cleared an address's hard bounce." names the admin (`docs/how-to/mail.md`, "Recovering an address that bounced").
 - **Sources** (`/admin/sources`): a source whose publisher reserved text and data mining (a `tdm-reservation` header or meta tag, or `/.well-known/tdmrep.json`) says it "reserves text and data mining", since when, the publisher's policy link if any, and how many of its stories are reserved. Its stories keep their title, link and a feed excerpt of at most 200 characters; their text isn't stored and no model reads it (ADR 0009, `docs/how-to/ingest.md`).
 
 ## Jobs panel (`/admin/jobs`)

@@ -26,6 +26,7 @@ import (
 	"app/bootstrap"
 	"app/database/factories"
 	"app/doctor"
+	"app/handlers/readiness"
 	"app/internal/redact"
 	"app/internal/store"
 	"app/metrics"
@@ -36,14 +37,21 @@ import (
 
 func TestUpAndReadyAnswerOnceTheDatabaseIsMigrated(t *testing.T) {
 	client := tests.New(t)
-	client.Get("/up").AssertOK()
+	if body := client.Get("/up").AssertOK().AssertHeader("Content-Type", "text/plain; charset=utf-8").Body; body != "OK" {
+		t.Errorf("/up says %q", body)
+	}
+	client.Travel(time.Minute)
 	client.Get("/ready").AssertOK().AssertSee("Ready.").AssertHeader("Cache-Control", "no-store")
 
-	// A migration the binary knows that hasn't run: not ready.
+	// A migration the binary knows that hasn't run: not ready, once the
+	// answer kept for two seconds is old.
 	if _, err := db.Exec(client.Context(), `delete from migrations where migration = (select max(migration) from migrations)`); err != nil {
 		t.Fatal(err)
 	}
+	client.Get("/ready").AssertOK()
+	client.Travel(readiness.CacheFor)
 	client.Get("/ready").AssertStatus(http.StatusServiceUnavailable).AssertDontSee("migration")
+	client.Travel(time.Minute)
 }
 
 // runDoctor runs app:doctor as the binary does, with args after the

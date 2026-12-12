@@ -36,7 +36,7 @@ What the shape has to give:
 - **Caddy** gets and renews certificates by itself (Let's Encrypt over the HTTP-01 or TLS-ALPN challenge) and is the only service with published ports. The app trusts `X-Forwarded-*` from it (`TRUSTED_PROXIES='*'`, safe because nothing else can reach `web:8000`).
 - **Logs go to journald** (`LOG_DRIVER`, default `journald`), whose `MaxRetentionSec=14day` enforces the 14 days; the app writes JSON lines with addresses and keys redacted.
 - **Health:**
-  - `/up` says the process is alive (Laravel Go's health route);
+  - `/up` says the process is alive (a plain `OK`, without touching the database);
   - `/ready` checks the database and that the schema is current. The web service's healthcheck uses `/ready`, and Caddy starts only once web is healthy.
 
 ## Why not the others

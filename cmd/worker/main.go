@@ -26,6 +26,6 @@ import (
 )
 
 func main() {
-	os.Args = entry.Args("worker", os.Args)
+	os.Args = entry.Must(entry.Args("worker", os.Args))
 	laravel.Run(bootstrap.Options())
 }

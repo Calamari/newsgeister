@@ -44,7 +44,6 @@ func Options() laravel.Options {
 			API:      routes.API,
 			Channels: routes.Channels,
 			Bare:     routes.Webhooks,
-			Health:   "/up",
 		},
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 			// Behind Caddy (deploy/compose.yml): its X-Forwarded-* headers

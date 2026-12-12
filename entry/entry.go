@@ -6,6 +6,8 @@
 package entry
 
 import (
+	"fmt"
+	"os"
 	"slices"
 	"strings"
 
@@ -18,16 +20,30 @@ import (
 const DigestSlots = "2"
 
 // Args are the console arguments for args (os.Args) when the program runs
-// as program: "worker", "fetcher", "eval", or anything else for the web
-// program, whose arguments stay as they are.
-func Args(program string, args []string) []string {
-	switch program {
+// as program: "worker", "fetcher", "eval", or "web" (also "main", as
+// `go run` names it), whose arguments stay as they are. Any other name is
+// refused: a link with a typo would otherwise start the web server where
+// a worker was meant to run.
+func Args(program string, args []string) ([]string, error) {
+	switch strings.TrimSuffix(program, ".exe") {
 	case "worker":
-		return worker(args)
+		return worker(args), nil
 	case "fetcher":
-		return slices.Insert(slices.Clone(args), 1, "fetcher:run")
+		return slices.Insert(slices.Clone(args), 1, "fetcher:run"), nil
 	case "eval":
-		return slices.Insert(slices.Clone(args), 1, "eval:run")
+		return slices.Insert(slices.Clone(args), 1, "eval:run"), nil
+	case "web", "main":
+		return args, nil
+	}
+
+	return nil, fmt.Errorf("%q isn't one of this program's names: start it as web, worker, fetcher or eval", program)
+}
+
+// Must exits with status 2 and the error when Args refused the name.
+func Must(args []string, err error) []string {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
 	}
 
 	return args

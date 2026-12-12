@@ -48,7 +48,8 @@ func serveOnce(ctx context.Context) error {
 		return nil
 	}
 	serving.Do(func() {
-		server := &http.Server{Addr: m.Addr, Handler: Handler(m.Token), ReadHeaderTimeout: 5 * time.Second}
+		server := &http.Server{Addr: m.Addr, Handler: Handler(m.Token), ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute}
 		go func() {
 			slog.InfoContext(ctx, "Serving metrics.", "addr", m.Addr, "token", m.Token != "")
 			if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

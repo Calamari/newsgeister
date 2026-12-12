@@ -12,6 +12,6 @@ import (
 )
 
 func main() {
-	os.Args = entry.Args("eval", os.Args)
+	os.Args = entry.Must(entry.Args("eval", os.Args))
 	laravel.Run(bootstrap.Options())
 }

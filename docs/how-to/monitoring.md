@@ -11,12 +11,12 @@ The logs are JSON lines in journald (`docs/how-to/deploy.md`, "Logs").
 
 ## Warnings and alert emails
 
-`monitor:check` runs every 5 minutes on the scheduler. It evaluates the warnings the `/admin` overview shows (`admin/warnings.go`; the table is in `docs/how-to/admin.md`) and emails every admin (verified, not being deleted):
+`monitor:check` runs every 5 minutes on the scheduler. It evaluates the warnings the `/admin` overview shows (`admin/warnings.go`; the table is in `docs/how-to/admin.md`) and emails every admin (verified, not being deleted), each on their own:
 
 - **"Warning: …"** when a warning starts. A warning emails at most once an hour: one that clears and comes back within the hour is mailed when the hour is up, if it is still there.
 - **"Cleared: …"** when a warning it emailed about goes away.
 
-It sends directly through the mailer, not the mail queue, since a stuck queue is one of the things it reports. It prints what it did (`N warnings; emailed N started and N cleared.`); run it by hand with `docker compose exec web web monitor:check`. Its state is in `monitor_alerts`, one row per warning key.
+It sends directly through the mailer, not the mail queue, since a stuck queue is one of the things it reports, and it sends even to an admin whose address hard-bounced. What it sent is kept per admin and warning (`monitor_alert_recipients`; `monitor_alerts` has one row per warning key): when the email to one admin fails, the run fails, the next run tries that admin again, and the others aren't mailed twice. It prints what it did (`N warnings; emailed N started and N cleared.`); run it by hand with `docker compose exec web web monitor:check`.
 
 Phase 8b added these warnings:
 
@@ -27,18 +27,19 @@ Phase 8b added these warnings:
 | Backups aren't set up | Production without `BACKUP_BUCKET` and `BACKUP_AGE_RECIPIENTS` |
 | The last backup failed / no backup yet / the last good backup is old | `backup_runs`: the newest backup failed, or none succeeded in 26 hours |
 | The last restore test failed / none passed in 8 days | `backup_runs`: the newest restore test failed, or none passed in 8 days (counted from the first backup) |
+| No admin has a verified address / every admin's address hard-bounced | `admins-unreachable`: nobody gets these emails. Make an admin (`users:make-admin`) or clear a bounce (`/admin/people`, `bounces:forget`) |
 
-With no admin, `monitor:check` logs an error instead. Make one at launch (`docs/how-to/launch.md`).
+With warnings and no admin, or only admins whose address bounced, `monitor:check` also logs at **error** level ("There are warnings but no admin to email them to", "… every admin's address hard-bounced"), so a log alert or the error tracker catches it. Make an admin at launch (`docs/how-to/launch.md`).
 
 ## Uptime check
 
 Point an external service at `https://APP_DOMAIN/up`:
 
 - every minute;
-- expect status 200 and the body `OK`;
+- expect status 200 and the body `OK` (plain text);
 - alert by email (and SMS or app, if it has it) after 2 failures in a row.
 
-`/up` answers as long as the web process runs, without touching the database: a failure means the VM, Docker, Caddy or web is down, or the certificate expired. Add a second check on `/ready`, every 5 minutes, alerting after 3 failures: it fails when the database doesn't answer or migrations are pending.
+`/up` answers as long as the web process runs, without touching the database: a failure means the VM, Docker, Caddy or web is down, or the certificate expired. Add a second check on `/ready`, every 5 minutes, alerting after 3 failures: it answers 200 `Ready.` or 503 `Not ready.`, the latter when the database doesn't answer or migrations are pending. Its answer is kept for 2 seconds, so a flood of calls doesn't reach the database.
 
 Any uptime service works. Some options with EU data:
 
@@ -91,9 +92,9 @@ Check what arrived: no address, no cookie, no query string, no token in a URL.
 
 Every long-running process (web, each worker, the fetcher, the scheduler) serves Prometheus metrics on `METRICS_ADDR` (the compose file sets `0.0.0.0:9090`) at `/metrics`.
 
-- **Not published.** The port is reachable only inside the compose network, never through Caddy.
+- **Not published.** The port is reachable only inside the compose network, never through Caddy. The server has read, write and idle timeouts (10 s, 30 s, 1 min).
 - **`METRICS_TOKEN`,** when set, is a bearer token every scrape must send: a second lock for a scraper that reaches the port another way.
-- **Database gauges come from web only.** Queues, failed jobs, sources, model spend, digests, mail and warnings are read from the database every 30 seconds by the web process (`METRICS_DATABASE`, default true). The other processes report only their own counters and the Go runtime's.
+- **Database gauges come from web only.** Queues, failed jobs, sources, model spend, digests, mail and warnings are read from the database every 15 seconds by the web process (`METRICS_DATABASE`, default true). The other processes report only their own counters and the Go runtime's.
 
 | Metric | Labels | What |
 | --- | --- | --- |

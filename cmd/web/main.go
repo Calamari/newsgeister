@@ -18,6 +18,6 @@ import (
 )
 
 func main() {
-	os.Args = entry.Args(filepath.Base(os.Args[0]), os.Args)
+	os.Args = entry.Must(entry.Args(filepath.Base(os.Args[0]), os.Args))
 	laravel.Run(bootstrap.Options())
 }

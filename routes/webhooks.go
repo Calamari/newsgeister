@@ -25,8 +25,10 @@ func Webhooks(route *routing.Router, cfg *config.Config) {
 	route.Post("/webhooks/mail/{provider}", mailwebhooks.Store).
 		Middleware(middleware.ThrottlePerMinute(1200).WithBucket("mail-webhook")).Name("mail.webhook")
 
-	// Readiness for the load balancer, the deploy and the uptime check:
-	// the database answers and every migration ran. Never throttled; the
-	// body says nothing about why.
+	// Liveness and readiness for the load balancer, the deploy and the
+	// uptime check: /up the process answers ("OK"), /ready the database
+	// answers and every migration ran. Never throttled; the body says
+	// nothing about why.
+	route.Get("/up", readiness.Up).Name("up")
 	route.Get("/ready", readiness.Show).Name("ready")
 }
