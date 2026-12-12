@@ -127,3 +127,22 @@ Both commits passed `make lint` and `make test`.
 - `smoke_reader`: the password was changed for the agent check and then **reset to a new random value** that nobody has; use a password reset to sign in as it again. Admin rights were given for `/admin/costs` and taken back. Rule 3 was deleted. The three agent conversations remain and are pruned after 30 days.
 - Eval runs 3 (Laya, dev) and 4 (scorer, dev) are stored.
 - All processes started for the check are stopped.
+
+## Follow-ups done
+
+Done on 12 December 2026, on the same branch. Each item has tests with fakes; the end-to-end check below used the real API.
+
+| # | Item | Commit |
+| --- | --- | --- |
+| 1 | **A model the API doesn't know falls back.** A 404 or `not_found_error` is `ai.ErrModelUnavailable`, never retried. The scorer's item is scored by the fallback (Laya) and goes to review, with "the model is unavailable" in `item_scores.error`. Such a stored failure isn't a score, so `scoring:backfill` asks the LLM again once the model is fixed. A summary job fails once without retries and leaves no summary. The agent tells the person "The assistant is unavailable right now." `/admin` shows "The configured scoring / summary / agent model is unavailable" (one warning per task, naming the model) while such answers came in the last hour, and `monitor:check` emails it like every other overview warning. Recommendation 3. | `96532d2` |
+| 2 | **Agent output.** The system prompt asks for plain text in short paragraphs, never to repeat the proposal or rule cards and never to mention internal ids. `agent.Plain` takes stray `**`, `__` and a leading `#` out of replies before they are stored and when older ones are shown. A cache breakpoint after the system prompt (recommendation 5) lets the first call of any conversation read the tools and system prompt; `TestANewConversationReadsTheSystemPromptFromTheCache` measures it against a fake API that keeps a prompt cache (about 1,350 estimated tokens read, $0.003 saved per new conversation). Recommendation 4. | `df6a7e7` |
+| 3 | **Summary length.** The prompt asks for one short sentence (two only when needed), at most 200 characters, and not to refer to the article. An answer over 280 characters is cut after its last whole sentence that fits, or at a word with "…". Translations get the same cap. Recommendation 7. | `1bfc4fa` |
+| 4 | **`/admin/costs`.** Only calls that used tokens of a model without a price count as unpriced. Failed calls without tokens show $0 and don't turn the headline into "some calls have no price". Recommendation 6. | `8b091c6` |
+
+**End-to-end check with the real API: 6 calls, US$0.0088** (from `ai_calls`, ids 1026–1031):
+
+- Scorer with a made-up model name (`AI_CONFIG_FILE` override) on item 2053: one 404 call (no cost) and no retry. Laya's stored score became the item's values, and the scorer's row in `item_scores` says route `review` with the reason. Then a summary job with `SUMMARY_MODEL` set to the made-up name: one 404 call, the job failed once, no summary. `/admin`, signed in as the dev admin `jonas`, showed both warnings ("The configured scoring model is unavailable …", "The configured summary model is unavailable …"), linking to `/admin/costs`. There the two rows showed $0 and no unpriced calls.
+- Agent with `AGENT_MODEL` set to the made-up name: one 404 call. The conversation ended with "The assistant is unavailable right now. The quick answers still work."
+- Agent with the configured model, two new conversations, one call each ($0.0072 and $0.0008). The first message asked for the key words in bold. The reply was plain text in two short paragraphs and said bold isn't possible in this chat. The second asked which source sends the most stories. The reply named the source by name, with no id. The second conversation's first call read 2,087 prompt tokens from the cache: the new system-prompt breakpoint works for a new conversation.
+
+Left behind: `jonas`'s password was set for the check and then **reset to a new random value** that nobody has, with its remember token cleared. Use a password reset to sign in as `jonas` again. Item 2053 keeps Laya's values, and its scorer row records the unavailable model; `make score-backfill` scores it again with the LLM. Its labelling job and the summary job's failed row from the check were deleted. Agent conversations 6–8 stay and are pruned after 30 days. The warnings clear by themselves an hour after the check. All processes started for the check are stopped.
