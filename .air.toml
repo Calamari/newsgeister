@@ -5,8 +5,13 @@ include_ext = ["go"]
 include_file = ["go.mod", "go.sum", ".env"]
 exclude_dir = ["bootstrap/ssr", "node_modules", "public", "resources", "storage"]
 delay = 300
+# On a rebuild and on Ctrl+C air sends SIGINT, waits kill_delay, then kills
+# the process group. Air itself gives up waiting after 5 s and exits without
+# that kill, so a longer delay leaves a busy server or worker running on its
+# own (and `make dev` hanging until it ends): keep it under 5 s. A queued job
+# cut off this way runs again once its reservation lapses.
 send_interrupt = true
-kill_delay = "20s"
+kill_delay = "4s"
 
 [log]
 main_only = true
