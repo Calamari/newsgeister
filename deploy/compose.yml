@@ -145,7 +145,6 @@ services:
         environment:
             <<: *app-env
             GOMEMLIMIT: 512MiB
-            BACKUP_AGE_IDENTITY_FILE: /run/secrets/backup-restore-test-key
             BACKUP_RESTORE_DATA_DIR: /pgdata
         secrets:
             - backup-restore-test-key

@@ -31,7 +31,8 @@ docker build -t newsgeister:2026-12-12 --build-arg APP_VERSION=2026-12-12 .
 
 What's in the image:
 
-- one static binary, `/usr/local/bin/web`, with `worker`, `fetcher` and `eval` as symlinks to it;
+- one static binary, `/usr/local/bin/web`, with `worker`, `fetcher` and `eval` as symlinks to it (started under any other name it exits with status 2);
+- `age-keygen`, for the backup keys (below);
 - the built assets in `/app/public`;
 - the PostgreSQL 17 client tools for the backups.
 
@@ -39,51 +40,59 @@ It runs as uid 10001 on a read-only file system, with `/app/storage` as its one 
 
 ## Configure
 
-On the VM, next to a checkout of `deploy/` (or just its three files: `compose.yml`, `Caddyfile`, `env.production.example`):
+On the VM, next to a checkout of `deploy/` (or just its files: `compose.yml`, `Caddyfile`, `env.production.example`, `backup.env.example`):
 
 ```shell
 cp deploy/env.production.example deploy/.env
-chmod 600 deploy/.env
+cp deploy/backup.env.example deploy/backup.env      # the backup bucket's credentials: the scheduler's alone
+chmod 600 deploy/.env deploy/backup.env
 ```
 
 Then replace every `REPLACE` value. The comments in the file point to the page for each block. Keys to make:
 
 ```shell
-echo "base64:$(openssl rand -base64 32)"   # APP_KEY
-openssl rand -base64 32                    # EMAIL_HMAC_KEY, METRICS_TOKEN
-openssl rand -hex 24                       # POSTGRES_PASSWORD (also in DATABASE_URL)
+echo "base64:$(openssl rand -base64 32)"   # APP_KEY: 32 bytes
+openssl rand -base64 32                    # EMAIL_HMAC_KEY: at least 32 bytes, not APP_KEY
+openssl rand -hex 24                       # METRICS_TOKEN: at least 24 characters
+openssl rand -hex 16                       # POSTGRES_PASSWORD: at least 16 characters (also in DATABASE_URL)
 ```
+
+Production refuses to start, and `app:doctor` refuses, a value still holding `REPLACE`, the example's `APP_KEY` (or any written in the repository), keys shorter than above, and an `EMAIL_HMAC_KEY` that is `APP_KEY`, as written or decoded.
 
 Two things never change after launch:
 
 - **`EMAIL_HMAC_KEY`:** the invite opt-outs and the bounce list are kept under it;
 - **`APP_KEY`:** it encrypts the sessions and the queued mail. Rotating it signs everyone out.
 
-**The restore test's key.** The weekly restore test decrypts the latest backup with an age key that lives on the VM (`docs/how-to/backups.md`). Compose mounts it as a secret; it must be readable by the app's user:
+**The restore test's key.** The weekly restore test decrypts the latest backup with an age key that lives on the VM (`docs/how-to/backups.md`). Compose mounts it as a secret into the scheduler alone; it must be readable by the app's user. Make it with the image (or the age CLI, `age-keygen` ≥ 1.3):
 
 ```shell
 mkdir -p deploy/secrets
-go tool age-keygen -o deploy/secrets/backup-restore-test.key   # or age-keygen ≥ 1.3
+docker run --rm --entrypoint age-keygen "$NEWSGEISTER_IMAGE" > deploy/secrets/backup-restore-test.key   # prints its public key
 sudo chown 10001 deploy/secrets/backup-restore-test.key
-chmod 400 deploy/secrets/backup-restore-test.key
+sudo chmod 400 deploy/secrets/backup-restore-test.key
 ```
 
-Put its public key, and the operator's, into `BACKUP_AGE_RECIPIENTS`.
+Put its public key, and the operator's (made the same way on your own machine), into `BACKUP_AGE_RECIPIENTS`.
 
-**Check the configuration before it goes live:**
+**The restore test's disk.** The test restores the newest backup into a second database next to the live one, so the database's volume needs free room of about 3 times the last backup's size (a 1 GB backup restores to roughly 3 GB with its indexes). The scheduler checks this before each test (it sees the volume read-only) and skips the test, as a failure the admins are told about, when there isn't room. The 160 GB disk above leaves room for years at the load check's size.
+
+**Check the configuration before it goes live.** Run the doctor in the scheduler's container: it is the one that holds every setting, the backup credentials and the restore test's key included.
 
 ```shell
 cd deploy
 docker compose up -d postgres
-docker compose run --rm --no-deps web app:doctor
+docker compose run --rm --no-deps scheduler web app:doctor
 ```
 
 `app:doctor` checks everything production needs, and changes nothing:
 
-- **Offline:** the environment, the URL, the keys, the mailer and its webhook secrets, the backups and their key, the error-tracking DSNs and the metrics address.
-- **Online:** the database and its migrations, each bucket (a read of an object that doesn't exist), and that the restore test's key matches one of the backup recipients.
+- **Offline:** the environment, the URL, the keys (placeholders, length, the repository's), every value still holding `REPLACE`, the mailer and its webhook secrets, the backups and their key, the error-tracking DSNs and the metrics address.
+- **Online:** that the database answers, each bucket (a read of an object that doesn't exist), and that the restore test's key matches one of the backup recipients.
 
-It prints each problem with what to do, then notes that aren't problems (billing off, no error tracking). It exits 1 on any problem. `--offline` skips the online checks; `--env-file=FILE` checks another file instead of the environment. CI checks `deploy/env.production.example` with it.
+Before the first deploy no migration has run: the doctor notes that, and it isn't a problem. After the deploy (below), `app:doctor --require-migrated` makes a pending migration a problem.
+
+It prints each problem with what to do, then notes that aren't problems (billing off, no error tracking, pending migrations). It exits 1 on any problem. `--offline` skips the online checks; `--env-file=A,B` checks those files instead of the environment, later ones winning. CI checks `deploy/env.production.example` with `deploy/backup.env.example`: as committed it must fail, and filled in with throwaway values made for the run it must pass.
 
 ## Start
 
@@ -101,8 +110,9 @@ docker compose up -d --wait
 
 Then:
 
-- `https://APP_DOMAIN/up` answers 200 (the process is alive);
-- `/ready` answers "Ready." (the database answers and every migration has run) or 503 with the reason.
+- `https://APP_DOMAIN/up` answers 200 `OK` (the process is alive);
+- `/ready` answers 200 `Ready.` (the database answers and every migration has run) or 503 `Not ready.`; the log says why. It keeps its answer for 2 seconds;
+- `docker compose run --rm --no-deps scheduler web app:doctor --require-migrated` reports no problem.
 
 **The first admin:** sign up on the site, follow the link in the verification email, then:
 
@@ -162,8 +172,9 @@ On a host without journald, `LOG_DRIVER=json-file` works too. Docker then keeps 
 ## Updating
 
 1. Build or pull the new image and set `NEWSGEISTER_IMAGE` to its tag.
-2. Run `docker compose run --rm --no-deps web app:doctor` with the new image (new settings may be required).
+2. Run `docker compose run --rm --no-deps scheduler web app:doctor` with the new image (new settings may be required; the new release's migrations are noted as pending).
 3. Run `docker compose up -d --wait`. migrate runs first, then the changed services restart.
+4. Run `docker compose run --rm --no-deps scheduler web app:doctor --require-migrated`.
 
 **web restarts with a gap of a few seconds** (ADR 0010); Caddy answers 502 meanwhile. Deploy when the site is quiet, not at 7:00 when the digests go out.
 
@@ -202,4 +213,6 @@ On a host without journald, `LOG_DRIVER=json-file` works too. Docker then keeps 
 | Caddy has no certificate | DNS must point at the VM and ports 80 and 443 must be open; `docker compose logs caddy`. |
 | A worker restarts in a loop | `docker compose logs <service>`; `docker compose ps` shows the restart count. |
 | The restore test can't read its key | The key file must belong to uid 10001 (above). |
+| The restore test is skipped: "not enough free disk" | The database's volume has less than 3 times the last backup free (above). Grow the disk; the admins get the warning until a test passes. |
+| A binary exits with status 2: "isn't one of this program's names" | The container was started under a name other than `web`, `worker`, `fetcher` or `eval`; check the service's `command`. |
 | Everything is slow for some minutes after the VM or postgres restarted | The database's pages aren't in memory yet. The load check measured it: right after a restart, stream pages took seconds and some requests failed; with the prewarm below and about 20 minutes of traffic it was back to normal. Restart postgres in a quiet hour, or warm it first: `docker compose exec postgres psql -U newsgeister -c "create extension if not exists pg_prewarm"`, then `select pg_prewarm(oid) from pg_class where relname in ('items', 'item_enrichments', 'subscriptions', 'votes')` (about 2 minutes). Restarting web or the workers doesn't do this. |

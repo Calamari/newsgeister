@@ -516,7 +516,7 @@ func TestTheDigestCommandsRunOnlyLocallyAndInTests(t *testing.T) {
 	for _, env := range []string{"staging", "production"} {
 		t.Run(env, func(t *testing.T) {
 			client := tests.New(t, laraveltest.Env(legalEnv), laraveltest.Env(map[string]string{"APP_ENV": env, "APP_URL": "https://example.com",
-				"QUEUE_CONNECTION": "database", "EMAIL_HMAC_KEY": "a-key-of-its-own"}))
+				"QUEUE_CONNECTION": "database", "EMAIL_HMAC_KEY": "a-key-of-its-own-for-the-email-hmacs"}))
 			person(t, client, "ana")
 			client.Command("digest:run").AssertFailed().AssertErrorOutputContains("only runs with APP_ENV=local or testing")
 			client.Command("digest:preview ana").AssertFailed().AssertErrorOutputContains("only runs with APP_ENV=local or testing")

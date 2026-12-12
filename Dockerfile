@@ -40,7 +40,8 @@ COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go build -ldflags='-s -w' -o /out/web ./cmd/web && \
-    for b in worker fetcher eval; do ln -s web /out/$b; done
+    for b in worker fetcher eval; do ln -s web /out/$b; done && \
+    go build -ldflags='-s -w' -o /out/age-keygen filippo.io/age/cmd/age-keygen
 
 FROM alpine:${ALPINE_VERSION}
 # pg_dump and pg_restore of the server's major version (backups), the time

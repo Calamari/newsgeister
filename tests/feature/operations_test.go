@@ -3,18 +3,25 @@ package feature_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	osexec "os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"filippo.io/age"
 	"github.com/getsentry/sentry-go"
+	"github.com/joho/godotenv"
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/console"
@@ -72,12 +79,54 @@ func runDoctor(t *testing.T, args ...string) (string, error) {
 	return out.String(), err
 }
 
-const exampleEnv = "--env-file=../../deploy/env.production.example"
+const exampleEnv = "--env-file=../../deploy/env.production.example,../../deploy/backup.env.example"
 
-// The committed production example passes the doctor (offline), with the
-// stubs allowed as in CI; the doctor says so.
-func TestTheProductionExamplePassesTheDoctor(t *testing.T) {
+// fillIn sets, for this test, what an operator fills into the production
+// example: every REPLACE value (the same one to the same value, so the
+// database password matches DATABASE_URL's), a fresh APP_KEY and an age
+// key of its own, all made now and thrown away, as CI does.
+func fillIn(t *testing.T) {
+	t.Helper()
+	random := func(n int) []byte {
+		b := make([]byte, n)
+		if _, err := rand.Read(b); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	placeholder := regexp.MustCompile(`REPLACE[A-Za-z0-9_\-]*`)
+	made := map[string]string{}
+	for _, file := range []string{"../../deploy/env.production.example", "../../deploy/backup.env.example"} {
+		vars, err := godotenv.Read(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, value := range vars {
+			if !strings.Contains(value, "REPLACE") {
+				continue
+			}
+			t.Setenv(name, placeholder.ReplaceAllStringFunc(value, func(p string) string {
+				if made[p] == "" {
+					made[p] = hex.EncodeToString(random(16))
+				}
+				return made[p]
+			}))
+		}
+	}
+	t.Setenv("APP_KEY", "base64:"+base64.StdEncoding.EncodeToString(random(32)))
+	t.Setenv("EMAIL_HMAC_KEY", base64.StdEncoding.EncodeToString(random(32)))
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BACKUP_AGE_RECIPIENTS", identity.Recipient().String())
+}
+
+// The production example, filled in, passes the doctor (offline), with
+// the stubs allowed as in CI; the doctor says so.
+func TestTheProductionExamplePassesTheDoctorFilledIn(t *testing.T) {
 	t.Setenv("LEGAL_ALLOW_STUBS", "true")
+	fillIn(t)
 	out, err := runDoctor(t, exampleEnv, "--offline")
 	if err != nil {
 		t.Fatalf("app:doctor failed: %v\n%s", err, out)
@@ -89,7 +138,34 @@ func TestTheProductionExamplePassesTheDoctor(t *testing.T) {
 	}
 }
 
+// The example as committed, its placeholders in place, fails.
+func TestTheUnfilledExampleFailsTheDoctor(t *testing.T) {
+	t.Setenv("LEGAL_ALLOW_STUBS", "true")
+	out, err := runDoctor(t, exampleEnv, "--offline")
+	if err == nil {
+		t.Fatalf("app:doctor passed the unfilled example:\n%s", out)
+	}
+	for _, want := range []string{
+		"APP_KEY is a key published in the NewsGeister repository",
+		"EMAIL_HMAC_KEY is the example's placeholder",
+		"METRICS_TOKEN is the example's placeholder",
+		"POSTGRES_PASSWORD still has the example's placeholder",
+		"DATABASE_URL still has the example's placeholder",
+		"BACKUP_SECRET_ACCESS_KEY still has the example's placeholder",
+		"LEGAL_NAME still has the example's placeholder",
+		"all-zero key",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the doctor didn't say %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "not-a-real") {
+		t.Errorf("the doctor quoted a value:\n%s", out)
+	}
+}
+
 func TestTheDoctorRefusesWhatProductionMustNotRunWith(t *testing.T) {
+	appKey := "base64:" + base64.StdEncoding.EncodeToString([]byte("thirty-two bytes of an app key!!"))
 	for _, c := range []struct {
 		name string
 		env  map[string]string
@@ -110,11 +186,20 @@ func TestTheDoctorRefusesWhatProductionMustNotRunWith(t *testing.T) {
 		{"no operator", map[string]string{"LEGAL_NAME": ""}, "LEGAL_NAME"},
 		{"bad DSN", map[string]string{"SENTRY_DSN": "not a dsn"}, "SENTRY_DSN"},
 		{"test Mollie key", map[string]string{"MOLLIE_API_KEY": "test_not_a_real_key_000000000000"}, "not a live key"},
+		{"the example's app key", map[string]string{"APP_KEY": services.PublicAppKeys[0]}, "APP_KEY is a key published"},
+		{"a short app key", map[string]string{"APP_KEY": "base64:" + base64.StdEncoding.EncodeToString([]byte("sixteen bytes!!!"))}, "APP_KEY is 16 bytes; it needs 32"},
+		{"a short email key", map[string]string{"EMAIL_HMAC_KEY": "short-email-key"}, "EMAIL_HMAC_KEY is 15 bytes"},
+		{"the app key decoded", map[string]string{"APP_KEY": appKey, "EMAIL_HMAC_KEY": "thirty-two bytes of an app key!!"}, "EMAIL_HMAC_KEY is APP_KEY"},
+		{"the app key as written", map[string]string{"APP_KEY": appKey, "EMAIL_HMAC_KEY": appKey}, "EMAIL_HMAC_KEY is APP_KEY"},
+		{"a short metrics token", map[string]string{"METRICS_TOKEN": "short-token"}, "METRICS_TOKEN is 11 characters"},
+		{"a short database password", map[string]string{"POSTGRES_PASSWORD": "hunter2"}, "POSTGRES_PASSWORD is 7 characters"},
+		{"a placeholder left", map[string]string{"AWS_SECRET_ACCESS_KEY": "REPLACE-me"}, "AWS_SECRET_ACCESS_KEY still has the example's placeholder"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.name != "stub legal pages" {
 				t.Setenv("LEGAL_ALLOW_STUBS", "true")
 			}
+			fillIn(t)
 			for k, v := range c.env {
 				t.Setenv(k, v)
 			}
@@ -129,9 +214,48 @@ func TestTheDoctorRefusesWhatProductionMustNotRunWith(t *testing.T) {
 	}
 }
 
+// Every APP_KEY written in the repository is one production refuses.
+func TestEveryAppKeyInTheRepositoryIsRefused(t *testing.T) {
+	files, err := osexec.Command("git", "-C", "../..", "ls-files").Output()
+	if err != nil {
+		t.Skipf("no git: %v", err)
+	}
+	key := regexp.MustCompile(`APP_KEY["']?\s*[:=]\s*["']?(base64:[A-Za-z0-9+/=]{20,})`)
+	found := 0
+	for _, file := range strings.Fields(string(files)) {
+		body, err := os.ReadFile("../../" + file)
+		if err != nil {
+			continue
+		}
+		for _, m := range key.FindAllSubmatch(body, -1) {
+			found++
+			if !slices.Contains(services.PublicAppKeys, string(m[1])) {
+				t.Errorf("%s has an APP_KEY that isn't in services.PublicAppKeys", file)
+			}
+		}
+	}
+	if found == 0 {
+		t.Error("found no APP_KEY in the repository; the pattern is wrong")
+	}
+}
+
+// Before the first deploy's migrate every migration is pending: a note.
+// --require-migrated, run after it, makes one a problem.
+func TestTheDoctorNotesMigrationsUnlessTheyMustHaveRun(t *testing.T) {
+	client := tests.New(t)
+	if _, err := db.Exec(client.Context(), `delete from migrations where migration = (select max(migration) from migrations)`); err != nil {
+		t.Fatal(err)
+	}
+	client.Command("app:doctor").AssertErrorOutputContains("migrations haven't run yet").
+		AssertErrorOutputMissing("the database:")
+	client.Command("app:doctor --require-migrated").AssertFailed().
+		AssertErrorOutputContains("the database: 1 migrations haven't run")
+}
+
 // The secret key in an error is never printed whole.
 func TestTheDoctorNeverPrintsAKey(t *testing.T) {
 	t.Setenv("LEGAL_ALLOW_STUBS", "true")
+	fillIn(t)
 	t.Setenv("BACKUP_AGE_RECIPIENTS", "AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQSECRET")
 	out, _ := runDoctor(t, exampleEnv, "--offline")
 	if strings.Contains(out, "SECRET\n") || strings.Contains(out, "QQQQQQQQQQQQQQQQQQQQQQQQQQQQ") {

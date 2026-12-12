@@ -37,7 +37,7 @@ func TestTheAppDoesNotStartWithoutTheRawHTMLDisk(t *testing.T) {
 
 func TestTheAppStartsWithAnExistingRawHTMLDisk(t *testing.T) {
 	options := bootstrap.Options()
-	options.Env = config.NewEnv(productionEnv(map[string]string{"EMAIL_HMAC_KEY": "a-key-of-its-own"}))
+	options.Env = config.NewEnv(productionEnv(map[string]string{"EMAIL_HMAC_KEY": "a-key-of-its-own-for-the-email-hmacs"}))
 
 	app, err := laravel.New(options)
 	if err != nil {

@@ -73,13 +73,13 @@ Backups are encrypted with [age](https://age-encryption.org) to every key in `BA
 
    Whoever takes the VM can read the backups with it, but they can read the live database anyway. What it adds is a check that the backups can really be read.
 
-Make keys with the image (`web backup:keygen`) or with the age CLI (`age-keygen`, age ≥ 1.3). Both make post-quantum hybrid keys (`age1pq1…`); the app accepts those and classic X25519 keys (`age1…`), but not a mix of the two in one list:
+Make keys with the image, which carries `age-keygen` (from the age module the app is built with), or with the age CLI (`age-keygen`, age ≥ 1.3). Both make post-quantum hybrid keys (`age1pq1…`); the app accepts those and classic X25519 keys (`age1…`, `age-keygen -pq=false`), but not a mix of the two in one list:
 
 ```shell
 # On your own machine, with Docker and the image; keep the file offline.
-docker run --rm newsgeister:latest web backup:keygen > operator.key
-grep 'public key' operator.key             # its public key, for BACKUP_AGE_RECIPIENTS
-# Or with age itself: age-keygen -o operator.key; age-keygen -y operator.key
+docker run --rm --entrypoint age-keygen newsgeister:latest > operator.key   # prints "Public key: age1pq1…"
+grep 'public key' operator.key             # the same, for BACKUP_AGE_RECIPIENTS
+# Or with age itself: age-keygen -o operator.key
 ```
 
 The restore test's key is made on the VM the same way (`docs/how-to/deploy.md`). `app:doctor` checks that it matches one of the recipients.
@@ -116,7 +116,7 @@ On the new (or repaired) VM, with `deploy/`, `deploy/.env` and `deploy/backup.en
 cd deploy
 docker compose up -d postgres
 # The operator's key, for this command only; delete it afterwards.
-install -m 600 -o 10001 /dev/stdin operator.key    # paste the key, then Ctrl-D (uid 10001 is the app's)
+sudo install -m 600 -o 10001 /dev/stdin operator.key   # paste the key, then Ctrl-D (uid 10001 is the app's)
 docker compose run --rm --no-deps -v "$PWD/operator.key:/run/operator.key:ro" scheduler \
   web backup:restore --key-file /run/operator.key
 # --object postgres/2027/01/01/newsgeister-20270101T024700Z.dump.age restores another than the newest.

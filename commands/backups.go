@@ -5,13 +5,10 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 	"time"
 
-	"filippo.io/age"
 	"go.laravel.com/console"
 
 	"app/backups"
@@ -112,51 +109,4 @@ func scheduled(run func(context.Context) (backups.Result, error)) func(context.C
 		}
 		return err
 	}
-}
-
-// BackupKeygen makes an age key for the backups, so neither the VM nor
-// the operator's machine needs age itself: the secret key file goes to
-// stdout (or --output), its public key into the file's comment and to
-// stderr.
-type BackupKeygen struct {
-	output  string
-	classic bool
-}
-
-func (*BackupKeygen) Name() string { return "backup:keygen" }
-func (*BackupKeygen) Description() string {
-	return "Make an age key for the backups: the key file to stdout (or --output), its public key to stderr"
-}
-
-func (k *BackupKeygen) Flags(flags *flag.FlagSet) {
-	flags.StringVar(&k.output, "output", "", "Write the key file here (mode 600) instead of stdout")
-	flags.BoolVar(&k.classic, "classic", false, "A classic X25519 key (age1…) instead of a post-quantum hybrid one (age1pq1…)")
-}
-
-func (k *BackupKeygen) Run(ctx context.Context, c *console.Console) error {
-	var secret, public string
-	if k.classic {
-		id, err := age.GenerateX25519Identity()
-		if err != nil {
-			return err
-		}
-		secret, public = id.String(), id.Recipient().String()
-	} else {
-		id, err := age.GenerateHybridIdentity()
-		if err != nil {
-			return err
-		}
-		secret, public = id.String(), id.Recipient().String()
-	}
-	file := fmt.Sprintf("# created: %s\n# public key: %s\n%s\n", time.Now().UTC().Format(time.RFC3339), public, secret)
-	if k.output == "" {
-		if _, err := os.Stdout.WriteString(file); err != nil {
-			return err
-		}
-	} else if err := os.WriteFile(k.output, []byte(file), 0o600); err != nil {
-		return err
-	}
-	fmt.Fprintf(os.Stderr, "Public key: %s\n", public)
-
-	return nil
 }

@@ -3,8 +3,9 @@
 // the settings, and, unless --offline, asks the database and the storage
 // buckets whether they answer.
 //
-// With --env-file it reads that file instead of .env (the process
-// environment still wins), so CI can check deploy/env.production.example.
+// With --env-file it reads those files (comma-separated, later ones win)
+// instead of .env, the process environment still winning, so CI can check
+// deploy/env.production.example with deploy/backup.env.example.
 // The app's own start-up checks, which would otherwise stop the program
 // before the command runs, are collected and reported with the doctor's.
 package doctor
@@ -63,7 +64,20 @@ var (
 	boot   error
 	envErr error
 	env    *config.Env
+	vars   map[string]string
 )
+
+// Vars are the settings by name, for the checks that look at every one.
+func Vars() map[string]string {
+	if vars == nil {
+		vars = environment(nil)
+		if dotenv, err := godotenv.Read(".env"); err == nil {
+			vars = environment(dotenv)
+		}
+	}
+
+	return vars
+}
 
 // Boot is what the app's start-up checks refused.
 func Boot() error { return errors.Join(envErr, boot) }
@@ -80,13 +94,14 @@ func Requested(args []string) bool {
 // --env-file when given, and the start-up checks report to the doctor
 // instead of stopping the program.
 func Prepare(options *laravel.Options, args []string) {
-	boot, envErr, env = nil, nil, nil
-	if file := envFile(args); file != "" {
-		env, err := readEnv(file)
+	boot, envErr, env, vars = nil, nil, nil, nil
+	if files := envFile(args); files != "" {
+		read, err := readEnv(strings.Split(files, ","))
 		if err != nil {
 			envErr = err
 		} else {
-			options.Env = env
+			vars = read
+			options.Env = config.NewEnv(read)
 		}
 	}
 	if register := options.Register; register != nil {
@@ -116,23 +131,38 @@ func envFile(args []string) string {
 	return ""
 }
 
-// readEnv is the environment of file, with the process environment over
-// it; .env plays no part.
-func readEnv(file string) (*config.Env, error) {
-	vars, err := godotenv.Read(file)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("doctor: --env-file %s doesn't exist", file)
+// readEnv is the environment of the files, later ones over earlier ones,
+// with the process environment over them; .env plays no part.
+func readEnv(files []string) (map[string]string, error) {
+	read := map[string]string{}
+	for _, file := range files {
+		file = strings.TrimSpace(file)
+		vars, err := godotenv.Read(file)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("doctor: --env-file %s doesn't exist", file)
+			}
+			return nil, fmt.Errorf("doctor: --env-file %s: %w", file, err)
 		}
-		return nil, fmt.Errorf("doctor: --env-file %s: %w", file, err)
+		maps.Copy(read, vars)
+	}
+
+	return environment(read), nil
+}
+
+// environment is vars with the process environment over them.
+func environment(vars map[string]string) map[string]string {
+	out := maps.Clone(vars)
+	if out == nil {
+		out = map[string]string{}
 	}
 	for _, pair := range os.Environ() {
 		if name, value, ok := strings.Cut(pair, "="); ok {
-			vars[name] = value
+			out[name] = value
 		}
 	}
 
-	return config.NewEnv(vars), nil
+	return out
 }
 
 // Settings are what the static checks look at, read by the caller from
@@ -140,6 +170,8 @@ func readEnv(file string) (*config.Env, error) {
 type Settings struct {
 	Env    *config.Env
 	Config *config.Config
+	// Vars are all the settings by name (Vars).
+	Vars map[string]string
 	// MissingMailHooks are the webhook secrets of the mailers in use that
 	// aren't set.
 	MissingMailHooks []string
@@ -167,9 +199,19 @@ func Static(s Settings) []Finding {
 	if env.String("EMAIL_HMAC_KEY", "") == "" {
 		out = append(out, problem("EMAIL_HMAC_KEY is empty: the opt-out list and the bounce list are kept under it"))
 	}
+	out = append(out, placeholders(s.Vars)...)
 	out = append(out, appURL(cfg.App.URL)...)
 	if env.String("DATABASE_URL", "") == "" {
 		out = append(out, problem("DATABASE_URL is empty"))
+	}
+	switch password := env.String("POSTGRES_PASSWORD", ""); {
+	case password == "":
+		out = append(out, note("POSTGRES_PASSWORD is empty: fine for a database outside deploy/compose.yml, which needs it"))
+	case len(password) < MinDatabasePassword && !strings.Contains(password, Placeholder):
+		out = append(out, problem("POSTGRES_PASSWORD is %d characters; it needs at least %d (`openssl rand -hex 16`)", len(password), MinDatabasePassword))
+	}
+	if strings.Contains(env.String("BACKUP_AGE_RECIPIENTS", ""), ExampleRecipient) {
+		out = append(out, problem("BACKUP_AGE_RECIPIENTS has the example's all-zero key, which nobody can decrypt: put the operator's and the restore test's public keys (`web backup:keygen`)"))
 	}
 	if !s.Backups {
 		out = append(out, problem("backups aren't set up: set BACKUP_BUCKET (and its credentials) and BACKUP_AGE_RECIPIENTS (docs/how-to/backups.md)"))
@@ -200,6 +242,33 @@ func Static(s Settings) []Finding {
 			if _, local := d.(config.LocalDisk); local {
 				out = append(out, note("%s are kept on the local disk %q; a bucket keeps them off the VM's disk", purpose, disk))
 			}
+		}
+	}
+
+	return out
+}
+
+// MinDatabasePassword is the shortest POSTGRES_PASSWORD the doctor takes.
+const MinDatabasePassword = 16
+
+// Placeholder marks a value the operator must replace
+// (deploy/env.production.example).
+const Placeholder = "REPLACE"
+
+// ExampleRecipient is the all-zero age key of the example, which encrypts
+// to nobody.
+const ExampleRecipient = "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq5cu47z"
+
+// placeholders finds the example's REPLACE values still in place. APP_KEY,
+// EMAIL_HMAC_KEY and METRICS_TOKEN are the app's own start-up checks.
+func placeholders(vars map[string]string) []Finding {
+	var out []Finding
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
+		if name == "APP_KEY" || name == "EMAIL_HMAC_KEY" || name == "METRICS_TOKEN" {
+			continue
+		}
+		if strings.Contains(vars[name], Placeholder) {
+			out = append(out, problem("%s still has the example's placeholder: replace it (docs/how-to/deploy.md)", name))
 		}
 	}
 

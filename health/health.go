@@ -5,9 +5,11 @@ package health
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.laravel.com/db"
 
 	"app/database/migrations"
@@ -33,9 +35,12 @@ func Ready(ctx context.Context) error {
 }
 
 // Pending lists the migrations the binary knows that haven't run, in
-// order.
+// order: all of them on a database that has never been migrated.
 func Pending(ctx context.Context) ([]string, error) {
 	names, err := db.Select[string](ctx, `select migration from migrations`)
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "42P01" {
+		names, err = nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

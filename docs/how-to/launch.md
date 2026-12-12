@@ -39,27 +39,29 @@ Billing stays **off** at launch. It goes on later, with its own checklist (`docs
 
 ## 4. Keys and configuration
 
-- [ ] **`deploy/.env`** from `deploy/env.production.example`, every `REPLACE` value replaced (`docs/how-to/deploy.md`, "Configure").
+- [ ] **`deploy/.env`** from `deploy/env.production.example` and **`deploy/backup.env`** from `deploy/backup.env.example`, every `REPLACE` value replaced (`docs/how-to/deploy.md`, "Configure").
 - [ ] **`APP_KEY`, `EMAIL_HMAC_KEY`, `POSTGRES_PASSWORD` and `METRICS_TOKEN`** made fresh, and stored in the password manager together with the whole `deploy/.env`.
 - [ ] **The backup keys** (`docs/how-to/backups.md`, "Keys"):
-  - the operator's age key, made on your own machine; its secret half **offline**, in the password manager and on paper in a safe place, never on the VM;
-  - the restore test's key, made on the VM in `deploy/secrets/` and owned by uid 10001;
+  - the operator's age key, made on your own machine (`docker run --rm --entrypoint age-keygen newsgeister:…`, or `age-keygen`); its secret half **offline**, in the password manager and on paper in a safe place, never on the VM;
+  - the restore test's key, made on the VM in `deploy/secrets/` the same way and owned by uid 10001;
   - both public keys in `BACKUP_AGE_RECIPIENTS`.
 - [ ] **Error tracking.** A Sentry-compatible project for the server and one for the browser (Sentry's EU region, GlitchTip or Bugsink); their DSNs go into `SENTRY_DSN` and `SENTRY_BROWSER_DSN` (`docs/how-to/monitoring.md`). Optional, but launch without it only on purpose.
-- [ ] **`app:doctor` reports no problem.** Run `docker compose run --rm --no-deps web app:doctor` with postgres up. Read its notes too.
+- [ ] **The disk** has room for the restore test: about 3 times the backup's size free on the database's volume (`docs/how-to/deploy.md`, "The restore test's disk").
+- [ ] **`app:doctor` reports no problem.** Run `docker compose run --rm --no-deps scheduler web app:doctor` with postgres up. Before the first deploy it notes that no migration has run; that is expected. Read its other notes too.
 
 ## 5. Deploy
 
 - [ ] **journald keeps 14 days:** `MaxRetentionSec=14day` (`docs/how-to/deploy.md`, "Logs").
-- [ ] **Start the stack:** `docker compose up -d --wait`. `https://APP_DOMAIN/up` answers 200 and `/ready` answers "Ready.".
+- [ ] **Start the stack:** `docker compose up -d --wait`. `https://APP_DOMAIN/up` answers `OK` and `/ready` answers `Ready.`.
+- [ ] **`app:doctor --require-migrated` reports no problem:** `docker compose run --rm --no-deps scheduler web app:doctor --require-migrated`.
 - [ ] **The first admin:** sign up, verify, then `docker compose exec web web users:make-admin <handle>`. The `/admin` overview shows no warning but "No backup has been taken yet".
 - [ ] **Error tracking works,** if set up: provoke one server and one browser error (`docs/how-to/monitoring.md`, "Testing it"). Check that they arrived without an address, cookie or query string.
 
 ## 6. Backups
 
-- [ ] **The first backup:** `docker compose exec web web backup:run`. It prints the object and its size.
-- [ ] **One restore test:** `docker compose exec web web backup:restore-test`. It prints the counts it found. The `/admin` backup warning clears and the admins get a "Cleared" email.
-- [ ] **A real restore, once, on your own machine:** download the backup, decrypt it with the operator's offline key (`go tool age -d -i operator.key …`) and run `pg_restore --list` on it (`docs/how-to/backups.md`, "Restoring for real"). This proves the offline key works; the restore test only proves the VM's key does.
+- [ ] **The first backup:** `docker compose exec scheduler web backup:run` (only the scheduler holds the backup credentials). It prints the object and its size.
+- [ ] **One restore test:** `docker compose exec scheduler web backup:restore-test`. It prints the counts it found. The `/admin` backup warning clears and the admins get a "Cleared" email.
+- [ ] **A real restore, once, with the operator's offline key:** on a scratch VM or your own machine with Docker, `backup:restore --key-file operator.key` into an empty database (`docs/how-to/backups.md`, "Restoring for real"). This proves the offline key works; the restore test only proves the VM's key does.
 
 ## 7. Monitoring
 
