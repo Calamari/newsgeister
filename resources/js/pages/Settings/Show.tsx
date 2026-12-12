@@ -12,6 +12,7 @@ import { HandleAvatar } from '../../components/HandleAvatar';
 import { AccountDeletion, DataExport } from '../../components/AccountData';
 import type { ExportView } from '../../components/AccountData';
 import { CardHeading } from '../../components/Layout';
+import { NoticeBox } from '../../components/Notice';
 import { TextLink } from '../../components/TextLink';
 import { UserShell } from '../../components/UserShell';
 import type { BillingView } from '../../types/billing';
@@ -72,6 +73,8 @@ interface Props {
     dataExport: ExportView;
     /** False for an account made with a provider: deleting it is confirmed by email. */
     hasPassword: boolean;
+    /** The mail provider reported the address as a hard bounce: nothing is sent to it. */
+    emailBounces: boolean;
 }
 
 const presentationStyles: {
@@ -125,6 +128,7 @@ export default function Show({
     digestTimes,
     dataExport,
     hasPassword,
+    emailBounces,
 }: Props) {
     const form = useForm<Settings>({
         ...settings,
@@ -176,6 +180,7 @@ export default function Show({
                                     hint="Others see only your handle. After a change, the old one stays yours for 90 days."
                                     onValueChange={(value) => form.setData('handle', value)}
                                 />
+                                {emailBounces && <EmailBounceNotice email={email} />}
                                 <EmailFields email={email} pendingEmail={pendingEmail} check={emailCheck} />
                             </div>
                         </Card>
@@ -437,6 +442,36 @@ function useFinishingUpgrade(plan: 'free' | 'paid', billing: BillingView): Check
     }, [returned]);
 
     return { waiting, stopped, unpaid };
+}
+
+/** The provider said mail to the address can't be delivered, so the app stopped sending to it. */
+function EmailBounceNotice({ email }: { email: string }) {
+    const [sending, setSending] = useState(false);
+
+    return (
+        <NoticeBox
+            status="warn"
+            title="Your email bounces"
+            actions={
+                <Button
+                    type="button"
+                    disabled={sending}
+                    onClick={() =>
+                        router.delete('/settings/email/bounce', {
+                            preserveScroll: true,
+                            onStart: () => setSending(true),
+                            onFinish: () => setSending(false),
+                        })
+                    }
+                >
+                    Try my address again
+                </Button>
+            }
+        >
+            Email to {email} comes back as undeliverable, so we stopped sending to it: no morning digest and no password
+            links. Change your address below, or once it takes email again, tell us to try again.
+        </NoticeBox>
+    );
 }
 
 const EMAIL_FORM = 'email-change';

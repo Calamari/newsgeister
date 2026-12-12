@@ -4,14 +4,14 @@ package main
 
 import (
 	"os"
-	"slices"
 
 	laravel "go.laravel.com"
 
 	"app/bootstrap"
+	"app/entry"
 )
 
 func main() {
-	os.Args = slices.Insert(os.Args, 1, "fetcher:run")
+	os.Args = entry.Args("fetcher", os.Args)
 	laravel.Run(bootstrap.Options())
 }

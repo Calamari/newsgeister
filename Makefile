@@ -7,7 +7,7 @@ RUN := scripts/run.sh
 .DEFAULT_GOAL := help
 .PHONY: help setup start laya stop logs psql dev web components mollie-fake worker fetcher scheduler fetch-once scoring \
 	score-backfill eval digest-preview migrate migrate-fresh db-reset seed seed-social test lint check-internal build \
-	browser-check
+	browser-check backup restore-test image
 
 help: ## List the make targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -87,6 +87,15 @@ seed: ## Load the seed sources (database/seeders/data/sources.json)
 
 seed-social: ## Demo people @mara, @jonas, @lea (paid) with friends and recommendations; never in production (docs/how-to/social.md)
 	go run . db:seed social
+
+backup: ## Back up the dev database to the local MinIO, encrypted with a throwaway key (docs/how-to/backups.md)
+	scripts/backup-local.sh backup
+
+restore-test: ## Restore the newest local backup into a database of its own, check it and drop it (after make backup)
+	scripts/backup-local.sh restore-test
+
+image: ## Build the production image newsgeister:dev (docs/how-to/deploy.md)
+	docker build -t newsgeister:dev --build-arg APP_VERSION=$$(git describe --always --dirty) .
 
 test: ## Run all tests: Go (needs `make start`) and frontend type check
 	go test ./...

@@ -7,6 +7,7 @@
 package security
 
 import (
+	"context"
 	"crypto/rand"
 	"net/http"
 	"strings"
@@ -22,6 +23,9 @@ type Headers struct {
 	// server on this machine serve scripts, styles and its HMR socket.
 	Production bool
 	Local      bool
+	// ReportTo, when set, is the origin the browser may also send its
+	// errors to (SENTRY_BROWSER_DSN, docs/how-to/monitoring.md).
+	ReportTo func(context.Context) string
 }
 
 // For returns the middleware for the app's environment.
@@ -34,9 +38,17 @@ const devServer = "http://localhost:* ws://localhost:* http://127.0.0.1:* ws://1
 
 // Policy is the Content Security Policy for a response with nonce.
 func (h Headers) Policy(nonce string) string {
+	return h.policy(nonce, "")
+}
+
+func (h Headers) policy(nonce, reportTo string) string {
 	extra := ""
 	if h.Local {
 		extra = " " + devServer
+	}
+	connect := "'self'" + extra
+	if reportTo != "" {
+		connect += " " + reportTo
 	}
 	directives := []string{
 		"default-src 'self'",
@@ -47,7 +59,7 @@ func (h Headers) Policy(nonce string) string {
 		"style-src 'self' 'unsafe-inline'" + extra,
 		"img-src 'self' data: blob:" + extra,
 		"font-src 'self' data:" + extra,
-		"connect-src 'self'" + extra,
+		"connect-src " + connect,
 		"frame-src 'none'",
 		"frame-ancestors 'none'",
 		"form-action 'self'",
@@ -72,7 +84,11 @@ func (h Headers) Handle(r *web.Request, next web.Next) *web.Response {
 	// A stricter policy set by the handler (stored files are served
 	// sandboxed) stays.
 	if res.Header.Get("Content-Security-Policy") == "" {
-		res = res.WithHeader("Content-Security-Policy", h.Policy(nonce))
+		reportTo := ""
+		if h.ReportTo != nil {
+			reportTo = h.ReportTo(r.Context())
+		}
+		res = res.WithHeader("Content-Security-Policy", h.policy(nonce, reportTo))
 	}
 	res = res.WithHeader("X-Content-Type-Options", "nosniff").
 		WithHeader("Referrer-Policy", "strict-origin-when-cross-origin").

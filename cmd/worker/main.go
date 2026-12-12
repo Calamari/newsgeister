@@ -18,44 +18,14 @@ package main
 
 import (
 	"os"
-	"slices"
-	"strings"
 
 	laravel "go.laravel.com"
 
 	"app/bootstrap"
-	"app/digest"
-	"app/queues"
+	"app/entry"
 )
 
-// digestSlots is how many digests `worker digest` builds and sends at once
-// unless --concurrency says otherwise.
-const digestSlots = "2"
-
 func main() {
-	os.Args = arguments(os.Args)
+	os.Args = entry.Args("worker", os.Args)
 	laravel.Run(bootstrap.Options())
-}
-
-// arguments turns the worker's arguments into the command's.
-func arguments(args []string) []string {
-	args = slices.Clone(args)
-	if len(args) > 1 && args[1] == "agent" {
-		args[1] = "agent:work"
-		return args
-	}
-	if len(args) > 1 && args[1] == "digest" {
-		args = slices.Delete(args, 1, 2)
-		args = slices.Insert(args, 1, "queue:work", "--queue="+digest.Queue)
-		if !slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "--concurrency") }) {
-			args = append(args, "--concurrency="+digestSlots)
-		}
-		return args
-	}
-	args = slices.Insert(args, 1, "queue:work")
-	if !slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "--queue") }) {
-		args = append(args, "--queue="+strings.Join(queues.Order, ","))
-	}
-
-	return args
 }

@@ -18,6 +18,8 @@ export interface SharedProps {
     locale: 'en' | 'de';
     /** Set when the signed-in person hasn't accepted the current terms. */
     termsUpdate: TermsUpdate | null;
+    /** Set when browser errors go to a Sentry-compatible service (SENTRY_BROWSER_DSN). */
+    errorTracking: ErrorTracking | null;
     [key: string]: unknown;
 }
 
@@ -31,3 +33,9 @@ export interface TermsUpdate {
 }
 
 export type SocialProvider = 'google' | 'github' | 'microsoft';
+
+export interface ErrorTracking {
+    dsn: string;
+    environment: string;
+    release: string;
+}

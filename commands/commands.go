@@ -18,4 +18,8 @@ var All = []laravel.Command{
 	&PreviewDigest{},
 	&RunDigests{},
 	&privacy.PruneCommand{},
+	&RunBackup{},
+	&RestoreTest{},
+	&MonitorCheck{},
+	&Doctor{},
 }

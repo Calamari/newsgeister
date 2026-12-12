@@ -20,4 +20,7 @@
 /storage/framework/air
 /storage/framework/air-queue
 /storage/framework/pids
+/storage/backup-keys
+/deploy/.env
+/deploy/secrets
 Thumbs.db

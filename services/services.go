@@ -20,6 +20,7 @@ import (
 	"app/internal/ai/enrich"
 	"app/internal/domain"
 	"app/internal/ingest"
+	"app/internal/mailhooks"
 	"app/internal/store"
 	"app/mailers"
 )
@@ -49,6 +50,15 @@ type Services struct {
 	// send through: the default one when it is the log or Mailpit on this
 	// machine, otherwise the log, so a preview never reaches a real inbox.
 	PreviewMailer string
+	// MailHooks are the bounce and complaint webhooks' verifiers, one per
+	// provider whose signing secret is set.
+	MailHooks map[string]*mailhooks.Verifier
+	// Backups are the database backups' settings.
+	Backups Backups
+	// Metrics are the metrics endpoint's settings.
+	Metrics Metrics
+	// Tracking is the browser's error tracking.
+	Tracking Tracking
 }
 
 // Social holds the settings of friends, recommendations and invites.
@@ -241,6 +251,10 @@ func New(env *config.Env, app *laravel.App) Services {
 		Legal:         newLegal(env),
 		Exports:       Exports{Disk: exportsDisk(env, app.Config().Filesystems.Disks)},
 		PreviewMailer: mailers.PreviewMailer(env, app.Config().Mail.Mailer),
+		MailHooks:     newMailHooks(env),
+		Backups:       newBackups(env, app.Config().Filesystems.Disks),
+		Metrics:       newMetrics(env),
+		Tracking:      newTracking(env, app.Config().App),
 		Stream: Stream{
 			Window:        time.Duration(env.Int("STREAM_WINDOW_DAYS", 3)) * 24 * time.Hour,
 			TasteModel:    tasteModel(models.Config),

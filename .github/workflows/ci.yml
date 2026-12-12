@@ -118,8 +118,64 @@ jobs:
                       echo "production started with stub legal pages"; exit 1
                   fi
                   echo "$out" | grep -q 'are still stubs'
+            - name: The production example passes app:doctor
+              env:
+                  # The legal pages are stubs until the product owner writes
+                  # them; the example deliberately leaves this out.
+                  LEGAL_ALLOW_STUBS: 'true'
+              run: bin/web app:doctor --env-file=deploy/env.production.example --offline
             - name: go test
+              env:
+                  # The runner's pg_dump is older than the server; the backup
+                  # round trip runs the server's own from its image.
+                  BACKUP_PG_TOOLS: ${{ github.workspace }}/scripts/pg-tools.sh
               run: go test ./...
+
+    # The production image builds, starts against PostgreSQL and is ready.
+    # A job of its own, next to the others, so CI takes no longer.
+    image:
+        runs-on: ubuntu-latest
+        services:
+            postgres:
+                image: pgvector/pgvector:pg17
+                env:
+                    POSTGRES_USER: postgres
+                    POSTGRES_PASSWORD: postgres
+                    POSTGRES_DB: newsgeister
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U postgres"
+                    --health-interval 2s
+                    --health-timeout 5s
+                    --health-retries 30
+        steps:
+            - uses: actions/checkout@v7
+            - name: Build the image
+              run: docker build -t newsgeister:ci --build-arg APP_VERSION=${{ github.sha }} .
+            - name: Migrate, start and wait for /ready
+              run: |
+                  cat > ci.env <<'ENV'
+                  DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/newsgeister
+                  APP_KEY=base64:Y2ktb25seS1ub3QtYS1zZWNyZXQtYXBwLWtleS0wMDA=
+                  EMAIL_HMAC_KEY=ci-only-not-a-secret
+                  AWS_BUCKET=newsgeister
+                  LEGAL_NAME=CI placeholder, not an operator
+                  LEGAL_ADDRESS=CI placeholder
+                  LEGAL_EMAIL=ci@example.invalid
+                  LEGAL_ALLOW_STUBS=true
+                  ENV
+                  docker run --rm --network host --env-file ci.env --read-only newsgeister:ci web migrate --force -n
+                  docker run -d --name web --network host --env-file ci.env --read-only --tmpfs /tmp \
+                      -v storage:/app/storage newsgeister:ci
+                  for i in $(seq 1 30); do
+                      if curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/ready; then echo; exit 0; fi
+                      sleep 1
+                  done
+                  docker logs web
+                  exit 1
+            - name: The image has the backup tools of the server's version
+              run: docker run --rm newsgeister:ci pg_dump --version | grep -q ' 17\.'
 
     frontend:
         runs-on: ubuntu-latest

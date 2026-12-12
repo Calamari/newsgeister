@@ -41,6 +41,7 @@ import (
 	"app/handlers/digestlinks"
 	"app/handlers/digestoffers"
 	"app/handlers/digestunsubscribes"
+	"app/handlers/emailbounces"
 	"app/handlers/emailchanges"
 	"app/handlers/emailverifications"
 	"app/handlers/events"
@@ -189,6 +190,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/settings/email", emailchanges.Store).Name("email-changes.store").
 			Middleware(middleware.ThrottlePerMinute(5).WithLimits(limits.EmailChangesPerDay).WithBucket("email-change-requests"))
 		route.Get("/settings/email/confirmation", socialconfirmations.Create).Name("social-confirmations.create")
+		route.Delete("/settings/email/bounce", emailbounces.Destroy).Name("email-bounces.destroy").
+			Middleware(middleware.ThrottlePerMinute(3).WithBucket("email-bounces"))
 
 		// "Download my data" and "Delete my account" (docs/how-to/accounts.md).
 		route.Post("/settings/exports", exports.Store).Name("exports.store").

@@ -6,6 +6,8 @@ import (
 	"go.laravel.com/routing"
 
 	"app/handlers/billingwebhooks"
+	"app/handlers/mailwebhooks"
+	"app/handlers/readiness"
 )
 
 // Webhooks are the bare routes that other services call: no session, no
@@ -16,4 +18,15 @@ func Webhooks(route *routing.Router, cfg *config.Config) {
 	// one address for a minute; a flood of made-up ids is cut off here.
 	route.Post("/billing/webhook", billingwebhooks.Store).
 		Middleware(middleware.ThrottlePerMinute(600).WithBucket("billing-webhook")).Name("billing.webhook")
+
+	// The mail providers' bounce and complaint webhooks, signed
+	// (docs/how-to/mail.md). Per IP: a provider sends bursts after a big
+	// morning, far below this.
+	route.Post("/webhooks/mail/{provider}", mailwebhooks.Store).
+		Middleware(middleware.ThrottlePerMinute(1200).WithBucket("mail-webhook")).Name("mail.webhook")
+
+	// Readiness for the load balancer, the deploy and the uptime check:
+	// the database answers and every migration ran. Never throttled; the
+	// body says nothing about why.
+	route.Get("/ready", readiness.Show).Name("ready")
 }
