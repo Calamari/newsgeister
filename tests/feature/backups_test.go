@@ -2,6 +2,8 @@ package feature_test
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -19,7 +21,6 @@ import (
 
 	"app/admin"
 	"app/backups"
-	"app/database/factories"
 	"app/internal/backup"
 	"app/tests"
 )
@@ -74,7 +75,13 @@ func TestABackupRoundTripsThroughTheRestoreTest(t *testing.T) {
 		"BACKUP_AGE_IDENTITY_FILE": keyFile, "BACKUP_PG_TOOLS": tools,
 	}))
 	ctx := client.Context()
-	client.Create(factories.User)
+	// This database outlives the test: the person is new each run, and goes.
+	user := person(t, client, fmt.Sprintf("backup_%d", stamp()))
+	t.Cleanup(func() {
+		if _, err := db.Exec(context.WithoutCancel(ctx), "delete from users where id = $1", user.ID); err != nil {
+			t.Error(err)
+		}
+	})
 	disk := storage.Use("local")
 	// Backups of the last 60 days, one a day: the rotation keeps 7 daily,
 	// 4 weekly and up to 6 monthly of them.
