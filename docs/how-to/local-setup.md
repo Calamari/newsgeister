@@ -71,7 +71,7 @@ All four are thin entries into the same Laravel Go app (`cmd/`), so they read th
 | `agent` | the language model agent's replies | the person waits on the Agent page, which polls |
 | `default` | ingest: fetch and extract an article | |
 | `enrich-preview` | scoring of preview items | the person waits for the preview |
-| `enrich`, `summaries`, `shadow` | scoring, embeddings, summaries and translations, shadow scores | can take hours behind a slow model |
+| `enrich`, `summaries`, `shadow` | scoring, embeddings, summaries, shadow scores | can take hours behind a slow model |
 | `labels` | the labelling of each new story (`items.label`, after it is ready) and the 7-day backfill of a label a rule created or an admin turned back on | labelling never holds a story up; a failure is retried and never fails the story |
 
 A worker takes its queues strictly in the order given, so a long scoring backlog never holds up the queues before it, but one busy worker still works one job at a time.

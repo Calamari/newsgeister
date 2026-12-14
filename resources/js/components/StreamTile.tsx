@@ -136,14 +136,11 @@ export function StreamTile({
             <div className="ng-tile__main">
                 <div className="ng-tile__body">
                     <StoryMeta story={story} />
-                    <h2 className={`ng-tile__title ${v.title}`}>
+                    <h2 className={`ng-tile__title ${v.title}`} lang={story.language || undefined}>
                         <a href={`/items/${story.id}/open`}>{story.title}</a>
                     </h2>
                     {v.what && story.what && (
-                        <p
-                            className="body ng-soft"
-                            lang={story.whatKind === 'summary' ? undefined : story.language || undefined}
-                        >
+                        <p className="body ng-soft" lang={story.language || undefined}>
                             {story.what}
                         </p>
                     )}

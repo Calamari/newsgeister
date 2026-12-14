@@ -76,9 +76,6 @@ type Store interface {
 	UpdateSourceAverages(ctx context.Context, sourceID int64) error
 	HasSummary(ctx context.Context, id int64, language string) (bool, error)
 	SaveSummary(ctx context.Context, id int64, language, text, model string) error
-	// OtherSummary returns the item's summary in another language than the one
-	// given, preferring the article's own; "" when it has none.
-	OtherSummary(ctx context.Context, id int64, language string) (string, error)
 	ActiveLabels(ctx context.Context) ([]rubric.Label, error)
 	CheckedLabels(ctx context.Context, id int64, labeller string) ([]string, error)
 	SaveLabels(ctx context.Context, id int64, labels Labels) error
@@ -101,9 +98,8 @@ type Pipeline struct {
 	// one, and then no story gets labels that tiles show or rules match.
 	Labeller decide.Decider
 	Embedder ai.Embedder
-	// Summarizer and Translator are nil when no LLM is configured.
+	// Summarizer is nil when no LLM is configured.
 	Summarizer ai.Summarizer
-	Translator ai.Translator
 	// ClusterThreshold is the cosine similarity from which two items of
 	// different sources are one story, within ClusterWindow of each other.
 	ClusterThreshold float64
@@ -372,10 +368,9 @@ func (p *Pipeline) needsSummary(ctx context.Context, id int64, language string) 
 	return !done, err
 }
 
-// Summarize writes and stores the item's "what" in language (the article's
-// own when empty). It is also how summaries in other languages are made on
-// request.
-func (p *Pipeline) Summarize(ctx context.Context, id int64, language string) error {
+// Summarize writes and stores the item's "what" in the article's language:
+// every reader sees the summary in the language the article is written in.
+func (p *Pipeline) Summarize(ctx context.Context, id int64) error {
 	if p.Summarizer == nil {
 		return fmt.Errorf("summaries: %w (no LLM configured)", ai.ErrDisabled)
 	}
@@ -386,10 +381,7 @@ func (p *Pipeline) Summarize(ctx context.Context, id int64, language string) err
 	if err != nil || article.Reserved {
 		return err
 	}
-	if language == "" {
-		language = article.Language
-	}
-	language = summaryLanguage(language)
+	language := summaryLanguage(article.Language)
 	if done, err := p.Store.HasSummary(ctx, id, language); err != nil || done {
 		return err
 	}
@@ -400,28 +392,6 @@ func (p *Pipeline) Summarize(ctx context.Context, id int64, language string) err
 	}
 
 	return p.Store.SaveSummary(ctx, id, language, summary, p.Summarizer.Model())
-}
-
-// Translate stores the item's summary in language, translated from a summary
-// in another language. An item without any summary is left alone.
-func (p *Pipeline) Translate(ctx context.Context, id int64, language string) error {
-	if p.Translator == nil {
-		return fmt.Errorf("translations: %w (no LLM configured)", ai.ErrDisabled)
-	}
-	if done, err := p.Store.HasSummary(ctx, id, language); err != nil || done {
-		return err
-	}
-	source, err := p.Store.OtherSummary(ctx, id, language)
-	if err != nil || source == "" {
-		return err
-	}
-
-	translation, err := p.Translator.Translate(ai.WithItem(ctx, id), source, language)
-	if err != nil {
-		return err
-	}
-
-	return p.Store.SaveSummary(ctx, id, language, translation, p.Translator.Model())
 }
 
 // summaryLanguage is the language a summary is stored under: an article

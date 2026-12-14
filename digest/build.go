@@ -118,7 +118,7 @@ func Build(ctx context.Context, user *models.User, n int, now time.Time) (Digest
 				why[s.ItemID] = rank.WhyIn(s, w, settings.SummaryLanguage)
 			}
 		}
-		tiles, err := st.StreamStories(ctx, user.ID, ids, settings.SummaryLanguage)
+		tiles, err := st.StreamStories(ctx, user.ID, ids)
 		if err != nil {
 			return Digest{}, err
 		}
@@ -166,7 +166,7 @@ func Compose(ctx context.Context, user *models.User, d Digest, now time.Time) (E
 			return Email{}, err
 		}
 		m.Stories = append(m.Stories, EmailStory{
-			Title: s.Title, Source: s.Source, At: s.PublishedAt.In(now.Location()), What: s.What,
+			Title: s.Title, Source: s.Source, At: s.PublishedAt.In(now.Location()), What: s.What, Language: s.Language,
 			Signals: s.Signals, Why: s.Why, URL: link,
 		})
 	}

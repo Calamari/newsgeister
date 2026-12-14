@@ -691,7 +691,7 @@ func TestTheEmailEscapesAndSpeaksGerman(t *testing.T) {
 	emails := mailtest.New(client)
 	ana := newDigestReader(t, client, "ana", func(u *models.User) { u.Settings.V.SummaryLanguage = "de" })
 	readyStories(t, client, ana,
-		fixtureStory{Title: `Rathaus <script>alert("x")</script> & Co`, Facts: 90,
+		fixtureStory{Title: `Rathaus <script>alert("x")</script> & Co`, Facts: 90, Language: "de",
 			Summaries: map[string]string{"de": "Was passiert ist: <b>fett</b> & mehr."}},
 		fixtureStory{Title: "Ohne Bewertung", Unscored: true, Feed: "Der Anfang des Artikels."},
 	)

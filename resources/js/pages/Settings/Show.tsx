@@ -113,8 +113,9 @@ const texts = {
             'Rules you make with the agent run before these limits. A rule that always shows stories wins over them.',
         seeRules: 'See your rules',
         summaries: 'Summaries',
-        language: 'Language',
-        oneLine: 'Each story gets one line: what happened.',
+        emailLanguage: 'Email language',
+        emailLanguageHint: 'For the Digest and the other emails we send you.',
+        oneLine: 'Each story gets one line, in the language of the article: what happened.',
         secondLine: 'Add a second line: why it matters',
         comingSoon: 'Coming soon',
         digest: 'The Digest',
@@ -176,8 +177,9 @@ const texts = {
             'Regeln, die du mit dem Agenten erstellst, greifen vor diesen Grenzen. Eine Regel, die Artikel immer zeigt, hat Vorrang.',
         seeRules: 'Deine Regeln ansehen',
         summaries: 'Zusammenfassungen',
-        language: 'Sprache',
-        oneLine: 'Jeder Artikel bekommt eine Zeile: was passiert ist.',
+        emailLanguage: 'Sprache der E-Mails',
+        emailLanguageHint: 'Für den Digest und die anderen E-Mails, die wir dir schicken.',
+        oneLine: 'Jeder Artikel bekommt eine Zeile in seiner Sprache: was passiert ist.',
         secondLine: 'Eine zweite Zeile ergänzen: warum es wichtig ist',
         comingSoon: 'Bald verfügbar',
         digest: 'Der Digest',
@@ -295,6 +297,15 @@ export default function Show({
                                 />
                                 {emailBounces && <EmailBounceNotice email={email} />}
                                 <EmailFields email={email} pendingEmail={pendingEmail} check={emailCheck} />
+                                <div className="app-fields">
+                                    <SelectField
+                                        label={t.emailLanguage}
+                                        options={languages}
+                                        value={form.data.summaryLanguage}
+                                        onChange={(event) => form.setData('summaryLanguage', event.target.value)}
+                                    />
+                                    <p className="meta ng-muted">{t.emailLanguageHint}</p>
+                                </div>
                             </div>
                         </Card>
                         <Card id="plan">
@@ -407,12 +418,6 @@ export default function Show({
                         <Card>
                             <CardHeading>{t.summaries}</CardHeading>
                             <div className="app-fields">
-                                <SelectField
-                                    label={t.language}
-                                    options={languages}
-                                    value={form.data.summaryLanguage}
-                                    onChange={(event) => form.setData('summaryLanguage', event.target.value)}
-                                />
                                 <p className="meta ng-muted">{t.oneLine}</p>
                                 <Checkbox
                                     label={t.secondLine}

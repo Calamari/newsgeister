@@ -42,6 +42,8 @@ type fixtureStory struct {
 	Scorer string
 	// LabelConf is the scorer's confidence in each label; none unless set.
 	LabelConf float64
+	// Language is the article's; "en" unless set.
+	Language string
 	// Summaries by language.
 	Summaries map[string]string
 }
@@ -93,12 +95,15 @@ func addStory(t *testing.T, client *laraveltest.Client, s fixtureStory) int64 {
 	if s.Age == 0 {
 		s.Age = time.Hour
 	}
+	if s.Language == "" {
+		s.Language = "en"
+	}
 	var id int64
 	err := db.From(ctx).QueryRowContext(ctx, `
 		insert into items (source_id, url, title, published_at, state, language, feed_content, reading_minutes, created_at, updated_at)
-		values ($1, 'https://example.org/' || md5(random()::text), $2, $3, 'ready', 'en', $4, 3, now(), now())
+		values ($1, 'https://example.org/' || md5(random()::text), $2, $3, 'ready', $5, $4, 3, now(), now())
 		returning id`,
-		s.Source, s.Title, time.Now().Add(-s.Age).UTC(), s.Feed).Scan(&id)
+		s.Source, s.Title, time.Now().Add(-s.Age).UTC(), s.Feed, s.Language).Scan(&id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,28 +290,31 @@ func TestTheStreamFollowsTheSettings(t *testing.T) {
 	client.ActingAs(&user).Get("/stream").AssertProp("total", 1).AssertProp("showWhyEverywhere", false)
 }
 
-func TestSummariesFallBackToTheArticlesLanguageWhileTranslated(t *testing.T) {
-	client := tests.New(t) // AI_FAKE: translations by the fake translator
+func TestSummariesAreInTheArticlesLanguageWhateverTheReaderChose(t *testing.T) {
+	client := tests.New(t)
 	user := client.Create(factories.User)
 	exec(t, client.Context(), `update users set settings = '{"summary_language": "de"}' where id = $1`, user.ID)
 	bote := streamSource(t, client, "Stadtbote")
 	follow(t, client, user.ID, bote, "filter")
-	id := addStory(t, client, fixtureStory{Source: bote, Title: "Night bus", Facts: 80, Hype: 10, AI: 5,
-		Summaries: map[string]string{"en": "Six night lines start in spring."}})
+	// A German summary of an English article, written before summaries
+	// followed the article, doesn't show.
+	english := addStory(t, client, fixtureStory{Source: bote, Title: "Night bus", Facts: 80, Hype: 10, AI: 5, Age: time.Hour,
+		Summaries: map[string]string{"en": "Six night lines start in spring.", "de": "Im Frühjahr starten sechs Nachtlinien."}})
+	german := addStory(t, client, fixtureStory{Source: bote, Title: "Nachtbus", Facts: 80, Hype: 10, AI: 5, Age: 2 * time.Hour, Language: "de",
+		Summaries: map[string]string{"de": "Die Stadt baut ein neues Bad."}})
 	user, _ = model.Find[models.User](client.Context(), user.ID)
-	reader := client.ActingAs(&user)
 
-	stories := streamOf(t, reader, "/stream")
-	if len(stories) != 1 || stories[0].WhatKind != "original" || stories[0].What != "Six night lines start in spring." {
+	stories := streamOf(t, client.ActingAs(&user), "/stream")
+	want := map[int64]string{english: "Six night lines start in spring.", german: "Die Stadt baut ein neues Bad."}
+	if len(stories) != 2 {
 		t.Fatalf("stories = %+v", stories)
 	}
-	client.AssertDatabaseHas("item_summaries", db.Values{"item_id": id, "language": "de", "what": "[de] Six night lines start in spring."})
-
-	client.Travel(time.Hour)
-	stories = streamOf(t, reader, "/stream")
-	if stories[0].WhatKind != "summary" || stories[0].What != "[de] Six night lines start in spring." {
-		t.Errorf("translated story = %+v", stories[0])
+	for _, s := range stories {
+		if s.WhatKind != "summary" || s.What != want[s.ID] {
+			t.Errorf("story %d: %s %q, want %q", s.ID, s.WhatKind, s.What, want[s.ID])
+		}
 	}
+	client.AssertDatabaseMissing("item_summaries", db.Values{"item_id": german, "language": "en"})
 }
 
 func TestOpeningAStoryRecordsItAndLeadsToTheArticle(t *testing.T) {

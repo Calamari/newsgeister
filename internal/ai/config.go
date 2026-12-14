@@ -15,7 +15,6 @@ const (
 	TaskSignals       = "signals"
 	TaskSignalsShadow = "signals_shadow"
 	TaskSummary       = "summary"
-	TaskTranslation   = "translation"
 	TaskEmbedding     = "embedding"
 	TaskLabels        = "labels"
 	TaskAgent         = "agent"

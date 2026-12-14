@@ -550,25 +550,25 @@ type StreamStory struct {
 	Signals     domain.Signals `json:"signals"`
 	Saved       bool           `json:"saved"`
 	Vote        int            `json:"vote"`
-	// Language is the article's language, for the summary in another one.
+	// Language is the article's language, and so its summary's and
+	// excerpt's.
 	Language string `json:"language"`
 }
 
-// What kinds: a summary in the person's language, one in the article's
-// language while the translation is on its way, or an excerpt.
+// What kinds: the summary, or an excerpt while there is none.
 const (
-	WhatSummary  = "summary"
-	WhatOriginal = "original"
-	WhatExcerpt  = "excerpt"
+	WhatSummary = "summary"
+	WhatExcerpt = "excerpt"
 )
 
 // StreamStories returns the tiles of the items, in the order given.
-// Missing items are left out.
-func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, language string) ([]StreamStory, error) {
+// Missing items are left out. The summary is the one in the article's
+// language, whoever reads it.
+func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64) ([]StreamStory, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		select i.id, i.source_id, coalesce(nullif(s.title, ''), s.url), coalesce(i.title, ''), coalesce(i.published_at, i.created_at),
 			i.reading_minutes, coalesce(im.key, ''), coalesce(array_to_string(im.widths, ','), ''), coalesce(i.language, ''),
-			coalesce(su.what, ''), coalesce(other.what, ''), coalesce(left(c.text, 600), i.feed_content, ''),
+			coalesce(su.what, ''), coalesce(left(c.text, 600), i.feed_content, ''),
 			case when `+sure("'type'")+` then coalesce(e.type, '') else '' end,
 			coalesce(array_to_string(e.trusted_labels, chr(31)), ''),
 			`+signalColumns+`,
@@ -580,13 +580,9 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, la
 		left join item_contents c on c.item_id = i.id
 		left join item_enrichments e on e.item_id = i.id
 		left join item_images im on im.item_id = i.id and im.status = 'ready' and s.show_images
-		left join item_summaries su on su.item_id = i.id and su.language = $3
-		left join lateral (
-			select o.what from item_summaries o where o.item_id = i.id and o.language <> $3
-			order by o.language = coalesce(i.language, '') desc, o.created_at limit 1
-		) other on su.what is null
+		left join item_summaries su on su.item_id = i.id and su.language = coalesce(nullif(i.language, ''), 'en')
 		order by ids.n`,
-		ids, userID, language, domain.LabelConfidenceMin)
+		ids, userID, domain.LabelConfidenceMin)
 	if err != nil {
 		return nil, err
 	}
@@ -596,11 +592,11 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, la
 	for rows.Next() {
 		var st StreamStory
 		var reading sql.NullInt64
-		var summary, original, excerpt, labels, imageKey, imageWidths string
+		var summary, excerpt, labels, imageKey, imageWidths string
 		var facts, hype, ai sql.NullInt64
 		var aiConfidence sql.NullFloat64
 		if err := rows.Scan(&st.ID, &st.SourceID, &st.Source, &st.Title, &st.PublishedAt, &reading, &imageKey, &imageWidths, &st.Language,
-			&summary, &original, &excerpt, &st.Type, &labels, &facts, &hype, &ai, &aiConfidence, &st.Saved, &st.Vote); err != nil {
+			&summary, &excerpt, &st.Type, &labels, &facts, &hype, &ai, &aiConfidence, &st.Saved, &st.Vote); err != nil {
 			return nil, err
 		}
 		if reading.Valid {
@@ -614,12 +610,9 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, la
 		// Only our own copy of the picture: loading the publisher's would
 		// send the reader's address to its host (ADR 0009).
 		st.Image, st.ImageSrcset = pictureURLs(imageKey, imageWidths)
-		switch {
-		case summary != "":
+		if summary != "" {
 			st.What, st.WhatKind = summary, WhatSummary
-		case original != "":
-			st.What, st.WhatKind = original, WhatOriginal
-		default:
+		} else {
 			st.What, st.WhatKind = ingest.Excerpt(excerpt, domain.ExcerptLength), WhatExcerpt
 		}
 		stories = append(stories, st)
@@ -650,11 +643,11 @@ func pictureURLs(key, widths string) (string, string) {
 }
 
 // sure is the condition that the scorer of enrichment e is sure enough of
-// the answer with the given confidences key to show it ($4 is the minimum
+// the answer with the given confidences key to show it ($3 is the minimum
 // confidence).
 func sure(key string) string {
 	return `(e.llm_scored or coalesce(case when jsonb_typeof(e.confidences -> (` + key + `)) = 'number'
-		then (e.confidences ->> (` + key + `))::float8 end, 0) >= $4)`
+		then (e.confidences ->> (` + key + `))::float8 end, 0) >= $3)`
 }
 
 // ownItem is the condition under which item i is one of person $1's own:
