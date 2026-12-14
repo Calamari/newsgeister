@@ -376,6 +376,25 @@ func TestAFailedReplyJobEndsWithANotice(t *testing.T) {
 	}
 }
 
+func TestAFailedReplyJobWritesItsNoticeInThePersonsLanguage(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	ctx := client.Context()
+	var id int64
+	if err := db.From(ctx).QueryRowContext(ctx, `
+		insert into agent_conversations (user_id, state, created_at, updated_at) values ($1, 'pending', now(), now()) returning id`,
+		user.ID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if err := (agent.Reply{ConversationID: id, Language: "de"}).Failed(ctx, errors.New("the worker's timeout")); err != nil {
+		t.Fatal(err)
+	}
+	client.AssertDatabaseHas("agent_messages", db.Values{
+		"conversation_id": id, "role": "notice",
+		"body": "Der Agent konnte gerade nicht antworten. Versuch es gleich noch einmal oder nimm die schnellen Antworten.",
+	})
+}
+
 func TestAgentRepliesAreShownAsPlainText(t *testing.T) {
 	claude := newFakeClaude(t, reply(claudeMessage("end_turn", textBlock("## Options\n**Two ways** to turn it down, __both__ below."))))
 	client := tests.New(t, claude.env())

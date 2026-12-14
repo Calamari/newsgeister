@@ -20,6 +20,7 @@ import (
 	"app/internal/rules"
 	"app/internal/store"
 	"app/jobs"
+	"app/legal"
 	"app/models"
 	"app/services"
 )
@@ -104,6 +105,8 @@ func Serve(r *web.Request, user *models.User, page int) (Page, error) {
 	if err != nil {
 		return Page{}, err
 	}
+	// The entries' Why is written in the request's language.
+	key += ":" + legal.Lang(r)
 	ranking, ok, err := cache.Get[Ranking](r, key)
 	if err != nil {
 		return Page{}, err
@@ -192,7 +195,7 @@ func Rank(ctx context.Context, user *models.User, visit time.Time, shown []int64
 	ordered, unread := Order(stories, read, MaxStories)
 	ranking := Ranking{Total: len(stories), Unread: unread, Entries: []Entry{}}
 	for _, s := range ordered {
-		ranking.Entries = append(ranking.Entries, Entry{ID: s.ItemID, Cluster: s.ClusterID, Why: rank.Why(s, w), Read: read[s.ClusterID]})
+		ranking.Entries = append(ranking.Entries, Entry{ID: s.ItemID, Cluster: s.ClusterID, Why: rank.WhyIn(s, w, legal.Lang(ctx)), Read: read[s.ClusterID]})
 	}
 
 	return ranking, nil

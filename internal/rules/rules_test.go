@@ -250,7 +250,7 @@ func TestExplanationsAreGeneratedFromTheRule(t *testing.T) {
 		rule, want string
 	}{
 		{`{"when":{"all":[{"signal":"ai","gt":80},{"signal":"facts","lt":40}]},"scope":{"sources":"any"},"action":{"type":"hide"}}`,
-			"Hide stories with AI above 80 and facts below 40, from any source. " + rules.AINote},
+			"Hide stories with AI above 80 and facts below 40, from any source. AI counts only where a language model gave it with enough confidence."},
 		{`{"when":{"all":[{"label":"funding_announcement"}]},"scope":{"sources":"any"},"action":{"type":"downrank","factor":0.3}}`,
 			"Strongly turn down stories labelled “Funding announcement”, from any source."},
 		{`{"when":{"all":[]},"scope":{"sources":[1]},"action":{"type":"downrank","factor":0.5}}`,

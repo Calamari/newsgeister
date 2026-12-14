@@ -81,9 +81,7 @@ func Index(r *web.Request) *web.Response {
 
 	quickAnswers := []agent.QuickAnswer{}
 	if story != nil {
-		for _, q := range agent.QuickAnswers {
-			quickAnswers = append(quickAnswers, agent.QuickAnswer{Key: q.Key, Label: legal.Translate(r, q.Label)})
-		}
+		quickAnswers = agent.QuickAnswers(r)
 		// The quick answers' proposals are simulated over stories read
 		// while the person chooses one.
 		stream.WarmSimulator(r, user, story.Labels)
@@ -112,8 +110,8 @@ func load(ctx context.Context, c store.Conversation) (*Conversation, error) {
 		case store.RoleAgent:
 			messages[i].Body = llm.Plain(messages[i].Body)
 		case store.RoleNotice, store.RoleChoice, store.RoleQuick:
-			// Stored in English: notices come from the reply job, which
-			// doesn't know the person's language.
+			// Only rows stored in English before replies were written in
+			// the person's language (ADR 0011) still need translating.
 			messages[i].Body = legal.Translate(ctx, messages[i].Body)
 		}
 	}

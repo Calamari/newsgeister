@@ -14,7 +14,11 @@ import (
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/webtest"
 
+	"app/agent"
 	"app/database/factories"
+	"app/internal/rank"
+	"app/internal/rules"
+	"app/internal/text"
 	"app/jobs"
 	"app/models"
 	"app/services"
@@ -318,6 +322,13 @@ func TestYourRulesRenameSwitchOffAndDelete(t *testing.T) {
 	if c := counts[strconv.FormatInt(ruleID, 10)]; c.Hidden != 1 || c.Text != "would hide 1 story since" {
 		t.Errorf("counts %+v", counts)
 	}
+	// The cached counts read in each person's language.
+	german := client.ActingAs(&user).WithHeader("Accept-Language", "de").Get("/rules").AssertOK().LoadDeferredProps().Prop[map[string]struct {
+		Text string `json:"text"`
+	}]("ruleCounts")
+	if c := german[strconv.FormatInt(ruleID, 10)]; c.Text != "würde seit Erstellung 1 Artikel ausblenden" {
+		t.Errorf("German counts %+v", german)
+	}
 
 	reader.From("/agent").PatchJSON(fmt.Sprintf("/rules/%d", ruleID), map[string]any{"name": "  No hype from LifeLoop "}).AssertRedirectBack()
 	reader.From("/agent").PatchJSON(fmt.Sprintf("/rules/%d", ruleID), map[string]any{"enabled": false}).AssertRedirectBack()
@@ -376,4 +387,67 @@ func TestAProposalAppliedTwiceAtOnceMakesOneRule(t *testing.T) {
 	}
 	reader.From("/agent").PostJSON("/agent/applications", map[string]any{"message": again.ID, "proposal": hide}).
 		AssertInvalid("proposal")
+}
+
+// Quick answers, their proposals and Your rules speak the person's
+// language; the rule a proposal makes keeps the name it was given.
+func TestQuickAnswersAndRulesInGerman(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	loop := streamSource(t, client, "LifeLoop")
+	follow(t, client, user.ID, loop, "filter")
+	story := addStory(t, client, fixtureStory{Source: loop, Title: "Zehn Tipps", Facts: 30, Hype: 74, AI: 91})
+	addStory(t, client, fixtureStory{Source: loop, Title: "Noch einer", Facts: 60, Hype: 20, AI: 10, Age: 2 * time.Hour})
+	reader := client.ActingAs(&user).WithHeader("Accept-Language", "de")
+
+	hype := quickAnswer(t, client, reader, user.ID, story, "hype")
+	if hype.Body != "Dieser Artikel hat Hype 74. Diese Regeln würden ihn und ähnliche Artikel erfassen." {
+		t.Errorf("body %q", hype.Body)
+	}
+	i := proposalTitled(t, hype, "Hype über 70 von LifeLoop ausblenden")
+	if p := hype.Proposals[i]; p.Description != "Artikel mit Hype über 70 aus LifeLoop ausblenden." ||
+		!strings.HasPrefix(p.Effect, "Hätte ") {
+		t.Errorf("proposal %+v", p)
+	}
+	proposalTitled(t, hype, "Nur dieser")
+
+	reader.From("/agent").PostJSON("/agent/applications", map[string]any{"message": hype.ID, "proposal": i}).AssertRedirectBack()
+	client.AssertDatabaseHas("rules", db.Values{"user_id": user.ID, "name": "Hype über 70 von LifeLoop ausblenden"})
+	rows := reader.Get("/agent").AssertOK().Prop[[]struct {
+		Explanation string `json:"explanation"`
+	}]("rules")
+	if len(rows) != 1 || rows[0].Explanation != "Artikel mit Hype über 70 aus LifeLoop ausblenden." {
+		t.Errorf("rules %+v", rows)
+	}
+	english := client.ActingAs(&user).WithHeader("Accept-Language", "en").Get("/agent").AssertOK().Prop[[]struct {
+		Explanation string `json:"explanation"`
+	}]("rules")
+	if english[0].Explanation != "Hide stories with hype above 70, from LifeLoop." {
+		t.Errorf("English rules %+v", english)
+	}
+
+	score := quickAnswer(t, client, reader, user.ID, story, "score")
+	if !strings.HasPrefix(score.Body, "Danke.") {
+		t.Errorf("score answer %q", score.Body)
+	}
+	conversation := latestConversation(t, client, reader, user.ID)
+	reader.From("/agent").PostJSON("/agent/messages", map[string]any{"conversation": conversation.ID, "text": "Zu viele Quellen fehlen."}).
+		AssertRedirectContains("/agent?conversation=")
+	client.AssertDatabaseHas("eval_flags", db.Values{"item_id": story, "note": "Zu viele Quellen fehlen."})
+}
+
+func TestEffectLinesAgreeWithOneStory(t *testing.T) {
+	hide := rules.Rule{Action: rules.Action{Type: rules.Hide}}
+	show := rules.Rule{Action: rules.Action{Type: rules.AlwaysShow}}
+	de := text.In("de")
+	for _, tc := range []struct{ got, want string }{
+		{agent.EffectLine(de, hide, rank.Effect{Ranked: 1}, nil, ""), "Hätte 0 von 1 Artikel ausgeblendet, den dein Stream in den letzten 7 Tagen gezeigt hat."},
+		{agent.EffectLine(de, hide, rank.Effect{Ranked: 3, Hidden: 2}, nil, ""), "Hätte 2 der 3 Artikel ausgeblendet, die dein Stream in den letzten 7 Tagen gezeigt hat."},
+		{agent.EffectLine(de, show, rank.Effect{Ranked: 1, Shown: 2}, nil, ""), "Hätte 2 weitere neben dem 1 Artikel gezeigt, den dein Stream in den letzten 7 Tagen gezeigt hat."},
+		{agent.EffectLine(text.In("en"), hide, rank.Effect{Ranked: 1}, nil, ""), "Would have hidden 0 of the 1 story your stream showed in the last 7 days."},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("got  %q\nwant %q", tc.got, tc.want)
+		}
+	}
 }

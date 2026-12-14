@@ -1,0 +1,146 @@
+# The source language. Every message here needs one in each other file
+# (internal/text's tests check). Plural messages have the CLDR forms of
+# their language: English one and other, German the same, others more.
+
+quote = "“{{.Text}}”"
+
+[list]
+comma = ", "
+and = "{{.Head}} and {{.Last}}"
+
+[signal]
+facts = "facts"
+hype = "hype"
+ai = "AI"
+
+# A rule's explanation: "Hide stories with AI above 80, from any source."
+[rule]
+sentence = "{{.Action}} {{.Stories}}, from {{.Scope}}."
+everyStory = "every story"
+stories = "stories {{.Condition}}"
+and = " and "
+or = " or "
+either = "either {{.Conditions}}"
+with = "with {{.Comparisons}}"
+labelled = "labelled {{.Label}}"
+ofType = "of the type {{.Type}}"
+fromSource = "from {{.Source}}"
+inLanguage = "in {{.Language}}"
+about = "about {{.Topic}}"
+anyKind = "of any kind"
+not = "not {{.Condition}}"
+notLabelled = "not labelled {{.Label}}"
+except = "except those {{.Condition}}"
+between = "{{.Signal}} from {{.Low}} to {{.High}}"
+above = "{{.Signal}} above {{.Value}}"
+atLeast = "{{.Signal}} of {{.Value}} or more"
+below = "{{.Signal}} below {{.Value}}"
+atMost = "{{.Signal}} of {{.Value}} or less"
+outside = "{{.Signal}} below {{.Low}} or above {{.High}}"
+noValue = "with no {{.Signal}} value"
+anySource = "any source"
+unfollowedSource = "a source you no longer follow"
+missingValue = "Stories without a {{.Signals}} value don't match."
+aiNote = "AI counts only where a language model gave it with enough confidence."
+
+[rule.action]
+hide = "hide"
+downrank = "turn down"
+downrankStrongly = "strongly turn down"
+downrankSlightly = "slightly turn down"
+boost = "turn up"
+boostStrongly = "strongly turn up"
+boostSlightly = "slightly turn up"
+always_show = "always show"
+
+# The agent: quick answers, their proposals and notices.
+[agent]
+stories.one = "1 story"
+stories.other = "{{.Count}} stories"
+# The same after a preposition, for languages that inflect it there.
+storiesDative.one = "1 story"
+storiesDative.other = "{{.Count}} stories"
+flagThanks = "Thanks. The story goes to the score review, where an admin looks at its scores again. If you like, write what seems wrong and send it: it goes along with the flag."
+flagNoted = "Your note goes along with the flag. Thanks."
+hypeNone = "This story has no hype value yet, so a hype rule can't catch it. You can dislike it instead."
+hypeIs = "This story has hype {{.Hype}}. These rules would catch it and stories like it."
+aiUnsure = "No language model has rated how likely this story was machine-written with enough confidence, so an AI rule won't catch it yet. {{.Note}}"
+aiLow = "A language model rated this story's AI likelihood {{.AI}}, which is low: these rules catch stories above {{.Threshold}}, so not this one. {{.Note}}"
+aiIs = "A language model rated this story's AI likelihood {{.AI}}. {{.Note}}"
+topicNone = "This story has no labels from the language model labeller, so its topic can't be named in a rule. You can dislike it instead."
+topicRules = "These rules turn down stories on this story's topics, from any source."
+notFollowing = "You don't follow {{.Source}}, so there is nothing to change about it."
+sourceIntro = "Here is what you can do about {{.Source}}."
+sourceLine = "{{.Source}} sent {{.Stories}} last week. You read {{.Read}}."
+notInSources = "It isn't from one of your current sources, so the stream doesn't show it."
+ruleHides = "Your rule {{.Rule}} hides it now."
+filtersHide = "Your filters hide it now."
+
+[agent.quick]
+hype = "Too much hype"
+machine = "Looks machine-written"
+topic = "Not my topic"
+score = "The score seems wrong"
+source = "Bad source"
+
+[agent.name]
+hideHypeFrom = "Hide hype above {{.Value}} from {{.Source}}"
+turnDownHype = "Turn down hype above {{.Value}}"
+hideAI = "Hide AI above {{.Value}}"
+turnDownAIFrom = "Turn down AI above {{.Value}} from {{.Source}}"
+turnDownLabel = "Turn down {{lower .Label}}"
+turnDownSource = "Turn down {{.Source}}"
+
+[agent.proposal]
+justThisOne = "Just this one"
+justThisOneText = "Dislike this story, without a rule. Your likes and dislikes teach the stream what you like."
+noRule = "Changes no rule."
+strongOnly = "Only strong matches from {{.Source}}"
+strongOnlyText = "Show only the stories from {{.Source}} that are close to what you like."
+unsubscribe = "Unsubscribe from {{.Source}}"
+unsubscribeText = "Remove {{.Source}} from your sources. You can subscribe again on the Sources page."
+unsubscribeConfirm = "Unsubscribe from {{.Source}}?"
+
+# What a rule would have done over the last 7 days, and what its labels
+# wait for.
+[agent.effect]
+hide = "Would have hidden {{.Count}} of the {{.Stories}} your stream showed in the last 7 days."
+always_show = "Would have shown {{.Count}} more next to the {{.StoriesDative}} your stream showed in the last 7 days."
+downrank = "Would have turned down {{.Count}} of the {{.Stories}} your stream showed in the last 7 days."
+boost = "Would have turned up {{.Count}} of the {{.Stories}} your stream showed in the last 7 days."
+newLabels.one = "{{.Labels}} is new: the stories of the last 7 days are checked for it once you apply the rule."
+newLabels.other = "{{.Labels}} are new: the stories of the last 7 days are checked for them once you apply the rule."
+labelOff = "label {{.Label}} turned off: matches nothing until it is back on"
+noLabeller = "waits for labelling: without a language model labeller no story has labels yet"
+checking = "checking the last 7 days: {{.Done}} of {{.StoriesDative}}"
+
+# Your rules: what each rule would do on its own.
+[agent.count]
+hide = "would hide {{.Stories}} {{.When}}"
+always_show = "would show {{.Stories}} {{.When}} that your settings hide"
+downrank = "would turn down {{.Stories}} {{.When}}"
+boost = "would turn up {{.Stories}} {{.When}}"
+since = "since"
+lastWeek = "in the last 7 days"
+
+# Why a story has its place in the stream.
+[why]
+taste = "Close to stories you liked."
+often = "You often read {{.Source}}."
+always = "Your rule {{.Rule}} always shows these."
+raised = "Your rule {{.Rule}} ranked this higher."
+new = "New from {{.Source}}."
+from = "From your source {{.Source}}."
+lowered = "Your rule {{.Rule}} ranked this lower."
+hype = "High hype, so ranked low."
+unlike = "Unlike stories you liked, so ranked low."
+disliked = "You disliked stories from this source, so ranked low."
+topics.one = "Your topic {{.Topics}}."
+topics.other = "Your topics {{.Topics}}."
+
+[agent.notice]
+noAgent = "Written messages need the language model agent, which isn't set up here. The quick answers work without it."
+failed = "The agent couldn't answer just now. Try again in a moment, or use the quick answers."
+refused = "The agent can't help with that. The quick answers still work."
+tooLong = "The agent's answer got too long and was cut off. Try asking for less at once, or use the quick answers."
+unavailable = "The assistant is unavailable right now. The quick answers still work."

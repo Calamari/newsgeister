@@ -17,6 +17,7 @@ import (
 	llm "app/internal/ai/agent"
 	"app/internal/store"
 	"app/jobs"
+	"app/legal"
 	"app/models"
 	"app/services"
 	"app/stream"
@@ -37,17 +38,16 @@ func (e LimitError) Error() string {
 	return fmt.Sprintf("You've sent the agent %d messages today, the most there can be. The quick answers still work.", e.Limit)
 }
 
-// NoAgent is the notice for a written message without a language model.
-const NoAgent = "Written messages need the language model agent, which isn't set up here. The quick answers work without it."
-
-// Notices for a reply that didn't come.
+// The notices, as message ids (internal/text): for a written message
+// without a language model, and for a reply that didn't come.
 const (
-	noticeFailed  = "The agent couldn't answer just now. Try again in a moment, or use the quick answers."
-	noticeRefused = "The agent can't help with that. The quick answers still work."
-	noticeTooLong = "The agent's answer got too long and was cut off. Try asking for less at once, or use the quick answers."
+	noticeNoAgent = "agent.notice.noAgent"
+	noticeFailed  = "agent.notice.failed"
+	noticeRefused = "agent.notice.refused"
+	noticeTooLong = "agent.notice.tooLong"
 	// noticeUnavailable: the provider doesn't know the configured model;
 	// /admin warns about it (admin.State.UnavailableModels).
-	noticeUnavailable = "The assistant is unavailable right now. The quick answers still work."
+	noticeUnavailable = "agent.notice.unavailable"
 )
 
 // replyTimeout bounds the Reply job; a turn gets less (turnTimeout), so
@@ -79,7 +79,7 @@ func Send(ctx context.Context, user *models.User, conversationID int64, itemID *
 	if err != nil || !dispatch {
 		return id, err
 	}
-	if _, err := queue.Dispatch(ctx, Reply{ConversationID: id}); err != nil {
+	if _, err := queue.Dispatch(ctx, Reply{ConversationID: id, Language: legal.Lang(ctx)}); err != nil {
 		// Without its job the reply never comes: say so instead of waiting.
 		fail(context.WithoutCancel(ctx), id, noticeFailed)
 		return id, err
@@ -107,7 +107,7 @@ func send(ctx context.Context, user *models.User, conversationID int64, itemID *
 			return id, false, ErrBusy
 		}
 		// The reply's job is gone (a worker stopped mid-turn).
-		if _, err := svc.Store.AddMessage(ctx, id, store.RoleNotice, noticeFailed, nil); err != nil {
+		if _, err := svc.Store.AddMessage(ctx, id, store.RoleNotice, lang(ctx).T(noticeFailed, nil), nil); err != nil {
 			return id, false, err
 		}
 		if err := svc.Store.SetConversationState(ctx, id, store.ConversationFailed); err != nil {
@@ -116,7 +116,7 @@ func send(ctx context.Context, user *models.User, conversationID int64, itemID *
 	}
 
 	if m.Quick != "" {
-		label := QuickAnswerLabel(m.Quick)
+		label := QuickAnswerLabel(ctx, m.Quick)
 		if label == "" || story == nil {
 			return id, false, ErrNotFound
 		}
@@ -137,14 +137,14 @@ func send(ctx context.Context, user *models.User, conversationID int64, itemID *
 	if err != nil {
 		return id, false, err
 	}
-	if n := len(messages); n > 0 && messages[n-1].Role == store.RoleQuick && messages[n-1].Body == FlagThanks && story != nil {
+	if n := len(messages); n > 0 && messages[n-1].Role == store.RoleQuick && isFlagThanks(messages[n-1].Body) && story != nil {
 		if _, err := svc.Store.AddEvalFlagNote(ctx, user.ID, story.ID, text); err != nil {
 			return id, false, err
 		}
 		if _, err := svc.Store.AddMessage(ctx, id, store.RolePerson, text, nil); err != nil {
 			return id, false, err
 		}
-		_, err := svc.Store.AddMessage(ctx, id, store.RoleQuick, "Your note goes along with the flag. Thanks.", nil)
+		_, err := svc.Store.AddMessage(ctx, id, store.RoleQuick, lang(ctx).T("agent.flagNoted", nil), nil)
 
 		return id, false, err
 	}
@@ -153,7 +153,7 @@ func send(ctx context.Context, user *models.User, conversationID int64, itemID *
 		if _, err := svc.Store.AddMessage(ctx, id, store.RolePerson, text, nil); err != nil {
 			return id, false, err
 		}
-		_, err := svc.Store.AddMessage(ctx, id, store.RoleNotice, NoAgent, nil)
+		_, err := svc.Store.AddMessage(ctx, id, store.RoleNotice, lang(ctx).T(noticeNoAgent, nil), nil)
 		return id, false, err
 	}
 	day := date.Now(ctx).UTC().Truncate(24 * time.Hour)
@@ -172,12 +172,13 @@ func send(ctx context.Context, user *models.User, conversationID int64, itemID *
 	return id, err == nil, err
 }
 
-// fail ends a pending reply with a notice. It is used where the request or
-// job may be out of time, so the caller passes a context that isn't.
+// fail ends a pending reply with a notice (a message id). It is used where
+// the request or job may be out of time, so the caller passes a context
+// that isn't.
 func fail(ctx context.Context, conversationID int64, notice string) {
 	svc := services.From(ctx)
 	err := db.Transaction(ctx, func(ctx context.Context) error {
-		if _, err := svc.Store.AddMessage(ctx, conversationID, store.RoleNotice, notice, nil); err != nil {
+		if _, err := svc.Store.AddMessage(ctx, conversationID, store.RoleNotice, lang(ctx).T(notice, nil), nil); err != nil {
 			return err
 		}
 		return svc.Store.SetConversationState(ctx, conversationID, store.ConversationFailed)
@@ -233,6 +234,9 @@ func open(ctx context.Context, user *models.User, conversationID int64, itemID *
 // fail (the database, the worker's timeout), Failed writes the notice.
 type Reply struct {
 	ConversationID int64 `json:"conversation_id"`
+	// Language is the language the message was sent in, for the
+	// proposals' sentences.
+	Language string `json:"language,omitempty"`
 }
 
 func (Reply) JobName() string { return "agent.reply" }
@@ -242,6 +246,7 @@ func (Reply) JobOptions() queue.Options {
 }
 
 func (j Reply) Handle(ctx context.Context) error {
+	ctx = legal.WithLang(ctx, j.Language)
 	svc := services.From(ctx)
 	conversation, found, err := svc.Store.ConversationByID(ctx, j.ConversationID)
 	if err != nil || !found || conversation.State != store.ConversationPending {
@@ -285,7 +290,7 @@ func (j Reply) Handle(ctx context.Context) error {
 func (j Reply) Failed(ctx context.Context, err error) error {
 	slog.ErrorContext(ctx, "The agent's reply job failed.", "conversation", j.ConversationID, "error", err)
 	svc := services.From(ctx)
-	ctx = context.WithoutCancel(ctx)
+	ctx = legal.WithLang(context.WithoutCancel(ctx), j.Language)
 	conversation, found, lookupErr := svc.Store.ConversationByID(ctx, j.ConversationID)
 	if lookupErr != nil || !found || conversation.State != store.ConversationPending {
 		return lookupErr
