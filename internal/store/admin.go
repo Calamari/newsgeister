@@ -48,8 +48,8 @@ type SourceSummary struct {
 	// counts; the catalogue doesn't (minReaders).
 	Readers       int64 `json:"readers"`
 	PausedReaders int64 `json:"pausedReaders"`
-	// FailedItems counts all the source's failed items, also those older
-	// than the window: what "Retry failed" runs again.
+	// FailedItems counts all the source's failed items that can run
+	// again, also those older than the window: what "Retry failed" runs.
 	FailedItems int64 `json:"failedItems"`
 }
 
@@ -73,6 +73,10 @@ type ItemSummary struct {
 	FailedStep string `json:"failedStep"`
 }
 
+// runsAgain picks the failed items whose step RunFailedItemAgain can run
+// again.
+const runsAgain = `(failed_step is null or failed_step = 'enrichment')`
+
 const summaryQuery = `
 	select s.id, s.title, s.url, s.site_url, s.kind, s.language, s.health, s.last_fetched_at,
 		s.last_error, s.next_fetch_at, s.fetch_interval_seconds, s.consecutive_failures,
@@ -85,10 +89,11 @@ const summaryQuery = `
 		count(i.id) filter (where i.state in ('discovered', 'fetched', 'extracted', 'enriched')),
 		s.tdm_reserved_at, coalesce(s.tdm_policy, ''), count(i.id) filter (where i.tdm_reserved),
 		s.show_images, count(im.item_id) filter (where im.status = 'ready'), count(im.item_id) filter (where im.status = 'failed'),
-		(select count(*) from subscriptions r where r.source_id = s.id and not r.paused),
-		(select count(*) from subscriptions r where r.source_id = s.id and r.paused),
-		(select count(*) from items f where f.source_id = s.id and f.state = 'failed')
+		r.active, r.paused,
+		(select count(*) from items f where f.source_id = s.id and f.state = 'failed' and ` + runsAgain + `)
 	from sources s
+	cross join lateral (select count(*) filter (where not paused) as active, count(*) filter (where paused) as paused
+		from subscriptions where source_id = s.id) r
 	left join items i on i.source_id = s.id and i.created_at >= $1
 	left join item_images im on im.item_id = i.id`
 
@@ -96,7 +101,7 @@ const summaryQuery = `
 // since windowStart, and of those since dayAgo.
 func (s *Store) SourceSummaries(ctx context.Context, windowStart, dayAgo time.Time) ([]SourceSummary, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, summaryQuery+`
-		group by s.id
+		group by s.id, r.active, r.paused
 		order by lower(coalesce(s.title, s.url)), s.id`,
 		windowStart, dayAgo)
 	if err != nil {
@@ -119,7 +124,7 @@ func (s *Store) SourceSummaries(ctx context.Context, windowStart, dayAgo time.Ti
 func (s *Store) SourceSummary(ctx context.Context, id int64, windowStart, dayAgo time.Time) (SourceSummary, error) {
 	row := s.db(ctx).QueryRowContext(ctx, summaryQuery+`
 		where s.id = $3
-		group by s.id`,
+		group by s.id, r.active, r.paused`,
 		windowStart, dayAgo, id)
 	summary, err := scanSummary(row)
 	if isNoRows(err) {
@@ -151,41 +156,49 @@ func (s *Store) ShowImages(ctx context.Context, id int64) (show, found bool, err
 	return show, err == nil, err
 }
 
-// DeleteSources deletes the sources ids with their items and everything
-// that hangs on those (enrichments, votes, saves, recommendations…, by the
-// foreign keys' cascades). It returns how many sources it deleted and the
-// people who were subscribed to them, whose cached streams are now stale.
-// Reading events and picture records of the items stay behind without a
-// match; the privacy prune and the picture purge remove them in their time.
-// Run it in a transaction.
-func (s *Store) DeleteSources(ctx context.Context, ids []int64) (deleted int64, readers []int64, err error) {
-	rows, err := s.db(ctx).QueryContext(ctx,
-		`delete from subscriptions where source_id = any($1::bigint[]) returning user_id`, ids)
-	if err != nil {
-		return 0, nil, err
+// DeleteSource deletes source id with its items and everything that
+// hangs on those by the foreign keys' cascades: subscriptions, the readers'
+// daily stats of the source, enrichments, scores, labels, votes, saves,
+// recommendations, eval samples and flags. Model calls, agent conversations
+// and eval entries keep their rows without the item; duplicates of its
+// items in other sources keep state duplicate without a pointer. Reading
+// events and picture records stay behind without a match; the privacy prune
+// and the picture purge remove them in their time.
+//
+// It returns false without such a source, and the people who were
+// subscribed, whose cached streams are now stale. Run it in a transaction:
+// the source's row is locked first, so that the fetcher can't add an item
+// while it runs.
+func (s *Store) DeleteSource(ctx context.Context, id int64) (found bool, readers []int64, err error) {
+	err = s.db(ctx).QueryRowContext(ctx, `select true from sources where id = $1 for update`, id).Scan(&found)
+	if isNoRows(err) {
+		return false, nil, nil
 	}
-	seen := map[int64]bool{}
+	if err != nil {
+		return false, nil, err
+	}
+	rows, err := s.db(ctx).QueryContext(ctx, `delete from subscriptions where source_id = $1 returning user_id`, id)
+	if err != nil {
+		return false, nil, err
+	}
 	for rows.Next() {
 		var userID int64
 		if err := rows.Scan(&userID); err != nil {
 			rows.Close()
-			return 0, nil, err
+			return false, nil, err
 		}
-		if !seen[userID] {
-			seen[userID] = true
-			readers = append(readers, userID)
-		}
+		readers = append(readers, userID)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return 0, nil, err
+		return false, nil, err
 	}
-	if _, err := s.exec(ctx, `delete from items where source_id = any($1::bigint[])`, ids); err != nil {
-		return 0, nil, err
+	if _, err := s.exec(ctx, `delete from items where source_id = $1`, id); err != nil {
+		return false, nil, err
 	}
-	deleted, err = s.exec(ctx, `delete from sources where id = any($1::bigint[])`, ids)
+	_, err = s.exec(ctx, `delete from sources where id = $1`, id)
 
-	return deleted, readers, err
+	return true, readers, err
 }
 
 // FailedItemIDs lists up to limit failed items of the sources ids that
@@ -193,8 +206,7 @@ func (s *Store) DeleteSources(ctx context.Context, ids []int64) (deleted int64, 
 func (s *Store) FailedItemIDs(ctx context.Context, sourceIDs []int64, limit int) ([]int64, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		select id from items
-		where source_id = any($1::bigint[]) and state = 'failed'
-			and (failed_step is null or failed_step = 'enrichment')
+		where source_id = any($1::bigint[]) and state = 'failed' and `+runsAgain+`
 		order by updated_at desc, id desc
 		limit $2`,
 		sourceIDs, limit)

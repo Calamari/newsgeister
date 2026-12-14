@@ -129,46 +129,66 @@ type Selection struct {
 	Sources []int64 `json:"sources"`
 }
 
-// MaxSelection is how many sources one bulk action takes.
-const MaxSelection = 500
+// MaxSelection is how many sources one bulk action takes. Delete runs a
+// transaction per source, each deleting all the source's items.
+const MaxSelection = 100
 
 func (f *Selection) Rules() validation.Rules {
 	return validation.For(f, rule.Field(&f.Sources, rule.Required, rule.Max(MaxSelection)))
 }
 
-// Destroy deletes the selected sources with their items and their people's
-// subscriptions; those people's streams are ranked afresh.
+// Destroy deletes the selected sources, each in a transaction of its own,
+// with their items and their people's subscriptions; those people's
+// streams are ranked afresh.
 func Destroy(r *web.Request) *web.Response {
 	form, err := r.Validate[Selection]()
 	if err != nil {
 		return web.Fail(err)
 	}
-	var (
-		deleted int64
-		readers []int64
-	)
-	err = db.Transaction(r, func(ctx context.Context) error {
-		deleted, readers, err = services.From(ctx).Store.DeleteSources(ctx, form.Sources)
-		return err
-	})
-	if err != nil {
-		return web.Fail(err)
-	}
-	for _, user := range readers {
-		if err := stream.Forget(r, user); err != nil {
-			return web.Fail(err)
+	st := services.From(r).Store
+	deleted, stale := 0, map[int64]bool{}
+	for _, id := range form.Sources {
+		var (
+			found   bool
+			readers []int64
+		)
+		err := db.Transaction(r, func(ctx context.Context) error {
+			var err error
+			found, readers, err = st.DeleteSource(ctx, id)
+			return err
+		})
+		if err != nil {
+			slog.ErrorContext(r, "Deleting a source failed.", "admin", models.CurrentUser(r).Handle, "source", id, "error", err)
+			inertia.Flash(r, "toast", fmt.Sprintf("Deleted %s; source %d couldn’t be deleted (see the log).", sources(deleted), id))
+			return web.RedirectRoute("admin.sources.index")
+		}
+		if found {
+			deleted++
+			slog.InfoContext(r, "An admin deleted a source.",
+				"admin", models.CurrentUser(r).Handle, "source", id, "readers", len(readers))
+		}
+		for _, user := range readers {
+			stale[user] = true
 		}
 	}
-
-	slog.InfoContext(r, "An admin deleted sources.",
-		"admin", models.CurrentUser(r).Handle, "sources", form.Sources, "deleted", deleted, "readers", len(readers))
-	if deleted == 1 {
-		inertia.Flash(r, "toast", "Deleted 1 source.")
-	} else {
-		inertia.Flash(r, "toast", fmt.Sprintf("Deleted %d sources.", deleted))
+	// The sources are gone either way; a stream that isn't ranked afresh
+	// just shows a removed story until the visit ends.
+	for user := range stale {
+		if err := stream.Forget(r, user); err != nil {
+			slog.WarnContext(r, "A reader's stream wasn't ranked afresh after a source was deleted.", "user", user, "error", err)
+		}
 	}
+	inertia.Flash(r, "toast", "Deleted "+sources(deleted)+".")
 
 	return web.RedirectRoute("admin.sources.index")
+}
+
+func sources(n int) string {
+	if n == 1 {
+		return "1 source"
+	}
+
+	return fmt.Sprintf("%d sources", n)
 }
 
 func failOrNotFound(err error) *web.Response {

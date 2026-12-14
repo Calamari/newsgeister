@@ -165,10 +165,7 @@ export default function Show({ source, items, failed, windowDays, now }: Props) 
                         },
                         { label: 'Kind', value: source.kind.toUpperCase() },
                         { label: 'Language', value: source.language || '–' },
-                        {
-                            label: 'Last fetched',
-                            value: fromNow(source.lastFetchedAt, now),
-                        },
+                        { label: 'Last fetched', value: fromNow(source.lastFetchedAt, now) },
                         { label: 'Next fetch', value: fromNow(source.nextFetchAt, now) },
                         { label: 'Interval', value: duration(source.fetchIntervalSeconds) },
                         { label: 'Failures in a row', value: source.consecutiveFailures },

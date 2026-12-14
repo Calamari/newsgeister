@@ -746,19 +746,7 @@
     }
 }
 
-/* BulkActions: the row checkbox (sized like the design system's Checkbox) and the bar above the table. */
-.app-rowcheck {
-    accent-color: var(--accent);
-    width: var(--space-20);
-    height: var(--space-20);
-    margin: 0;
-    vertical-align: middle;
-}
-.app-rowcheck:focus-visible {
-    outline: 2px solid transparent;
-    outline-offset: 2px;
-    box-shadow: var(--focus-ring);
-}
+/* BulkActions: the bar above a table with row checkboxes. */
 .app-bulkbar {
     display: flex;
     flex-wrap: wrap;

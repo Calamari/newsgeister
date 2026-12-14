@@ -25,11 +25,14 @@ func TestTheAdminSourcesListCountsReadersAndAllFailedItems(t *testing.T) {
 	old := failEnrichment(t, client, sourceID)
 	exec(t, ctx, `update items set created_at = now() - interval '30 days' where id = $1`, old)
 	failEnrichment(t, client, sourceID)
+	// One that failed at a step Retry can't run doesn't count.
+	elsewhere := failEnrichment(t, client, sourceID)
+	exec(t, ctx, `update items set failed_step = 'translation' where id = $1`, elsewhere)
 
 	asAdmin(client).Get("/admin/sources").AssertInertiaMatches(func(props *webtest.JSON) {
 		props.First("sources", func(source *webtest.JSON) {
 			source.Equals("readers", 2).Equals("pausedReaders", 1).
-				Equals("itemsFailed", 1).Equals("failedItems", 2).Etc()
+				Equals("itemsFailed", 2).Equals("failedItems", 2).Etc()
 		}).Etc()
 	})
 }
@@ -59,6 +62,10 @@ func TestAnAdminDeletesSourcesWithTheirItems(t *testing.T) {
 	client.AssertDatabaseHas("sources", db.Values{"id": kept})
 	client.AssertDatabaseHas("saves", db.Values{"item_id": keptItem})
 	client.AssertDatabaseHas("subscriptions", db.Values{"user_id": reader.ID, "source_id": kept})
+
+	asAdmin(client).From("/admin/sources").
+		DeleteJSON("/admin/sources", map[string]any{"sources": []int64{gone}}).
+		AssertFlash("toast", "Deleted 0 sources.")
 }
 
 func TestAnAdminRunsTheFailedItemsOfSourcesAgain(t *testing.T) {

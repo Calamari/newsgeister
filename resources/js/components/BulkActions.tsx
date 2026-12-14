@@ -1,7 +1,7 @@
 import { Card, Checkbox } from '@ds';
 import type { ReactNode } from 'react';
 
-/** The checkbox in front of a table row that picks the row for a bulk action. `label` names the row for screen readers. */
+/** The design system's `Checkbox` in front of a table row, picking it for a bulk action; `label` names the row for screen readers only. */
 export function RowCheck({
     label,
     checked,
@@ -12,10 +12,8 @@ export function RowCheck({
     onChange: (checked: boolean) => void;
 }) {
     return (
-        <input
-            type="checkbox"
-            className="app-rowcheck"
-            aria-label={label}
+        <Checkbox
+            label={<span className="ng-sr">{label}</span>}
             checked={checked}
             onChange={(event) => onChange(event.target.checked)}
         />

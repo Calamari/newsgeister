@@ -14,6 +14,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/adminsources"
+	"app/internal/ingest"
 	"app/internal/store"
 	"app/jobs"
 	"app/models"
@@ -32,22 +33,25 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	ids, err := services.From(r).Store.FailedItemIDs(r, form.Sources, limit)
+	ids, err := services.From(r).Store.FailedItemIDs(r, form.Sources, limit+1)
 	if err != nil {
 		return web.Fail(err)
 	}
+	left := len(ids) > limit
+	ids = ids[:min(len(ids), limit)]
 
 	start := time.Now()
 	queued := 0
-	left := len(ids) == limit
 	for _, id := range ids {
 		if r.Err() != nil || time.Since(start) >= budget {
 			left = true
 			break
 		}
 		_, err := jobs.RunFailedItemAgain(r, id)
-		// Another admin (or the backfill) ran it again in the meantime.
-		if errors.Is(err, store.ErrItemNotFailed) {
+		// Another admin (or the backfill) ran it again, or it was deleted,
+		// in the meantime.
+		if errors.Is(err, store.ErrItemNotFailed) || errors.Is(err, store.ErrFailedElsewhere) ||
+			errors.Is(err, ingest.ErrNotFound) {
 			continue
 		}
 		if err != nil {
@@ -59,10 +63,10 @@ func Store(r *web.Request) *web.Response {
 	slog.InfoContext(r, "An admin ran the failed items of sources again.",
 		"admin", models.CurrentUser(r).Handle, "sources", form.Sources, "items", queued)
 	switch {
-	case len(ids) == 0:
+	case queued == 0 && !left:
 		inertia.Flash(r, "toast", "No failed items to run again in these sources.")
 	case left:
-		inertia.Flash(r, "toast", fmt.Sprintf("Queued %d failed items to run again. More are left: press Retry failed again.", queued))
+		inertia.Flash(r, "toast", fmt.Sprintf("Queued %d failed items to run again. More are left: press Retry again.", queued))
 	case queued == 1:
 		inertia.Flash(r, "toast", "Queued 1 failed item to run again.")
 	default:

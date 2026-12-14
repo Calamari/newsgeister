@@ -18,7 +18,7 @@ interface Props {
 }
 
 const columns = (windowDays: number) => [
-    { key: 'pick', label: '' },
+    { key: 'pick', label: 'Select' },
     { key: 'source', label: 'Source', width: 30 },
     { key: 'readers', label: 'Readers', align: 'right' as const },
     { key: 'kind', label: 'Kind' },
@@ -162,10 +162,10 @@ export default function Index({ sources, windowDays, now }: Props) {
             >
                 <p className="body">
                     {selection.length === 1 ? `${selection[0].title || selection[0].url} is` : 'They are'} deleted with
-                    all {selection.length === 1 ? 'its' : 'their'} stories, and the saves, votes and recommendations of
-                    those stories go too.{' '}
-                    {readers > 0 && `${count(readers, 'subscription')} ${readers === 1 ? 'ends' : 'end'}. `}This can’t
-                    be undone.
+                    all {selection.length === 1 ? 'its' : 'their'} stories. The saves, votes, recommendations and eval
+                    samples of those stories and the readers’ statistics for {selection.length === 1 ? 'it' : 'them'} go
+                    too. {readers > 0 && `${count(readers, 'subscription')} ${readers === 1 ? 'ends' : 'end'}. `}This
+                    can’t be undone.
                 </p>
                 <div className="app-buttons">
                     <Button variant="danger" disabled={busy} onClick={destroy}>
