@@ -408,6 +408,10 @@
 .app-dialog::backdrop {
     background: color-mix(in srgb, var(--ink) 40%, transparent);
 }
+/* The X sits in the card's corner: its 44px target overhangs the title's line instead of pushing it down. */
+.app-dialog__close {
+    margin: calc(-1 * var(--space-10)) calc(-1 * var(--space-10)) calc(-1 * var(--space-10)) 0;
+}
 .app-textarea {
     height: auto;
     min-height: calc(var(--field) * 2);

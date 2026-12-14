@@ -1,11 +1,13 @@
-import { Button } from '@ds';
 import { useEffect, useId, useRef } from 'react';
 import type { ReactNode } from 'react';
+import { CloseButton } from './CloseButton';
 
 interface Props {
     open: boolean;
     title: string;
     onClose: () => void;
+    /** The close button's accessible name, for dialogs in another language. */
+    closeLabel?: string;
     children?: ReactNode;
 }
 
@@ -14,7 +16,7 @@ interface Props {
  * closes with Escape, and gives focus back to what opened it. Drawn as a
  * design-system card over a dimmed page.
  */
-export function Dialog({ open, title, onClose, children }: Props) {
+export function Dialog({ open, title, onClose, closeLabel = 'Close', children }: Props) {
     const ref = useRef<HTMLDialogElement>(null);
     const titleId = useId();
 
@@ -38,9 +40,7 @@ export function Dialog({ open, title, onClose, children }: Props) {
                         <h2 id={titleId} className="title-section app-cardhead">
                             {title}
                         </h2>
-                        <Button size="sm" onClick={onClose}>
-                            Close
-                        </Button>
+                        <CloseButton label={closeLabel} className="app-dialog__close" onClick={onClose} />
                     </div>
                     {children}
                 </div>

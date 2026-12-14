@@ -94,7 +94,12 @@ export function ReportDialog({ target, onClose }: Props) {
         : '/reports/new';
 
     return (
-        <Dialog open={target !== null} title={target?.commentId ? t.comment : t.note} onClose={close}>
+        <Dialog
+            open={target !== null}
+            title={target?.commentId ? t.comment : t.note}
+            closeLabel={t.close}
+            onClose={close}
+        >
             {done ? (
                 <>
                     <p className="body">{t.thanks}</p>
