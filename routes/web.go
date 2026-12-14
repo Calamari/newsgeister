@@ -149,7 +149,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		Without(middleware.ValidateCSRFToken{}).
 		Middleware(middleware.ThrottlePerMinute(30).WithBucket("opt-outs"))
 
-	// The morning digest's links work signed in or out: a story link is
+	// The digest's links work signed in or out: a story link is
 	// signed for one person and story and records their open; the
 	// unsubscribe code is signed per person. The unsubscribe POST is RFC
 	// 8058 one-click from a mail client, without a CSRF token.

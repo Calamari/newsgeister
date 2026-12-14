@@ -69,7 +69,7 @@ interface Props {
     billing: BillingView;
     blocked: Person[];
     digest: DigestView;
-    /** The digest's times, 05:00 to 11:00 every half hour. */
+    /** The digest's times, every half hour of the day. */
     digestTimes: string[];
     dataExport: ExportView;
     /** False for an account made with a provider: deleting it is confirmed by email. */
@@ -117,7 +117,7 @@ const texts = {
         oneLine: 'Each story gets one line: what happened.',
         secondLine: 'Add a second line: why it matters',
         comingSoon: 'Coming soon',
-        digest: 'Morning digest',
+        digest: 'The Digest',
         presentation: 'Presentation',
         backOnUpgrade: (title: string) =>
             `Your stream shows Mosaic tiles on Free; ${title} comes back when you upgrade again. `,
@@ -127,7 +127,7 @@ const texts = {
         bounces: 'Your email bounces',
         tryAgain: 'Try my address again',
         bouncesText: (email: string) =>
-            `Email to ${email} comes back as undeliverable, so we stopped sending to it, the morning digest included. Password reset and verification links still go out. Change your address below, or once it takes email again, tell us to try again.`,
+            `Email to ${email} comes back as undeliverable, so we stopped sending to it, The Digest included. Password reset and verification links still go out. Change your address below, or once it takes email again, tell us to try again.`,
         yourProvider: 'your provider',
         email: 'Email:',
         neverShown: '. Never shown to other people.',
@@ -180,7 +180,7 @@ const texts = {
         oneLine: 'Jeder Artikel bekommt eine Zeile: was passiert ist.',
         secondLine: 'Eine zweite Zeile ergänzen: warum es wichtig ist',
         comingSoon: 'Bald verfügbar',
-        digest: 'Morgen-Digest',
+        digest: 'Der Digest',
         presentation: 'Darstellung',
         backOnUpgrade: (title: string) =>
             `Dein Stream zeigt im kostenlosen Tarif Mosaik-Kacheln; ${title} kommt zurück, wenn du wieder upgradest. `,
@@ -190,7 +190,7 @@ const texts = {
         bounces: 'Deine E-Mails kommen zurück',
         tryAgain: 'Meine Adresse erneut versuchen',
         bouncesText: (email: string) =>
-            `E-Mails an ${email} kommen als unzustellbar zurück, deshalb schicken wir nichts mehr dorthin, auch den Morgen-Digest nicht. Links zum Zurücksetzen des Passworts und zur Bestätigung gehen weiterhin raus. Ändere unten deine Adresse oder sag uns Bescheid, sobald sie wieder E-Mails annimmt.`,
+            `E-Mails an ${email} kommen als unzustellbar zurück, deshalb schicken wir nichts mehr dorthin, auch den Digest nicht. Links zum Zurücksetzen des Passworts und zur Bestätigung gehen weiterhin raus. Ändere unten deine Adresse oder sag uns Bescheid, sobald sie wieder E-Mails annimmt.`,
         yourProvider: 'deinem Anbieter',
         email: 'E-Mail:',
         neverShown: '. Wird anderen nie gezeigt.',

@@ -58,10 +58,11 @@ var german = map[string]string{
 	"We couldn't check this address just now. Please try again.":                                        "Wir konnten diese Adresse gerade nicht prüfen. Bitte versuch es noch einmal.",
 
 	// Settings, rules and the agent.
+	"Pick a time from the list.":                                            "Wähl eine Uhrzeit aus der Liste.",
 	"Pick a time between 05:00 and 11:00.":                                  "Wähl eine Uhrzeit zwischen 05:00 und 11:00.",
 	"Pick 5, 7 or 10 stories.":                                              "Wähl 5, 7 oder 10 Artikel.",
 	"Pick a timezone from the list.":                                        "Wähl eine Zeitzone aus der Liste.",
-	"The morning digest isn't in your plan.":                                "Der Morgen-Digest ist nicht in deinem Tarif.",
+	"The Digest isn't in your plan.":                                        "Der Digest ist nicht in deinem Tarif.",
 	"This presentation style comes with the paid plan.":                     "Diese Darstellung gibt es im bezahlten Tarif.",
 	"Recommending to only some people by default comes with the paid plan.": "Standardmäßig nur an einige Leute zu empfehlen, gibt es im bezahlten Tarif.",
 	"The rule needs a name.":                                                "Die Regel braucht einen Namen.",

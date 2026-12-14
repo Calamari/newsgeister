@@ -54,7 +54,7 @@ type CandidateQuery struct {
 	// rule that always shows stories and for simulations.
 	Unfiltered bool
 	// ReadyAfter, when set, keeps only the clusters with an item that
-	// became ready after it (the morning digest's "new since the last
+	// became ready after it (the digest's "new since the last
 	// one"), with all their items in the window, so the ranking picks each
 	// cluster's story as the stream does. Items made ready before ready_at
 	// existed count from their creation.
@@ -500,7 +500,7 @@ func (s *Store) SourceAffinities(ctx context.Context, userID int64, since time.T
 // ReadClusters are the stories the person has read, by cluster (an item's
 // own id when it has none): one of the cluster's items was opened since
 // since, or seen in the stream (an impression) between since and before.
-// A story that was only in a morning digest isn't read: its impression
+// A story that was only in a digest isn't read: its impression
 // counts as shown in Stats, not as read.
 // before is the start of the current visit, so what this visit shows stays
 // unread until the next.

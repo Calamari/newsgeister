@@ -10,7 +10,7 @@ import (
 	"app/internal/digest"
 )
 
-// DigestSettings are a person's morning digest settings. NextAt and NextDay
+// DigestSettings are a person's digest settings. NextAt and NextDay
 // are the next due digest, nil while it is off.
 type DigestSettings struct {
 	UserID           int64

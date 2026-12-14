@@ -1,4 +1,4 @@
-// Package digest holds the morning digest's rules that need no framework:
+// Package digest holds The Digest's rules that need no framework:
 // when a person's digest is due in their timezone (with daylight saving
 // handled), when a run is too late, and the signed links in the email.
 //
@@ -18,11 +18,11 @@ import (
 	_ "time/tzdata"
 )
 
-// The times a digest can be set to: 05:00 to 11:00 local time, in steps of
-// 30 minutes, 07:00 unless the person picks another.
+// The times a digest can be set to: any time of the day, 00:00 to 23:30
+// local time in steps of 30 minutes, 07:00 unless the person picks another.
 const (
-	EarliestMinute = 5 * 60
-	LatestMinute   = 11 * 60
+	EarliestMinute = 0
+	LatestMinute   = 23*60 + 30
 	MinuteStep     = 30
 	DefaultMinute  = 7 * 60
 )
@@ -34,8 +34,8 @@ var StoryCounts = []int{5, 7, 10}
 const DefaultStories = 7
 
 // LateAfter is how long after its time a digest may still go out. Later
-// than that (an outage, a backlog), it is skipped: nobody wants yesterday's
-// morning email at noon.
+// than that (an outage, a backlog), it is skipped: nobody wants the 07:00
+// email at noon.
 const LateAfter = 3 * time.Hour
 
 // A mail scanner (a corporate gateway, a security filter) follows every
@@ -112,8 +112,10 @@ func (s Schedule) Sends(d Day) bool {
 
 // At is the moment of day d's digest: the local time Minute on d. On the
 // day the clocks spring forward, a time that doesn't exist moves to the
-// first minute after the gap; on the day they fall back, a time that
-// happens twice is its first occurrence, so the digest goes out once.
+// first minute after the gap, or to the last minute before it when the gap
+// runs to midnight (Greenland's 23:00 to 24:00); on the day they fall
+// back, a time that happens twice is its first occurrence, so the digest
+// goes out once.
 func (s Schedule) At(d Day) time.Time {
 	wall := time.Date(d.Year, d.Month, d.Day, s.Minute/60, s.Minute%60, 0, 0, time.UTC)
 
@@ -143,6 +145,9 @@ func (s Schedule) At(d Day) time.Time {
 	// at the end of the gap, the first minute that exists.
 	_, before := wall.Add(-48 * time.Hour).In(s.Location).Zone()
 	start, _ := wall.Add(-time.Duration(before) * time.Second).In(s.Location).ZoneBounds()
+	if DayOf(start, s.Location) != d {
+		return start.Add(-time.Minute).In(s.Location)
+	}
 
 	return start.In(s.Location)
 }
@@ -188,6 +193,16 @@ func Minutes() []int {
 	var all []int
 	for m := EarliestMinute; m <= LatestMinute; m += MinuteStep {
 		all = append(all, m)
+	}
+
+	return all
+}
+
+// Clocks are the times a digest can be set to, written as 07:00.
+func Clocks() []string {
+	var all []string
+	for _, m := range Minutes() {
+		all = append(all, ClockOf(m))
 	}
 
 	return all

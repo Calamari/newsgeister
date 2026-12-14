@@ -155,7 +155,10 @@ func TestTheDigestGoesOutOnlyToPeopleWhoTurnedItOn(t *testing.T) {
 
 	// The stream offers it once; "No thanks" is an answer, and the card is gone.
 	asAna := client.ActingAs(&ana.User)
-	asAna.Get("/stream").AssertOK().AssertProp("digestOffer", true)
+	offered := asAna.Get("/stream").AssertOK().AssertProp("digestOffer", true)
+	if times := offered.Prop[[]string]("digestTimes"); len(times) != 48 || times[0] != "00:00" {
+		t.Errorf("the offer's times %q", times)
+	}
 	asAna.PostJSON("/digest/offer", map[string]any{"turnOn": false, "timezone": "Europe/Berlin"}).AssertRedirect("/stream")
 	asAna.Get("/stream").AssertOK().AssertProp("digestOffer", false)
 	if s := digestSettings(t, client, ana.ID); s.Enabled || s.NextAt != nil {
@@ -197,7 +200,7 @@ func TestTurningTheDigestOnFromTheStreamSendsItAtTheLocalMorning(t *testing.T) {
 		t.Fatalf("sent %d digests", len(sent))
 	}
 	email := sent[0]
-	if email.Subject != "Your morning: "+email.Mailable.Stories[0].Title+" and 3 more" {
+	if email.Subject != "The Digest: "+email.Mailable.Stories[0].Title+" and 3 more" {
 		t.Errorf("subject %q", email.Subject)
 	}
 	if email.Headers["List-Unsubscribe-Post"] != "List-Unsubscribe=One-Click" ||
@@ -299,7 +302,7 @@ func TestTheDigestHasTheStreamsOrderAcrossBlocksAndSources(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("digest order\n%q\nstream order\n%q", got, want)
 	}
-	if len(got) != 10 || sent[0].Subject != "Your morning: "+got[0]+" and 9 more" {
+	if len(got) != 10 || sent[0].Subject != "The Digest: "+got[0]+" and 9 more" {
 		t.Errorf("%d stories, subject %q", len(got), sent[0].Subject)
 	}
 }
@@ -399,7 +402,7 @@ func TestNothingNewSendsNoEmailAndSaysSo(t *testing.T) {
 	client.TravelTo(berlinMorning.Add(48*time.Hour + time.Second))
 	runScheduler(t, client)
 	sent := digestEmails(emails)
-	if len(sent) != 2 || !slices.Equal(emailStoryTitles(sent[1].Mailable), []string{"Late news"}) || sent[1].Subject != "Your morning: Late news" {
+	if len(sent) != 2 || !slices.Equal(emailStoryTitles(sent[1].Mailable), []string{"Late news"}) || sent[1].Subject != "The Digest: Late news" {
 		t.Errorf("the third morning: %d emails, %q", len(sent), emailStoryTitles(sent[len(sent)-1].Mailable))
 	}
 }
@@ -426,7 +429,7 @@ func TestARecommendationAloneStillSendsTheDigest(t *testing.T) {
 		t.Fatalf("sent %d digests", len(sent))
 	}
 	m := sent[1]
-	if len(m.Mailable.Stories) != 0 || m.Subject != "Your morning: 1 new recommendation from a friend" {
+	if len(m.Mailable.Stories) != 0 || m.Subject != "The Digest: 1 new recommendation from a friend" {
 		t.Errorf("stories %q, subject %q", emailStoryTitles(m.Mailable), m.Subject)
 	}
 	for _, want := range []string{"No new stories from your sources since your last digest.", "@bob: Bob"} {
@@ -658,7 +661,7 @@ func TestUnsubscribingTakesThePostNotTheLink(t *testing.T) {
 	if !strings.Contains(sent[0].HTML, link.Path) || !strings.Contains(sent[0].Text, link.Path) {
 		t.Error("the footer lacks the unsubscribe link")
 	}
-	for _, want := range []string{"You turned on the morning digest", "/settings#digest"} {
+	for _, want := range []string{"You turned on The Digest", "/settings#digest"} {
 		if !strings.Contains(strings.ToLower(sent[0].Text), strings.ToLower(want)) && !strings.Contains(sent[0].Text, want) {
 			t.Errorf("the footer lacks %q", want)
 		}
@@ -700,7 +703,7 @@ func TestTheEmailEscapesAndSpeaksGerman(t *testing.T) {
 		t.Fatalf("sent %d", len(sent))
 	}
 	e := sent[0]
-	if !strings.HasPrefix(e.Subject, "Dein Morgen: ") || !strings.HasSuffix(e.Subject, " und 1 weitere") {
+	if !strings.HasPrefix(e.Subject, "Der Digest: ") || !strings.HasSuffix(e.Subject, " und 1 weitere") {
 		t.Errorf("subject %q", e.Subject)
 	}
 	if strings.Contains(e.HTML, "<script>") || strings.Contains(e.HTML, "<b>fett") ||
@@ -708,7 +711,7 @@ func TestTheEmailEscapesAndSpeaksGerman(t *testing.T) {
 		t.Error("the HTML part doesn't escape titles and summaries")
 	}
 	for _, want := range []string{`Rathaus <script>alert("x")</script> & Co`, "Was passiert ist: <b>fett</b> & mehr.", "Fakten 90",
-		"Fakten nicht bewertet", "Der Anfang des Artikels.", "Warum?", "Donnerstag, 10. Dezember", "Morgen-Digest eingeschaltet", "Abbestellen"} {
+		"Fakten nicht bewertet", "Der Anfang des Artikels.", "Warum?", "Donnerstag, 10. Dezember", "den Digest eingeschaltet", "Abbestellen"} {
 		if !strings.Contains(e.Text, want) {
 			t.Errorf("the text part lacks %q:\n%s", want, e.Text)
 		}
@@ -772,7 +775,7 @@ func TestSettingsSaveTheDigestAndSayWhenTheNextComes(t *testing.T) {
 	if view["asked"] != false || view["enabled"] != false || view["time"] != "07:00" || view["stories"] != float64(7) {
 		t.Errorf("digest before any answer: %v", view)
 	}
-	if times := page.Prop[[]string]("digestTimes"); len(times) != 13 || times[0] != "05:00" || times[12] != "11:00" {
+	if times := page.Prop[[]string]("digestTimes"); len(times) != 48 || times[0] != "00:00" || times[47] != "23:30" {
 		t.Errorf("times %q", times)
 	}
 
@@ -786,7 +789,7 @@ func TestSettingsSaveTheDigestAndSayWhenTheNextComes(t *testing.T) {
 	}
 
 	for _, bad := range []map[string]any{
-		{"enabled": true, "time": "04:30", "weekdaysOnly": false, "stories": 7, "timezone": "Europe/Berlin"},
+		{"enabled": true, "time": "24:00", "weekdaysOnly": false, "stories": 7, "timezone": "Europe/Berlin"},
 		{"enabled": true, "time": "07:15", "weekdaysOnly": false, "stories": 7, "timezone": "Europe/Berlin"},
 		{"enabled": true, "time": "07:00", "weekdaysOnly": false, "stories": 6, "timezone": "Europe/Berlin"},
 		{"enabled": true, "time": "07:00", "weekdaysOnly": false, "stories": 7, "timezone": "Mars/Olympus"},
@@ -955,9 +958,9 @@ func TestTheDigestPreviewShowsTheEmailWhileDeveloping(t *testing.T) {
 		readyStories(t, client, ana, fixtureStory{Title: "Tram line 4 extended", Facts: 90})
 		client.TravelTo(berlinMorning)
 		as := client.ActingAs(&ana.User)
-		as.Get("/dev/mail/digest").AssertOK().AssertSee("Tram line 4 extended").AssertSee("Your morning")
+		as.Get("/dev/mail/digest").AssertOK().AssertSee("Tram line 4 extended").AssertSee("The Digest")
 		as.Get("/dev/mail/digest?format=text&language=de").AssertOK().
-			AssertSee("Subject: Dein Morgen: Tram line 4 extended").AssertSee("Abbestellen")
+			AssertSee("Subject: Der Digest: Tram line 4 extended").AssertSee("Abbestellen")
 		// A preview records nothing.
 		if sends := digestSends(t, client, ana.ID); len(sends) != 0 {
 			t.Errorf("sends %+v", sends)

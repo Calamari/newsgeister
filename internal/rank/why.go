@@ -15,7 +15,7 @@ type whyTexts struct {
 }
 
 // whyLanguages are the languages Why speaks: the stream's English, and the
-// summary languages for the morning digest.
+// summary languages for the digest.
 var whyLanguages = map[string]whyTexts{
 	"en": {
 		Taste: "Close to stories you liked.", Often: "You often read %s.",

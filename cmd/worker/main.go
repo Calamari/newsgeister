@@ -3,10 +3,10 @@
 // such as --concurrency=4 or --stop-when-empty. Without --queue it works
 // every queue, in queues.Order: account mail, privacy (data export and
 // account deletion), billing (Mollie's webhook
-// calls), the morning digest, then jobs.Queues (discovery, reading, agent,
+// calls), the digest, then jobs.Queues (discovery, reading, agent,
 // ingest, then scoring), one job at a time unless --concurrency says otherwise.
 //
-// `worker digest` works the morning digest's queue alone with 2 job slots
+// `worker digest` works the digest's queue alone with 2 job slots
 // (--concurrency changes that). Production runs it next to the other
 // workers. Two slots keep the morning's burst from slowing the stream for
 // everyone else (each digest is mostly Postgres work); more slots send a

@@ -1,10 +1,10 @@
-// Package digest sends the morning digest: an opt-in email at the person's
+// Package digest sends The Digest: an opt-in email at the person's
 // local time with their top new stories, in the order of their stream.
 //
 // The scheduler (QueueDue, every minute) claims the people whose
 // next_digest_at has come, records each person's digest of that local day
 // as queued (unique per person and day) and moves next_digest_at to the
-// next local morning, in one transaction; then a Send job on the digest
+// next local day's time, in one transaction; then a Send job on the digest
 // queue builds and sends it. The unique row is what makes a second
 // scheduler, a retried job or two jobs at once send one email. The DST
 // maths is internal/digest's.
@@ -139,6 +139,8 @@ func Save(ctx context.Context, userID int64, c Choice) error {
 
 // Answered is what Answer saved.
 type Answered struct {
+	// Minute is the time the digest goes out, as the person picked it.
+	Minute int
 	// Saved is false when the person had answered before or saved
 	// Settings: they keep what they have.
 	Saved bool
@@ -149,11 +151,14 @@ type Answered struct {
 }
 
 // Answer records the person's answer to the stream's one-time offer: on
-// at the default time in their browser's timezone (UTC when it sent none
-// we know), or off. A person who answered before, or saved Settings,
-// keeps what they have.
-func Answer(ctx context.Context, userID int64, turnOn bool, timezone string) (Answered, error) {
-	answered := Answered{Timezone: timezone}
+// at the time they picked (minute, one of core.Minutes) in their browser's
+// timezone (UTC when it sent none we know), or off. A person who answered
+// before, or saved Settings, keeps what they have.
+func Answer(ctx context.Context, userID int64, turnOn bool, minute int, timezone string) (Answered, error) {
+	if !core.ValidMinute(minute) {
+		return Answered{}, ErrChoice
+	}
+	answered := Answered{Minute: minute, Timezone: timezone}
 	if _, err := core.LoadTimezone(timezone); err != nil {
 		answered.Timezone, answered.Guessed = "UTC", true
 	}
@@ -168,7 +173,7 @@ func Answer(ctx context.Context, userID int64, turnOn bool, timezone string) (An
 			return err
 		}
 		c := DefaultChoice(answered.Timezone)
-		c.Enabled = turnOn
+		c.Enabled, c.Minute = turnOn, minute
 		answered.Saved = true
 
 		return Save(ctx, userID, c)

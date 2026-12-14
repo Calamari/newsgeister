@@ -229,7 +229,7 @@ func Candidates(ctx context.Context, user *models.User, since, until time.Time, 
 }
 
 // NewCandidates are the stream candidates of Candidates in the clusters
-// with an item that became ready after readyAfter: what the morning digest
+// with an item that became ready after readyAfter: what the digest
 // picks from. The clusters come with all their items, so ranking them
 // picks the story the stream shows for each.
 func NewCandidates(ctx context.Context, user *models.User, since, until, readyAfter time.Time, set *rules.Set) ([]rank.Candidate, error) {

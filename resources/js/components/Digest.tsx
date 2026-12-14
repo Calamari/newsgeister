@@ -7,12 +7,12 @@ import { CardHeading } from './Layout';
 
 const texts = {
     en: {
-        offerTitle: 'Get your top stories every morning?',
+        offerTitle: 'Want a digest?',
         offerText:
-            'One email at 07:00 with the best new stories from your sources, in the order of your stream. You can change the time or turn it off in Settings.',
+            'Get the most relevant news stories from your sources directly in your inbox. Change it or turn it off in Settings.',
         turnOn: 'Turn on',
         noThanks: 'No thanks',
-        send: 'Send me the morning digest',
+        send: 'Send me The Digest',
         sendText: 'An email with your top new stories, in the order of your stream. No tracking pixel.',
         suppressed: (why: string) =>
             `We turned it off because your address didn't take it (${why}). Turn it on to try again.`,
@@ -29,12 +29,12 @@ const texts = {
         off: 'Off. Nothing is sent.',
     },
     de: {
-        offerTitle: 'Jeden Morgen deine wichtigsten Artikel?',
+        offerTitle: 'Möchtest du einen Digest?',
         offerText:
-            'Eine E-Mail um 07:00 Uhr mit den besten neuen Artikeln aus deinen Quellen, in der Reihenfolge deines Streams. Uhrzeit ändern oder abschalten kannst du in den Einstellungen.',
+            'Die relevantesten Artikel aus deinen Quellen direkt in dein Postfach. Ändern oder abschalten kannst du das in den Einstellungen.',
         turnOn: 'Einschalten',
         noThanks: 'Nein danke',
-        send: 'Schick mir den Morgen-Digest',
+        send: 'Schick mir den Digest',
         sendText:
             'Eine E-Mail mit deinen wichtigsten neuen Artikeln, in der Reihenfolge deines Streams. Ohne Tracking-Pixel.',
         suppressed: (why: string) =>
@@ -81,26 +81,32 @@ export function timezones(current: string): string[] {
 }
 
 interface OfferProps {
+    /** The times on offer, every half hour of the day. */
+    times: string[];
     /** Called instead of answering the server, on the component page. */
-    onAnswer?: (turnOn: boolean) => void;
+    onAnswer?: (turnOn: boolean, time: string) => void;
 }
 
+const defaultTime = '07:00';
+
 /**
- * The stream's one-time card that offers the morning digest. "Turn on"
- * starts it at 07:00 in the browser's timezone, "No thanks" says no; either
- * answer puts the card away for good.
+ * The stream's one-time card that offers The Digest, with the time to pick
+ * right there (07:00 to start with). "Turn on" starts it at that time in
+ * the browser's timezone, "No thanks" says no; either answer puts the card
+ * away for good.
  */
-export function DigestOffer({ onAnswer }: OfferProps) {
+export function DigestOffer({ times, onAnswer }: OfferProps) {
     const t = useTexts(texts);
     const [sending, setSending] = useState(false);
+    const [time, setTime] = useState(times.includes(defaultTime) ? defaultTime : (times[0] ?? defaultTime));
     const answer = (turnOn: boolean) => {
         if (onAnswer) {
-            onAnswer(turnOn);
+            onAnswer(turnOn, time);
             return;
         }
         router.post(
             '/digest/offer',
-            { turnOn, timezone: browserTimezone() },
+            { turnOn, time, timezone: browserTimezone() },
             { preserveScroll: true, onStart: () => setSending(true), onFinish: () => setSending(false) },
         );
     };
@@ -110,6 +116,15 @@ export function DigestOffer({ onAnswer }: OfferProps) {
             <div className="app-stack app-stack--tight">
                 <CardHeading>{t.offerTitle}</CardHeading>
                 <p className="body ng-soft">{t.offerText}</p>
+                <div className="app-fields">
+                    <SelectField
+                        label={t.time}
+                        options={times.map((time) => ({ value: time, label: time }))}
+                        value={time}
+                        disabled={sending}
+                        onChange={(event) => setTime(event.target.value)}
+                    />
+                </div>
                 <div className="app-buttons">
                     <Button variant="primary" onClick={() => answer(true)} disabled={sending}>
                         {t.turnOn}
@@ -134,7 +149,7 @@ export interface DigestChoice {
 interface FieldsProps {
     value: DigestChoice;
     onChange: (value: DigestChoice) => void;
-    /** The times on offer, 05:00 to 11:00. */
+    /** The times on offer, every half hour of the day. */
     times: string[];
     /** When the next one comes ("tomorrow at 07:00"), as the server last saved it; empty while off. */
     next: string;
@@ -148,7 +163,7 @@ interface FieldsProps {
 const storyCounts = ['5', '7', '10'];
 
 /**
- * The "Morning digest" fields of Settings: on or off, the time, every day
+ * The "The Digest" fields of Settings: on or off, the time, every day
  * or weekdays only, how many stories and the timezone (the browser's until
  * one is saved). It says when the next one comes as last saved.
  */

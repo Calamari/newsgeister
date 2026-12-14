@@ -58,8 +58,10 @@ interface Props {
     /** Whether the person follows any source, paused or not. */
     hasSources: boolean;
     showWhyEverywhere: boolean;
-    /** Whether to offer the morning digest: once, until the person answers. */
+    /** Whether to offer The Digest: once, until the person answers. */
     digestOffer?: boolean;
+    /** The times the offer lets the person pick from. */
+    digestTimes?: string[] | null;
     /** The style the plan allows: Mosaic, or on Paid the even grid or the compact list. */
     presentation: Presentation;
 }
@@ -101,6 +103,7 @@ export default function Index({
     hasSources,
     showWhyEverywhere,
     digestOffer,
+    digestTimes,
     presentation,
 }: Props) {
     const t = useTexts(texts);
@@ -147,7 +150,7 @@ export default function Index({
                     </div>
                 }
             />
-            {digestOffer && <DigestOffer />}
+            {digestOffer && digestTimes && <DigestOffer times={digestTimes} />}
             {blocks.length === 0 ? (
                 <Empty hasSources={hasSources} />
             ) : presentation === 'grid' ? (

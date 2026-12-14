@@ -1,7 +1,7 @@
 // Command loadcheck is the load check of docs/how-to/load-check.md: it
 // seeds a database of production size, stands in for the internet the app
 // would reach (feeds, articles, the scorer and the embeddings API), plays
-// people using the site, and starts a morning digest peak. It is a
+// people using the site, and starts a digest peak. It is a
 // development tool: it is not built into bin/ or the image, and it never
 // calls a model or a paid API.
 //

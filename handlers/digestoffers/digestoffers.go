@@ -1,13 +1,12 @@
-// Package digestoffers answers the stream's one-time card "Get your top
-// stories every morning?": Turn on starts the digest at 07:00 in the
-// browser's timezone (UTC when it sent none we know) and says which, with
-// a link to Settings; No thanks records the answer, and the card is gone
-// for good either way.
+// Package digestoffers answers the stream's one-time card that offers The
+// Digest: Turn on starts it at the time picked on the card (07:00 unless
+// the person picks another) in the browser's timezone (UTC when it sent
+// none we know) and says which, with a link to Settings; No thanks records
+// the answer, and the card is gone for good either way.
 package digestoffers
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"go.laravel.com/inertia"
@@ -22,7 +21,9 @@ import (
 )
 
 type Form struct {
-	TurnOn   bool   `json:"turnOn"`
+	TurnOn bool `json:"turnOn"`
+	// Time is the picked time, such as 18:30; left out, it is 07:00.
+	Time     string `json:"time"`
 	Timezone string `json:"timezone"`
 }
 
@@ -35,9 +36,16 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	minute := core.DefaultMinute
+	if form.Time != "" {
+		var ok bool
+		if minute, ok = core.ParseClock(form.Time); !ok || !core.ValidMinute(minute) {
+			return web.Invalid("time", "Pick a time from the list.")
+		}
+	}
 	user := models.CurrentUser(r)
 	on := form.TurnOn && user.Entitlements(r).MorningDigest
-	answered, err := digest.Answer(r, user.ID, on, form.Timezone)
+	answered, err := digest.Answer(r, user.ID, on, minute, form.Timezone)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -52,13 +60,13 @@ func Store(r *web.Request) *web.Response {
 // turnedOn is the toast after Turn on: the time and the timezone, and that
 // it is UTC because the browser didn't say.
 func turnedOn(ctx context.Context, a digest.Answered) string {
-	at := fmt.Sprintf("%02d:%02d", core.DefaultMinute/60, core.DefaultMinute%60)
+	at := core.ClockOf(a.Minute)
 	if a.Guessed {
-		return legal.Pick(ctx, "The morning digest is on, at "+at+" UTC: your browser didn't tell us your timezone.",
-			"Der Morgen-Digest ist an, um "+at+" Uhr UTC: Dein Browser hat uns deine Zeitzone nicht verraten.")
+		return legal.Pick(ctx, "The Digest is on, at "+at+" UTC: your browser didn't tell us your timezone.",
+			"Der Digest ist an, um "+at+" Uhr UTC: Dein Browser hat uns deine Zeitzone nicht verraten.")
 	}
 	zone := strings.ReplaceAll(a.Timezone, "_", " ")
 
-	return legal.Pick(ctx, "The morning digest is on, at "+at+" "+zone+" time.",
-		"Der Morgen-Digest ist an, um "+at+" Uhr ("+zone+").")
+	return legal.Pick(ctx, "The Digest is on, at "+at+" "+zone+" time.",
+		"Der Digest ist an, um "+at+" Uhr ("+zone+").")
 }

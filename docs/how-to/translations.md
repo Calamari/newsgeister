@@ -20,7 +20,7 @@ const t = useTexts(texts); // from lib/i18n
 - Some design system components have English built in (DailyBars, SignalCompare, ProposalOption, Composer). Screens use our own versions instead: `PeriodBars`, `SignalComparison`, `ProposalChoice` and `AgentComposer`.
 - `npm run i18n:check` (also in CI) finds English left in JSX: text, string attributes such as `label`, `title`, `placeholder` and `aria-label`, and string literals shown as children. Brand words, paths and URLs are allowed; mark a deliberate exception with an `i18n-ignore` comment on the line.
 
-Words used so far: Quellen, Artikel (stories), Stream, Freunde, Einstellungen, Gemerkt, Statistik, Regeln, Agent, Morgen-Digest, Tarif, Abo, Meldungen, Fakten / Hype / KI.
+Words used so far: Quellen, Artikel (stories), Stream, Freunde, Einstellungen, Gemerkt, Statistik, Regeln, Agent, Digest (der Digest), Tarif, Abo, Meldungen, Fakten / Hype / KI.
 
 ## Server texts
 

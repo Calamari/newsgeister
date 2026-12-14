@@ -21,7 +21,7 @@ import (
 	"app/services"
 )
 
-// PreviewDigest sends a person's next morning digest now, without
+// PreviewDigest sends a person's next digest now, without
 // recording anything (`make digest-preview handle=ana`): to Mailpit when
 // the app sends through it (MAIL_MAILER=smtp to this machine), otherwise
 // to the log, never to a real inbox.
@@ -31,7 +31,7 @@ type PreviewDigest struct {
 
 func (*PreviewDigest) Name() string { return "digest:preview" }
 func (*PreviewDigest) Description() string {
-	return "Send a person's morning digest now to Mailpit or the log, recording nothing; local and testing only"
+	return "Send a person's digest now to Mailpit or the log, recording nothing; local and testing only"
 }
 
 func (p *PreviewDigest) Flags(flags *flag.FlagSet) {
@@ -77,7 +77,7 @@ type RunDigests struct {
 
 func (*RunDigests) Name() string { return "digest:run" }
 func (*RunDigests) Description() string {
-	return "Queue the due morning digests (at --at) and send them now; local and testing only"
+	return "Queue the due digests (at --at) and send them now; local and testing only"
 }
 
 func (r *RunDigests) Flags(flags *flag.FlagSet) {
