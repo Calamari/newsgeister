@@ -9,6 +9,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/digest"
+	core "app/internal/digest"
 	"app/internal/domain"
 	"app/models"
 	"app/services"
@@ -52,8 +53,9 @@ func Index(r *web.Request) *web.Response {
 
 			return services.From(ctx).Store.HasSubscriptions(ctx, user.ID)
 		}),
-		// The one-time morning digest card: until the person answers it or
-		// saves the Settings section, above a stream with stories.
+		// The one-time card that offers The Digest: until the person
+		// answers it or saves the Settings section, above a stream with
+		// stories.
 		"digestOffer": inertia.Lazy(func(ctx context.Context) (bool, error) {
 			if served.Total == 0 || page > 1 || !user.Entitlements(ctx).MorningDigest {
 				return false, nil
@@ -61,6 +63,14 @@ func Index(r *web.Request) *web.Response {
 			_, asked, err := digest.Current(ctx, user.ID)
 
 			return !asked, err
+		}),
+		// The times the card offers, on the page that can show it.
+		"digestTimes": inertia.Lazy(func(ctx context.Context) ([]string, error) {
+			if served.Total == 0 || page > 1 {
+				return nil, nil
+			}
+
+			return core.Clocks(), nil
 		}),
 		"showWhyEverywhere": !user.StreamSettings().HideWhyOnSmallTiles,
 		// The chosen style when the plan includes it, else Mosaic; the

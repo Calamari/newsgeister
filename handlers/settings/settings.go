@@ -41,11 +41,11 @@ type Form struct {
 	RecommendPublic *bool `json:"recommendPublic"`
 	// Presentation is the stream style; left out, it stays as it was.
 	Presentation string `json:"presentation"`
-	// Digest is the morning digest section; left out, it stays as it was.
+	// Digest is The Digest's section; left out, it stays as it was.
 	Digest *DigestForm `json:"digest"`
 }
 
-// DigestForm is the "Morning digest" section of Settings.
+// DigestForm is the "The Digest" section of Settings.
 type DigestForm struct {
 	Enabled      bool   `json:"enabled"`
 	Time         string `json:"time"`
@@ -91,7 +91,7 @@ func digestView(ctx context.Context, user *models.User) (DigestView, error) {
 func (f DigestForm) choice() (c digest.Choice, field, message string) {
 	minute, ok := core.ParseClock(f.Time)
 	if !ok || !core.ValidMinute(minute) {
-		return c, "digest.time", "Pick a time between 05:00 and 11:00."
+		return c, "digest.time", "Pick a time from the list."
 	}
 	c = digest.Choice{Enabled: f.Enabled, Minute: minute, WeekdaysOnly: f.WeekdaysOnly, Stories: f.Stories, Timezone: f.Timezone}
 	if !slices.Contains(core.StoryCounts, f.Stories) {
@@ -175,7 +175,7 @@ func Show(r *web.Request) *web.Response {
 		"digest": func(ctx context.Context) (DigestView, error) {
 			return digestView(ctx, user)
 		},
-		"digestTimes":  digestTimes(),
+		"digestTimes":  core.Clocks(),
 		"presentation": entitled.Presentation(s.Presentation),
 		"billing": func(ctx context.Context) (billing.View, error) {
 			return billing.ViewFor(ctx, user)
@@ -224,15 +224,6 @@ func exportView(ctx context.Context, user *models.User) (ExportView, error) {
 	return v, err
 }
 
-func digestTimes() []string {
-	var times []string
-	for _, m := range core.Minutes() {
-		times = append(times, core.ClockOf(m))
-	}
-
-	return times
-}
-
 func Update(r *web.Request) *web.Response {
 	form, err := r.Validate[Form]()
 	if err != nil {
@@ -246,7 +237,7 @@ func Update(r *web.Request) *web.Response {
 			return web.Invalid(field, message)
 		}
 		if c.Enabled && !user.Entitlements(r).MorningDigest {
-			return web.Invalid("digest.enabled", "The morning digest isn't in your plan.")
+			return web.Invalid("digest.enabled", "The Digest isn't in your plan.")
 		}
 		// Left off before anyone asked, the section isn't an answer: the
 		// stream's offer still shows.

@@ -31,7 +31,7 @@ Billing stays **off** at launch. It goes on later, with its own checklist (`docs
 - [ ] **With eusend: one real send through eusend.** The driver was written from its documentation and has never sent through eusend itself. After the deploy, sign up with a test inbox and check that the verification email arrives, then check eusend's dashboard.
 - [ ] **Test inboxes:** a Gmail, an Outlook.com and a GMX or web.de address.
   - Sign up with each and request a password reset.
-  - Turn the morning digest on for one of them.
+  - Turn The Digest on for one of them.
   - In each email, "Show original" (or the headers) must say SPF, DKIM and DMARC `pass`.
   - The emails must land in the inbox, not in spam.
   - The digest's "Unsubscribe" must work from Gmail's own button (one-click `List-Unsubscribe`).

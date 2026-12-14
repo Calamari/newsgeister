@@ -1,4 +1,4 @@
-// Package digestlinks serves the story links of the morning digest email.
+// Package digestlinks serves the story links of the digest email.
 // A link is signed for one person and story and works for 14 days, signed
 // in or out: it records an open for that person (meta.from = digest) and
 // sends them to the article. A forged link finds nothing. These lead to

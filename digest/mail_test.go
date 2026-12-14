@@ -22,7 +22,7 @@ func TestTheEmailPutsEachFieldOnOneLine(t *testing.T) {
 	if r := view.Recs.Items[0]; r.Title != "A long read" {
 		t.Errorf("%+v", r)
 	}
-	if got := m.Subject(); got != "Your morning: Ferry approved by council" {
+	if got := m.Subject(); got != "The Digest: Ferry approved by council" {
 		t.Errorf("subject %q", got)
 	}
 }
@@ -42,14 +42,14 @@ func TestTheSubjectCarriesAShortTitle(t *testing.T) {
 func TestGermanCopy(t *testing.T) {
 	now := time.Date(2026, 5, 20, 7, 0, 0, 0, time.UTC)
 	one := Email{Language: "de", Now: now, RecommendationCount: 1}
-	if got := one.Subject(); got != "Dein Morgen: 1 neue Empfehlung von einem Freund" {
+	if got := one.Subject(); got != "Der Digest: 1 neue Empfehlung von einem Freund" {
 		t.Errorf("subject %q", got)
 	}
 	if got := one.Build().Data.(emailView).Recs.Count; got != "1 neue Empfehlung von einem Freund." {
 		t.Errorf("count %q", got)
 	}
 	many := Email{Language: "de", Now: now, RecommendationCount: 3}
-	if got := many.Subject(); got != "Dein Morgen: 3 neue Empfehlungen von Freunden" {
+	if got := many.Subject(); got != "Der Digest: 3 neue Empfehlungen von Freunden" {
 		t.Errorf("subject %q", got)
 	}
 	_, de := one.texts()

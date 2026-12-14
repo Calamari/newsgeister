@@ -1,6 +1,6 @@
 # Mail
 
-NewsGeister sends four kinds of email: account mail (verification, reset and email-change links), invites, billing receipts and the morning digest. All of them go through one mailer, which `MAIL_MAILER` names. The sender is `MAIL_FROM_ADDRESS` and `MAIL_FROM_NAME`.
+NewsGeister sends four kinds of email: account mail (verification, reset and email-change links), invites, billing receipts and The Digest. All of them go through one mailer, which `MAIL_MAILER` names. The sender is `MAIL_FROM_ADDRESS` and `MAIL_FROM_NAME`.
 
 ## The mailers
 

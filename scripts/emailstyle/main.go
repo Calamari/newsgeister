@@ -1,4 +1,4 @@
-// Command emailstyle writes the morning digest email's colours and type
+// Command emailstyle writes the digest email's colours and type
 // (digest/email_style_gen.go) from the design system's tokens. Run it with
 // `go generate ./digest`; a test fails when the file is out of date.
 package main

@@ -61,6 +61,8 @@ func TestTheDigestTimeOfADay(t *testing.T) {
 		{"Asia/Kolkata", "2027-10-31", "05:30", "2027-10-31T00:00:00Z", "UTC+5:30"},
 		{"Australia/Lord_Howe", "2027-10-03", "02:15", "2027-10-02T15:30:00Z", "a 30-minute switch: 02:00 to 02:30"},
 		{"UTC", "2027-06-01", "11:00", "2027-06-01T11:00:00Z", "UTC"},
+		{"UTC", "2027-06-01", "23:30", "2027-06-01T23:30:00Z", "late in the evening"},
+		{"America/Nuuk", "2027-03-27", "23:30", "2027-03-28T00:59:00Z", "the gap runs 23:00 to midnight: the last minute before it, 22:59"},
 	}
 	for _, c := range cases {
 		minute, ok := ParseClock(c.clock)
@@ -172,15 +174,15 @@ func TestTimezonesAreIANANamesOnly(t *testing.T) {
 	}
 }
 
-func TestDigestTimesAreHalfHoursFromFiveToEleven(t *testing.T) {
+func TestDigestTimesAreEveryHalfHourOfTheDay(t *testing.T) {
 	all := Minutes()
-	if len(all) != 13 || ClockOf(all[0]) != "05:00" || ClockOf(all[len(all)-1]) != "11:00" {
+	if len(all) != 48 || ClockOf(all[0]) != "00:00" || ClockOf(all[len(all)-1]) != "23:30" {
 		t.Errorf("times %v", all)
 	}
 	for _, c := range []struct {
 		clock string
 		ok    bool
-	}{{"07:00", true}, {"05:00", true}, {"11:00", true}, {"10:30", true}, {"04:30", false}, {"11:30", false}, {"07:15", false}, {"7:00", false}, {"07:00:00", false}} {
+	}{{"07:00", true}, {"00:00", true}, {"23:30", true}, {"04:30", true}, {"18:00", true}, {"24:00", false}, {"07:15", false}, {"7:00", false}, {"07:00:00", false}} {
 		minute, parsed := ParseClock(c.clock)
 		if (parsed && ValidMinute(minute)) != c.ok {
 			t.Errorf("%q: valid %v", c.clock, !c.ok)

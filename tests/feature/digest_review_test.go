@@ -537,10 +537,10 @@ func TestTurnOnSaysWhichTimezone(t *testing.T) {
 	link := map[string]any{"href": "/settings#digest", "label": "Change it in Settings"}
 	ana := newDigestReader(t, client, "ana")
 	client.ActingAs(&ana.User).Post("/digest/offer", url.Values{"turnOn": {"1"}, "timezone": {"America/New_York"}}).
-		AssertFlash("toast", "The morning digest is on, at 07:00 America/New York time.").AssertFlash("toastLink", link)
+		AssertFlash("toast", "The Digest is on, at 07:00 America/New York time.").AssertFlash("toastLink", link)
 	ben := newDigestReader(t, client, "ben")
 	client.ActingAs(&ben.User).Post("/digest/offer", url.Values{"turnOn": {"1"}, "timezone": {"Mars/Olympus"}}).
-		AssertFlash("toast", "The morning digest is on, at 07:00 UTC: your browser didn't tell us your timezone.").
+		AssertFlash("toast", "The Digest is on, at 07:00 UTC: your browser didn't tell us your timezone.").
 		AssertFlash("toastLink", link)
 	if s := digestSettings(t, client, ben.ID); s.Timezone != "UTC" {
 		t.Errorf("timezone %q", s.Timezone)
@@ -548,6 +548,21 @@ func TestTurnOnSaysWhichTimezone(t *testing.T) {
 	cleo := newDigestReader(t, client, "cleo")
 	client.ActingAs(&cleo.User).Post("/digest/offer", url.Values{"turnOn": {"0"}, "timezone": {"Europe/Berlin"}}).
 		AssertFlashMissing("toast")
+}
+
+// The offer's own time select: Turn on saves the picked time, any half
+// hour of the day, and refuses one that isn't on the list.
+func TestTurnOnTakesThePickedTime(t *testing.T) {
+	client := tests.New(t)
+	ana := newDigestReader(t, client, "ana")
+	as := client.ActingAs(&ana.User)
+	as.Post("/digest/offer", url.Values{"turnOn": {"1"}, "time": {"18:15"}, "timezone": {"Europe/Berlin"}}).
+		AssertInvalid("time")
+	as.Post("/digest/offer", url.Values{"turnOn": {"1"}, "time": {"21:30"}, "timezone": {"Europe/Berlin"}}).
+		AssertFlash("toast", "The Digest is on, at 21:30 Europe/Berlin time.")
+	if s := digestSettings(t, client, ana.ID); !s.Enabled || s.Minute != 21*60+30 {
+		t.Errorf("settings %+v", s)
+	}
 }
 
 // n8: the unsubscribe page speaks the person's language.

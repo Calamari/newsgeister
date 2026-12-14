@@ -12,7 +12,7 @@ import (
 	"app/internal/domain"
 )
 
-// Email is the morning digest email: the person's top new stories in the
+// Email is The Digest email: the person's top new stories in the
 // order of their stream, the recommendations that reached them, and a
 // footer that says why they get it, with links to change the time and to
 // unsubscribe in one click (RFC 8058).
@@ -82,11 +82,11 @@ type emailTexts struct {
 
 var emailLanguages = map[string]emailTexts{
 	"en": {
-		SubjectMore:     "Your morning: %s and %d more",
-		SubjectOne:      "Your morning: %s",
-		SubjectRecsOne:  "Your morning: 1 new recommendation from a friend",
-		SubjectRecsMany: "Your morning: %d new recommendations from friends",
-		Heading:         "Your morning",
+		SubjectMore:     "The Digest: %s and %d more",
+		SubjectOne:      "The Digest: %s",
+		SubjectRecsOne:  "The Digest: 1 new recommendation from a friend",
+		SubjectRecsMany: "The Digest: %d new recommendations from friends",
+		Heading:         "The Digest",
 		Intro:           "The top new stories from your sources, in the order your stream ranks them.",
 		NoStories:       "No new stories from your sources since your last digest.",
 		WhyLabel:        "Why?",
@@ -98,7 +98,7 @@ var emailLanguages = map[string]emailTexts{
 		RecsMany:    "%d new recommendations from friends.",
 		RecsMore:    "and %d more",
 		RecsLink:    "Open Friends",
-		Reason:      "You get this email because you turned on the morning digest.",
+		Reason:      "You get this email because you turned on The Digest.",
 		ChangeTime:  "Change the time",
 		Unsubscribe: "Unsubscribe",
 		Weekdays:    [7]string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"},
@@ -109,11 +109,11 @@ var emailLanguages = map[string]emailTexts{
 		ShortDate:   "%d %s, %s",
 	},
 	"de": {
-		SubjectMore:     "Dein Morgen: %s und %d weitere",
-		SubjectOne:      "Dein Morgen: %s",
-		SubjectRecsOne:  "Dein Morgen: 1 neue Empfehlung von einem Freund",
-		SubjectRecsMany: "Dein Morgen: %d neue Empfehlungen von Freunden",
-		Heading:         "Dein Morgen",
+		SubjectMore:     "Der Digest: %s und %d weitere",
+		SubjectOne:      "Der Digest: %s",
+		SubjectRecsOne:  "Der Digest: 1 neue Empfehlung von einem Freund",
+		SubjectRecsMany: "Der Digest: %d neue Empfehlungen von Freunden",
+		Heading:         "Der Digest",
 		Intro:           "Die neuen Top-Artikel deiner Quellen, in der Reihenfolge deines Streams.",
 		NoStories:       "Seit deinem letzten Digest gibt es keine neuen Artikel aus deinen Quellen.",
 		WhyLabel:        "Warum?",
@@ -125,7 +125,7 @@ var emailLanguages = map[string]emailTexts{
 		RecsMany:    "%d neue Empfehlungen von Freunden.",
 		RecsMore:    "und %d weitere",
 		RecsLink:    "Freunde öffnen",
-		Reason:      "Du bekommst diese E-Mail, weil du den Morgen-Digest eingeschaltet hast.",
+		Reason:      "Du bekommst diese E-Mail, weil du den Digest eingeschaltet hast.",
 		ChangeTime:  "Uhrzeit ändern",
 		Unsubscribe: "Abbestellen",
 		Weekdays:    [7]string{"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"},

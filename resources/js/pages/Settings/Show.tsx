@@ -68,7 +68,7 @@ interface Props {
     billing: BillingView;
     blocked: Person[];
     digest: DigestView;
-    /** The digest's times, 05:00 to 11:00 every half hour. */
+    /** The digest's times, every half hour of the day. */
     digestTimes: string[];
     dataExport: ExportView;
     /** False for an account made with a provider: deleting it is confirmed by email. */
@@ -329,7 +329,7 @@ export default function Show({
                         </Card>
                         {digest.entitled && (
                             <Card id="digest">
-                                <CardHeading>Morning digest</CardHeading>
+                                <CardHeading>The Digest</CardHeading>
                                 <DigestFields
                                     value={form.data.digest}
                                     onChange={(value) => form.setData('digest', value)}
@@ -471,9 +471,9 @@ function EmailBounceNotice({ email }: { email: string }) {
                 </Button>
             }
         >
-            Email to {email} comes back as undeliverable, so we stopped sending to it, the morning digest included.
-            Password reset and verification links still go out. Change your address below, or once it takes email again,
-            tell us to try again.
+            Email to {email} comes back as undeliverable, so we stopped sending to it, The Digest included. Password
+            reset and verification links still go out. Change your address below, or once it takes email again, tell us
+            to try again.
         </NoticeBox>
     );
 }

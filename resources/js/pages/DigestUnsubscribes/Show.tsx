@@ -12,20 +12,20 @@ interface Props {
 
 const texts = {
     en: {
-        title: 'Morning digest',
-        ask: 'Stop the morning digest email? Nothing else changes.',
+        title: 'The Digest',
+        ask: 'Stop The Digest email? Nothing else changes.',
         button: 'Unsubscribe',
-        done: 'Done. The morning digest is off. You can turn it on again in Settings whenever you like.',
+        done: 'Done. The Digest is off. You can turn it on again in Settings whenever you like.',
     },
     de: {
-        title: 'Morgen-Digest',
-        ask: 'Den Morgen-Digest per E-Mail abbestellen? Sonst ändert sich nichts.',
+        title: 'Der Digest',
+        ask: 'Den Digest per E-Mail abbestellen? Sonst ändert sich nichts.',
         button: 'Abbestellen',
-        done: 'Erledigt. Der Morgen-Digest ist aus. Du kannst ihn in den Einstellungen jederzeit wieder einschalten.',
+        done: 'Erledigt. Der Digest ist aus. Du kannst ihn in den Einstellungen jederzeit wieder einschalten.',
     },
 };
 
-/** Turning the morning digest off from its email, in the digest's language. Opening the link changes nothing; the button does. */
+/** Turning The Digest off from its email, in the digest's language. Opening the link changes nothing; the button does. */
 export default function Show({ code, done, language }: Props) {
     const t = language === 'de' ? texts.de : texts.en;
 

@@ -23,7 +23,7 @@ import (
 )
 
 // Order is the queues in the order a worker takes them: account mail,
-// someone is waiting for it; a data export or an account deletion; Mollie's webhook calls; the morning digest;
+// someone is waiting for it; a data export or an account deletion; Mollie's webhook calls; the digest;
 // then jobs.Queues (discovery, reading, agent, ingest, then scoring).
 var Order = slices.Concat([]string{accounts.MailQueue, privacy.Queue, billing.Queue, digest.Queue}, jobs.Queues)
 
@@ -57,7 +57,7 @@ var timeouts = func() map[string]time.Duration {
 
 // waits is how long the oldest waiting job of a queue may have waited
 // before the admin overview warns. Someone waits for account mail and the
-// agent's reply; Mollie retries its webhook calls; the morning digest is a
+// agent's reply; Mollie retries its webhook calls; the digest is a
 // burst the digest worker clears within its window; scoring runs behind
 // ingest and catches up overnight.
 var waits = map[string]time.Duration{
