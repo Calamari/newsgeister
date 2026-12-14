@@ -264,7 +264,9 @@ export default function Show({
 
     function submit(event: FormEvent) {
         event.preventDefault();
-        form.put('/settings', { preserveScroll: true });
+        // An edit made while the save is on its way stays unsaved.
+        const sent = form.data;
+        form.put('/settings', { preserveScroll: true, onSuccess: () => form.setDefaults(sent) });
     }
 
     return (
