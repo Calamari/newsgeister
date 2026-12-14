@@ -280,7 +280,7 @@ func (s *Store) LabelArticles(ctx context.Context, key string, limit, offset int
 		return []LabelArticle{}, total, err
 	}
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		select i.id, i.title, i.url, s.id, coalesce(s.title, s.url), i.published_at, i.created_at
+		select i.id, i.title, i.url, s.id, coalesce(nullif(s.title, ''), s.url), i.published_at, i.created_at
 		from item_enrichments e
 			join items i on i.id = e.item_id
 			join sources s on s.id = i.source_id

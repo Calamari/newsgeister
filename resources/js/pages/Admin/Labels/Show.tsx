@@ -41,16 +41,16 @@ const texts = {
     en: {
         allLabels: 'All labels',
         off: 'Off',
-        heading: 'Articles with this label',
-        articleOne: 'article',
-        articleMany: 'articles',
+        heading: 'Stories with this label',
+        articleOne: 'story in all',
+        articleMany: 'stories in all',
         page: (current: number, last: number) => `page ${current} of ${last}`,
         previous: 'Previous page',
         next: 'Next page',
-        none: 'No article has this label yet.',
+        none: 'No story has this label yet.',
         merged: 'Merged into',
-        mergedNote: 'its articles now have that label.',
-        article: 'Article',
+        mergedNote: 'Its stories now have that label.',
+        article: 'Story',
         source: 'Source',
         published: 'Published',
     },
@@ -58,14 +58,14 @@ const texts = {
         allLabels: 'Alle Labels',
         off: 'Aus',
         heading: 'Artikel mit diesem Label',
-        articleOne: 'Artikel',
-        articleMany: 'Artikel',
+        articleOne: 'Artikel insgesamt',
+        articleMany: 'Artikel insgesamt',
         page: (current: number, last: number) => `Seite ${current} von ${last}`,
         previous: 'Vorherige Seite',
         next: 'Nächste Seite',
         none: 'Noch kein Artikel hat dieses Label.',
         merged: 'Zusammengeführt mit',
-        mergedNote: 'seine Artikel tragen jetzt jenes Label.',
+        mergedNote: 'Seine Artikel tragen jetzt dieses Label.',
         article: 'Artikel',
         source: 'Quelle',
         published: 'Veröffentlicht',
@@ -116,7 +116,7 @@ export default function Show({ label, mergedIntoId, articles, now }: Props) {
                     ) : (
                         labelText(label.mergedInto)
                     )}
-                    : {t.mergedNote}
+                    . {t.mergedNote}
                 </Notice>
             )}
             <Card>

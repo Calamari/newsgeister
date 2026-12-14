@@ -386,8 +386,12 @@ func TestAdminsListTheArticlesWithALabelAPageAtATime(t *testing.T) {
 	loop := streamSource(t, client, "LifeLoop")
 	ctx := client.Context()
 	var crypto, coins int64
-	_ = db.From(ctx).QueryRowContext(ctx, `insert into labels (key, description, created_at) values ('crypto_hype', 'Crypto hype.', now()) returning id`).Scan(&crypto)
-	_ = db.From(ctx).QueryRowContext(ctx, `insert into labels (key, description, active, merged_into, created_at) values ('coin_hype', 'Coin hype.', false, $1, now()) returning id`, crypto).Scan(&coins)
+	if err := db.From(ctx).QueryRowContext(ctx, `insert into labels (key, description, created_at) values ('crypto_hype', 'Crypto hype.', now()) returning id`).Scan(&crypto); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.From(ctx).QueryRowContext(ctx, `insert into labels (key, description, active, merged_into, created_at) values ('coin_hype', 'Coin hype.', false, $1, now()) returning id`, crypto).Scan(&coins); err != nil {
+		t.Fatal(err)
+	}
 	var hyped []int64
 	for i := range 52 {
 		hyped = append(hyped, addStory(t, client, fixtureStory{Source: loop, Title: fmt.Sprintf("Token %d to the moon", i), Facts: 60, Hype: 40, AI: 5, Age: time.Duration(i+1) * time.Hour}))
@@ -430,5 +434,10 @@ func TestAdminsListTheArticlesWithALabelAPageAtATime(t *testing.T) {
 	if merged.Total != 0 {
 		t.Errorf("a merged label's articles moved: %d", merged.Total)
 	}
+	past := admin.Get(fmt.Sprintf("/admin/labels/%d?page=9", crypto)).AssertOK().Prop[page]("articles")
+	if len(past.Data) != 0 || past.Total != 52 {
+		t.Errorf("past the last page: %d of %d", len(past.Data), past.Total)
+	}
 	admin.Get("/admin/labels/999999").AssertNotFound()
+	admin.Get("/admin/labels/crypto").AssertNotFound()
 }
