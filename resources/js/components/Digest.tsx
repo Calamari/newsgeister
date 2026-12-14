@@ -64,10 +64,10 @@ export function DigestOffer({ times, onAnswer }: OfferProps) {
     return (
         <Card padding="sm">
             <div className="app-stack app-stack--tight">
-                <CardHeading>Get The Digest?</CardHeading>
+                <CardHeading>Want a digest?</CardHeading>
                 <p className="body ng-soft">
-                    One email a day with the best new stories from your sources, in the order of your stream, at the
-                    time you pick. You can change it or turn it off in Settings.
+                    Get the most relevant news stories from your sources directly in your inbox. Change it or turn it
+                    off in Settings.
                 </p>
                 <div className="app-fields">
                     <SelectField
