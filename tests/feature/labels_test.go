@@ -379,3 +379,65 @@ func TestYourRulesShowLabelWorkAndARuleOnALabelTurnedOffMatchesNothing(t *testin
 		t.Errorf("counts for a rule that matches nothing: %v", counts)
 	}
 }
+
+func TestAdminsListTheArticlesWithALabelAPageAtATime(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	loop := streamSource(t, client, "LifeLoop")
+	ctx := client.Context()
+	var crypto, coins int64
+	if err := db.From(ctx).QueryRowContext(ctx, `insert into labels (key, description, created_at) values ('crypto_hype', 'Crypto hype.', now()) returning id`).Scan(&crypto); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.From(ctx).QueryRowContext(ctx, `insert into labels (key, description, active, merged_into, created_at) values ('coin_hype', 'Coin hype.', false, $1, now()) returning id`, crypto).Scan(&coins); err != nil {
+		t.Fatal(err)
+	}
+	var hyped []int64
+	for i := range 52 {
+		hyped = append(hyped, addStory(t, client, fixtureStory{Source: loop, Title: fmt.Sprintf("Token %d to the moon", i), Facts: 60, Hype: 40, AI: 5, Age: time.Duration(i+1) * time.Hour}))
+	}
+	plain := addStory(t, client, fixtureStory{Source: loop, Title: "Tram works", Facts: 60, Hype: 10, AI: 5})
+	exec(t, ctx, `update item_enrichments set trusted_labels = array['crypto_hype', 'local'] where item_id = any($1)`, hyped)
+	exec(t, ctx, `update item_enrichments set trusted_labels = array['local'] where item_id = $1`, plain)
+
+	client.ActingAs(&user).Get(fmt.Sprintf("/admin/labels/%d", crypto)).AssertNotFound()
+	admin := asAdmin(client)
+	type page struct {
+		Data []struct {
+			ID     int64  `json:"id"`
+			Title  string `json:"title"`
+			Source string `json:"source"`
+		} `json:"data"`
+		Total    int `json:"total"`
+		LastPage int `json:"last_page"`
+	}
+
+	first := admin.Get(fmt.Sprintf("/admin/labels/%d", crypto)).AssertOK().AssertInertia("Admin/Labels/Show").
+		AssertProp("label.key", "crypto_hype").Prop[page]("articles")
+	if first.Total != 52 || first.LastPage != 2 || len(first.Data) != 50 {
+		t.Fatalf("first page: %d of %d on %d pages", len(first.Data), first.Total, first.LastPage)
+	}
+	if first.Data[0].ID != hyped[0] || first.Data[0].Source != "LifeLoop" {
+		t.Errorf("newest first, with its source: %+v", first.Data[0])
+	}
+	second := admin.Get(fmt.Sprintf("/admin/labels/%d?page=2", crypto)).AssertOK().Prop[page]("articles")
+	if len(second.Data) != 2 || second.Data[1].ID != hyped[51] {
+		t.Errorf("second page: %+v", second.Data)
+	}
+	for _, a := range append(first.Data, second.Data...) {
+		if a.ID == plain {
+			t.Errorf("%q has no crypto_hype label", a.Title)
+		}
+	}
+
+	merged := admin.Get(fmt.Sprintf("/admin/labels/%d", coins)).AssertOK().AssertProp("mergedIntoId", crypto).Prop[page]("articles")
+	if merged.Total != 0 {
+		t.Errorf("a merged label's articles moved: %d", merged.Total)
+	}
+	past := admin.Get(fmt.Sprintf("/admin/labels/%d?page=9", crypto)).AssertOK().Prop[page]("articles")
+	if len(past.Data) != 0 || past.Total != 52 {
+		t.Errorf("past the last page: %d of %d", len(past.Data), past.Total)
+	}
+	admin.Get("/admin/labels/999999").AssertNotFound()
+	admin.Get("/admin/labels/crypto").AssertNotFound()
+}
