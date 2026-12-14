@@ -5,9 +5,79 @@ import type { FormEvent } from 'react';
 
 import { CardHeading, Lines, Row } from '../../components/Layout';
 import { HealthStatus } from '../../components/SourceStatus';
-import { StorySignals, kindLabel, readersText, signalText } from '../../components/StorySignals';
+import { StorySignals, useSourceTexts } from '../../components/StorySignals';
 import { UserShell } from '../../components/UserShell';
+import { useTexts } from '../../lib/i18n';
 import type { SourceRow } from '../../types/sources';
+
+const texts = {
+    en: {
+        pausedByYou: 'Paused by you',
+        source: 'Source',
+        type: 'Type',
+        week: 'Stories a week',
+        signals: 'Average signals',
+        status: 'Status',
+        actions: 'Actions',
+        readers: 'Readers',
+        resume: (title: string) => `Resume ${title}`,
+        pause: (title: string) => `Pause ${title}`,
+        remove: (title: string) => `Remove ${title}`,
+        inYours: 'In your sources',
+        add: 'Add',
+        noMatchMine: 'None of your sources matches the search.',
+        noneYet: 'You have no sources yet. Add one, or pick from the catalogue.',
+        noMatch: 'No source in the catalogue matches the search.',
+        title: 'Sources',
+        subtitle: (count: number, stories: number) =>
+            `${count} ${count === 1 ? 'source' : 'sources'} · ${stories} stories in the last 7 days`,
+        searchMine: 'Search your sources',
+        searchCatalogue: 'Search the catalogue',
+        addSource: 'Add a source',
+        which: 'Which sources',
+        mine: (count: number) => `My sources · ${count}`,
+        catalogue: 'Catalogue',
+        popular: 'Popular in the catalogue',
+        averages: 'Signals are averages over each source’s last 20 stories.',
+        perWeek: (n: number) => `${n} stories a week`,
+        else: 'Something else?',
+        elseText:
+            'Paste any feed or page address, or browse the catalogue of sources that are already being read here.',
+    },
+    de: {
+        pausedByYou: 'Von dir pausiert',
+        source: 'Quelle',
+        type: 'Typ',
+        week: 'Artikel pro Woche',
+        signals: 'Durchschnittliche Signale',
+        status: 'Status',
+        actions: 'Aktionen',
+        readers: 'Leser',
+        resume: (title: string) => `${title} fortsetzen`,
+        pause: (title: string) => `${title} pausieren`,
+        remove: (title: string) => `${title} entfernen`,
+        inYours: 'In deinen Quellen',
+        add: 'Hinzufügen',
+        noMatchMine: 'Keine deiner Quellen passt zur Suche.',
+        noneYet: 'Du hast noch keine Quellen. Füge eine hinzu oder such dir eine im Katalog aus.',
+        noMatch: 'Keine Quelle im Katalog passt zur Suche.',
+        title: 'Quellen',
+        subtitle: (count: number, stories: number) =>
+            `${count} ${count === 1 ? 'Quelle' : 'Quellen'} · ${stories} Artikel in den letzten 7 Tagen`,
+        searchMine: 'Deine Quellen durchsuchen',
+        searchCatalogue: 'Katalog durchsuchen',
+        addSource: 'Quelle hinzufügen',
+        which: 'Welche Quellen',
+        mine: (count: number) => `Meine Quellen · ${count}`,
+        catalogue: 'Katalog',
+        popular: 'Beliebt im Katalog',
+        averages: 'Die Signale sind Durchschnitte über die letzten 20 Artikel jeder Quelle.',
+        perWeek: (n: number) => `${n} Artikel pro Woche`,
+        else: 'Etwas anderes?',
+        elseText:
+            'Füge eine beliebige Feed- oder Seitenadresse ein oder durchsuche den Katalog der Quellen, die hier schon gelesen werden.',
+    },
+};
 
 interface Props {
     tab: 'mine' | 'catalogue';
@@ -32,24 +102,28 @@ function SourceName({ source }: { source: SourceRow }) {
 }
 
 function Status({ source }: { source: SourceRow }) {
+    const t = useTexts(texts);
     if (source.paused) {
-        return <Chip>Paused by you</Chip>;
+        return <Chip>{t.pausedByYou}</Chip>;
     }
 
     return <HealthStatus value={source.health} />;
 }
 
 function MySources({ sources }: { sources: SourceRow[] }) {
+    const t = useTexts(texts);
+    const { kindLabel, signalText } = useSourceTexts();
+
     return (
         <DataTable
             minWidth={760}
             columns={[
-                { key: 'source', label: 'Source', width: 30 },
-                { key: 'type', label: 'Type' },
-                { key: 'week', label: 'Stories a week', align: 'right' },
-                { key: 'signals', label: 'Average signals' },
-                { key: 'status', label: 'Status' },
-                { key: 'actions', label: 'Actions', align: 'right' },
+                { key: 'source', label: t.source, width: 30 },
+                { key: 'type', label: t.type },
+                { key: 'week', label: t.week, align: 'right' },
+                { key: 'signals', label: t.signals },
+                { key: 'status', label: t.status },
+                { key: 'actions', label: t.actions, align: 'right' },
             ]}
             rows={sources.map((source) => ({
                 source: <SourceName source={source} />,
@@ -61,7 +135,7 @@ function MySources({ sources }: { sources: SourceRow[] }) {
                     <div className="app-actions">
                         <IconButton
                             icon={source.paused ? 'plus' : 'pause'}
-                            label={source.paused ? `Resume ${source.title}` : `Pause ${source.title}`}
+                            label={source.paused ? t.resume(source.title) : t.pause(source.title)}
                             onClick={() =>
                                 router.patch(
                                     `/subscriptions/${source.id}`,
@@ -72,7 +146,7 @@ function MySources({ sources }: { sources: SourceRow[] }) {
                         />
                         <IconButton
                             icon="trash"
-                            label={`Remove ${source.title}`}
+                            label={t.remove(source.title)}
                             onClick={() => router.delete(`/subscriptions/${source.id}`, { preserveScroll: true })}
                         />
                     </div>
@@ -83,16 +157,19 @@ function MySources({ sources }: { sources: SourceRow[] }) {
 }
 
 function Catalogue({ sources }: { sources: SourceRow[] }) {
+    const t = useTexts(texts);
+    const { kindLabel, readersText, signalText } = useSourceTexts();
+
     return (
         <DataTable
             minWidth={760}
             columns={[
-                { key: 'source', label: 'Source', width: 30 },
-                { key: 'type', label: 'Type' },
-                { key: 'week', label: 'Stories a week', align: 'right' },
-                { key: 'signals', label: 'Average signals' },
-                { key: 'readers', label: 'Readers' },
-                { key: 'actions', label: 'Actions', align: 'right' },
+                { key: 'source', label: t.source, width: 30 },
+                { key: 'type', label: t.type },
+                { key: 'week', label: t.week, align: 'right' },
+                { key: 'signals', label: t.signals },
+                { key: 'readers', label: t.readers },
+                { key: 'actions', label: t.actions, align: 'right' },
             ]}
             rows={sources.map((source) => ({
                 source: <SourceName source={source} />,
@@ -101,10 +178,10 @@ function Catalogue({ sources }: { sources: SourceRow[] }) {
                 signals: signalText(source.signals),
                 readers: readersText(source),
                 actions: source.subscribed ? (
-                    <span className="meta ng-muted">In your sources</span>
+                    <span className="meta ng-muted">{t.inYours}</span>
                 ) : (
                     <Button size="sm" icon="plus" onClick={() => subscribe(source)}>
-                        Add
+                        {t.add}
                     </Button>
                 ),
             }))}
@@ -113,6 +190,8 @@ function Catalogue({ sources }: { sources: SourceRow[] }) {
 }
 
 export default function Index({ tab, q, count, storiesThisWeek, sources, popular }: Props) {
+    const t = useTexts(texts);
+    const { kindLabel, readersText } = useSourceTexts();
     const [search, setSearch] = useState(q);
 
     function submitSearch(event: FormEvent) {
@@ -125,44 +204,39 @@ export default function Index({ tab, q, count, storiesThisWeek, sources, popular
         router.get('/sources', next === 'mine' ? {} : { tab: next });
     }
 
-    const empty =
-        tab === 'mine'
-            ? q
-                ? 'None of your sources matches the search.'
-                : 'You have no sources yet. Add one, or pick from the catalogue.'
-            : 'No source in the catalogue matches the search.';
+    const empty = tab === 'mine' ? (q ? t.noMatchMine : t.noneYet) : t.noMatch;
 
     return (
-        <UserShell title="Sources" area="sources">
+        <UserShell title={t.title} area="sources">
             <PageHeader
-                title="Sources"
-                subtitle={`${count} ${count === 1 ? 'source' : 'sources'} · ${storiesThisWeek} stories in the last 7 days`}
+                title={t.title}
+                subtitle={t.subtitle(count, storiesThisWeek)}
                 actions={
                     <>
                         <form onSubmit={submitSearch} role="search">
                             <TextField
-                                label={tab === 'mine' ? 'Search your sources' : 'Search the catalogue'}
+                                label={tab === 'mine' ? t.searchMine : t.searchCatalogue}
                                 hideLabel
                                 type="search"
-                                placeholder={tab === 'mine' ? 'Search your sources' : 'Search the catalogue'}
+                                placeholder={tab === 'mine' ? t.searchMine : t.searchCatalogue}
                                 value={search}
                                 onChange={(event) => setSearch(event.target.value)}
                             />
                         </form>
                         <Button variant="primary" icon="plus" href="/sources/add">
-                            Add a source
+                            {t.addSource}
                         </Button>
                     </>
                 }
             />
             <div>
                 <SegmentedControl
-                    label="Which sources"
+                    label={t.which}
                     value={tab}
                     onChange={switchTab}
                     options={[
-                        { value: 'mine', label: `My sources · ${count}` },
-                        { value: 'catalogue', label: 'Catalogue' },
+                        { value: 'mine', label: t.mine(count) },
+                        { value: 'catalogue', label: t.catalogue },
                     ]}
                 />
             </div>
@@ -176,8 +250,8 @@ export default function Index({ tab, q, count, storiesThisWeek, sources, popular
                 )}
             </Card>
             <div>
-                <h2 className="title-section app-cardhead app-flush">Popular in the catalogue</h2>
-                <p className="meta ng-muted">Signals are averages over each source&apos;s last 20 stories.</p>
+                <h2 className="title-section app-cardhead app-flush">{t.popular}</h2>
+                <p className="meta ng-muted">{t.averages}</p>
             </div>
             <Row>
                 {popular.map((source) => (
@@ -188,7 +262,7 @@ export default function Index({ tab, q, count, storiesThisWeek, sources, popular
                                 <Chip>{kindLabel(source.kind)}</Chip>
                             </div>
                             <p className="meta ng-muted">
-                                {readersText(source)} · {source.storiesPerWeek} stories a week
+                                {readersText(source)} · {t.perWeek(source.storiesPerWeek)}
                             </p>
                             <StorySignals
                                 signals={{
@@ -199,21 +273,18 @@ export default function Index({ tab, q, count, storiesThisWeek, sources, popular
                                 }}
                             />
                             <Button icon="plus" onClick={() => subscribe(source)}>
-                                Add
+                                {t.add}
                             </Button>
                         </div>
                     </Card>
                 ))}
                 <Card className="app-dashed">
                     <div className="app-stack app-stack--tight">
-                        <CardHeading as="h3">Something else?</CardHeading>
-                        <p className="body ng-soft">
-                            Paste any feed or page address, or browse the catalogue of sources that are already being
-                            read here.
-                        </p>
+                        <CardHeading as="h3">{t.else}</CardHeading>
+                        <p className="body ng-soft">{t.elseText}</p>
                         <div>
                             <Button icon="plus" href="/sources/add">
-                                Add a source
+                                {t.addSource}
                             </Button>
                         </div>
                     </div>

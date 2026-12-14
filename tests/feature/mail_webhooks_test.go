@@ -147,7 +147,7 @@ func TestAHardBounceFromEachProviderStopsMailToTheAddress(t *testing.T) {
 				}
 			}
 			// What lets a person back in, and the admins' alerts, always go.
-			for _, mailable := range []string{"auth.ResetPasswordEmail", "auth.VerificationEmail", "accounts.EmailChangeLink", "monitoring.Alert"} {
+			for _, mailable := range []string{"accounts.ResetPasswordEmail", "accounts.VerificationEmail", "accounts.EmailChangeLink", "monitoring.Alert"} {
 				if reason := bounces.Hold(ctx, email(mailable, "ana@example.com")); reason != "" {
 					t.Errorf("%s to an address that bounced is held: %s", mailable, reason)
 				}
@@ -189,7 +189,7 @@ func TestAComplaintFromEachProviderStopsTheDigestAndInvitesOnly(t *testing.T) {
 			}
 			for mailable, held := range map[string]bool{
 				"digest.Email": true, "social.InviteEmail": true,
-				"auth.ResetPasswordEmail": false, "notices.Email": false, "auth.VerificationEmail": false,
+				"accounts.ResetPasswordEmail": false, "notices.Email": false, "accounts.VerificationEmail": false,
 			} {
 				if got := bounces.Hold(ctx, email(mailable, "ana@example.com")) != ""; got != held {
 					t.Errorf("%s after a complaint: held %v, want %v", mailable, got, held)

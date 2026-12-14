@@ -260,3 +260,22 @@ func When(now, at time.Time, loc *time.Location) string {
 		return fmt.Sprintf("%d %s at %s", day.Day, day.Month, clock)
 	}
 }
+
+var germanWeekdays = [...]string{"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"}
+
+// WhenDE is When in German: "morgen um 07:00", "Freitag um 07:00",
+// "12.3. um 07:00".
+func WhenDE(now, at time.Time, loc *time.Location) string {
+	today, day := DayOf(now, loc), DayOf(at, loc)
+	clock := at.In(loc).Format("15:04")
+	switch {
+	case day == today:
+		return "heute um " + clock
+	case day == today.AddDays(1):
+		return "morgen um " + clock
+	case !day.After(today.AddDays(6)):
+		return germanWeekdays[day.Weekday()] + " um " + clock
+	default:
+		return fmt.Sprintf("%d.%d. um %s", day.Day, int(day.Month), clock)
+	}
+}

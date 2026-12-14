@@ -15,6 +15,7 @@ import (
 
 	"app/internal/domain"
 	"app/internal/store"
+	"app/legal"
 	"app/models"
 	"app/social"
 )
@@ -48,7 +49,7 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	inertia.Flash(r, "toast", "Blocked. You won't see each other on NewsGeister; unblock in Settings.")
+	inertia.Flash(r, "toast", legal.Pick(r, "Blocked. You won't see each other on NewsGeister; unblock in Settings.", "Blockiert. Ihr seht euch auf NewsGeister nicht mehr; aufheben kannst du das in den Einstellungen."))
 	// Their page is gone for you now: blocking from it lands on Friends.
 	if referer, err := url.Parse(r.Referer()); err == nil && referer.Path == "/@"+domain.NormalizeHandle(form.Handle)+"/recommends" {
 		return web.RedirectRoute("friends")
@@ -73,7 +74,7 @@ func Destroy(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	inertia.Flash(r, "toast", "Unblocked.")
+	inertia.Flash(r, "toast", legal.Pick(r, "Unblocked.", "Blockierung aufgehoben."))
 
 	return web.Back()
 }

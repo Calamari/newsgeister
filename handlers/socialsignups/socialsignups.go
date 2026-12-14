@@ -16,6 +16,7 @@ import (
 	"app/accounts"
 	"app/handlers/sociallogin"
 	"app/internal/domain"
+	"app/legal"
 	"app/models"
 	"app/social"
 )
@@ -59,11 +60,11 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	} else if !open {
 		r.Session().Forget(sociallogin.PendingKey)
-		message := "Sign-ups are closed right now."
+		message := legal.Pick(r, "Sign-ups are closed right now.", "Registrierungen sind gerade geschlossen.")
 		if social.HoldsInvite(r) {
 			// The invite that let them in was used meanwhile.
 			r.Session().Forget(social.InviteKey)
-			message = social.ErrInviteUsed.Error()
+			message = legal.Translate(r, social.ErrInviteUsed.Error())
 		}
 		inertia.Flash(r, "toast", message)
 
@@ -91,7 +92,7 @@ func Store(r *web.Request) *web.Response {
 	})
 	if errors.Is(err, social.ErrInviteUsed) {
 		r.Session().Forget(sociallogin.PendingKey)
-		inertia.Flash(r, "toast", err.Error())
+		inertia.Flash(r, "toast", legal.Translate(r, err.Error()))
 		return web.RedirectRoute("login")
 	}
 	if err != nil {
@@ -106,7 +107,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "Welcome, @"+user.Handle+". Add a few sources to start your stream.")
+	inertia.Flash(r, "toast", legal.Pick(r, "Welcome, @"+user.Handle+". Add a few sources to start your stream.", "Willkommen, @"+user.Handle+". Füg ein paar Quellen hinzu, damit dein Stream startet."))
 
 	return web.RedirectRoute("sources.index")
 }

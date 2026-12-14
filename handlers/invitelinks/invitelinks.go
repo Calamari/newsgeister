@@ -17,6 +17,7 @@ import (
 	"app/internal/domain"
 	"app/internal/policy"
 	"app/internal/store"
+	"app/legal"
 	"app/models"
 	"app/services"
 	"app/social"
@@ -74,7 +75,7 @@ func Destroy(r *web.Request) *web.Response {
 	if !revoked {
 		return web.Abort(http.StatusNotFound)
 	}
-	inertia.Flash(r, "toast", "Link taken back. It no longer works.")
+	inertia.Flash(r, "toast", legal.Pick(r, "Link taken back. It no longer works.", "Link zurückgenommen. Er funktioniert nicht mehr."))
 
 	return web.Back()
 }

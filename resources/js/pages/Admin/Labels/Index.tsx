@@ -6,6 +6,59 @@ import { AdminShell } from '../../../components/AdminShell';
 import { CardHeading, Lines } from '../../../components/Layout';
 import { Notice } from '../../../components/Notice';
 import { labelText } from '../../../components/StreamTile';
+import { useTexts } from '../../../lib/i18n';
+
+const texts = {
+    en: {
+        label: 'Label',
+        people: 'People',
+        rules: 'Rules',
+        stories: 'Stories, 30 days',
+        status: 'Status',
+        actions: 'Actions',
+        title: 'Labels',
+        subtitle: (active: number, max: number, labeller: string) =>
+            `${active} of at most ${max} labels active · ${labeller ? `labelled by ${labeller}` : 'no labeller: without an Anthropic key no story gets labels'}`,
+        global: 'Global labels',
+        note: 'People counts how many people’s rules asked for a label; who they are is not shown anywhere. A label that is off is asked of no new story, and rules naming it match only the stories labelled before.',
+        merged: (into: string) => `Merged into ${into}`,
+        off: 'Off',
+        checking: (done: number, total: number) => `Checking the last 7 days: ${done} of ${total}`,
+        onRubric: 'On · rubric',
+        on: 'On',
+        confirmMerge: (label: string, into: string) => `Merge ${label} into ${into}? Rules and stories move to it.`,
+        turnOff: 'Turn off',
+        turnOn: 'Turn on',
+        mergeInto: 'Merge into',
+        merge: 'Merge',
+    },
+    de: {
+        label: 'Label',
+        people: 'Personen',
+        rules: 'Regeln',
+        stories: 'Artikel, 30 Tage',
+        status: 'Status',
+        actions: 'Aktionen',
+        title: 'Labels',
+        subtitle: (active: number, max: number, labeller: string) =>
+            `${active} von höchstens ${max} Labels aktiv · ${labeller ? `gelabelt von ${labeller}` : 'kein Labeller: Ohne Anthropic-Schlüssel bekommt kein Artikel Labels'}`,
+        global: 'Globale Labels',
+        note: 'Personen zählt, wie viele Menschen ein Label in ihren Regeln verlangt haben; wer sie sind, wird nirgends gezeigt. Ein ausgeschaltetes Label wird bei keinem neuen Artikel abgefragt, und Regeln damit treffen nur Artikel, die vorher gelabelt wurden.',
+        merged: (into: string) => `Zusammengeführt mit ${into}`,
+        off: 'Aus',
+        checking: (done: number, total: number) => `Prüft die letzten 7 Tage: ${done} von ${total}`,
+        onRubric: 'An · Rubrik',
+        on: 'An',
+        confirmMerge: (label: string, into: string) =>
+            `${label} mit ${into} zusammenführen? Regeln und Artikel wandern dorthin.`,
+        turnOff: 'Ausschalten',
+        turnOn: 'Einschalten',
+        mergeInto: 'Zusammenführen mit',
+        merge: 'Zusammenführen',
+    },
+};
+
+type Texts = (typeof texts)['en'];
 
 interface Label {
     id: number;
@@ -31,28 +84,25 @@ interface Props {
     maxActive: number;
 }
 
-const columns = [
-    { key: 'label', label: 'Label', width: 36 },
-    { key: 'people', label: 'People', align: 'right' as const },
-    { key: 'rules', label: 'Rules', align: 'right' as const },
-    { key: 'stories', label: 'Stories, 30 days', align: 'right' as const },
-    { key: 'status', label: 'Status' },
-    { key: 'actions', label: 'Actions', width: 26 },
-];
-
 export default function Index({ labels, labeller, maxActive }: Props) {
+    const t = useTexts(texts);
+    const columns = [
+        { key: 'label', label: t.label, width: 36 },
+        { key: 'people', label: t.people, align: 'right' as const },
+        { key: 'rules', label: t.rules, align: 'right' as const },
+        { key: 'stories', label: t.stories, align: 'right' as const },
+        { key: 'status', label: t.status },
+        { key: 'actions', label: t.actions, width: 26 },
+    ];
     const { errors } = usePage<{ errors: Record<string, string> }>().props;
     const active = labels.filter((l) => l.active);
 
     return (
-        <AdminShell title="Labels">
-            <PageHeader
-                title="Labels"
-                subtitle={`${active.length} of at most ${maxActive} labels active · ${labeller ? `labelled by ${labeller}` : 'no labeller: without an Anthropic key no story gets labels'}`}
-            />
+        <AdminShell title={t.title}>
+            <PageHeader title={t.title} subtitle={t.subtitle(active.length, maxActive, labeller)} />
             {(errors.active || errors.into) && <Notice status="warn">{errors.active || errors.into}</Notice>}
             <Card>
-                <CardHeading>Global labels</CardHeading>
+                <CardHeading>{t.global}</CardHeading>
                 <DataTable
                     columns={columns}
                     minWidth={820}
@@ -66,43 +116,38 @@ export default function Index({ labels, labeller, maxActive }: Props) {
                         people: l.people,
                         rules: l.rules,
                         stories: l.stories,
-                        status: status(l),
+                        status: status(l, t),
                         actions: <Actions label={l} others={active.filter((o) => o.id !== l.id)} />,
                     }))}
                 />
-                <p className="meta ng-muted">
-                    People counts how many people's rules asked for a label; who they are is not shown anywhere. A label
-                    that is off is asked of no new story, and rules naming it match only the stories labelled before.
-                </p>
+                <p className="meta ng-muted">{t.note}</p>
             </Card>
         </AdminShell>
     );
 }
 
-function status(l: Label): string {
+function status(l: Label, t: Texts): string {
     if (l.mergedInto) {
-        return `Merged into ${labelText(l.mergedInto)}`;
+        return t.merged(labelText(l.mergedInto));
     }
     if (!l.active) {
-        return 'Off';
+        return t.off;
     }
     if (l.backfilling) {
-        return `Checking the last 7 days: ${l.backfillDone} of ${l.backfillTotal}`;
+        return t.checking(l.backfillDone, l.backfillTotal);
     }
-    return l.rubric ? 'On · rubric' : 'On';
+    return l.rubric ? t.onRubric : t.on;
 }
 
 function Actions({ label, others }: { label: Label; others: Label[] }) {
+    const t = useTexts(texts);
     const [into, setInto] = useState(others[0]?.key ?? '');
     if (label.mergedInto) {
         return null;
     }
     const toggle = () => router.patch(`/admin/labels/${label.id}`, { active: !label.active }, { preserveScroll: true });
     const merge = () => {
-        if (
-            into &&
-            window.confirm(`Merge ${labelText(label.key)} into ${labelText(into)}? Rules and stories move to it.`)
-        ) {
+        if (into && window.confirm(t.confirmMerge(labelText(label.key), labelText(into)))) {
             router.post(`/admin/labels/${label.id}/merges`, { into }, { preserveScroll: true });
         }
     };
@@ -110,18 +155,18 @@ function Actions({ label, others }: { label: Label; others: Label[] }) {
     return (
         <div className="app-stack app-stack--tight">
             <Button size="sm" onClick={toggle}>
-                {label.active ? 'Turn off' : 'Turn on'}
+                {label.active ? t.turnOff : t.turnOn}
             </Button>
             {!label.rubric && others.length > 0 && (
                 <div className="app-searchrow">
                     <SelectField
-                        label="Merge into"
+                        label={t.mergeInto}
                         value={into}
                         onChange={(e) => setInto(e.target.value)}
                         options={others.map((o) => ({ value: o.key, label: labelText(o.key) }))}
                     />
                     <Button size="sm" onClick={merge}>
-                        Merge
+                        {t.merge}
                     </Button>
                 </div>
             )}

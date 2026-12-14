@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"go.laravel.com/auth"
 	"go.laravel.com/auth/social"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
@@ -33,7 +32,7 @@ func TestPeopleSignUpWithAHandleAndVerifyTheirEmail(t *testing.T) {
 	client.AssertDatabaseHas("users", db.Values{"handle": "night_owl", "email": "owl@example.com", "email_verified_at": nil})
 	client.Get("/email/verify").AssertOK().AssertInertia("Auth/VerifyEmail").AssertProp("email", "owl@example.com")
 
-	sent := emails.Queued[auth.VerificationEmail]()
+	sent := emails.Queued[accounts.VerificationEmail]()
 	if len(sent) != 1 || sent[0].Queue != accounts.MailQueue {
 		t.Fatalf("queued %d verification emails (%+v), want one on the mail queue", len(sent), sent)
 	}
@@ -56,7 +55,7 @@ func TestTheLinkInAnotherBrowserAsksToSignInFirst(t *testing.T) {
 	emails := mailtest.New(client)
 
 	client.Post("/register", signUp("night_owl", "owl@example.com")).AssertRedirect("/email/verify")
-	link, _ := url.Parse(emails.Queued[auth.VerificationEmail]()[0].Mailable.URL)
+	link, _ := url.Parse(emails.Queued[accounts.VerificationEmail]()[0].Mailable.URL)
 
 	// Whoever opens the link elsewhere may not be who signed up: the email
 	// is verified only once they sign in.
@@ -75,7 +74,7 @@ func TestALinkVerifiesOnlyItsOwnAccount(t *testing.T) {
 	emails := mailtest.New(client)
 
 	client.Post("/register", signUp("night_owl", "owl@example.com")).AssertRedirect("/email/verify")
-	owl, _ := url.Parse(emails.Queued[auth.VerificationEmail]()[0].Mailable.URL)
+	owl, _ := url.Parse(emails.Queued[accounts.VerificationEmail]()[0].Mailable.URL)
 	other := client.NewBrowser()
 	other.Post("/register", signUp("lark", "lark@example.com")).AssertRedirect("/email/verify")
 
@@ -95,7 +94,7 @@ func TestTheLinkOfAnAccountBeingDeletedVerifiesNothing(t *testing.T) {
 	emails := mailtest.New(client)
 
 	client.Post("/register", signUp("night_owl", "owl@example.com")).AssertRedirect("/email/verify")
-	link, _ := url.Parse(emails.Queued[auth.VerificationEmail]()[0].Mailable.URL)
+	link, _ := url.Parse(emails.Queued[accounts.VerificationEmail]()[0].Mailable.URL)
 	exec(t, client.Context(), `update users set deletion_requested_at = now() where handle = 'night_owl'`)
 
 	client.Get(link.RequestURI()).AssertRedirect("/email/verify").
@@ -108,7 +107,7 @@ func TestASignUpWithATakenEmailVerifiesNothingSignedOut(t *testing.T) {
 	emails := mailtest.New(client)
 
 	client.Post("/register", signUp("night_owl", "owl@example.com")).AssertRedirect("/email/verify")
-	link, _ := url.Parse(emails.Queued[auth.VerificationEmail]()[0].Mailable.URL)
+	link, _ := url.Parse(emails.Queued[accounts.VerificationEmail]()[0].Mailable.URL)
 
 	// This session's sign-up created nothing, so it proves nothing.
 	other := client.NewBrowser()
@@ -122,7 +121,7 @@ func TestABrokenVerificationLinkVerifiesNothing(t *testing.T) {
 	emails := mailtest.New(client)
 
 	client.Post("/register", signUp("night_owl", "owl@example.com")).AssertRedirect("/email/verify")
-	link, _ := url.Parse(emails.Queued[auth.VerificationEmail]()[0].Mailable.URL)
+	link, _ := url.Parse(emails.Queued[accounts.VerificationEmail]()[0].Mailable.URL)
 	query := link.Query()
 	query.Set("signature", strings.Repeat("0", len(query.Get("signature"))))
 	link.RawQuery = query.Encode()
@@ -144,7 +143,7 @@ func TestSigningUpWithATakenEmailGivesNothingAway(t *testing.T) {
 
 	client.AssertDatabaseCount("users", 1)
 	client.AssertDatabaseMissing("users", db.Values{"handle": "kim_again"})
-	if sent := emails.Queued[auth.VerificationEmail](); len(sent) != 0 {
+	if sent := emails.Queued[accounts.VerificationEmail](); len(sent) != 0 {
 		t.Errorf("queued %d verification emails for a taken address", len(sent))
 	}
 	notes := emails.Queued[accounts.AddressInUse]()
@@ -266,7 +265,7 @@ func TestPeopleResetTheirPassword(t *testing.T) {
 	client.Post("/forgot-password", url.Values{"email": {user.Email}}).AssertRedirect("/")
 	client.Post("/forgot-password", url.Values{"email": {"nobody@example.com"}}).AssertRedirect("/")
 
-	sent := emails.Queued[auth.ResetPasswordEmail]()
+	sent := emails.Queued[accounts.ResetPasswordEmail]()
 	if len(sent) != 1 || sent[0].Queue != accounts.MailQueue {
 		t.Fatalf("queued %d reset emails (%+v), want one on the mail queue", len(sent), sent)
 	}

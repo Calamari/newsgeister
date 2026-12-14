@@ -2,6 +2,7 @@ import { Logo } from '@ds';
 import { Head, Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
+import { useTexts } from '../lib/i18n';
 import { Footer } from './Footer';
 import { Notice } from './Notice';
 import { usePhoneNav } from './PhoneNav';
@@ -12,17 +13,52 @@ interface Props {
     children?: ReactNode;
 }
 
+const texts = {
+    en: {
+        areas: {
+            '/admin': 'Overview',
+            '/admin/sources': 'Sources',
+            '/admin/eval': 'Eval',
+            '/admin/eval/runs': 'Runs',
+            '/admin/labels': 'Labels',
+            '/admin/costs': 'Costs',
+            '/admin/reports': 'Reports',
+            '/admin/people': 'People',
+            '/admin/jobs': 'Jobs',
+        } as Record<string, string>,
+        nav: 'Admin areas',
+        admin: 'Admin',
+        menu: 'Menu',
+    },
+    de: {
+        areas: {
+            '/admin': 'Übersicht',
+            '/admin/sources': 'Quellen',
+            '/admin/eval': 'Eval',
+            '/admin/eval/runs': 'Läufe',
+            '/admin/labels': 'Labels',
+            '/admin/costs': 'Kosten',
+            '/admin/reports': 'Meldungen',
+            '/admin/people': 'Personen',
+            '/admin/jobs': 'Jobs',
+        } as Record<string, string>,
+        nav: 'Admin-Bereiche',
+        admin: 'Admin',
+        menu: 'Menü',
+    },
+};
+
 const areas = [
-    { href: '/admin', label: 'Overview' },
-    { href: '/admin/sources', label: 'Sources' },
-    { href: '/admin/eval', label: 'Eval' },
-    { href: '/admin/eval/runs', label: 'Runs' },
-    { href: '/admin/labels', label: 'Labels' },
-    { href: '/admin/costs', label: 'Costs' },
-    { href: '/admin/reports', label: 'Reports' },
-    { href: '/admin/people', label: 'People' },
-    { href: '/admin/jobs', label: 'Jobs' },
-];
+    '/admin',
+    '/admin/sources',
+    '/admin/eval',
+    '/admin/eval/runs',
+    '/admin/labels',
+    '/admin/costs',
+    '/admin/reports',
+    '/admin/people',
+    '/admin/jobs',
+].map((href) => ({ href }));
 
 /** The area of the admin a URL belongs to: the longest matching prefix (Overview only for /admin itself). */
 function activeArea(url: string): string {
@@ -41,12 +77,13 @@ function activeArea(url: string): string {
  */
 export function AdminShell({ title, children }: Props) {
     const { url, flash } = usePage();
+    const t = useTexts(texts);
     const active = activeArea(url);
-    const phone = usePhoneNav();
+    const phone = usePhoneNav(t.menu);
 
     return (
         <div className="ng-shell">
-            <Head title={`${title} · Admin`} />
+            <Head title={`${title} · ${t.admin}`} />
             <div className="ng-shell__inner">
                 <header className="ng-shell__header">
                     <Link className="ng-shell__home" href="/admin">
@@ -55,7 +92,7 @@ export function AdminShell({ title, children }: Props) {
                     {phone.panel({
                         layout: 'row',
                         children: (
-                            <nav className="app-adminnav nav" aria-label="Admin areas">
+                            <nav className="app-adminnav nav" aria-label={t.nav}>
                                 {areas.map((area) => (
                                     <Link
                                         key={area.href}
@@ -63,7 +100,7 @@ export function AdminShell({ title, children }: Props) {
                                         href={area.href}
                                         aria-current={area.href === active ? 'page' : undefined}
                                     >
-                                        {area.label}
+                                        {t.areas[area.href]}
                                     </Link>
                                 ))}
                             </nav>
@@ -71,7 +108,7 @@ export function AdminShell({ title, children }: Props) {
                     })}
                     <div className="ng-shell__user table">
                         {phone.button}
-                        <span className="ng-shell__vis">Admin</span>
+                        <span className="ng-shell__vis">{t.admin}</span>
                     </div>
                 </header>
                 <div className="ng-shell__body">

@@ -6,6 +6,7 @@
 package digestoffers
 
 import (
+	"context"
 	"strings"
 
 	"go.laravel.com/inertia"
@@ -15,6 +16,7 @@ import (
 
 	"app/digest"
 	core "app/internal/digest"
+	"app/legal"
 	"app/models"
 )
 
@@ -48,8 +50,8 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if on && answered.Saved {
-		inertia.Flash(r, "toast", turnedOn(answered))
-		inertia.Flash(r, "toastLink", map[string]string{"href": "/settings#digest", "label": "Change it in Settings"})
+		inertia.Flash(r, "toast", turnedOn(r, answered))
+		inertia.Flash(r, "toastLink", map[string]string{"href": "/settings#digest", "label": legal.Pick(r, "Change it in Settings", "In den Einstellungen ändern")})
 	}
 
 	return web.RedirectRoute("home")
@@ -57,11 +59,14 @@ func Store(r *web.Request) *web.Response {
 
 // turnedOn is the toast after Turn on: the time and the timezone, and that
 // it is UTC because the browser didn't say.
-func turnedOn(a digest.Answered) string {
+func turnedOn(ctx context.Context, a digest.Answered) string {
 	at := core.ClockOf(a.Minute)
 	if a.Guessed {
-		return "The Digest is on, at " + at + " UTC: your browser didn't tell us your timezone."
+		return legal.Pick(ctx, "The Digest is on, at "+at+" UTC: your browser didn't tell us your timezone.",
+			"Der Digest ist an, um "+at+" Uhr UTC: Dein Browser hat uns deine Zeitzone nicht verraten.")
 	}
+	zone := strings.ReplaceAll(a.Timezone, "_", " ")
 
-	return "The Digest is on, at " + at + " " + strings.ReplaceAll(a.Timezone, "_", " ") + " time."
+	return legal.Pick(ctx, "The Digest is on, at "+at+" "+zone+" time.",
+		"Der Digest ist an, um "+at+" Uhr ("+zone+").")
 }

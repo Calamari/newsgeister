@@ -40,6 +40,7 @@ import type { ReactNode } from 'react';
 import { AccountDeletion, DataExport } from '../../components/AccountData';
 import { AdminShell } from '../../components/AdminShell';
 import { AdminTile, AdminTiles } from '../../components/AdminTile';
+import { AgentComposer, ProposalChoice } from '../../components/AgentChat';
 import { BulkBar, RowCheck } from '../../components/BulkActions';
 import { UpgradeChoice } from '../../components/Billing';
 import { PlanBox } from '../../components/PlanBox';
@@ -62,6 +63,7 @@ import { PublicStoryBody, RecommendationCard } from '../../components/Recommenda
 import { RecommendDialog } from '../../components/RecommendDialog';
 import { ReloadButton } from '../../components/ReloadButton';
 import { ReportDialog } from '../../components/ReportDialog';
+import { SignalComparison } from '../../components/SignalComparison';
 import { TextArea } from '../../components/TextArea';
 import { TextInput } from '../../components/TextInput';
 import { Notice, NoticeBox } from '../../components/Notice';
@@ -437,6 +439,35 @@ function sampleBilling(
                   },
         ...view,
     };
+}
+
+function ComposerSample() {
+    const [text, setText] = useState('');
+
+    return (
+        <AgentComposer
+            label="Message to your agent"
+            value={text}
+            onChange={setText}
+            onSubmit={() => setText('')}
+            placeholder="Ask for a rule…"
+            quickReplies={['Less hype', 'More from Tech Weekly']}
+        />
+    );
+}
+
+function ProposalSample() {
+    const [applied, setApplied] = useState(false);
+
+    return (
+        <ProposalChoice
+            title="Lower the hype limit for Tech Weekly"
+            description="Stories above hype 60 from this source stay out of your stream."
+            effect="Would have hidden 4 of 31 stories this week."
+            applied={applied}
+            onApply={() => setApplied(!applied)}
+        />
+    );
 }
 
 function DigestSample() {
@@ -1272,6 +1303,21 @@ export default function Components() {
                         <StorySignals signals={{ facts: 82, hype: 19, ai: 7, aiUnsure: false }} />
                         <StorySignals signals={{ facts: 64, hype: null, ai: 91, aiUnsure: true }} />
                         <StorySignals signals={{ facts: null, hype: null, ai: null, aiUnsure: false }} />
+                    </Sample>
+                    <Sample name="SignalComparison" column>
+                        <SignalComparison
+                            rows={[
+                                { signal: 'facts', value: 71, reference: 58 },
+                                { signal: 'hype', value: 22, reference: 41 },
+                                { signal: 'ai', value: 9, reference: 17 },
+                            ]}
+                        />
+                    </Sample>
+                    <Sample name="ProposalChoice (AgentChat)" column>
+                        <ProposalSample />
+                    </Sample>
+                    <Sample name="AgentComposer (AgentChat)" column>
+                        <ComposerSample />
                     </Sample>
                     <Sample
                         name="StoryCover: our copy of the picture, the generated cover, a picture that fails"

@@ -237,6 +237,8 @@ jobs:
             - run: npm ci --no-audit --no-fund
             - name: Type check
               run: npm run types:check
+            - name: Untranslated texts
+              run: npm run i18n:check
             - name: Lint and format
               run: npm run check
             - name: Build

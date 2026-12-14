@@ -73,7 +73,7 @@ func Store(r *web.Request) *web.Response {
 	if err := mail.To(user).OnQueue("mail").Queue(r, confirmEmail(legal.Lang(r), link)); err != nil {
 		return web.Fail(err)
 	}
-	inertia.Flash(r, "toast", "We've sent a link to your email address. Open it within an hour to delete your account.")
+	inertia.Flash(r, "toast", legal.Pick(r, "We've sent a link to your email address. Open it within an hour to delete your account.", "Wir haben einen Link an deine E-Mail-Adresse geschickt. Öffne ihn innerhalb einer Stunde, um dein Konto zu löschen."))
 
 	return web.RedirectRoute("settings.show")
 }

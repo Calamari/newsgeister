@@ -2,10 +2,108 @@ import { Button, Card, Chip, DataTable, PageHeader, SegmentedControl, StatTile, 
 import { Form, router } from '@inertiajs/react';
 
 import { AdminShell } from '../../../components/AdminShell';
-import { formatDay } from '../../../components/Billing';
+import { useBillingFormat } from '../../../components/Billing';
 import { Lines, Row } from '../../../components/Layout';
 import { Notice } from '../../../components/Notice';
 import { TextLink } from '../../../components/TextLink';
+import { useFormat } from '../../../lib/format';
+import { useTexts } from '../../../lib/i18n';
+
+const texts = {
+    en: {
+        person: 'Person',
+        plan: 'Plan',
+        subscription: 'Subscription',
+        paidUntil: 'Paid until',
+        mollie: 'Mollie',
+        since: (day: string) => `since ${day}`,
+        bounces: 'Address bounces',
+        clearBounce: 'Clear bounce',
+        paid: 'Paid',
+        free: 'Free',
+        setOnServer: 'set on the server',
+        until: (day: string) => ` until ${day}`,
+        yearly: 'yearly',
+        monthly: 'monthly',
+        paymentFailed: (day: string) => ` · payment failed ${day}`,
+        duplicates: (n: number) => ` · ${n} duplicate${n > 1 ? 's' : ''} refunded`,
+        refundFailed: ' · a refund failed, tried again',
+        chargedBack: (from: string, to: string) => `charged back: ${from} – ${to}`,
+        noneServer: 'none (set on the server)',
+        none: 'none',
+        title: 'People',
+        subtitle: 'Plans and Mollie subscriptions',
+        noMollie: 'Mollie is not set up, so nobody can subscribe. Plans set with users:plan still work.',
+        paidNote: 'people on the paid plan',
+        allNote: 'all accounts',
+        paidIn: (year: number) => `Paid in ${year}`,
+        fromReceipts: 'from the receipts, after refunds',
+        abroad: (year: number) => `To other EU countries in ${year}`,
+        threshold: 'of the €10,000 EU threshold (small business rule)',
+        vatCharged: 'VAT of their country charged',
+        unknown: (year: number) => `Country unknown in ${year}`,
+        atMost: (amount: string) => `so at most ${amount} to other EU countries`,
+        refunds: (n: number) =>
+            `${n} refund${n > 1 ? 's' : ''} didn’t go through and ${n > 1 ? 'are' : 'is'} tried again by the hourly check: `,
+        refund: (closed: boolean, kind: string, since: string) =>
+            ` (${closed ? 'closed account' : kind}, since ${since})`,
+        everyone: 'Everyone',
+        paidOnly: 'Paid only',
+        handle: 'Handle starts with',
+        handlePlaceholder: 'Handle starts with…',
+        search: 'Search',
+        nobody: 'Nobody here.',
+        newest: 'Newest',
+        older: 'Older',
+    },
+    de: {
+        person: 'Person',
+        plan: 'Tarif',
+        subscription: 'Abo',
+        paidUntil: 'Bezahlt bis',
+        mollie: 'Mollie',
+        since: (day: string) => `seit ${day}`,
+        bounces: 'Adresse unzustellbar',
+        clearBounce: 'Unzustellbarkeit aufheben',
+        paid: 'Paid',
+        free: 'Free',
+        setOnServer: 'auf dem Server gesetzt',
+        until: (day: string) => ` bis ${day}`,
+        yearly: 'jährlich',
+        monthly: 'monatlich',
+        paymentFailed: (day: string) => ` · Zahlung fehlgeschlagen am ${day}`,
+        duplicates: (n: number) => ` · ${n} ${n > 1 ? 'Doppelzahlungen' : 'Doppelzahlung'} erstattet`,
+        refundFailed: ' · eine Erstattung ist fehlgeschlagen, wird erneut versucht',
+        chargedBack: (from: string, to: string) => `zurückgebucht: ${from} – ${to}`,
+        noneServer: 'keins (auf dem Server gesetzt)',
+        none: 'keins',
+        title: 'Personen',
+        subtitle: 'Tarife und Mollie-Abos',
+        noMollie:
+            'Mollie ist nicht eingerichtet, deshalb kann niemand ein Abo abschließen. Mit users:plan gesetzte Tarife funktionieren weiter.',
+        paidNote: 'Menschen im bezahlten Tarif',
+        allNote: 'alle Konten',
+        paidIn: (year: number) => `Bezahlt ${year}`,
+        fromReceipts: 'laut Quittungen, nach Erstattungen',
+        abroad: (year: number) => `In andere EU-Länder ${year}`,
+        threshold: 'der EU-Schwelle von 10.000 € (Kleinunternehmerregelung)',
+        vatCharged: 'USt. ihres Landes berechnet',
+        unknown: (year: number) => `Land unbekannt ${year}`,
+        atMost: (amount: string) => `also höchstens ${amount} in andere EU-Länder`,
+        refunds: (n: number) =>
+            `${n} ${n > 1 ? 'Erstattungen sind' : 'Erstattung ist'} nicht durchgegangen und ${n > 1 ? 'werden' : 'wird'} von der stündlichen Prüfung erneut versucht: `,
+        refund: (closed: boolean, kind: string, since: string) =>
+            ` (${closed ? 'geschlossenes Konto' : kind}, seit ${since})`,
+        everyone: 'Alle',
+        paidOnly: 'Nur Paid',
+        handle: 'Handle beginnt mit',
+        handlePlaceholder: 'Handle beginnt mit…',
+        search: 'Suchen',
+        nobody: 'Hier ist niemand.',
+        newest: 'Neueste',
+        older: 'Ältere',
+    },
+};
 
 interface Person {
     id: number;
@@ -78,17 +176,6 @@ interface Props {
     failedRefunds: FailedRefund[];
 }
 
-const euros = (cents: number) =>
-    new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'EUR' }).format(cents / 100);
-
-const columns = [
-    { key: 'person', label: 'Person' },
-    { key: 'plan', label: 'Plan' },
-    { key: 'subscription', label: 'Subscription' },
-    { key: 'period', label: 'Paid until' },
-    { key: 'mollie', label: 'Mollie' },
-];
-
 /**
  * Who is on which plan: the plan the app uses, the Mollie subscription
  * behind it, the end of the period paid for and a link to the customer in
@@ -97,6 +184,17 @@ const columns = [
  * bounce cleared here, once they say it works again.
  */
 export default function Index({ people, after, next, handle, paid, billing, counts, years, failedRefunds }: Props) {
+    const t = useTexts(texts);
+    const format = useFormat();
+    const { euros } = format;
+    const { formatDay } = useBillingFormat();
+    const columns = [
+        { key: 'person', label: t.person },
+        { key: 'plan', label: t.plan },
+        { key: 'subscription', label: t.subscription },
+        { key: 'period', label: t.paidUntil },
+        { key: 'mollie', label: t.mollie },
+    ];
     const query = (change: Record<string, string | number | boolean>) => {
         const params: Record<string, string | number> = {};
         const merged = { handle, paid, after: 0, ...change };
@@ -116,12 +214,12 @@ export default function Index({ people, after, next, handle, paid, billing, coun
         person: (
             <Lines>
                 <span>@{p.handle}</span>
-                <span className="meta ng-muted">since {formatDay(p.createdAt)}</span>
+                <span className="meta ng-muted">{t.since(formatDay(p.createdAt))}</span>
                 {p.bounces && (
                     <span className="app-buttons">
-                        <StatusBadge status="warn">Address bounces</StatusBadge>
+                        <StatusBadge status="warn">{t.bounces}</StatusBadge>
                         <Button size="sm" onClick={() => clearBounce(p)}>
-                            Clear bounce
+                            {t.clearBounce}
                         </Button>
                     </span>
                 )}
@@ -129,11 +227,11 @@ export default function Index({ people, after, next, handle, paid, billing, coun
         ),
         plan: (
             <Lines>
-                <span>{p.plan === 'paid' ? <Chip tone="accent">Paid</Chip> : <Chip>Free</Chip>}</span>
+                <span>{p.plan === 'paid' ? <Chip tone="accent">{t.paid}</Chip> : <Chip>{t.free}</Chip>}</span>
                 {p.planOverride && (
                     <span className="meta ng-muted">
-                        set on the server
-                        {p.planOverrideUntil ? ` until ${formatDay(p.planOverrideUntil)}` : ''}
+                        {t.setOnServer}
+                        {p.planOverrideUntil ? t.until(formatDay(p.planOverrideUntil)) : ''}
                     </span>
                 )}
             </Lines>
@@ -142,19 +240,19 @@ export default function Index({ people, after, next, handle, paid, billing, coun
             <Lines>
                 <span>{p.subscriptionStatus}</span>
                 <span className="meta ng-muted">
-                    {p.interval === 'year' ? 'yearly' : 'monthly'}
-                    {p.pastDueSince ? ` · payment failed ${formatDay(p.pastDueSince)}` : ''}
-                    {p.duplicates > 0 ? ` · ${p.duplicates} duplicate${p.duplicates > 1 ? 's' : ''} refunded` : ''}
-                    {p.refundFailed ? ' · a refund failed, tried again' : ''}
+                    {p.interval === 'year' ? t.yearly : t.monthly}
+                    {p.pastDueSince ? t.paymentFailed(formatDay(p.pastDueSince)) : ''}
+                    {p.duplicates > 0 ? t.duplicates(p.duplicates) : ''}
+                    {p.refundFailed ? t.refundFailed : ''}
                 </span>
                 {p.chargedBack && (
                     <span className="meta ng-muted">
-                        charged back: {formatDay(p.chargedBack.start)} – {formatDay(p.chargedBack.end)}
+                        {t.chargedBack(formatDay(p.chargedBack.start), formatDay(p.chargedBack.end))}
                     </span>
                 )}
             </Lines>
         ) : (
-            <span className="ng-muted">{p.plan === 'paid' ? 'none (set on the server)' : 'none'}</span>
+            <span className="ng-muted">{p.plan === 'paid' ? t.noneServer : t.none}</span>
         ),
         period: p.paidUntil ? formatDay(p.paidUntil) : '–',
         mollie: p.dashboardUrl ? (
@@ -167,44 +265,31 @@ export default function Index({ people, after, next, handle, paid, billing, coun
     }));
 
     return (
-        <AdminShell title="People">
-            <PageHeader title="People" subtitle="Plans and Mollie subscriptions" />
-            {!billing && (
-                <Notice status="warn">
-                    Mollie is not set up, so nobody can subscribe. Plans set with users:plan still work.
-                </Notice>
-            )}
+        <AdminShell title={t.title}>
+            <PageHeader title={t.title} subtitle={t.subtitle} />
+            {!billing && <Notice status="warn">{t.noMollie}</Notice>}
             <Row>
-                <StatTile label="Paid" value={counts.paid.toLocaleString('en')} note="people on the paid plan" />
-                <StatTile label="People" value={counts.all.toLocaleString('en')} note="all accounts" />
+                <StatTile label={t.paid} value={format.number(counts.paid)} note={t.paidNote} />
+                <StatTile label={t.title} value={format.number(counts.all)} note={t.allNote} />
             </Row>
             {years.years.map((y) => (
                 <Row key={y.year}>
+                    <StatTile label={t.paidIn(y.year)} value={euros(y.all.cents)} note={t.fromReceipts} />
                     <StatTile
-                        label={`Paid in ${y.year}`}
-                        value={euros(y.all.cents)}
-                        note="from the receipts, after refunds"
-                    />
-                    <StatTile
-                        label={`To other EU countries in ${y.year}`}
+                        label={t.abroad(y.year)}
                         value={euros(y.abroad.cents)}
-                        note={
-                            years.smallBusiness
-                                ? 'of the €10,000 EU threshold (small business rule)'
-                                : 'VAT of their country charged'
-                        }
+                        note={years.smallBusiness ? t.threshold : t.vatCharged}
                     />
                     <StatTile
-                        label={`Country unknown in ${y.year}`}
+                        label={t.unknown(y.year)}
                         value={euros(y.unknown.cents)}
-                        note={`so at most ${euros(y.atMost.cents)} to other EU countries`}
+                        note={t.atMost(euros(y.atMost.cents))}
                     />
                 </Row>
             ))}
             {failedRefunds.length > 0 && (
                 <Notice status="warn">
-                    {failedRefunds.length} refund{failedRefunds.length > 1 ? 's' : ''} didn’t go through and{' '}
-                    {failedRefunds.length > 1 ? 'are' : 'is'} tried again by the hourly check:{' '}
+                    {t.refunds(failedRefunds.length)}
                     {failedRefunds.map((f, i) => (
                         <span key={f.paymentId}>
                             {i > 0 && ', '}
@@ -214,8 +299,8 @@ export default function Index({ people, after, next, handle, paid, billing, coun
                                 </TextLink>
                             ) : (
                                 f.paymentId
-                            )}{' '}
-                            ({f.closed ? 'closed account' : f.kind}, since {formatDay(f.since)})
+                            )}
+                            {t.refund(f.closed, f.kind, formatDay(f.since))}
                         </span>
                     ))}
                     .
@@ -224,10 +309,10 @@ export default function Index({ people, after, next, handle, paid, billing, coun
             <Card>
                 <div className="app-stack">
                     <SegmentedControl
-                        label="Plan"
+                        label={t.plan}
                         options={[
-                            { value: 'all', label: 'Everyone' },
-                            { value: 'paid', label: 'Paid only' },
+                            { value: 'all', label: t.everyone },
+                            { value: 'paid', label: t.paidOnly },
                         ]}
                         value={paid ? 'paid' : 'all'}
                         onChange={(value) => query({ paid: value === 'paid' })}
@@ -237,13 +322,13 @@ export default function Index({ people, after, next, handle, paid, billing, coun
                         <div className="app-searchrow">
                             <TextField
                                 name="handle"
-                                label="Handle starts with"
+                                label={t.handle}
                                 hideLabel
-                                placeholder="Handle starts with…"
+                                placeholder={t.handlePlaceholder}
                                 defaultValue={handle}
                             />
                             <Button type="submit" icon="search">
-                                Search
+                                {t.search}
                             </Button>
                         </div>
                     </Form>
@@ -253,13 +338,13 @@ export default function Index({ people, after, next, handle, paid, billing, coun
                 {people.length > 0 ? (
                     <DataTable columns={columns} rows={rows} minWidth={760} />
                 ) : (
-                    <p className="app-empty body">Nobody here.</p>
+                    <p className="app-empty body">{t.nobody}</p>
                 )}
             </Card>
             {(after > 0 || next > 0) && (
                 <div className="app-buttons">
-                    {after > 0 && <Button onClick={() => query({ after: 0 })}>Newest</Button>}
-                    {next > 0 && <Button onClick={() => query({ after: next })}>Older</Button>}
+                    {after > 0 && <Button onClick={() => query({ after: 0 })}>{t.newest}</Button>}
+                    {next > 0 && <Button onClick={() => query({ after: next })}>{t.older}</Button>}
                 </div>
             )}
         </AdminShell>

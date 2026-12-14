@@ -17,6 +17,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/internal/store"
+	"app/legal"
 	"app/models"
 	"app/moderation"
 	"app/services"
@@ -103,11 +104,11 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if len(ids) == 0 {
-		inertia.Flash(r, "toast", "Someone handled this report already.")
+		inertia.Flash(r, "toast", legal.Pick(r, "Someone handled this report already.", "Jemand hat diese Meldung schon bearbeitet."))
 	} else if form.Action == "hide" {
-		inertia.Flash(r, "toast", "Hidden. It now shows “Removed by NewsGeister”.")
+		inertia.Flash(r, "toast", legal.Pick(r, "Hidden. It now shows “Removed by NewsGeister”.", "Ausgeblendet. Dort steht jetzt „Von NewsGeister entfernt“."))
 	} else {
-		inertia.Flash(r, "toast", "Report dismissed.")
+		inertia.Flash(r, "toast", legal.Pick(r, "Report dismissed.", "Meldung abgewiesen."))
 	}
 
 	return web.Back()
@@ -184,10 +185,22 @@ func UpdateObjection(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if !done {
-		inertia.Flash(r, "toast", "This objection was decided already.")
+		inertia.Flash(r, "toast", legal.Pick(r, "This objection was decided already.", "Über diesen Widerspruch wurde schon entschieden."))
 	} else {
-		inertia.Flash(r, "toast", "Objection decided: "+form.Outcome+".")
+		inertia.Flash(r, "toast", legal.Pick(r, "Objection decided: "+form.Outcome+".", "Widerspruch entschieden: "+outcomeDE(form.Outcome)+"."))
 	}
 
 	return web.Back()
+}
+
+// outcomeDE is an objection's outcome in German.
+func outcomeDE(outcome string) string {
+	switch outcome {
+	case store.ObjectionUpheld:
+		return "bestätigt"
+	case store.ObjectionReversed:
+		return "aufgehoben"
+	}
+
+	return outcome
 }

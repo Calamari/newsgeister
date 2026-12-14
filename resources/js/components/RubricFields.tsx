@@ -1,8 +1,28 @@
 import { Checkbox, SelectField } from '@ds';
 
+import { useTexts } from '../lib/i18n';
 import { CardHeading } from './Layout';
 import type { RubricForm, Signals } from '../types/eval';
 import { TextInput } from './TextInput';
+
+const texts = {
+    en: {
+        range: (label: string) => `${label}, 1 to 100`,
+        type: 'Type',
+        choose: 'Choose a type',
+        disclosed: 'The article says AI was used to write it',
+        labels: 'Labels',
+        note: 'Note',
+    },
+    de: {
+        range: (label: string) => `${label}, 1 bis 100`,
+        type: 'Typ',
+        choose: 'Typ wählen',
+        disclosed: 'Der Artikel sagt, dass KI beim Schreiben verwendet wurde',
+        labels: 'Labels',
+        note: 'Notiz',
+    },
+};
 
 interface Props {
     rubric: RubricForm;
@@ -19,6 +39,8 @@ interface Props {
  * AI disclosed, the type, a checkbox per label, and a note.
  */
 export function RubricFields({ rubric, values, notes, errors }: Props) {
+    const t = useTexts(texts);
+
     return (
         <div className="app-stack">
             <div className="app-fields">
@@ -26,7 +48,7 @@ export function RubricFields({ rubric, values, notes, errors }: Props) {
                     <TextInput
                         key={score.key}
                         name={score.key}
-                        label={`${score.label}, 1 to 100`}
+                        label={t.range(score.label)}
                         type="number"
                         min={1}
                         max={100}
@@ -38,12 +60,12 @@ export function RubricFields({ rubric, values, notes, errors }: Props) {
                 ))}
                 <SelectField
                     name="type"
-                    label="Type"
+                    label={t.type}
                     required
                     defaultValue={values?.type ?? ''}
                     options={[
-                        { value: '', label: 'Choose a type' },
-                        ...rubric.types.map((t) => ({ value: t.key, label: t.key.replace('_', ' ') })),
+                        { value: '', label: t.choose },
+                        ...rubric.types.map((type) => ({ value: type.key, label: type.key.replace('_', ' ') })),
                     ]}
                 />
             </div>
@@ -51,11 +73,11 @@ export function RubricFields({ rubric, values, notes, errors }: Props) {
             <Checkbox
                 name="ai_disclosed"
                 value="1"
-                label="The article says AI was used to write it"
+                label={t.disclosed}
                 defaultChecked={values?.ai_disclosed ?? false}
             />
             <div>
-                <CardHeading as="h3">Labels</CardHeading>
+                <CardHeading as="h3">{t.labels}</CardHeading>
                 <div className="app-checks">
                     {rubric.labels.map((label) => (
                         <Checkbox
@@ -69,7 +91,7 @@ export function RubricFields({ rubric, values, notes, errors }: Props) {
                     ))}
                 </div>
             </div>
-            <TextInput name="notes" label="Note" defaultValue={notes ?? ''} error={errors.notes} />
+            <TextInput name="notes" label={t.note} defaultValue={notes ?? ''} error={errors.notes} />
         </div>
     );
 }

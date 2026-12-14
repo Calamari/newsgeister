@@ -22,6 +22,7 @@ import (
 	core "app/internal/digest"
 	"app/internal/domain"
 	"app/internal/store"
+	"app/legal"
 	"app/models"
 	"app/privacy"
 	"app/services"
@@ -300,7 +301,7 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "Your settings are saved.")
+	inertia.Flash(r, "toast", legal.Pick(r, "Your settings are saved.", "Deine Einstellungen sind gespeichert."))
 
 	return web.RedirectRoute("settings.show")
 }

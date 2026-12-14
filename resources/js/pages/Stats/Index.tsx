@@ -1,20 +1,13 @@
-import {
-    Button,
-    Card,
-    DailyBars,
-    DataTable,
-    FunnelChart,
-    PageHeader,
-    SegmentedControl,
-    SignalCompare,
-    StatTile,
-} from '@ds';
+import { Button, Card, DataTable, FunnelChart, PageHeader, SegmentedControl, StatTile } from '@ds';
 import { router } from '@inertiajs/react';
 
 import { CardHeading, Row } from '../../components/Layout';
 import { PeriodBars } from '../../components/PeriodBars';
 import type { PeriodBar } from '../../components/PeriodBars';
+import { SignalComparison } from '../../components/SignalComparison';
 import { UserShell } from '../../components/UserShell';
+import { useFormat } from '../../lib/format';
+import { useTexts } from '../../lib/i18n';
 
 interface Totals {
     arrived: number;
@@ -67,40 +60,104 @@ interface Props {
     taught: { more: Lesson[]; less: Lesson[]; rules: string[] };
 }
 
-const periods = [
-    { value: '7d', label: '7 days' },
-    { value: '30d', label: '30 days' },
-    { value: 'all', label: 'All time' },
-];
-
-const columns = [
-    { key: 'name', label: 'Source', width: 34 },
-    { key: 'arrived', label: 'Arrived', align: 'right' as const },
-    { key: 'shown', label: 'Shown', align: 'right' as const },
-    { key: 'read', label: 'Read', align: 'right' as const },
-    { key: 'liked', label: 'Liked', align: 'right' as const },
-    { key: 'disliked', label: 'Disliked', align: 'right' as const },
-];
+const texts = {
+    en: {
+        periods: { '7d': '7 days', '30d': '30 days', all: 'All time' },
+        source: 'Source',
+        arrived: 'Arrived',
+        shown: 'Shown',
+        read: 'Read',
+        liked: 'Liked',
+        disliked: 'Disliked',
+        saved: 'Saved',
+        lesson: (label: string, liked: number, disliked: number) =>
+            `${label}: you ${[liked > 0 ? `liked ${liked}` : '', disliked > 0 ? `disliked ${disliked}` : ''].filter(Boolean).join(', ')}`,
+        title: 'Stats',
+        sources: (n: number, formatted: string) => (n === 1 ? '1 source' : `${formatted} sources`),
+        daysInUtc: 'days in UTC',
+        period: 'Period',
+        from: (sources: string) => `from ${sources}`,
+        passed: (percent: string) => `${percent} passed your filter`,
+        ofShown: (percent: string) => `${percent} of shown`,
+        savedNow: 'saved now',
+        savedPeriod: 'saved in this period, still saved',
+        funnel: 'From arrival to vote',
+        shownToYou: 'Shown to you',
+        opened: 'Opened',
+        voted: 'Voted',
+        perUnit: {
+            day: 'Arrived and read per day',
+            week: 'Arrived and read per week',
+            month: 'Arrived and read per month',
+        },
+        signals: 'Signals of what you read and of all arrivals',
+        noScored: 'No scored story that you read yet in this period.',
+        averages: (scored: string, read: string) =>
+            `Averages over the ${scored} scored stories that arrived and the ${read} of them you read. AI counts only where a language model gave it with enough confidence.`,
+        taught: 'What your votes taught the filter',
+        more: 'Showing you more',
+        moreNone: 'Nothing yet: like stories to see more of what they are about.',
+        less: 'Showing you less',
+        lessNone: 'Nothing yet.',
+        rules: 'Rules you made with the agent',
+        rulesNone: 'None in this period.',
+        labels: 'By the labels of the stories you voted on, from the language model labeller. Your taste also learns from the stories’ content, beyond labels.',
+        review: 'Review with the agent',
+        bySource: 'By source',
+        total: 'Total',
+        noArrivals: 'No story arrived from your sources in this period.',
+        note: 'Each number counts the stories that arrived in the period, one per story even when several sources carry it: how many the stream showed you, you opened, and you liked or disliked (your latest vote). Only you see these.',
+    },
+    de: {
+        periods: { '7d': '7 Tage', '30d': '30 Tage', all: 'Gesamt' },
+        source: 'Quelle',
+        arrived: 'Eingetroffen',
+        shown: 'Gezeigt',
+        read: 'Gelesen',
+        liked: 'Gefällt mir',
+        disliked: 'Gefällt mir nicht',
+        saved: 'Gemerkt',
+        lesson: (label: string, liked: number, disliked: number) =>
+            `${label}: ${[liked > 0 ? `${liked}× gefällt dir` : '', disliked > 0 ? `${disliked}× gefällt dir nicht` : ''].filter(Boolean).join(', ')}`,
+        title: 'Statistik',
+        sources: (n: number, formatted: string) => (n === 1 ? '1 Quelle' : `${formatted} Quellen`),
+        daysInUtc: 'Tage in UTC',
+        period: 'Zeitraum',
+        from: (sources: string) => `aus ${sources}`,
+        passed: (percent: string) => `${percent} haben deinen Filter passiert`,
+        ofShown: (percent: string) => `${percent} der gezeigten`,
+        savedNow: 'jetzt gemerkt',
+        savedPeriod: 'in diesem Zeitraum gemerkt, noch gemerkt',
+        funnel: 'Vom Eintreffen bis zur Bewertung',
+        shownToYou: 'Dir gezeigt',
+        opened: 'Geöffnet',
+        voted: 'Bewertet',
+        perUnit: {
+            day: 'Eingetroffen und gelesen pro Tag',
+            week: 'Eingetroffen und gelesen pro Woche',
+            month: 'Eingetroffen und gelesen pro Monat',
+        },
+        signals: 'Signale dessen, was du liest, und aller eingetroffenen Artikel',
+        noScored: 'In diesem Zeitraum hast du noch keinen bewerteten Artikel gelesen.',
+        averages: (scored: string, read: string) =>
+            `Durchschnitte über die ${scored} bewerteten Artikel, die eingetroffen sind, und die ${read} davon, die du gelesen hast. KI zählt nur, wo ein Sprachmodell den Wert mit genug Sicherheit angegeben hat.`,
+        taught: 'Was deine Bewertungen dem Filter beigebracht haben',
+        more: 'Davon zeigen wir dir mehr',
+        moreNone: 'Noch nichts: Markiere Artikel mit „Gefällt mir“, um mehr von ihren Themen zu sehen.',
+        less: 'Davon zeigen wir dir weniger',
+        lessNone: 'Noch nichts.',
+        rules: 'Regeln, die du mit dem Agenten erstellt hast',
+        rulesNone: 'Keine in diesem Zeitraum.',
+        labels: 'Nach den Labels der Artikel, die du bewertet hast, vom Sprachmodell vergeben. Dein Geschmack lernt auch aus dem Inhalt der Artikel, über die Labels hinaus.',
+        review: 'Mit dem Agenten durchgehen',
+        bySource: 'Nach Quelle',
+        total: 'Gesamt',
+        noArrivals: 'In diesem Zeitraum ist aus deinen Quellen kein Artikel eingetroffen.',
+        note: 'Jede Zahl zählt die Artikel, die im Zeitraum eingetroffen sind, einmal pro Artikel, auch wenn mehrere Quellen ihn bringen: wie viele dir der Stream gezeigt hat, die du geöffnet hast und die dir gefallen oder nicht gefallen haben (deine letzte Bewertung). Nur du siehst diese Zahlen.',
+    },
+};
 
 const percent = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '0%');
-const n = (value: number) => value.toLocaleString('en');
-
-function day(iso: string, withYear: boolean): string {
-    return new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', {
-        day: 'numeric',
-        month: 'long',
-        year: withYear ? 'numeric' : undefined,
-        timeZone: 'UTC',
-    });
-}
-
-function lessonLine(l: Lesson): string {
-    const parts = [l.liked > 0 ? `liked ${l.liked}` : '', l.disliked > 0 ? `disliked ${l.disliked}` : ''].filter(
-        Boolean,
-    );
-
-    return `${l.label}: you ${parts.join(', ')}`;
-}
 
 export default function Index({
     period,
@@ -115,6 +172,27 @@ export default function Index({
     sources,
     taught,
 }: Props) {
+    const t = useTexts(texts);
+    const format = useFormat();
+    const n = format.number;
+    const day = (iso: string, withYear: boolean) =>
+        format.date(`${iso}T00:00:00Z`, {
+            day: 'numeric',
+            month: 'long',
+            year: withYear ? 'numeric' : undefined,
+            timeZone: 'UTC',
+        });
+    const lessonLine = (l: Lesson) => t.lesson(l.label, l.liked, l.disliked);
+    const sourceCount = t.sources(totals.sources, n(totals.sources));
+    const periods = (['7d', '30d', 'all'] as const).map((value) => ({ value, label: t.periods[value] }));
+    const columns = [
+        { key: 'name', label: t.source, width: 34 },
+        { key: 'arrived', label: t.arrived, align: 'right' as const },
+        { key: 'shown', label: t.shown, align: 'right' as const },
+        { key: 'read', label: t.read, align: 'right' as const },
+        { key: 'liked', label: t.liked, align: 'right' as const },
+        { key: 'disliked', label: t.disliked, align: 'right' as const },
+    ];
     const range = from === to ? day(to, true) : `${day(from, from.slice(0, 4) !== to.slice(0, 4))} – ${day(to, true)}`;
     const total = sources.reduce(
         (sum, s) => ({
@@ -129,13 +207,13 @@ export default function Index({
     const compared = signals.filter((s) => s.available);
 
     return (
-        <UserShell title="Stats" area="stats">
+        <UserShell title={t.title} area="stats">
             <PageHeader
-                title="Stats"
-                subtitle={`${range} · ${totals.sources === 1 ? '1 source' : `${n(totals.sources)} sources`} · days in UTC`}
+                title={t.title}
+                subtitle={`${range} · ${sourceCount} · ${t.daysInUtc}`}
                 actions={
                     <SegmentedControl
-                        label="Period"
+                        label={t.period}
                         options={periods}
                         value={period}
                         onChange={(value) =>
@@ -145,79 +223,57 @@ export default function Index({
                 }
             />
             <Row>
+                <StatTile label={t.arrived} value={n(totals.arrived)} note={t.from(sourceCount)} />
                 <StatTile
-                    label="Arrived"
-                    value={n(totals.arrived)}
-                    note={`from ${totals.sources === 1 ? '1 source' : `${n(totals.sources)} sources`}`}
-                />
-                <StatTile
-                    label="Shown"
+                    label={t.shown}
                     value={n(totals.shown)}
-                    note={`${percent(totals.shown, totals.arrived)} passed your filter`}
+                    note={t.passed(percent(totals.shown, totals.arrived))}
                 />
-                <StatTile label="Read" value={n(totals.read)} note={`${percent(totals.read, totals.shown)} of shown`} />
-                <StatTile label="Liked" value={n(totals.liked)} />
-                <StatTile label="Disliked" value={n(totals.disliked)} />
+                <StatTile label={t.read} value={n(totals.read)} note={t.ofShown(percent(totals.read, totals.shown))} />
+                <StatTile label={t.liked} value={n(totals.liked)} />
+                <StatTile label={t.disliked} value={n(totals.disliked)} />
                 <StatTile
-                    label="Saved"
+                    label={t.saved}
                     value={n(totals.saved)}
-                    note={period === 'all' ? 'saved now' : 'saved in this period, still saved'}
+                    note={period === 'all' ? t.savedNow : t.savedPeriod}
                 />
             </Row>
             <div className="app-columns">
                 <Card>
-                    <CardHeading>From arrival to vote</CardHeading>
+                    <CardHeading>{t.funnel}</CardHeading>
                     <FunnelChart
                         steps={[
-                            { label: 'Arrived', value: totals.arrived },
-                            { label: 'Shown to you', value: totals.shown },
-                            { label: 'Opened', value: totals.read },
-                            { label: 'Voted', value: totals.voted },
+                            { label: t.arrived, value: totals.arrived },
+                            { label: t.shownToYou, value: totals.shown },
+                            { label: t.opened, value: totals.read },
+                            { label: t.voted, value: totals.voted },
                         ]}
                     />
                 </Card>
                 <Card>
-                    <CardHeading>
-                        {barUnit === 'day' ? 'Arrived and read per day' : `Arrived and read per ${barUnit}`}
-                    </CardHeading>
-                    {barUnit === 'day' ? (
-                        <DailyBars
-                            days={bars.map((b) => ({
-                                label: new Date(`${b.start}T00:00:00Z`).toLocaleDateString('en-GB', {
-                                    weekday: 'short',
-                                    timeZone: 'UTC',
-                                }),
-                                total: b.arrived,
-                                part: b.read,
-                            }))}
-                        />
-                    ) : (
-                        <PeriodBars bars={bars} unit={barUnit} />
-                    )}
+                    <CardHeading>{t.perUnit[barUnit]}</CardHeading>
+                    <PeriodBars bars={bars} unit={barUnit} />
                 </Card>
             </div>
             <div className="app-columns">
                 <Card>
-                    <CardHeading>Signals of what you read and of all arrivals</CardHeading>
+                    <CardHeading>{t.signals}</CardHeading>
                     <div className="app-stack">
                         {compared.length > 0 ? (
-                            <SignalCompare
+                            <SignalComparison
                                 rows={compared.map((s) => ({ signal: s.signal, value: s.read, reference: s.arrived }))}
                             />
                         ) : (
-                            <p className="body ng-soft">No scored story that you read yet in this period.</p>
+                            <p className="body ng-soft">{t.noScored}</p>
                         )}
-                        <p className="meta ng-muted">
-                            Averages over the {n(scored)} scored stories that arrived and the {n(readScored)} of them
-                            you read. AI counts only where a language model gave it with enough confidence.
-                        </p>
+                        <p className="meta ng-muted">{t.averages(n(scored), n(readScored))}</p>
                     </div>
                 </Card>
                 <Card>
-                    <CardHeading>What your votes taught the filter</CardHeading>
+                    <CardHeading>{t.taught}</CardHeading>
                     <div className="app-stack app-stack--tight">
                         <div>
-                            <p className="body-strong">Showing you more</p>
+                            <p className="body-strong">{t.more}</p>
                             {taught.more.length > 0 ? (
                                 <ul className="app-lessons">
                                     {taught.more.map((l) => (
@@ -227,13 +283,11 @@ export default function Index({
                                     ))}
                                 </ul>
                             ) : (
-                                <p className="body ng-soft">
-                                    Nothing yet: like stories to see more of what they are about.
-                                </p>
+                                <p className="body ng-soft">{t.moreNone}</p>
                             )}
                         </div>
                         <div>
-                            <p className="body-strong">Showing you less</p>
+                            <p className="body-strong">{t.less}</p>
                             {taught.less.length > 0 ? (
                                 <ul className="app-lessons">
                                     {taught.less.map((l) => (
@@ -243,29 +297,26 @@ export default function Index({
                                     ))}
                                 </ul>
                             ) : (
-                                <p className="body ng-soft">Nothing yet.</p>
+                                <p className="body ng-soft">{t.lessNone}</p>
                             )}
                         </div>
                         <div>
-                            <p className="body-strong">Rules you made with the agent</p>
+                            <p className="body-strong">{t.rules}</p>
                             <p className="body ng-soft">
-                                {taught.rules.length > 0 ? taught.rules.join(' · ') : 'None in this period.'}
+                                {taught.rules.length > 0 ? taught.rules.join(' · ') : t.rulesNone}
                             </p>
                         </div>
-                        <p className="meta ng-muted">
-                            By the labels of the stories you voted on, from the language model labeller. Your taste also
-                            learns from the stories' content, beyond labels.
-                        </p>
+                        <p className="meta ng-muted">{t.labels}</p>
                         <div>
                             <Button icon="agent" href="/agent">
-                                Review with the agent
+                                {t.review}
                             </Button>
                         </div>
                     </div>
                 </Card>
             </div>
             <Card>
-                <CardHeading>By source</CardHeading>
+                <CardHeading>{t.bySource}</CardHeading>
                 {sources.length > 0 ? (
                     <DataTable
                         columns={columns}
@@ -278,7 +329,7 @@ export default function Index({
                             disliked: n(s.disliked),
                         }))}
                         footer={{
-                            name: 'Total',
+                            name: t.total,
                             arrived: n(total.arrived),
                             shown: n(total.shown),
                             read: n(total.read),
@@ -288,14 +339,10 @@ export default function Index({
                         minWidth={560}
                     />
                 ) : (
-                    <p className="body ng-soft">No story arrived from your sources in this period.</p>
+                    <p className="body ng-soft">{t.noArrivals}</p>
                 )}
             </Card>
-            <p className="meta ng-muted">
-                Each number counts the stories that arrived in the period, one per story even when several sources carry
-                it: how many the stream showed you, you opened, and you liked or disliked (your latest vote). Only you
-                see these.
-            </p>
+            <p className="meta ng-muted">{t.note}</p>
         </UserShell>
     );
 }

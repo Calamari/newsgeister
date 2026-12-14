@@ -1,6 +1,6 @@
 import { Link, usePage } from '@inertiajs/react';
 
-import { useLocale, useTexts } from '../lib/i18n';
+import { useRequestLocale, useTexts } from '../lib/i18n';
 import type { Locale } from '../lib/i18n';
 
 const texts = {
@@ -27,7 +27,7 @@ const languages: { locale: Locale; label: string }[] = [
 
 /** Switches the guest pages between English and German; the choice is kept in the `locale` cookie. */
 export function LanguageSwitch() {
-    const locale = useLocale();
+    const locale = useRequestLocale();
     const t = useTexts(texts);
 
     return (
@@ -64,7 +64,7 @@ export function LanguageSwitch() {
 /** The links every page ends with: the legal pages, the report form and the language switch. */
 export function Footer() {
     const t = useTexts(texts);
-    const locale = useLocale();
+    const locale = useRequestLocale();
     const { url } = usePage();
 
     // In the request's language, also below an English page.

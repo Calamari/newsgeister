@@ -29,7 +29,7 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	inertia.Flash(r, "toast", "We're putting your data together. You'll get an email with the link in a few minutes.")
+	inertia.Flash(r, "toast", legal.Pick(r, "We're putting your data together. You'll get an email with the link in a few minutes.", "Wir stellen deine Daten zusammen. In ein paar Minuten bekommst du eine E-Mail mit dem Link."))
 
 	return web.RedirectRoute("settings.show")
 }

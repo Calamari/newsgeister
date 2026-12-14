@@ -3,11 +3,66 @@ import { usePage } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
 import { request } from '../lib/http';
+import { useTexts } from '../lib/i18n';
 import type { RecommendOptions } from '../types/social';
 import { Dialog } from './Dialog';
 import { TextArea } from './TextArea';
 import { TextLink } from './TextLink';
 import { TextInput } from './TextInput';
+
+const texts = {
+    en: {
+        title: 'Recommend',
+        cant: "This story can't be recommended.",
+        loading: 'Loading…',
+        done: 'Done',
+        friends: 'Friends',
+        noFriendsBefore: 'No friends yet. Find them on the',
+        noFriendsLink: 'Friends',
+        noFriendsAfter: 'page, or send it by email.',
+        findFriend: 'Find a friend',
+        emails: 'Email addresses',
+        emailsHint: (max: number) =>
+            `Up to ${max}, separated by commas. People without an account get one email with an invite; addresses are never shown to anyone.`,
+        note: 'Note (optional)',
+        whoSees: 'Who sees it',
+        public: 'Public',
+        private: 'Only these people',
+        alsoOnPage: (handle: string) => `Also on your page, @${handle}/recommends.`,
+        onlyThem: 'Only the people you send it to see it.',
+        wasPaid: 'You are on the free plan now, so new recommendations are public again, on your page, ',
+        publicOnPage: 'Recommendations are public on your page, ',
+        stayPrivate: ' The ones you sent only to some people stay that way.',
+        recommend: 'Recommend',
+        cancel: 'Cancel',
+    },
+    de: {
+        title: 'Empfehlen',
+        cant: 'Dieser Artikel kann nicht empfohlen werden.',
+        loading: 'Wird geladen…',
+        done: 'Fertig',
+        friends: 'Freunde',
+        noFriendsBefore: 'Noch keine Freunde. Du findest sie auf der Seite',
+        noFriendsLink: 'Freunde',
+        noFriendsAfter: ', oder schick es per E-Mail.',
+        findFriend: 'Freund suchen',
+        emails: 'E-Mail-Adressen',
+        emailsHint: (max: number) =>
+            `Bis zu ${max}, durch Kommas getrennt. Menschen ohne Konto bekommen eine E-Mail mit einer Einladung; die Adressen sieht niemand.`,
+        note: 'Notiz (freiwillig)',
+        whoSees: 'Wer es sieht',
+        public: 'Öffentlich',
+        private: 'Nur diese Menschen',
+        alsoOnPage: (handle: string) => `Auch auf deiner Seite, @${handle}/recommends.`,
+        onlyThem: 'Nur die Menschen, an die du es schickst, sehen es.',
+        wasPaid:
+            'Du nutzt jetzt den kostenlosen Tarif, deshalb sind neue Empfehlungen wieder öffentlich, auf deiner Seite ',
+        publicOnPage: 'Empfehlungen sind öffentlich auf deiner Seite ',
+        stayPrivate: ' Die, die du nur an einige Menschen geschickt hast, bleiben so.',
+        recommend: 'Empfehlen',
+        cancel: 'Abbrechen',
+    },
+};
 
 interface Props {
     /** The story to recommend; null keeps the dialog closed. */
@@ -30,6 +85,7 @@ export function splitEmails(text: string): string[] {
  * it goes to.
  */
 export function RecommendDialog({ itemId, onClose }: Props) {
+    const t = useTexts(texts);
     const handle = usePage().props.auth.user?.handle ?? '';
     const [options, setOptions] = useState<RecommendOptions | null>(null);
     const [failed, setFailed] = useState(false);
@@ -93,15 +149,15 @@ export function RecommendDialog({ itemId, onClose }: Props) {
     const shown = (options?.friends ?? []).filter((f) => f.includes(filter.replace(/^@/, '').toLowerCase()));
 
     return (
-        <Dialog open={itemId !== null} title="Recommend" onClose={onClose}>
-            {failed && <p className="body">This story can't be recommended.</p>}
-            {!failed && !options && <p className="body ng-muted">Loading…</p>}
+        <Dialog open={itemId !== null} title={t.title} onClose={onClose}>
+            {failed && <p className="body">{t.cant}</p>}
+            {!failed && !options && <p className="body ng-muted">{t.loading}</p>}
             {options && done && (
                 <>
                     <p className="body">{done}</p>
                     <div>
                         <Button variant="primary" onClick={onClose}>
-                            Done
+                            {t.done}
                         </Button>
                     </div>
                 </>
@@ -110,19 +166,19 @@ export function RecommendDialog({ itemId, onClose }: Props) {
                 <>
                     <p className="body-strong app-break">{options.title}</p>
                     <fieldset className="app-fieldset">
-                        <legend className="label">Friends</legend>
+                        <legend className="label">{t.friends}</legend>
                         {options.friends.length === 0 ? (
                             <p className="meta ng-muted">
-                                No friends yet. Find them on the <TextLink href="/friends">Friends</TextLink> page, or
-                                send it by email.
+                                {t.noFriendsBefore} <TextLink href="/friends">{t.noFriendsLink}</TextLink>{' '}
+                                {t.noFriendsAfter}
                             </p>
                         ) : (
                             <>
                                 {options.friends.length > 8 && (
                                     <TextField
-                                        label="Find a friend"
+                                        label={t.findFriend}
                                         hideLabel
-                                        placeholder="Find a friend"
+                                        placeholder={t.findFriend}
                                         value={filter}
                                         onChange={(e) => setFilter(e.target.value)}
                                     />
@@ -146,17 +202,17 @@ export function RecommendDialog({ itemId, onClose }: Props) {
                         )}
                     </fieldset>
                     <TextInput
-                        label="Email addresses"
+                        label={t.emails}
                         type="text"
                         inputMode="email"
                         autoComplete="off"
                         value={emails}
                         onChange={(e) => setEmails(e.target.value)}
                         error={errors.emails}
-                        hint={`Up to ${options.maxEmails}, separated by commas. People without an account get one email with an invite; addresses are never shown to anyone.`}
+                        hint={t.emailsHint(options.maxEmails)}
                     />
                     <TextArea
-                        label="Note (optional)"
+                        label={t.note}
                         value={note}
                         maxLength={options.maxNote}
                         onChange={(e) => setNote(e.target.value)}
@@ -166,27 +222,21 @@ export function RecommendDialog({ itemId, onClose }: Props) {
                     {options.paid ? (
                         <div className="app-stack app-stack--tight">
                             <SegmentedControl
-                                label="Who sees it"
+                                label={t.whoSees}
                                 options={[
-                                    { value: 'public', label: 'Public' },
-                                    { value: 'private', label: 'Only these people' },
+                                    { value: 'public', label: t.public },
+                                    { value: 'private', label: t.private },
                                 ]}
                                 value={audience}
                                 onChange={setAudience}
                             />
-                            <p className="meta ng-muted">
-                                {audience === 'public'
-                                    ? `Also on your page, @${handle}/recommends.`
-                                    : 'Only the people you send it to see it.'}
-                            </p>
+                            <p className="meta ng-muted">{audience === 'public' ? t.alsoOnPage(handle) : t.onlyThem}</p>
                         </div>
                     ) : (
                         <p className="meta ng-soft">
-                            {options.wasPaid
-                                ? 'You are on the free plan now, so new recommendations are public again, on your page, '
-                                : 'Recommendations are public on your page, '}
+                            {options.wasPaid ? t.wasPaid : t.publicOnPage}
                             <TextLink href={`/@${handle}/recommends`}>@{handle}/recommends</TextLink>.
-                            {options.wasPaid && ' The ones you sent only to some people stay that way.'}
+                            {options.wasPaid && t.stayPrivate}
                         </p>
                     )}
                     {errors.form && (
@@ -196,9 +246,9 @@ export function RecommendDialog({ itemId, onClose }: Props) {
                     )}
                     <div className="app-buttons">
                         <Button variant="primary" icon="send" onClick={submit} disabled={sending}>
-                            Recommend
+                            {t.recommend}
                         </Button>
-                        <Button onClick={onClose}>Cancel</Button>
+                        <Button onClick={onClose}>{t.cancel}</Button>
                     </div>
                 </>
             )}

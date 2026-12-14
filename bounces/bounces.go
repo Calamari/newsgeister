@@ -29,7 +29,6 @@ import (
 	"slices"
 	"time"
 
-	"go.laravel.com/auth"
 	"go.laravel.com/db"
 	"go.laravel.com/mail"
 	"go.laravel.com/queue"
@@ -188,8 +187,8 @@ func Hold(ctx context.Context, email *mail.Email) string {
 // moment, and the admins' alerts (monitoring.Alert, named here since
 // monitoring sits above this package).
 var always = []string{
-	fmt.Sprintf("%T", auth.ResetPasswordEmail{}),
-	fmt.Sprintf("%T", auth.VerificationEmail{}),
+	fmt.Sprintf("%T", accounts.ResetPasswordEmail{}),
+	fmt.Sprintf("%T", accounts.VerificationEmail{}),
 	fmt.Sprintf("%T", accounts.EmailChangeLink{}),
 	AlertMailable,
 }

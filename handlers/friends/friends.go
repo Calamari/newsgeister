@@ -16,6 +16,7 @@ import (
 	"app/internal/domain"
 	"app/internal/policy"
 	"app/internal/store"
+	"app/legal"
 	"app/models"
 	"app/services"
 	"app/social"
@@ -208,7 +209,7 @@ func Destroy(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	inertia.Flash(r, "toast", "You are no longer friends.")
+	inertia.Flash(r, "toast", legal.Pick(r, "You are no longer friends.", "Ihr seid keine Freunde mehr."))
 
 	return web.Back()
 }

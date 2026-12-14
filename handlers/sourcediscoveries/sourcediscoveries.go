@@ -20,6 +20,7 @@ import (
 	"app/internal/ingest"
 	"app/internal/store"
 	"app/jobs"
+	"app/legal"
 	"app/models"
 	"app/services"
 )
@@ -62,6 +63,7 @@ func Create(r *web.Request) *web.Response {
 		if err != nil {
 			return web.Fail(err)
 		}
+		d.Error = legal.Translate(r, d.Error)
 		props["discovery"] = d
 
 		ids := make([]int64, len(d.Options))

@@ -1,5 +1,5 @@
-// Package legal adapts internal/legal to the app: the language of the guest
-// pages (Locale), the data the legal pages are rendered with (Page), and
+// Package legal adapts internal/legal to the app: the language of the
+// screens (Locale), the data the legal pages are rendered with (Page), and
 // the terms a signed-in person has accepted.
 package legal
 
@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -27,9 +26,8 @@ const Cookie = "locale"
 
 type localeKey struct{}
 
-// Locale picks the language of the guest pages: the switch's cookie, else
-// the browser's Accept-Language. Signed-in pages are English (for now) and
-// ignore it, apart from the shared footer.
+// Locale picks the language of the screens: the switch's cookie, else the
+// browser's Accept-Language.
 type Locale struct{}
 
 func (Locale) Handle(r *web.Request, next web.Next) *web.Response {
@@ -54,26 +52,27 @@ func Lang(ctx context.Context) string {
 	return legal.Languages[0]
 }
 
-// Bilingual are the pages written in the request's language, English or
-// German: the guest pages, which signed-in people also see for the legal
-// pages, the notice form and the error pages. Every other page is English
-// (its footer carries its own lang). bilingualPages in
-// resources/js/lib/i18n.ts is the same list, for the client's navigation;
-// tests/feature/legal_test.go keeps both in step with the pages.
-var Bilingual = []string{
-	"Auth/ChooseHandle", "Auth/ForgotPassword", "Auth/Login", "Auth/Register", "Auth/ResetPassword", "Auth/VerifyEmail",
-	"Contact/Show", "DigestUnsubscribes/Show", "Error", "Invites/Show", "Legal/Show", "OptOuts/Show",
-	"Reports/New", "Reports/Objection", "Welcome",
-}
+// EnglishOnly are the page prefixes that are written in English only: the
+// local dev pages. Every other page is in the request's language, English
+// or German. englishOnly in resources/js/lib/i18n.ts is the same list, for
+// the client's navigation; tests/feature/legal_review_test.go keeps both in
+// step.
+var EnglishOnly = []string{"Dev/"}
 
 // PageLang is the language page component is shown in, for <html lang>:
-// locale (the request's language) on a bilingual page, else English.
+// locale (the request's language), or English on an English-only page.
 func PageLang(component string, locale any) string {
-	if l, ok := locale.(string); ok && legal.Supported(l) && slices.Contains(Bilingual, component) {
-		return l
+	l, ok := locale.(string)
+	if !ok || !legal.Supported(l) {
+		return legal.Languages[0]
+	}
+	for _, prefix := range EnglishOnly {
+		if strings.HasPrefix(component, prefix) {
+			return legal.Languages[0]
+		}
 	}
 
-	return legal.Languages[0]
+	return l
 }
 
 // Pick returns the text for the request's language.

@@ -4,7 +4,7 @@ import { Form } from '@inertiajs/react';
 import { GuestShell } from '../../components/GuestShell';
 import { HandleField } from '../../components/HandleField';
 import { TermsConsent } from '../../components/TermsConsent';
-import { useServerMessage, useTexts } from '../../lib/i18n';
+import { useTexts } from '../../lib/i18n';
 
 interface Props {
     provider: string;
@@ -32,7 +32,6 @@ const texts = {
 
 export default function ChooseHandle({ provider, suggestion }: Props) {
     const t = useTexts(texts);
-    const message = useServerMessage();
 
     return (
         <GuestShell title={t.title}>
@@ -44,11 +43,11 @@ export default function ChooseHandle({ provider, suggestion }: Props) {
                             <p className="body ng-soft">{t.intro(provider)}</p>
                             <HandleField
                                 initial={suggestion}
-                                error={message(errors.handle)}
+                                error={errors.handle}
                                 label={t.handle}
                                 hint={t.handleHint}
                             />
-                            <TermsConsent error={message(errors.terms)} />
+                            <TermsConsent error={errors.terms} />
                             <div>
                                 <Button type="submit" variant="primary" disabled={processing}>
                                     {t.submit}

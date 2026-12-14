@@ -28,6 +28,8 @@ const texts = {
             `NewsGeister is a calm news reader that ranks stories by facts, not hype. Join, and you and @${inviter} are friends right away.`,
         signUp: 'Sign up',
         haveAccount: 'I have an account',
+        acceptText: (inviter: string) => `Accept, and you and @${inviter} are friends on NewsGeister.`,
+        accept: 'Accept',
     },
     de: {
         title: 'Einladung',
@@ -38,6 +40,8 @@ const texts = {
             `NewsGeister ist ein ruhiger Nachrichtenleser, der Artikel nach Fakten statt nach Hype sortiert. Melde dich an, und du und @${inviter} seid sofort Freunde.`,
         signUp: 'Registrieren',
         haveAccount: 'Ich habe ein Konto',
+        acceptText: (inviter: string) => `Nimm an, und du und @${inviter} seid Freunde auf NewsGeister.`,
+        accept: 'Annehmen',
     },
 };
 
@@ -77,13 +81,13 @@ export default function Show({ state, token, signedIn, inviter, story, note, may
                     <div className="app-stack app-stack--tight">
                         {signedIn ? (
                             <>
-                                <p className="body">Accept, and you and @{inviter} are friends on NewsGeister.</p>
+                                <p className="body">{t.acceptText(inviter ?? '')}</p>
                                 <div>
                                     <Button
                                         variant="primary"
                                         onClick={() => router.post(`/invites/${token}/acceptance`)}
                                     >
-                                        Accept
+                                        {t.accept}
                                     </Button>
                                 </div>
                             </>
@@ -110,7 +114,7 @@ export default function Show({ state, token, signedIn, inviter, story, note, may
 
     if (signedIn) {
         return (
-            <UserShell title="Invite" area="friends">
+            <UserShell title={t.title} area="friends">
                 {header}
                 {body}
             </UserShell>

@@ -9,6 +9,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/internal/legal"
+	applegal "app/legal"
 	"app/models"
 )
 
@@ -18,7 +19,7 @@ func Store(r *web.Request) *web.Response {
 		user.ID, legal.CurrentTerms.Version, date.Now(r)); err != nil {
 		return web.Fail(err)
 	}
-	inertia.Flash(r, "toast", "Thanks. You accepted the new terms.")
+	inertia.Flash(r, "toast", applegal.Pick(r, "Thanks. You accepted the new terms.", "Danke. Du hast die neuen Nutzungsbedingungen akzeptiert."))
 
 	return web.Back()
 }

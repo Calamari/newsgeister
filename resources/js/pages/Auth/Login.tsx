@@ -4,7 +4,7 @@ import { Form } from '@inertiajs/react';
 import { GuestShell } from '../../components/GuestShell';
 import { SocialButtons } from '../../components/SocialButtons';
 import { TextLink } from '../../components/TextLink';
-import { useServerMessage, useTexts } from '../../lib/i18n';
+import { useTexts } from '../../lib/i18n';
 import type { SocialProvider } from '../../types/app';
 import { TextInput } from '../../components/TextInput';
 
@@ -35,7 +35,6 @@ const texts = {
 
 export default function Login({ socialProviders }: Props) {
     const t = useTexts(texts);
-    const message = useServerMessage();
 
     return (
         <GuestShell title={t.title}>
@@ -50,7 +49,7 @@ export default function Login({ socialProviders }: Props) {
                                 type="email"
                                 autoComplete="email"
                                 required
-                                error={message(errors.email)}
+                                error={errors.email}
                             />
                             <TextInput
                                 label={t.password}
@@ -58,7 +57,7 @@ export default function Login({ socialProviders }: Props) {
                                 type="password"
                                 autoComplete="current-password"
                                 required
-                                error={message(errors.password)}
+                                error={errors.password}
                             />
                             <Checkbox label={t.remember} name="remember" value="1" />
                             <div className="app-buttons">

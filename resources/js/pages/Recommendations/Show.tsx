@@ -9,7 +9,47 @@ import { RecommendationCard } from '../../components/RecommendationCard';
 import { RecommendDialog } from '../../components/RecommendDialog';
 import { ReportDialog } from '../../components/ReportDialog';
 import { UserShell } from '../../components/UserShell';
+import { useTexts } from '../../lib/i18n';
 import type { RecommendationCard as Rec } from '../../types/social';
+
+const texts = {
+    en: {
+        title: (handle: string) => `@${handle} recommends`,
+        self: 'Your page. Everyone sees your public recommendations here; the others only the people you sent them to.',
+        count: (n: number) => (n === 1 ? '1 public recommendation' : `${n} public recommendations`),
+        friends: ' · you are friends',
+        unblock: 'Unblock',
+        confirmUnfriend: (handle: string) => `End your friendship with @${handle}?`,
+        unfriend: 'Unfriend',
+        add: 'Add friend',
+        confirmBlock: (handle: string) => `Block @${handle}? You won't see each other on NewsGeister.`,
+        block: 'Block',
+        empty: 'Nothing here yet',
+        emptySelf: 'Recommend a story from your stream and it shows up here.',
+        emptyOther: (handle: string) => `@${handle} hasn't recommended anything you can see.`,
+        newer: 'Newer',
+        older: 'Older',
+        about: 'NewsGeister is a calm news reader that ranks stories by facts, not hype. Friends share recommendations, never what they read.',
+    },
+    de: {
+        title: (handle: string) => `@${handle} empfiehlt`,
+        self: 'Deine Seite. Deine öffentlichen Empfehlungen sieht hier jeder; die anderen nur die Menschen, an die du sie geschickt hast.',
+        count: (n: number) => (n === 1 ? '1 öffentliche Empfehlung' : `${n} öffentliche Empfehlungen`),
+        friends: ' · ihr seid befreundet',
+        unblock: 'Blockierung aufheben',
+        confirmUnfriend: (handle: string) => `Die Freundschaft mit @${handle} beenden?`,
+        unfriend: 'Freundschaft beenden',
+        add: 'Als Freund hinzufügen',
+        confirmBlock: (handle: string) => `@${handle} blockieren? Ihr seht einander dann nicht mehr auf NewsGeister.`,
+        block: 'Blockieren',
+        empty: 'Hier ist noch nichts',
+        emptySelf: 'Empfiehl einen Artikel aus deinem Stream, dann erscheint er hier.',
+        emptyOther: (handle: string) => `@${handle} hat noch nichts empfohlen, was du sehen kannst.`,
+        newer: 'Neuere',
+        older: 'Ältere',
+        about: 'NewsGeister ist ein ruhiger Nachrichtenleser, der Artikel nach Fakten statt nach Hype sortiert. Freunde teilen Empfehlungen, nie, was sie lesen.',
+    },
+};
 
 interface Props {
     handle: string;
@@ -44,15 +84,14 @@ export default function Show({
     blocking,
     hidden,
 }: Props) {
+    const t = useTexts(texts);
     const [reporting, setReporting] = useState<{ recommendationId: number; commentId?: number } | null>(null);
     const [recommending, setRecommending] = useState<number | null>(null);
-    const title = `@${handle} recommends`;
+    const title = t.title(handle);
     const go = (to: number) =>
         router.get(`/@${handle}/recommends`, to > 1 ? { page: to } : {}, { preserveScroll: false });
 
-    const subtitle = self
-        ? 'Your page. Everyone sees your public recommendations here; the others only the people you sent them to.'
-        : `${publicCount === 1 ? '1 public recommendation' : `${publicCount} public recommendations`}${friends ? ' · you are friends' : ''}`;
+    const subtitle = self ? t.self : `${t.count(publicCount)}${friends ? t.friends : ''}`;
 
     const content: ReactNode = (
         <>
@@ -65,19 +104,19 @@ export default function Show({
                 actions={
                     signedIn && blocking ? (
                         <Button onClick={() => router.delete(`/blocks/${handle}`, { preserveScroll: true })}>
-                            Unblock
+                            {t.unblock}
                         </Button>
                     ) : signedIn && !self ? (
                         <div className="app-buttons">
                             {friends ? (
                                 <Button
                                     onClick={() => {
-                                        if (window.confirm(`End your friendship with @${handle}?`)) {
+                                        if (window.confirm(t.confirmUnfriend(handle))) {
                                             router.delete(`/friends/${handle}`, { preserveScroll: true });
                                         }
                                     }}
                                 >
-                                    Unfriend
+                                    {t.unfriend}
                                 </Button>
                             ) : (
                                 <Button
@@ -86,17 +125,17 @@ export default function Show({
                                         router.post('/friend-requests', { handle }, { preserveScroll: true })
                                     }
                                 >
-                                    Add friend
+                                    {t.add}
                                 </Button>
                             )}
                             <Button
                                 onClick={() => {
-                                    if (window.confirm(`Block @${handle}? You won't see each other on NewsGeister.`)) {
+                                    if (window.confirm(t.confirmBlock(handle))) {
                                         router.post('/blocks', { handle });
                                     }
                                 }}
                             >
-                                Block
+                                {t.block}
                             </Button>
                         </div>
                     ) : undefined
@@ -104,12 +143,8 @@ export default function Show({
             />
             {cards.length === 0 ? (
                 <Card>
-                    <CardHeading>Nothing here yet</CardHeading>
-                    <p className="body ng-soft">
-                        {self
-                            ? 'Recommend a story from your stream and it shows up here.'
-                            : `@${handle} hasn't recommended anything you can see.`}
-                    </p>
+                    <CardHeading>{t.empty}</CardHeading>
+                    <p className="body ng-soft">{self ? t.emptySelf : t.emptyOther(handle)}</p>
                 </Card>
             ) : (
                 cards.map((rec) => (
@@ -124,16 +159,11 @@ export default function Show({
             )}
             {(page > 1 || more) && (
                 <div className="app-more app-buttons">
-                    {page > 1 && <Button onClick={() => go(page - 1)}>Newer</Button>}
-                    {more && <Button onClick={() => go(page + 1)}>Older</Button>}
+                    {page > 1 && <Button onClick={() => go(page - 1)}>{t.newer}</Button>}
+                    {more && <Button onClick={() => go(page + 1)}>{t.older}</Button>}
                 </div>
             )}
-            {!signedIn && (
-                <p className="meta ng-muted">
-                    NewsGeister is a calm news reader that ranks stories by facts, not hype. Friends share
-                    recommendations, never what they read.
-                </p>
-            )}
+            {!signedIn && <p className="meta ng-muted">{t.about}</p>}
             <ReportDialog target={reporting} onClose={() => setReporting(null)} />
             {signedIn && !hidden && <RecommendDialog itemId={recommending} onClose={() => setRecommending(null)} />}
         </>

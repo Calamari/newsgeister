@@ -10,6 +10,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/admin"
+	"app/legal"
 	"app/models"
 )
 
@@ -23,12 +24,12 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if !retried {
-		inertia.Flash(r, "toast", "That job isn’t in the failed jobs anymore.")
+		inertia.Flash(r, "toast", legal.Pick(r, "That job isn’t in the failed jobs anymore.", "Dieser Job ist nicht mehr unter den fehlgeschlagenen Jobs."))
 		return web.Back()
 	}
 	slog.InfoContext(r, "An admin retried a failed job.",
 		"admin", models.CurrentUser(r).Handle, "job_id", job.JobID, "job", job.Name, "queue", job.Queue)
-	inertia.Flash(r, "toast", "Retried: the job is back on the "+job.Queue+" queue.")
+	inertia.Flash(r, "toast", legal.Pick(r, "Retried: the job is back on the "+job.Queue+" queue.", "Wiederholt: Der Job ist zurück in der Warteschlange "+job.Queue+"."))
 
 	return web.Back()
 }

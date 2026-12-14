@@ -23,6 +23,7 @@ import (
 	core "app/internal/digest"
 	"app/internal/domain"
 	"app/internal/store"
+	"app/legal"
 	"app/services"
 )
 
@@ -237,6 +238,10 @@ func Next(ctx context.Context, s store.DigestSettings) string {
 	loc, err := core.LoadTimezone(s.Timezone)
 	if err != nil {
 		return ""
+	}
+
+	if legal.Lang(ctx) == "de" {
+		return core.WhenDE(date.Now(ctx), *s.NextAt, loc)
 	}
 
 	return core.When(date.Now(ctx), *s.NextAt, loc)

@@ -1,6 +1,10 @@
 import { Card, Checkbox } from '@ds';
 import type { ReactNode } from 'react';
 
+import { useTexts } from '../lib/i18n';
+
+const texts = { en: { all: 'Select all' }, de: { all: 'Alle auswählen' } };
+
 /** The design system's `Checkbox` in front of a table row, picking it for a bulk action; `label` names the row for screen readers only. */
 export function RowCheck({
     label,
@@ -33,9 +37,11 @@ interface BulkBarProps {
 
 /** The bar above a table with row checkboxes: Select all, how many are picked, and the bulk actions once any are. */
 export function BulkBar({ selected, all, onAll, any, children }: BulkBarProps) {
+    const t = useTexts(texts);
+
     return (
         <Card padding="sm" className="app-bulkbar">
-            <Checkbox label="Select all" checked={all} onChange={(event) => onAll(event.target.checked)} />
+            <Checkbox label={t.all} checked={all} onChange={(event) => onAll(event.target.checked)} />
             {any && (
                 <>
                     <span className="meta ng-muted">{selected}</span>

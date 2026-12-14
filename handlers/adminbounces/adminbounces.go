@@ -14,6 +14,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/bounces"
+	"app/legal"
 	"app/models"
 )
 
@@ -34,12 +35,12 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if !forgot {
-		inertia.Flash(r, "toast", "@"+user.Handle+"’s address has no hard bounce.")
+		inertia.Flash(r, "toast", legal.Pick(r, "@"+user.Handle+"’s address has no hard bounce.", "Die Adresse von @"+user.Handle+" hat keinen Hard Bounce."))
 		return web.Back()
 	}
 	slog.InfoContext(r, "An admin cleared an address's hard bounce.",
 		"admin", models.CurrentUser(r).Handle, "handle", user.Handle)
-	inertia.Flash(r, "toast", "Email goes to @"+user.Handle+"’s address again.")
+	inertia.Flash(r, "toast", legal.Pick(r, "Email goes to @"+user.Handle+"’s address again.", "E-Mails gehen wieder an die Adresse von @"+user.Handle+"."))
 
 	return web.Back()
 }

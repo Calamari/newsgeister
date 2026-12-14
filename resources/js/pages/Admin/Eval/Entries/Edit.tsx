@@ -7,7 +7,41 @@ import { FactList } from '../../../../components/FactList';
 import { CardHeading, Row } from '../../../../components/Layout';
 import { RubricFields } from '../../../../components/RubricFields';
 import { TextLink } from '../../../../components/TextLink';
+import { useTexts } from '../../../../lib/i18n';
 import type { EvalEntry, RubricForm } from '../../../../types/eval';
+
+const texts = {
+    en: {
+        entry: (id: number) => `Entry #${id}`,
+        all: 'All eval entries',
+        source: 'Source',
+        link: 'Link',
+        open: 'Open the article',
+        split: 'Split',
+        origin: 'Origin',
+        rubric: 'Rubric',
+        moves: (from: string, to: string) => `${from}; saving moves it to ${to}`,
+        labelledBy: 'Labelled by',
+        asScored: 'Article as it was scored',
+        yours: 'Your values',
+        save: 'Save changes',
+    },
+    de: {
+        entry: (id: number) => `Eintrag #${id}`,
+        all: 'Alle Eval-Einträge',
+        source: 'Quelle',
+        link: 'Link',
+        open: 'Artikel öffnen',
+        split: 'Split',
+        origin: 'Herkunft',
+        rubric: 'Rubrik',
+        moves: (from: string, to: string) => `${from}; beim Speichern wechselt er zu ${to}`,
+        labelledBy: 'Gelabelt von',
+        asScored: 'Der Artikel, wie er bewertet wurde',
+        yours: 'Deine Werte',
+        save: 'Änderungen speichern',
+    },
+};
 
 interface Props {
     entry: EvalEntry & { content: string };
@@ -16,46 +50,48 @@ interface Props {
 }
 
 export default function Edit({ entry, form, rubricVersion }: Props) {
+    const t = useTexts(texts);
+
     return (
-        <AdminShell title={`Entry #${entry.id}`}>
+        <AdminShell title={t.entry(entry.id)}>
             <PageHeader
-                title={`Entry #${entry.id}: ${entry.title}`}
-                subtitle={<TextLink href="/admin/eval/entries">All eval entries</TextLink>}
+                title={`${t.entry(entry.id)}: ${entry.title}`}
+                subtitle={<TextLink href="/admin/eval/entries">{t.all}</TextLink>}
             />
             <Card>
                 <FactList
                     facts={[
-                        { label: 'Source', value: entry.sourceTitle || '–' },
+                        { label: t.source, value: entry.sourceTitle || '–' },
                         {
-                            label: 'Link',
+                            label: t.link,
                             value: entry.url ? (
                                 <TextLink href={entry.url} external>
-                                    Open the article
+                                    {t.open}
                                 </TextLink>
                             ) : (
                                 '–'
                             ),
                         },
-                        { label: 'Split', value: entry.split },
-                        { label: 'Origin', value: entry.origin.replace('_', ' ') },
+                        { label: t.split, value: entry.split },
+                        { label: t.origin, value: entry.origin.replace('_', ' ') },
                         {
-                            label: 'Rubric',
+                            label: t.rubric,
                             value:
                                 entry.rubricVersion === rubricVersion
                                     ? entry.rubricVersion
-                                    : `${entry.rubricVersion}; saving moves it to ${rubricVersion}`,
+                                    : t.moves(entry.rubricVersion, rubricVersion),
                         },
-                        { label: 'Labelled by', value: entry.labelledBy || '–' },
+                        { label: t.labelledBy, value: entry.labelledBy || '–' },
                     ]}
                 />
             </Card>
             <Row>
                 <Card>
-                    <CardHeading>Article as it was scored</CardHeading>
+                    <CardHeading>{t.asScored}</CardHeading>
                     <ArticleText text={entry.content} />
                 </Card>
                 <Card>
-                    <CardHeading>Your values</CardHeading>
+                    <CardHeading>{t.yours}</CardHeading>
                     <Form action={`/admin/eval/entries/${entry.id}`} method="put">
                         {({ errors, processing }) => (
                             <div className="app-stack">
@@ -67,7 +103,7 @@ export default function Edit({ entry, form, rubricVersion }: Props) {
                                 />
                                 <div>
                                     <Button type="submit" variant="primary" disabled={processing}>
-                                        Save changes
+                                        {t.save}
                                     </Button>
                                 </div>
                             </div>

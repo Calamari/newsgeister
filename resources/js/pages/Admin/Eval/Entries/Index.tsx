@@ -4,7 +4,63 @@ import { Form, router } from '@inertiajs/react';
 import { AdminShell } from '../../../../components/AdminShell';
 import { Lines } from '../../../../components/Layout';
 import { TextLink } from '../../../../components/TextLink';
+import { useTexts } from '../../../../lib/i18n';
 import type { EvalEntry } from '../../../../types/eval';
+
+const texts = {
+    en: {
+        entry: 'Entry',
+        split: 'Split',
+        origin: 'Origin',
+        values: 'Facts · Hype · AI',
+        type: 'Type',
+        actions: 'Actions',
+        rubric: (version: string) => `rubric ${version}`,
+        by: (who: string) => `by ${who}`,
+        confirmDelete: (id: number) => `Delete eval entry #${id}?`,
+        delete: 'Delete',
+        title: 'Eval entries',
+        count: (n: number) => (n === 1 ? '1 entry' : `${n} entries`),
+        page: (page: number, of: number) => ` · page ${page} of ${of}`,
+        previous: 'Previous page',
+        next: 'Next page',
+        back: 'Back to the candidates',
+        devAndTest: 'Dev and test',
+        dev: 'Dev',
+        test: 'Test',
+        everyOrigin: 'Every origin',
+        rubricLabel: 'Rubric',
+        everyVersion: 'Every version',
+        current: (version: string) => `${version} (current)`,
+        none: 'No entries match. Score articles from the candidate lists to add some.',
+    },
+    de: {
+        entry: 'Eintrag',
+        split: 'Split',
+        origin: 'Herkunft',
+        values: 'Fakten · Hype · KI',
+        type: 'Typ',
+        actions: 'Aktionen',
+        rubric: (version: string) => `Rubrik ${version}`,
+        by: (who: string) => `von ${who}`,
+        confirmDelete: (id: number) => `Eval-Eintrag #${id} löschen?`,
+        delete: 'Löschen',
+        title: 'Eval-Einträge',
+        count: (n: number) => (n === 1 ? '1 Eintrag' : `${n} Einträge`),
+        page: (page: number, of: number) => ` · Seite ${page} von ${of}`,
+        previous: 'Vorherige Seite',
+        next: 'Nächste Seite',
+        back: 'Zurück zu den Kandidaten',
+        devAndTest: 'Dev und Test',
+        dev: 'Dev',
+        test: 'Test',
+        everyOrigin: 'Jede Herkunft',
+        rubricLabel: 'Rubrik',
+        everyVersion: 'Jede Version',
+        current: (version: string) => `${version} (aktuell)`,
+        none: 'Keine Einträge passen. Bewerte Artikel aus den Kandidatenlisten, um welche hinzuzufügen.',
+    },
+};
 
 interface Filter {
     split: string;
@@ -28,16 +84,16 @@ interface Props {
     rubricVersion: string;
 }
 
-const columns = [
-    { key: 'entry', label: 'Entry', width: 40 },
-    { key: 'split', label: 'Split' },
-    { key: 'origin', label: 'Origin' },
-    { key: 'values', label: 'Facts · Hype · AI' },
-    { key: 'type', label: 'Type' },
-    { key: 'actions', label: 'Actions', align: 'right' as const },
-];
-
 export default function Index({ entries, filter, origins, rubricVersion }: Props) {
+    const t = useTexts(texts);
+    const columns = [
+        { key: 'entry', label: t.entry, width: 40 },
+        { key: 'split', label: t.split },
+        { key: 'origin', label: t.origin },
+        { key: 'values', label: t.values },
+        { key: 'type', label: t.type },
+        { key: 'actions', label: t.actions, align: 'right' as const },
+    ];
     const apply = (change: Partial<Filter>) => {
         const next = { ...filter, ...change };
         router.get('/admin/eval/entries', Object.fromEntries(Object.entries(next).filter(([, v]) => v !== '')), {
@@ -58,7 +114,7 @@ export default function Index({ entries, filter, origins, rubricVersion }: Props
                         #{e.id} {e.title}
                     </TextLink>
                     <span className="meta ng-muted">
-                        {[e.sourceTitle, `rubric ${e.rubricVersion}`, e.labelledBy && `by ${e.labelledBy}`, e.notes]
+                        {[e.sourceTitle, t.rubric(e.rubricVersion), e.labelledBy && t.by(e.labelledBy), e.notes]
                             .filter(Boolean)
                             .join(' · ')}
                     </span>
@@ -72,11 +128,11 @@ export default function Index({ entries, filter, origins, rubricVersion }: Props
                 <Form
                     action={`/admin/eval/entries/${e.id}`}
                     method="delete"
-                    onBefore={() => confirm(`Delete eval entry #${e.id}?`)}
+                    onBefore={() => confirm(t.confirmDelete(e.id))}
                 >
                     {({ processing }) => (
                         <Button type="submit" size="sm" icon="trash" disabled={processing}>
-                            Delete
+                            {t.delete}
                         </Button>
                     )}
                 </Form>
@@ -85,58 +141,58 @@ export default function Index({ entries, filter, origins, rubricVersion }: Props
     });
 
     return (
-        <AdminShell title="Eval entries">
+        <AdminShell title={t.title}>
             <PageHeader
-                title="Eval entries"
+                title={t.title}
                 subtitle={
                     <>
-                        {entries.total === 1 ? '1 entry' : `${entries.total} entries`}
-                        {entries.last_page > 1 && ` · page ${entries.current_page} of ${entries.last_page}`}
+                        {t.count(entries.total)}
+                        {entries.last_page > 1 && t.page(entries.current_page, entries.last_page)}
                         {entries.prev_page_url && (
                             <>
                                 {' · '}
-                                <TextLink href={entries.prev_page_url}>Previous page</TextLink>
+                                <TextLink href={entries.prev_page_url}>{t.previous}</TextLink>
                             </>
                         )}
                         {entries.next_page_url && (
                             <>
                                 {' · '}
-                                <TextLink href={entries.next_page_url}>Next page</TextLink>
+                                <TextLink href={entries.next_page_url}>{t.next}</TextLink>
                             </>
                         )}
                         {' · '}
-                        <TextLink href="/admin/eval">Back to the candidates</TextLink>
+                        <TextLink href="/admin/eval">{t.back}</TextLink>
                     </>
                 }
             />
             <Card>
                 <div className="app-fields">
                     <SelectField
-                        label="Split"
+                        label={t.split}
                         value={filter.split || ''}
                         onChange={(e) => apply({ split: e.target.value })}
                         options={[
-                            { value: '', label: 'Dev and test' },
-                            { value: 'dev', label: 'Dev' },
-                            { value: 'test', label: 'Test' },
+                            { value: '', label: t.devAndTest },
+                            { value: 'dev', label: t.dev },
+                            { value: 'test', label: t.test },
                         ]}
                     />
                     <SelectField
-                        label="Origin"
+                        label={t.origin}
                         value={filter.origin || ''}
                         onChange={(e) => apply({ origin: e.target.value })}
                         options={[
-                            { value: '', label: 'Every origin' },
+                            { value: '', label: t.everyOrigin },
                             ...origins.map((o) => ({ value: o, label: o.replace('_', ' ') })),
                         ]}
                     />
                     <SelectField
-                        label="Rubric"
+                        label={t.rubricLabel}
                         value={filter.rubricVersion || ''}
                         onChange={(e) => apply({ rubricVersion: e.target.value })}
                         options={[
-                            { value: '', label: 'Every version' },
-                            { value: rubricVersion, label: `${rubricVersion} (current)` },
+                            { value: '', label: t.everyVersion },
+                            { value: rubricVersion, label: t.current(rubricVersion) },
                         ]}
                     />
                 </div>
@@ -145,9 +201,7 @@ export default function Index({ entries, filter, origins, rubricVersion }: Props
                 {entries.data.length > 0 ? (
                     <DataTable columns={columns} rows={rows} minWidth={880} />
                 ) : (
-                    <p className="app-empty body">
-                        No entries match. Score articles from the candidate lists to add some.
-                    </p>
+                    <p className="app-empty body">{t.none}</p>
                 )}
             </Card>
         </AdminShell>

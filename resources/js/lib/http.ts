@@ -70,6 +70,30 @@ export async function request<T>(
         status: response.status,
         data: response.ok ? (json as T) : null,
         errors: response.ok ? {} : (failed.errors ?? {}),
-        message: response.ok ? '' : (failed.message ?? 'Something went wrong. Please try again.'),
+        message: response.ok ? '' : failedMessage(failed),
     };
+}
+
+/**
+ * The message of a failed request: its first field error, else the server's
+ * message on an English page; the framework's own messages ("Not Found",
+ * "Server Error") are English, so a German page says it in its own words.
+ */
+function failedMessage(failed: { errors?: Record<string, string[]>; message?: string }): string {
+    const first = Object.values(failed.errors ?? {})[0]?.[0];
+    if (first) {
+        return first;
+    }
+    if (typeof document !== 'undefined' && document.documentElement.lang === 'de') {
+        return fallbackMessage();
+    }
+
+    return failed.message ?? fallbackMessage();
+}
+
+/** The message for a failed request without one, in the page's language (<html lang>). */
+function fallbackMessage(): string {
+    return typeof document !== 'undefined' && document.documentElement.lang === 'de'
+        ? 'Etwas ist schiefgegangen. Bitte versuch es noch einmal.'
+        : 'Something went wrong. Please try again.';
 }

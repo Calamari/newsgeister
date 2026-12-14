@@ -16,6 +16,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/admin"
+	"app/legal"
 	"app/models"
 	"app/services"
 )
@@ -80,8 +81,10 @@ func Store(r *web.Request) *web.Response {
 		if r.Err() != nil {
 			return web.Fail(failure)
 		}
-		inertia.Flash(r, "toast", fmt.Sprintf("Retried %d of the %s queue’s failed jobs, then one couldn’t be retried: %s",
-			retried, name, admin.ErrorLine(failure.Error())))
+		line := admin.ErrorLine(failure.Error())
+		inertia.Flash(r, "toast", legal.Pick(r,
+			fmt.Sprintf("Retried %d of the %s queue’s failed jobs, then one couldn’t be retried: %s", retried, name, line),
+			fmt.Sprintf("%d fehlgeschlagene Jobs der Warteschlange %s wiederholt, dann ließ sich einer nicht wiederholen: %s", retried, name, line)))
 		return web.Back()
 	}
 
@@ -91,11 +94,11 @@ func Store(r *web.Request) *web.Response {
 	}
 	switch {
 	case retried == 0 && len(left) == 0:
-		inertia.Flash(r, "toast", "The "+name+" queue has no failed jobs.")
+		inertia.Flash(r, "toast", legal.Pick(r, "The "+name+" queue has no failed jobs.", "Die Warteschlange "+name+" hat keine fehlgeschlagenen Jobs."))
 	case len(left) > 0:
-		inertia.Flash(r, "toast", fmt.Sprintf("Retried %d of the %s queue’s failed jobs; some are left. Press “Retry all” again for the rest.", retried, name))
+		inertia.Flash(r, "toast", legal.Pick(r, fmt.Sprintf("Retried %d of the %s queue’s failed jobs; some are left. Press “Retry all” again for the rest.", retried, name), fmt.Sprintf("%d fehlgeschlagene Jobs der Warteschlange %s wiederholt; es sind noch welche übrig. Drück für den Rest noch einmal „Alle wiederholen“.", retried, name)))
 	default:
-		inertia.Flash(r, "toast", fmt.Sprintf("Retried %d failed jobs of the %s queue.", retried, name))
+		inertia.Flash(r, "toast", legal.Pick(r, fmt.Sprintf("Retried %d failed jobs of the %s queue.", retried, name), fmt.Sprintf("%d fehlgeschlagene Jobs der Warteschlange %s wiederholt.", retried, name)))
 	}
 
 	return web.Back()

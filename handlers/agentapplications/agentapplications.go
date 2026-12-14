@@ -5,6 +5,7 @@ package agentapplications
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
@@ -12,6 +13,7 @@ import (
 
 	"app/agent"
 	"app/internal/rules"
+	"app/legal"
 	"app/models"
 )
 
@@ -36,7 +38,11 @@ func Store(r *web.Request) *web.Response {
 
 	err = agent.Apply(r, models.CurrentUser(r), form.Message, form.Proposal, form.Confirmed)
 	if problems, ok := errors.AsType[rules.Problems](err); ok {
-		return web.Invalid("proposal", problems.Error())
+		translated := make([]string, len(problems))
+		for i, problem := range problems {
+			translated[i] = legal.Translate(r, problem)
+		}
+		return web.Invalid("proposal", strings.Join(translated, " "))
 	}
 	switch {
 	case errors.Is(err, agent.ErrNotFound):

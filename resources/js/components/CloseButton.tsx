@@ -1,16 +1,24 @@
 import type { ButtonHTMLAttributes } from 'react';
 
+import { useTexts } from '../lib/i18n';
+
+const texts = { en: { close: 'Close' }, de: { close: 'Schließen' } };
+
 /**
  * A ghost icon button with an X, for closing a dialog. The design system's
  * icon set has no close icon, so it is drawn here on the same 16-unit grid
  * with the same stroke, inside the design system's `IconButton` classes.
- * `label` is the button's accessible name, "Close" by default.
+ * `label` is the button's accessible name, "Close" in the page's language
+ * by default.
  */
 export function CloseButton({
-    label = 'Close',
+    label,
     className,
     ...rest
 }: { label?: string } & ButtonHTMLAttributes<HTMLButtonElement>) {
+    const t = useTexts(texts);
+    label ??= t.close;
+
     return (
         <button
             type="button"

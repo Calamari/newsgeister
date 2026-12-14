@@ -13,6 +13,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/accounts"
+	"app/legal"
 	"app/models"
 	"app/social"
 )
@@ -29,12 +30,12 @@ func Show(r *web.Request) *web.Response {
 	}
 	switch {
 	case errors.Is(err, auth.ErrUnauthenticated):
-		inertia.Flash(r, "toast", "Sign in to confirm your email.")
+		inertia.Flash(r, "toast", legal.Pick(r, "Sign in to confirm your email.", "Melde dich an, um deine E-Mail-Adresse zu bestätigen."))
 
 		return web.Fail(err)
 	case errors.Is(err, urls.ErrExpired), errors.Is(err, urls.ErrInvalidSignature),
 		errors.Is(err, auth.ErrInvalidVerificationLink):
-		inertia.Flash(r, "toast", "That link has expired or is not valid. Ask for a new one below.")
+		inertia.Flash(r, "toast", legal.Pick(r, "That link has expired or is not valid. Ask for a new one below.", "Dieser Link ist abgelaufen oder ungültig. Fordere unten einen neuen an."))
 
 		return web.RedirectRoute("verification.notice")
 	case err != nil:
@@ -48,11 +49,12 @@ func Show(r *web.Request) *web.Response {
 	}
 
 	if !signedIn {
-		inertia.Flash(r, "toast", "Your email is confirmed. You can now sign in with it.")
+		inertia.Flash(r, "toast", legal.Pick(r, "Your email is confirmed. You can now sign in with it.",
+			"Deine E-Mail-Adresse ist bestätigt. Du kannst dich jetzt damit anmelden."))
 
 		return web.RedirectRoute("login")
 	}
-	inertia.Flash(r, "toast", "Your email is verified. Add a few sources to start your stream.")
+	inertia.Flash(r, "toast", legal.Pick(r, "Your email is verified. Add a few sources to start your stream.", "Deine E-Mail-Adresse ist bestätigt. Füg ein paar Quellen hinzu, damit dein Stream startet."))
 
 	return auth.RedirectIntendedRoute("sources.index")
 }

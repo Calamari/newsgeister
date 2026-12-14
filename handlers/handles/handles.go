@@ -9,6 +9,7 @@ import (
 
 	"app/accounts"
 	"app/internal/domain"
+	"app/legal"
 	"app/models"
 )
 
@@ -28,10 +29,10 @@ func Show(r *web.Request) *web.Response {
 	err := accounts.CheckHandle(r, handle, userID)
 	switch {
 	case err == nil:
-		return web.JSON(availability{Handle: handle, Available: true, Message: "@" + handle + " is free."})
+		return web.JSON(availability{Handle: handle, Available: true, Message: legal.Pick(r, "@"+handle+" is free.", "@"+handle+" ist frei.")})
 	case errors.Is(err, accounts.ErrHandleTaken), errors.Is(err, domain.ErrHandleLength),
 		errors.Is(err, domain.ErrHandleChars), errors.Is(err, domain.ErrHandleReserved):
-		return web.JSON(availability{Handle: handle, Message: err.Error()})
+		return web.JSON(availability{Handle: handle, Message: legal.Translate(r, err.Error())})
 	}
 
 	return web.Fail(err)
