@@ -139,7 +139,7 @@ func TestADigestEntryBecomesItsLinkedArticles(t *testing.T) {
 	if err := db.From(ctx).QueryRowContext(ctx, `select id from items where digest_position = 1`).Scan(&articleID); err != nil {
 		t.Fatal(err)
 	}
-	stories, err := services.From(ctx).Store.StreamStories(ctx, 0, []int64{articleID}, "en")
+	stories, err := services.From(ctx).Store.StreamStories(ctx, 0, []int64{articleID})
 	if err != nil {
 		t.Fatal(err)
 	}
