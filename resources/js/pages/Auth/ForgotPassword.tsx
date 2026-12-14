@@ -3,7 +3,7 @@ import { Form } from '@inertiajs/react';
 
 import { GuestShell } from '../../components/GuestShell';
 import { TextLink } from '../../components/TextLink';
-import { useServerMessage, useTexts } from '../../lib/i18n';
+import { useTexts } from '../../lib/i18n';
 import { TextInput } from '../../components/TextInput';
 
 const texts = {
@@ -27,7 +27,6 @@ const texts = {
 
 export default function ForgotPassword() {
     const t = useTexts(texts);
-    const message = useServerMessage();
 
     return (
         <GuestShell title={t.title}>
@@ -43,7 +42,7 @@ export default function ForgotPassword() {
                                 type="email"
                                 autoComplete="email"
                                 required
-                                error={message(errors.email)}
+                                error={errors.email}
                             />
                             <div>
                                 <Button type="submit" variant="primary" disabled={processing}>

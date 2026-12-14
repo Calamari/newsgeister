@@ -20,6 +20,7 @@ import (
 	"app/internal/domain"
 	"app/internal/policy"
 	"app/internal/store"
+	"app/legal"
 	"app/models"
 	"app/services"
 	"app/social"
@@ -116,7 +117,7 @@ func Destroy(r *web.Request) *web.Response {
 	if r.ExpectsJSON() {
 		return web.NoContent()
 	}
-	inertia.Flash(r, "toast", "Comment deleted.")
+	inertia.Flash(r, "toast", legal.Pick(r, "Comment deleted.", "Kommentar gelöscht."))
 
 	return web.Back()
 }

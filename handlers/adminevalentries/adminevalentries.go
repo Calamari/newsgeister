@@ -20,6 +20,7 @@ import (
 	"app/internal/ai/rubric"
 	"app/internal/evals"
 	"app/internal/store"
+	"app/legal"
 	"app/models"
 	"app/services"
 )
@@ -181,7 +182,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", fmt.Sprintf("Saved as eval entry #%d (%s split). The scorers' values are shown below.", id, split))
+	inertia.Flash(r, "toast", legal.Pick(r, fmt.Sprintf("Saved as eval entry #%d (%s split). The scorers' values are shown below.", id, split), fmt.Sprintf("Als Eval-Eintrag #%d gespeichert (Split %s). Die Werte der Scorer stehen unten.", id, split)))
 
 	return web.Redirect(fmt.Sprintf("/admin/eval/items/%d?saved=%d", item.ID, id))
 }
@@ -229,7 +230,7 @@ func Update(r *web.Request) *web.Response {
 	if err := services.From(r).Store.UpdateEvalEntry(r, entry.ID, form.signals(), rubric.Version, form.notes()); err != nil {
 		return web.Fail(err)
 	}
-	inertia.Flash(r, "toast", fmt.Sprintf("Saved eval entry #%d.", entry.ID))
+	inertia.Flash(r, "toast", legal.Pick(r, fmt.Sprintf("Saved eval entry #%d.", entry.ID), fmt.Sprintf("Eval-Eintrag #%d gespeichert.", entry.ID)))
 
 	return web.RedirectRoute("admin.eval.entries.index")
 }
@@ -242,7 +243,7 @@ func Destroy(r *web.Request) *web.Response {
 	if err := services.From(r).Store.DeleteEvalEntry(r, entry.ID); err != nil {
 		return web.Fail(err)
 	}
-	inertia.Flash(r, "toast", fmt.Sprintf("Deleted eval entry #%d.", entry.ID))
+	inertia.Flash(r, "toast", legal.Pick(r, fmt.Sprintf("Deleted eval entry #%d.", entry.ID), fmt.Sprintf("Eval-Eintrag #%d gelöscht.", entry.ID)))
 
 	return web.RedirectRoute("admin.eval.entries.index")
 }

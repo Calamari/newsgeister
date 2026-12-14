@@ -19,6 +19,7 @@ import type { BillingView } from '../../types/billing';
 import type { Person } from '../../types/social';
 import type { Presentation } from '../../types/stream';
 import { TextInput } from '../../components/TextInput';
+import { useTexts } from '../../lib/i18n';
 
 interface Settings {
     handle: string;
@@ -77,30 +78,135 @@ interface Props {
     emailBounces: boolean;
 }
 
-const presentationStyles: {
-    value: Presentation;
-    title: string;
-    description: string;
-}[] = [
-    {
-        value: 'mosaic',
-        title: 'Mosaic tiles',
-        description: 'Blocks of seven, the best story largest',
+const texts = {
+    en: {
+        styles: {
+            mosaic: { title: 'Mosaic tiles', description: 'Blocks of seven, the best story largest' },
+            grid: { title: 'Even grid', description: 'Every story the same size' },
+            list: { title: 'Compact list', description: 'One line and the signals per story' },
+        } as Record<Presentation, { title: string; description: string }>,
+        title: 'Settings',
+        subtitle: 'Your handle and how stories are ranked and summarised',
+        save: 'Save changes',
+        profile: 'Profile',
+        handleHint: 'Others see only your handle. After a change, the old one stays yours for 90 days.',
+        plan: 'Plan',
+        recommendations: 'Recommendations',
+        whoSees: 'Who sees a new recommendation by default',
+        public: 'Public',
+        private: 'Only the people I send them to',
+        defaultNote: 'The default of the recommend dialog; you choose again each time. Public ones are on your page,',
+        publicOn: 'Your recommendations are public on',
+        friendsSee: '. Friends see what you recommend, never what you read.',
+        blocked: 'Blocked people',
+        nobody: 'Nobody. Someone you block can’t find you, see your page or send you anything, and you don’t see them.',
+        unblock: 'Unblock',
+        ranking: 'Ranking and signals',
+        factsBelow: 'Hide stories with facts below',
+        hypeAbove: 'Turn down stories with hype above',
+        aiAbove: 'Hide stories with AI above',
+        limits: (facts: number, hype: number, ai: number) =>
+            `With these settings a story needs facts of at least ${facts}, is ranked lower once hype passes ${hype} and disappears when AI passes ${ai}. Only AI values from the language model hide a story; values from the quick classifier show as “AI ?” and hide nothing. Stories that are not scored yet are shown and ranked by time.`,
+        whyEverywhere: 'Show “Why?” on every tile',
+        yourRules: 'Your rules',
+        rulesText:
+            'Rules you make with the agent run before these limits. A rule that always shows stories wins over them.',
+        seeRules: 'See your rules',
+        summaries: 'Summaries',
+        language: 'Language',
+        oneLine: 'Each story gets one line: what happened.',
+        secondLine: 'Add a second line: why it matters',
+        comingSoon: 'Coming soon',
+        digest: 'Morning digest',
+        presentation: 'Presentation',
+        backOnUpgrade: (title: string) =>
+            `Your stream shows Mosaic tiles on Free; ${title} comes back when you upgrade again. `,
+        paidStyles: 'Even grid and Compact list come with the paid plan. ',
+        upgrade: 'Upgrade',
+        layout: 'How the stream lays out its stories.',
+        bounces: 'Your email bounces',
+        tryAgain: 'Try my address again',
+        bouncesText: (email: string) =>
+            `Email to ${email} comes back as undeliverable, so we stopped sending to it, the morning digest included. Password reset and verification links still go out. Change your address below, or once it takes email again, tell us to try again.`,
+        yourProvider: 'your provider',
+        email: 'Email:',
+        neverShown: '. Never shown to other people.',
+        sentTo: 'We’ve sent a link to',
+        changesWhen: '; your address changes when you open it.',
+        newEmail: 'New email',
+        currentPassword: 'Current password',
+        passwordHint: 'We ask for it before your email changes.',
+        noPassword: (provider: string) => `Your account has no password, so sign in with ${provider} again first.`,
+        signInWith: (provider: string) => `Sign in with ${provider}`,
+        changeEmail: 'Change email',
     },
-    {
-        value: 'grid',
-        title: 'Even grid',
-        description: 'Every story the same size',
+    de: {
+        styles: {
+            mosaic: { title: 'Mosaik-Kacheln', description: 'Siebenerblöcke, der beste Artikel am größten' },
+            grid: { title: 'Gleichmäßiges Raster', description: 'Jeder Artikel gleich groß' },
+            list: { title: 'Kompakte Liste', description: 'Eine Zeile und die Signale pro Artikel' },
+        } as Record<Presentation, { title: string; description: string }>,
+        title: 'Einstellungen',
+        subtitle: 'Dein Handle und wie Artikel sortiert und zusammengefasst werden',
+        save: 'Änderungen speichern',
+        profile: 'Profil',
+        handleHint:
+            'Andere sehen nur deinen Handle. Nach einer Änderung bleibt der alte 90 Tage lang für dich reserviert.',
+        plan: 'Tarif',
+        recommendations: 'Empfehlungen',
+        whoSees: 'Wer eine neue Empfehlung standardmäßig sieht',
+        public: 'Öffentlich',
+        private: 'Nur die Menschen, an die ich sie schicke',
+        defaultNote:
+            'Die Voreinstellung des Empfehlen-Dialogs; du wählst jedes Mal neu. Öffentliche stehen auf deiner Seite',
+        publicOn: 'Deine Empfehlungen sind öffentlich auf',
+        friendsSee: '. Freunde sehen, was du empfiehlst, nie, was du liest.',
+        blocked: 'Blockierte Menschen',
+        nobody: 'Niemand. Wen du blockierst, der kann dich nicht finden, deine Seite nicht sehen und dir nichts schicken, und du siehst ihn nicht.',
+        unblock: 'Blockierung aufheben',
+        ranking: 'Sortierung und Signale',
+        factsBelow: 'Artikel mit Fakten unter diesem Wert ausblenden',
+        hypeAbove: 'Artikel mit Hype über diesem Wert herabstufen',
+        aiAbove: 'Artikel mit KI über diesem Wert ausblenden',
+        limits: (facts: number, hype: number, ai: number) =>
+            `Mit diesen Einstellungen braucht ein Artikel Fakten von mindestens ${facts}, rutscht nach unten, sobald Hype ${hype} übersteigt, und verschwindet, wenn KI ${ai} übersteigt. Nur KI-Werte vom Sprachmodell blenden einen Artikel aus; Werte vom schnellen Klassifikator erscheinen als „KI ?“ und blenden nichts aus. Artikel, die noch nicht bewertet sind, werden gezeigt und nach Zeit sortiert.`,
+        whyEverywhere: '„Warum?“ auf jeder Kachel zeigen',
+        yourRules: 'Deine Regeln',
+        rulesText:
+            'Regeln, die du mit dem Agenten erstellst, greifen vor diesen Grenzen. Eine Regel, die Artikel immer zeigt, hat Vorrang.',
+        seeRules: 'Deine Regeln ansehen',
+        summaries: 'Zusammenfassungen',
+        language: 'Sprache',
+        oneLine: 'Jeder Artikel bekommt eine Zeile: was passiert ist.',
+        secondLine: 'Eine zweite Zeile ergänzen: warum es wichtig ist',
+        comingSoon: 'Bald verfügbar',
+        digest: 'Morgen-Digest',
+        presentation: 'Darstellung',
+        backOnUpgrade: (title: string) =>
+            `Dein Stream zeigt im kostenlosen Tarif Mosaik-Kacheln; ${title} kommt zurück, wenn du wieder upgradest. `,
+        paidStyles: 'Gleichmäßiges Raster und kompakte Liste gibt es im bezahlten Tarif. ',
+        upgrade: 'Upgrade',
+        layout: 'Wie der Stream seine Artikel anordnet.',
+        bounces: 'Deine E-Mails kommen zurück',
+        tryAgain: 'Meine Adresse erneut versuchen',
+        bouncesText: (email: string) =>
+            `E-Mails an ${email} kommen als unzustellbar zurück, deshalb schicken wir nichts mehr dorthin, auch den Morgen-Digest nicht. Links zum Zurücksetzen des Passworts und zur Bestätigung gehen weiterhin raus. Ändere unten deine Adresse oder sag uns Bescheid, sobald sie wieder E-Mails annimmt.`,
+        yourProvider: 'deinem Anbieter',
+        email: 'E-Mail:',
+        neverShown: '. Wird anderen nie gezeigt.',
+        sentTo: 'Wir haben einen Link an',
+        changesWhen: ' geschickt; deine Adresse ändert sich, wenn du ihn öffnest.',
+        newEmail: 'Neue E-Mail-Adresse',
+        currentPassword: 'Aktuelles Passwort',
+        passwordHint: 'Wir fragen danach, bevor sich deine E-Mail-Adresse ändert.',
+        noPassword: (provider: string) =>
+            `Dein Konto hat kein Passwort, melde dich also zuerst noch einmal mit ${provider} an.`,
+        signInWith: (provider: string) => `Mit ${provider} anmelden`,
+        changeEmail: 'E-Mail-Adresse ändern',
     },
-    {
-        value: 'list',
-        title: 'Compact list',
-        description: 'One line and the signals per story',
-    },
-];
+};
 
-const presentationTitle = (value: Presentation) =>
-    presentationStyles.find((style) => style.value === value)?.title ?? 'Mosaic tiles';
+const presentationValues: Presentation[] = ['mosaic', 'grid', 'list'];
 
 /** After Mollie's checkout, Settings asks for the plan every two seconds, for two minutes at most. */
 const FINISH_POLL_MS = 2000;
@@ -130,6 +236,7 @@ export default function Show({
     hasPassword,
     emailBounces,
 }: Props) {
+    const t = useTexts(texts);
     const form = useForm<Settings>({
         ...settings,
         digest: {
@@ -161,26 +268,26 @@ export default function Show({
     }
 
     return (
-        <UserShell title="Settings" area="settings">
+        <UserShell title={t.title} area="settings">
             <form onSubmit={submit} className="app-stack">
                 <PageHeader
-                    title="Settings"
-                    subtitle="Your handle and how stories are ranked and summarised"
+                    title={t.title}
+                    subtitle={t.subtitle}
                     actions={
                         <Button type="submit" variant="primary" disabled={form.processing}>
-                            Save changes
+                            {t.save}
                         </Button>
                     }
                 />
                 <div className="app-columns">
                     <div className="app-stack">
                         <Card>
-                            <CardHeading>Profile</CardHeading>
+                            <CardHeading>{t.profile}</CardHeading>
                             <div className="app-stack">
                                 <HandleField
                                     initial={settings.handle}
                                     error={form.errors.handle}
-                                    hint="Others see only your handle. After a change, the old one stays yours for 90 days."
+                                    hint={t.handleHint}
                                     onValueChange={(value) => form.setData('handle', value)}
                                 />
                                 {emailBounces && <EmailBounceNotice email={email} />}
@@ -188,29 +295,25 @@ export default function Show({
                             </div>
                         </Card>
                         <Card id="plan">
-                            <CardHeading>Plan</CardHeading>
+                            <CardHeading>{t.plan}</CardHeading>
                             <PlanBox plan={plan} billing={billing} agentCaps={agentCaps} checkout={checkout} />
                         </Card>
                         <Card id="recommendations">
-                            <CardHeading>Recommendations</CardHeading>
+                            <CardHeading>{t.recommendations}</CardHeading>
                             <div className="app-stack app-stack--tight">
                                 {plan === 'paid' ? (
                                     <>
                                         <SegmentedControl
-                                            label="Who sees a new recommendation by default"
+                                            label={t.whoSees}
                                             options={[
-                                                { value: 'public', label: 'Public' },
-                                                {
-                                                    value: 'private',
-                                                    label: 'Only the people I send them to',
-                                                },
+                                                { value: 'public', label: t.public },
+                                                { value: 'private', label: t.private },
                                             ]}
                                             value={form.data.recommendPublic ? 'public' : 'private'}
                                             onChange={(value) => form.setData('recommendPublic', value === 'public')}
                                         />
                                         <p className="meta ng-muted">
-                                            The default of the recommend dialog; you choose again each time. Public ones
-                                            are on your page,{' '}
+                                            {t.defaultNote}{' '}
                                             <TextLink href={`/@${settings.handle}/recommends`}>
                                                 @{settings.handle}/recommends
                                             </TextLink>
@@ -219,22 +322,19 @@ export default function Show({
                                     </>
                                 ) : (
                                     <p className="body ng-soft">
-                                        Your recommendations are public on{' '}
+                                        {t.publicOn}{' '}
                                         <TextLink href={`/@${settings.handle}/recommends`}>
                                             @{settings.handle}/recommends
                                         </TextLink>
-                                        . Friends see what you recommend, never what you read.
+                                        {t.friendsSee}
                                     </p>
                                 )}
                             </div>
                         </Card>
                         <Card id="blocked">
-                            <CardHeading>Blocked people</CardHeading>
+                            <CardHeading>{t.blocked}</CardHeading>
                             {blocked.length === 0 ? (
-                                <p className="body ng-muted">
-                                    Nobody. Someone you block can't find you, see your page or send you anything, and
-                                    you don't see them.
-                                </p>
+                                <p className="body ng-muted">{t.nobody}</p>
                             ) : (
                                 <ul className="app-picks">
                                     {blocked.map((p) => (
@@ -250,7 +350,7 @@ export default function Show({
                                                     })
                                                 }
                                             >
-                                                Unblock
+                                                {t.unblock}
                                             </Button>
                                         </li>
                                     ))}
@@ -260,20 +360,20 @@ export default function Show({
                     </div>
                     <div className="app-stack">
                         <Card>
-                            <CardHeading>Ranking and signals</CardHeading>
+                            <CardHeading>{t.ranking}</CardHeading>
                             <div className="app-stack">
                                 <Slider
-                                    label="Hide stories with facts below"
+                                    label={t.factsBelow}
                                     value={form.data.factsMin}
                                     onChange={(value) => form.setData('factsMin', value)}
                                 />
                                 <Slider
-                                    label="Turn down stories with hype above"
+                                    label={t.hypeAbove}
                                     value={form.data.hypeMax}
                                     onChange={(value) => form.setData('hypeMax', value)}
                                 />
                                 <Slider
-                                    label="Hide stories with AI above"
+                                    label={t.aiAbove}
                                     value={form.data.aiMax}
                                     onChange={(value) => form.setData('aiMax', value)}
                                 />
@@ -283,44 +383,37 @@ export default function Show({
                                     </p>
                                 )}
                                 <p className="meta ng-muted">
-                                    With these settings a story needs facts of at least {form.data.factsMin}, is ranked
-                                    lower once hype passes {form.data.hypeMax} and disappears when AI passes{' '}
-                                    {form.data.aiMax}. Only AI values from the language model hide a story; values from
-                                    the quick classifier show as "AI ?" and hide nothing. Stories that are not scored
-                                    yet are shown and ranked by time.
+                                    {t.limits(form.data.factsMin, form.data.hypeMax, form.data.aiMax)}
                                 </p>
                                 <Checkbox
-                                    label='Show "Why?" on every tile'
+                                    label={t.whyEverywhere}
                                     checked={form.data.showWhyEverywhere}
                                     onChange={(event) => form.setData('showWhyEverywhere', event.target.checked)}
                                 />
                             </div>
                         </Card>
                         <Card>
-                            <CardHeading>Your rules</CardHeading>
+                            <CardHeading>{t.yourRules}</CardHeading>
                             <div className="app-stack app-stack--tight">
-                                <p className="body ng-soft">
-                                    Rules you make with the agent run before these limits. A rule that always shows
-                                    stories wins over them.
-                                </p>
+                                <p className="body ng-soft">{t.rulesText}</p>
                                 <div>
-                                    <Button href="/rules">See your rules</Button>
+                                    <Button href="/rules">{t.seeRules}</Button>
                                 </div>
                             </div>
                         </Card>
                         <Card>
-                            <CardHeading>Summaries</CardHeading>
+                            <CardHeading>{t.summaries}</CardHeading>
                             <div className="app-fields">
                                 <SelectField
-                                    label="Language"
+                                    label={t.language}
                                     options={languages}
                                     value={form.data.summaryLanguage}
                                     onChange={(event) => form.setData('summaryLanguage', event.target.value)}
                                 />
-                                <p className="meta ng-muted">Each story gets one line: what happened.</p>
+                                <p className="meta ng-muted">{t.oneLine}</p>
                                 <Checkbox
-                                    label="Add a second line: why it matters"
-                                    description="Coming soon"
+                                    label={t.secondLine}
+                                    description={t.comingSoon}
                                     checked={false}
                                     disabled
                                     readOnly
@@ -329,7 +422,7 @@ export default function Show({
                         </Card>
                         {digest.entitled && (
                             <Card id="digest">
-                                <CardHeading>Morning digest</CardHeading>
+                                <CardHeading>{t.digest}</CardHeading>
                                 <DigestFields
                                     value={form.data.digest}
                                     onChange={(value) => form.setData('digest', value)}
@@ -347,22 +440,22 @@ export default function Show({
                             </Card>
                         )}
                         <Card id="presentation">
-                            <CardHeading>Presentation</CardHeading>
+                            <CardHeading>{t.presentation}</CardHeading>
                             <div className="app-stack app-stack--tight">
                                 <div className="app-options">
-                                    {presentationStyles.map((style) => {
+                                    {presentationValues.map((value) => {
                                         const allowed =
-                                            entitlements.presentations.includes(style.value) ||
-                                            style.value === settings.presentation;
+                                            entitlements.presentations.includes(value) ||
+                                            value === settings.presentation;
                                         return (
                                             <OptionCard
-                                                key={style.value}
+                                                key={value}
                                                 name="presentation"
-                                                title={style.title}
-                                                description={style.description}
-                                                selected={chosen === style.value}
+                                                title={t.styles[value].title}
+                                                description={t.styles[value].description}
+                                                selected={chosen === value}
                                                 locked={!allowed}
-                                                onSelect={() => form.setData('presentation', style.value)}
+                                                onSelect={() => form.setData('presentation', value)}
                                             />
                                         );
                                     })}
@@ -375,14 +468,14 @@ export default function Show({
                                 {plan === 'free' ? (
                                     <p className="meta ng-muted">
                                         {presentation !== chosen
-                                            ? `Your stream shows Mosaic tiles on Free; ${presentationTitle(chosen)} comes back when you upgrade again. `
-                                            : 'Even grid and Compact list come with the paid plan. '}
+                                            ? t.backOnUpgrade(t.styles[chosen].title)
+                                            : t.paidStyles}
                                         <a className="app-link app-underline" href="#plan">
-                                            Upgrade
+                                            {t.upgrade}
                                         </a>
                                     </p>
                                 ) : (
-                                    <p className="meta ng-muted">How the stream lays out its stories.</p>
+                                    <p className="meta ng-muted">{t.layout}</p>
                                 )}
                             </div>
                         </Card>
@@ -449,12 +542,13 @@ function useFinishingUpgrade(plan: 'free' | 'paid', billing: BillingView): Check
 
 /** The provider said mail to the address can't be delivered, so the app stopped sending to it. */
 function EmailBounceNotice({ email }: { email: string }) {
+    const t = useTexts(texts);
     const [sending, setSending] = useState(false);
 
     return (
         <NoticeBox
             status="warn"
-            title="Your email bounces"
+            title={t.bounces}
             actions={
                 <Button
                     type="button"
@@ -467,13 +561,11 @@ function EmailBounceNotice({ email }: { email: string }) {
                         })
                     }
                 >
-                    Try my address again
+                    {t.tryAgain}
                 </Button>
             }
         >
-            Email to {email} comes back as undeliverable, so we stopped sending to it, the morning digest included.
-            Password reset and verification links still go out. Change your address below, or once it takes email again,
-            tell us to try again.
+            {t.bouncesText(email)}
         </NoticeBox>
     );
 }
@@ -494,8 +586,9 @@ function EmailFields({
     pendingEmail: string | null;
     check: EmailCheck;
 }) {
+    const t = useTexts(texts);
     const change = useForm({ email: '', current_password: '' });
-    const provider = providerNames[check.provider ?? ''] ?? 'your provider';
+    const provider = providerNames[check.provider ?? ''] ?? t.yourProvider;
 
     function submit(event: Event) {
         event.preventDefault();
@@ -514,17 +607,18 @@ function EmailFields({
     return (
         <div className="app-stack">
             <p className="body ng-soft">
-                Email: <span className="body-strong">{email}</span>. Never shown to other people.
+                {t.email} <span className="body-strong">{email}</span>
+                {t.neverShown}
                 {pendingEmail && (
                     <>
                         {' '}
-                        We&apos;ve sent a link to <span className="body-strong">{pendingEmail}</span>; your address
-                        changes when you open it.
+                        {t.sentTo} <span className="body-strong">{pendingEmail}</span>
+                        {t.changesWhen}
                     </>
                 )}
             </p>
             <TextInput
-                label="New email"
+                label={t.newEmail}
                 name="email"
                 type="email"
                 autoComplete="email"
@@ -535,7 +629,7 @@ function EmailFields({
             />
             {check.password ? (
                 <TextInput
-                    label="Current password"
+                    label={t.currentPassword}
                     name="current_password"
                     type="password"
                     autoComplete="current-password"
@@ -543,14 +637,14 @@ function EmailFields({
                     value={change.data.current_password}
                     onChange={(event) => change.setData('current_password', event.target.value)}
                     error={change.errors.current_password}
-                    hint={'We ask for it before your email changes.'}
+                    hint={t.passwordHint}
                 />
             ) : (
                 !check.confirmed && (
                     <p className="meta ng-muted">
-                        Your account has no password, so sign in with {provider} again first.{' '}
+                        {t.noPassword(provider)}{' '}
                         <a className="app-link" href="/settings/email/confirmation">
-                            Sign in with {provider}
+                            {t.signInWith(provider)}
                         </a>
                     </p>
                 )
@@ -561,7 +655,7 @@ function EmailFields({
                     form={EMAIL_FORM}
                     disabled={change.processing || (!check.password && !check.confirmed)}
                 >
-                    Change email
+                    {t.changeEmail}
                 </Button>
             </div>
         </div>

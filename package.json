@@ -10,6 +10,7 @@
         "build:ssr": "vp build && vp build --ssr",
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "tsc --noEmit",
+        "i18n:check": "node scripts/check-i18n.mjs",
         "check": "vp check",
         "check:fix": "vp check --fix"
     },

@@ -2,11 +2,43 @@ import { Button, Card, Chip, Comment } from '@ds';
 import { useState } from 'react';
 
 import { request } from '../lib/http';
+import { useLocale, useTexts } from '../lib/i18n';
 import type { PublicStory, RecommendationCard as Rec, SocialComment } from '../types/social';
 import { HandleAvatar, handleTone } from './HandleAvatar';
 import { LinkedText } from './LinkedText';
 import { storyTime, StreamTile } from './StreamTile';
 import { StorySignals } from './StorySignals';
+
+const texts = {
+    en: {
+        you: 'You',
+        recommendedThis: 'recommended this',
+        recommendsToYou: 'recommends this to you',
+        recommends: 'recommends',
+        public: 'Public',
+        onlySent: 'Only the people it was sent to',
+        new: 'New',
+        removed: 'Removed by NewsGeister',
+        report: 'Report',
+        delete: 'Delete',
+        addComment: 'Add a comment',
+        post: 'Post',
+    },
+    de: {
+        you: 'Du',
+        recommendedThis: 'hast das empfohlen',
+        recommendsToYou: 'empfiehlt dir das',
+        recommends: 'empfiehlt',
+        public: 'Öffentlich',
+        onlySent: 'Nur für die Menschen, an die es ging',
+        new: 'Neu',
+        removed: 'Von NewsGeister entfernt',
+        report: 'Melden',
+        delete: 'Löschen',
+        addComment: 'Kommentar schreiben',
+        post: 'Senden',
+    },
+};
 
 interface Props {
     rec: Rec;
@@ -18,10 +50,12 @@ interface Props {
 
 /** The public face of a story: source, date, title to the original, signals. No summary, no excerpt. */
 export function PublicStoryBody({ item }: { item: PublicStory }) {
+    const locale = useLocale();
+
     return (
         <div className="app-rec__story">
             <div className="meta ng-muted">
-                <span className="ng-tile__source">{item.source}</span> · {storyTime(item.publishedAt)}
+                <span className="ng-tile__source">{item.source}</span> · {storyTime(item.publishedAt, locale)}
             </div>
             <h3 className="tile-title-md app-rec__title">
                 {item.url ? (
@@ -44,6 +78,8 @@ export function PublicStoryBody({ item }: { item: PublicStory }) {
  * where the viewer may read them.
  */
 export function RecommendationCard({ rec, context, onReport, onRecommend }: Props) {
+    const t = useTexts(texts);
+    const locale = useLocale();
     const [comments, setComments] = useState<SocialComment[] | null>(rec.comments ?? null);
     const [draft, setDraft] = useState('');
     const [error, setError] = useState('');
@@ -73,8 +109,8 @@ export function RecommendationCard({ rec, context, onReport, onRecommend }: Prop
         }
     };
 
-    const who = rec.mine ? 'You' : `@${rec.from}`;
-    const rest = rec.mine ? 'recommended this' : context === 'inbox' ? 'recommends this to you' : 'recommends';
+    const who = rec.mine ? t.you : `@${rec.from}`;
+    const rest = rec.mine ? t.recommendedThis : context === 'inbox' ? t.recommendsToYou : t.recommends;
 
     return (
         <Card as="article" padding="none" className="app-rec">
@@ -85,10 +121,10 @@ export function RecommendationCard({ rec, context, onReport, onRecommend }: Prop
                         <span className="body-strong">{who}</span> {rest}
                     </p>
                     <p className="meta ng-muted">
-                        {storyTime(rec.at)} · {rec.public ? 'Public' : 'Only the people it was sent to'}
+                        {storyTime(rec.at, locale)} · {rec.public ? t.public : t.onlySent}
                     </p>
                 </div>
-                {rec.unread && <Chip tone="accent">New</Chip>}
+                {rec.unread && <Chip tone="accent">{t.new}</Chip>}
             </div>
             {rec.story ? (
                 <StreamTile
@@ -110,7 +146,7 @@ export function RecommendationCard({ rec, context, onReport, onRecommend }: Prop
                                 tone={handleTone(rec.from)}
                             >
                                 {rec.noteRemoved ? (
-                                    <span className="ng-muted">Removed by NewsGeister</span>
+                                    <span className="ng-muted">{t.removed}</span>
                                 ) : (
                                     <LinkedText text={rec.note} />
                                 )}
@@ -121,7 +157,7 @@ export function RecommendationCard({ rec, context, onReport, onRecommend }: Prop
                                     className="app-textbutton meta"
                                     onClick={() => onReport({ recommendationId: rec.id })}
                                 >
-                                    Report
+                                    {t.report}
                                 </button>
                             )}
                         </div>
@@ -130,7 +166,7 @@ export function RecommendationCard({ rec, context, onReport, onRecommend }: Prop
                         <div key={c.id} className="app-rec__comment">
                             <Comment who={`@${c.who}`} initial={c.who.charAt(0).toUpperCase()} tone={handleTone(c.who)}>
                                 {c.removed ? (
-                                    <span className="ng-muted">Removed by NewsGeister</span>
+                                    <span className="ng-muted">{t.removed}</span>
                                 ) : (
                                     <LinkedText text={c.body} />
                                 )}
@@ -138,7 +174,7 @@ export function RecommendationCard({ rec, context, onReport, onRecommend }: Prop
                             <span className="app-rec__commentactions">
                                 {c.canDelete && (
                                     <button type="button" className="app-textbutton meta" onClick={() => remove(c.id)}>
-                                        Delete
+                                        {t.delete}
                                     </button>
                                 )}
                                 {c.canReport && onReport && (
@@ -147,7 +183,7 @@ export function RecommendationCard({ rec, context, onReport, onRecommend }: Prop
                                         className="app-textbutton meta"
                                         onClick={() => onReport({ recommendationId: rec.id, commentId: c.id })}
                                     >
-                                        Report
+                                        {t.report}
                                     </button>
                                 )}
                             </span>
@@ -162,18 +198,18 @@ export function RecommendationCard({ rec, context, onReport, onRecommend }: Prop
                             }}
                         >
                             <label className="ng-sr" htmlFor={`comment-${rec.id}`}>
-                                Add a comment
+                                {t.addComment}
                             </label>
                             <input
                                 id={`comment-${rec.id}`}
                                 className="ng-input body"
-                                placeholder="Add a comment"
+                                placeholder={t.addComment}
                                 maxLength={1000}
                                 value={draft}
                                 onChange={(e) => setDraft(e.target.value)}
                             />
                             <Button type="submit" disabled={posting}>
-                                Post
+                                {t.post}
                             </Button>
                         </form>
                     )}

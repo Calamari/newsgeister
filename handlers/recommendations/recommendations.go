@@ -14,6 +14,7 @@ import (
 
 	"app/internal/domain"
 	"app/internal/policy"
+	"app/legal"
 	"app/models"
 	"app/services"
 	"app/social"
@@ -111,12 +112,12 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	message := "Recommended."
+	message := legal.Pick(r, "Recommended.", "Empfohlen.")
 	switch {
 	case form.ItemID == 0:
-		message = "Invite sent."
+		message = legal.Pick(r, "Invite sent.", "Einladung gesendet.")
 	case done.Public:
-		message = "Recommended. It's on your public page."
+		message = legal.Pick(r, "Recommended. It's on your public page.", "Empfohlen. Es steht auf deiner öffentlichen Seite.")
 	}
 	if !r.ExpectsJSON() {
 		inertia.Flash(r, "toast", message)

@@ -18,6 +18,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/internal/ingest"
+	"app/legal"
 	"app/models"
 	"app/services"
 	"app/stream"
@@ -116,9 +117,9 @@ func Update(r *web.Request) *web.Response {
 	slog.InfoContext(r, "An admin changed a source's pictures.",
 		"admin", models.CurrentUser(r).Handle, "source", id, "show_images", show)
 	if show {
-		inertia.Flash(r, "toast", "Pictures on: new stories of this source get their picture.")
+		inertia.Flash(r, "toast", legal.Pick(r, "Pictures on: new stories of this source get their picture.", "Bilder an: Neue Artikel dieser Quelle bekommen ihr Bild."))
 	} else {
-		inertia.Flash(r, "toast", "Pictures off: this source's stories show the generated cover.")
+		inertia.Flash(r, "toast", legal.Pick(r, "Pictures off: this source's stories show the generated cover.", "Bilder aus: Die Artikel dieser Quelle zeigen das erzeugte Titelbild."))
 	}
 
 	return web.Back()
@@ -159,7 +160,7 @@ func Destroy(r *web.Request) *web.Response {
 		})
 		if err != nil {
 			slog.ErrorContext(r, "Deleting a source failed.", "admin", models.CurrentUser(r).Handle, "source", id, "error", err)
-			inertia.Flash(r, "toast", fmt.Sprintf("Deleted %s; source %d couldn’t be deleted (see the log).", sources(deleted), id))
+			inertia.Flash(r, "toast", legal.Pick(r, fmt.Sprintf("Deleted %s; source %d couldn’t be deleted (see the log).", sources(deleted), id), fmt.Sprintf("%s gelöscht; Quelle %d ließ sich nicht löschen (siehe Log).", sourcesDE(deleted), id)))
 			return web.RedirectRoute("admin.sources.index")
 		}
 		if found {
@@ -178,7 +179,7 @@ func Destroy(r *web.Request) *web.Response {
 			slog.WarnContext(r, "A reader's stream wasn't ranked afresh after a source was deleted.", "user", user, "error", err)
 		}
 	}
-	inertia.Flash(r, "toast", "Deleted "+sources(deleted)+".")
+	inertia.Flash(r, "toast", legal.Pick(r, "Deleted "+sources(deleted)+".", sourcesDE(deleted)+" gelöscht."))
 
 	return web.RedirectRoute("admin.sources.index")
 }
@@ -189,6 +190,14 @@ func sources(n int) string {
 	}
 
 	return fmt.Sprintf("%d sources", n)
+}
+
+func sourcesDE(n int) string {
+	if n == 1 {
+		return "1 Quelle"
+	}
+
+	return fmt.Sprintf("%d Quellen", n)
 }
 
 func failOrNotFound(err error) *web.Response {

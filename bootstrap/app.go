@@ -79,7 +79,7 @@ func Options() laravel.Options {
 		},
 		// Invite addresses are other people's: an invalid recommend form
 		// must not keep them in the session as old input.
-		Errors: web.Errors{DontFlash: []string{"emails"}, Report: monitoring.Report},
+		Errors: web.Errors{DontFlash: []string{"emails"}, Report: monitoring.Report, Render: legal.TranslateErrors},
 		// Log lines are redacted, and errors go to SENTRY_DSN when it is set
 		// (docs/how-to/monitoring.md).
 		LogHandler: monitoring.Tracking,

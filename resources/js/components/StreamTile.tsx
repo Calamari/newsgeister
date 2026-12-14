@@ -4,9 +4,47 @@ import { useState } from 'react';
 import type { CSSProperties } from 'react';
 
 import { send } from '../lib/http';
+import { useLocale, useTexts } from '../lib/i18n';
+import type { Locale } from '../lib/i18n';
+import { localeTag } from '../lib/format';
 import type { StreamStory } from '../types/stream';
 import { COVER_SIZES, StoryCover } from './StoryCover';
 import { StorySignals } from './StorySignals';
+
+const texts = {
+    en: {
+        why: 'Why?',
+        minutes: (n: number) => `${n} min read`,
+        saved: 'Saved: take out of Saved',
+        save: 'Save for later',
+        like: 'Like: more like this',
+        dislike: 'Dislike: less like this',
+        recommend: 'Recommend to friends',
+        agent: 'Tell the agent what is wrong with it',
+        types: {} as Record<string, string>,
+    },
+    de: {
+        why: 'Warum?',
+        minutes: (n: number) => `${n} Min. Lesezeit`,
+        saved: 'Gemerkt: aus Gemerkt nehmen',
+        save: 'Für später merken',
+        like: 'Gefällt mir: mehr davon',
+        dislike: 'Gefällt mir nicht: weniger davon',
+        recommend: 'Freunden empfehlen',
+        agent: 'Dem Agenten sagen, was daran nicht stimmt',
+        types: {
+            report: 'Bericht',
+            opinion: 'Meinung',
+            announcement: 'Ankündigung',
+            press_release: 'Pressemitteilung',
+            listicle: 'Liste',
+            sponsored: 'Gesponsert',
+            review: 'Rezension',
+            interview: 'Interview',
+            other: 'Sonstiges',
+        } as Record<string, string>,
+    },
+};
 
 /** What each tile size shows, as in the design system's StoryTile. */
 const TILE: Record<
@@ -21,18 +59,19 @@ const TILE: Record<
 };
 
 /** "06:40" today, "Yesterday", else the weekday and date. */
-export function storyTime(iso: string, now = new Date()): string {
+export function storyTime(iso: string, locale: Locale, now = new Date()): string {
+    const tag = localeTag[locale];
     const at = new Date(iso);
     const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     const days = Math.round((day(now) - day(at)) / 86_400_000);
     if (days <= 0) {
-        return at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+        return at.toLocaleTimeString(tag, { hour: '2-digit', minute: '2-digit' });
     }
     if (days === 1) {
-        return 'Yesterday';
+        return locale === 'de' ? 'Gestern' : 'Yesterday';
     }
 
-    return at.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+    return at.toLocaleDateString(tag, { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
 /** "open_source" → "Open source". */
@@ -51,7 +90,7 @@ interface TileProps {
     tileRef?: (element: HTMLElement | null) => void;
     /** Offer "Tell the agent"; off where the tile is the agent's story. */
     agent?: boolean;
-    /** The words before the "why" line. */
+    /** The words before the "why" line; "Why?" if left out. */
     whyLabel?: string;
     /** Offers Recommend, which opens the recommend dialog. */
     onRecommend?: (itemId: number) => void;
@@ -69,9 +108,10 @@ export function StreamTile({
     style,
     tileRef,
     agent = true,
-    whyLabel = 'Why?',
+    whyLabel,
     onRecommend,
 }: TileProps) {
+    const t = useTexts(texts);
     const v = TILE[variant];
     const tags = [story.type, ...story.labels].filter(Boolean).slice(0, 3);
     const showWhy = story.why !== '' && (v.why || showWhyEverywhere);
@@ -110,7 +150,7 @@ export function StreamTile({
                     {v.tags && tags.length > 0 && (
                         <div className="ng-tile__tags">
                             {tags.map((tag) => (
-                                <Chip key={tag}>{labelText(tag)}</Chip>
+                                <Chip key={tag}>{t.types[tag] ?? labelText(tag)}</Chip>
                             ))}
                         </div>
                     )}
@@ -119,7 +159,7 @@ export function StreamTile({
                     </div>
                     {showWhy && (
                         <p className="ng-tile__why meta">
-                            <span className="ng-why">{whyLabel} </span>
+                            <span className="ng-why">{whyLabel ?? t.why} </span>
                             {story.why}
                         </p>
                     )}
@@ -132,10 +172,12 @@ export function StreamTile({
 
 /** Source, time and reading time: the line above a story's title. */
 export function StoryMeta({ story }: { story: StreamStory }) {
+    const t = useTexts(texts);
+    const locale = useLocale();
     const meta = [
         story.source,
-        storyTime(story.publishedAt),
-        story.readingMinutes ? `${story.readingMinutes} min read` : null,
+        storyTime(story.publishedAt, locale),
+        story.readingMinutes ? t.minutes(story.readingMinutes) : null,
     ].filter(Boolean);
 
     return (
@@ -154,6 +196,7 @@ interface ActionsProps {
 
 /** Save, Like, Dislike, Recommend and Tell the agent, which save and vote on the server. */
 export function StoryActions({ story, agent = true, onRecommend }: ActionsProps) {
+    const t = useTexts(texts);
     const [saved, setSaved] = useState(story.saved);
     const [vote, setVote] = useState(story.vote);
 
@@ -171,29 +214,11 @@ export function StoryActions({ story, agent = true, onRecommend }: ActionsProps)
 
     return (
         <div className="ng-tile__actions">
-            <IconButton
-                icon="save"
-                label={saved ? 'Saved: take out of Saved' : 'Save for later'}
-                pressed={saved}
-                onClick={toggleSave}
-            />
-            <IconButton icon="like" label="Like: more like this" pressed={vote === 1} onClick={() => castVote(1)} />
-            <IconButton
-                icon="dislike"
-                label="Dislike: less like this"
-                pressed={vote === -1}
-                onClick={() => castVote(-1)}
-            />
-            {onRecommend && (
-                <IconButton icon="send" label="Recommend to friends" onClick={() => onRecommend(story.id)} />
-            )}
-            {agent && (
-                <IconButton
-                    icon="agent"
-                    label="Tell the agent what is wrong with it"
-                    href={`/agent?item=${story.id}`}
-                />
-            )}
+            <IconButton icon="save" label={saved ? t.saved : t.save} pressed={saved} onClick={toggleSave} />
+            <IconButton icon="like" label={t.like} pressed={vote === 1} onClick={() => castVote(1)} />
+            <IconButton icon="dislike" label={t.dislike} pressed={vote === -1} onClick={() => castVote(-1)} />
+            {onRecommend && <IconButton icon="send" label={t.recommend} onClick={() => onRecommend(story.id)} />}
+            {agent && <IconButton icon="agent" label={t.agent} href={`/agent?item=${story.id}`} />}
         </div>
     );
 }

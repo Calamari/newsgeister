@@ -4,7 +4,7 @@ import type { FormEvent } from 'react';
 
 import { GuestShell } from '../../components/GuestShell';
 import { TextArea } from '../../components/TextArea';
-import { useServerMessage, useTexts } from '../../lib/i18n';
+import { useTexts } from '../../lib/i18n';
 
 interface Props {
     /** The signed address the objection posts to. */
@@ -74,7 +74,6 @@ const texts = {
 /** An objection to a report's decision (Art. 20 DSA), one per party and decision, from the signed link in the decision's email. */
 export default function Objection(props: Props) {
     const t = useTexts(texts);
-    const message = useServerMessage();
     const form = useForm({ text: '' });
 
     function submit(event: FormEvent) {
@@ -129,7 +128,7 @@ export default function Objection(props: Props) {
                                 maxLength={2000}
                                 value={form.data.text}
                                 onChange={(event) => form.setData('text', event.target.value)}
-                                error={message(form.errors.text)}
+                                error={form.errors.text}
                                 hint={t.hint}
                             />
                             <div>

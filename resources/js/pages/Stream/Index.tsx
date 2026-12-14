@@ -9,7 +9,45 @@ import { StreamGrid, StreamList } from '../../components/StreamLayouts';
 import { StreamMosaic } from '../../components/StreamTile';
 import { UserShell } from '../../components/UserShell';
 import { useImpressions } from '../../lib/impressions';
+import { useTexts } from '../../lib/i18n';
 import type { Presentation, StreamBlock } from '../../types/stream';
+
+const texts = {
+    en: {
+        emptyTitle: 'Your stream is empty',
+        emptyText: 'Add a few sources and their new stories show up here, best matches first.',
+        add: 'Add a source',
+        browse: 'Browse the catalogue',
+        nothingNew: 'Nothing new yet',
+        nothingNewText:
+            'None of your sources has a story from the last few days that passes your filters. New stories appear as they are read and scored. Your filters are in Settings.',
+        title: 'Stream',
+        subtitle: (unread: number, total: number, mosaic: boolean) =>
+            `${unread} of ${total} unread · ${mosaic ? 'the bigger the tile, the stronger the match' : 'best matches first'}`,
+        saved: 'Saved',
+        shuffleLabel: (layout: number, of: number) => `Shuffle layout, layout ${layout} of ${of}`,
+        shuffle: (layout: number, of: number) => `Shuffle layout · ${layout} of ${of}`,
+        loading: 'Loading…',
+        more: 'Show more',
+    },
+    de: {
+        emptyTitle: 'Dein Stream ist leer',
+        emptyText: 'Füge ein paar Quellen hinzu, dann erscheinen ihre neuen Artikel hier, die besten Treffer zuerst.',
+        add: 'Quelle hinzufügen',
+        browse: 'Katalog durchsuchen',
+        nothingNew: 'Noch nichts Neues',
+        nothingNewText:
+            'Keine deiner Quellen hat aus den letzten Tagen einen Artikel, der deine Filter passiert. Neue Artikel erscheinen, sobald sie gelesen und bewertet sind. Deine Filter findest du in den Einstellungen.',
+        title: 'Stream',
+        subtitle: (unread: number, total: number, mosaic: boolean) =>
+            `${unread} von ${total} ungelesen · ${mosaic ? 'je größer die Kachel, desto besser der Treffer' : 'die besten Treffer zuerst'}`,
+        saved: 'Gemerkt',
+        shuffleLabel: (layout: number, of: number) => `Layout wechseln, Layout ${layout} von ${of}`,
+        shuffle: (layout: number, of: number) => `Layout wechseln · ${layout} von ${of}`,
+        loading: 'Wird geladen…',
+        more: 'Mehr anzeigen',
+    },
+};
 
 interface Props {
     blocks: StreamBlock[];
@@ -30,18 +68,17 @@ const LAYOUTS = 3;
 const layoutKey = 'stream.layout';
 
 function Empty({ hasSources }: { hasSources: boolean }) {
+    const t = useTexts(texts);
     if (!hasSources) {
         return (
             <Card>
-                <CardHeading>Your stream is empty</CardHeading>
-                <p className="body ng-soft">
-                    Add a few sources and their new stories show up here, best matches first.
-                </p>
+                <CardHeading>{t.emptyTitle}</CardHeading>
+                <p className="body ng-soft">{t.emptyText}</p>
                 <div className="app-buttons">
                     <Button variant="primary" icon="plus" href="/sources/add">
-                        Add a source
+                        {t.add}
                     </Button>
-                    <Button href="/sources?tab=catalogue">Browse the catalogue</Button>
+                    <Button href="/sources?tab=catalogue">{t.browse}</Button>
                 </div>
             </Card>
         );
@@ -49,11 +86,8 @@ function Empty({ hasSources }: { hasSources: boolean }) {
 
     return (
         <Card>
-            <CardHeading>Nothing new yet</CardHeading>
-            <p className="body ng-soft">
-                None of your sources has a story from the last few days that passes your filters. New stories appear as
-                they are read and scored. Your filters are in Settings.
-            </p>
+            <CardHeading>{t.nothingNew}</CardHeading>
+            <p className="body ng-soft">{t.nothingNewText}</p>
         </Card>
     );
 }
@@ -69,6 +103,7 @@ export default function Index({
     digestOffer,
     presentation,
 }: Props) {
+    const t = useTexts(texts);
     const mosaic = presentation === 'mosaic';
     const [layout, setLayout] = useState(0);
     const [loading, setLoading] = useState(false);
@@ -95,26 +130,18 @@ export default function Index({
     };
 
     return (
-        <UserShell title="Stream" area="stream">
+        <UserShell title={t.title} area="stream">
             <PageHeader
-                title="Stream"
-                subtitle={
-                    total > 0
-                        ? `${unread} of ${total} unread · ${mosaic ? 'the bigger the tile, the stronger the match' : 'best matches first'}`
-                        : undefined
-                }
+                title={t.title}
+                subtitle={total > 0 ? t.subtitle(unread, total, mosaic) : undefined}
                 actions={
                     <div className="app-buttons">
                         <Button icon="save" href="/saved">
-                            Saved
+                            {t.saved}
                         </Button>
                         {total > 0 && mosaic && (
-                            <Button
-                                icon="shuffle"
-                                onClick={shuffle}
-                                aria-label={`Shuffle layout, layout ${layout + 1} of ${LAYOUTS}`}
-                            >
-                                Shuffle layout · {layout + 1} of {LAYOUTS}
+                            <Button icon="shuffle" onClick={shuffle} aria-label={t.shuffleLabel(layout + 1, LAYOUTS)}>
+                                {t.shuffle(layout + 1, LAYOUTS)}
                             </Button>
                         )}
                     </div>
@@ -153,7 +180,7 @@ export default function Index({
             {hasMore && (
                 <div className="app-more">
                     <Button onClick={showMore} disabled={loading}>
-                        {loading ? 'Loading…' : 'Show more'}
+                        {loading ? t.loading : t.more}
                     </Button>
                 </div>
             )}

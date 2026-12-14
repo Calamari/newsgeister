@@ -15,6 +15,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/accounts"
+	"app/legal"
 	"app/models"
 	"app/social"
 )
@@ -51,7 +52,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if user.PendingEmail != nil {
-		inertia.Flash(r, "toast", "We've sent a link to "+*user.PendingEmail+". Your current address stays until you open it.")
+		inertia.Flash(r, "toast", legal.Pick(r, "We've sent a link to "+*user.PendingEmail+". Your current address stays until you open it.", "Wir haben einen Link an "+*user.PendingEmail+" geschickt. Deine bisherige Adresse bleibt, bis du ihn öffnest."))
 	}
 
 	return web.RedirectRoute("settings.show")
@@ -72,16 +73,16 @@ func Show(r *web.Request) *web.Response {
 	changed, err := accounts.ConfirmEmailChange(r, &user, r.PathValue("hash"))
 	switch {
 	case errors.Is(err, accounts.ErrEmailTaken):
-		inertia.Flash(r, "toast", err.Error())
+		inertia.Flash(r, "toast", legal.Translate(r, err.Error()))
 	case err != nil:
 		return web.Fail(err)
 	case changed:
 		if err := social.ClaimInvites(r, &user); err != nil {
 			return web.Fail(err)
 		}
-		inertia.Flash(r, "toast", "Your email is now "+user.Email+".")
+		inertia.Flash(r, "toast", legal.Pick(r, "Your email is now "+user.Email+".", "Deine E-Mail-Adresse ist jetzt "+user.Email+"."))
 	default:
-		inertia.Flash(r, "toast", "This link is no longer valid. Ask for a new one in Settings.")
+		inertia.Flash(r, "toast", legal.Pick(r, "This link is no longer valid. Ask for a new one in Settings.", "Dieser Link gilt nicht mehr. Fordere in den Einstellungen einen neuen an."))
 	}
 
 	if models.CurrentUser(r) == nil {

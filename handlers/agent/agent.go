@@ -15,6 +15,7 @@ import (
 	"app/agent"
 	llm "app/internal/ai/agent"
 	"app/internal/store"
+	"app/legal"
 	"app/models"
 	"app/services"
 	"app/stream"
@@ -80,7 +81,9 @@ func Index(r *web.Request) *web.Response {
 
 	quickAnswers := []agent.QuickAnswer{}
 	if story != nil {
-		quickAnswers = agent.QuickAnswers
+		for _, q := range agent.QuickAnswers {
+			quickAnswers = append(quickAnswers, agent.QuickAnswer{Key: q.Key, Label: legal.Translate(r, q.Label)})
+		}
 		// The quick answers' proposals are simulated over stories read
 		// while the person chooses one.
 		stream.WarmSimulator(r, user, story.Labels)
@@ -105,8 +108,13 @@ func load(ctx context.Context, c store.Conversation) (*Conversation, error) {
 	}
 	// Replies stored before the agent took Markdown out show plain too.
 	for i := range messages {
-		if messages[i].Role == store.RoleAgent {
+		switch messages[i].Role {
+		case store.RoleAgent:
 			messages[i].Body = llm.Plain(messages[i].Body)
+		case store.RoleNotice, store.RoleChoice, store.RoleQuick:
+			// Stored in English: notices come from the reply job, which
+			// doesn't know the person's language.
+			messages[i].Body = legal.Translate(ctx, messages[i].Body)
 		}
 	}
 

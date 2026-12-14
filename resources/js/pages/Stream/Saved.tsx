@@ -6,7 +6,32 @@ import { CardHeading } from '../../components/Layout';
 import { RecommendDialog } from '../../components/RecommendDialog';
 import { StreamMosaic } from '../../components/StreamTile';
 import { UserShell } from '../../components/UserShell';
+import { useFormat } from '../../lib/format';
+import { useTexts } from '../../lib/i18n';
 import type { StreamBlock } from '../../types/stream';
+
+const texts = {
+    en: {
+        title: 'Saved',
+        count: (n: number, formatted: string) => `${n === 1 ? '1 story' : `${formatted} stories`} · last saved first`,
+        stream: 'Stream',
+        empty: 'Nothing saved yet',
+        emptyText: 'Save a story in your stream with its bookmark button and it waits here until you take it out.',
+        loading: 'Loading…',
+        more: 'Show more',
+    },
+    de: {
+        title: 'Gemerkt',
+        count: (n: number, formatted: string) =>
+            `${n === 1 ? '1 Artikel' : `${formatted} Artikel`} · zuletzt gemerkte zuerst`,
+        stream: 'Stream',
+        empty: 'Noch nichts gemerkt',
+        emptyText:
+            'Merk dir einen Artikel in deinem Stream mit dem Lesezeichen-Knopf, dann wartet er hier, bis du ihn herausnimmst.',
+        loading: 'Wird geladen…',
+        more: 'Mehr anzeigen',
+    },
+};
 
 interface Props {
     blocks: StreamBlock[];
@@ -16,6 +41,8 @@ interface Props {
 }
 
 export default function Saved({ blocks, page, hasMore, total }: Props) {
+    const t = useTexts(texts);
+    const format = useFormat();
     const [loading, setLoading] = useState(false);
     const [recommending, setRecommending] = useState<number | null>(null);
     const showMore = () => {
@@ -29,26 +56,20 @@ export default function Saved({ blocks, page, hasMore, total }: Props) {
     };
 
     return (
-        <UserShell title="Saved" area="stream">
+        <UserShell title={t.title} area="stream">
             <PageHeader
-                title="Saved"
-                subtitle={
-                    total > 0
-                        ? `${total === 1 ? '1 story' : `${total.toLocaleString('en')} stories`} · last saved first`
-                        : undefined
-                }
+                title={t.title}
+                subtitle={total > 0 ? t.count(total, format.number(total)) : undefined}
                 actions={
                     <Button icon="back" href="/stream">
-                        Stream
+                        {t.stream}
                     </Button>
                 }
             />
             {blocks.length === 0 ? (
                 <Card>
-                    <CardHeading>Nothing saved yet</CardHeading>
-                    <p className="body ng-soft">
-                        Save a story in your stream with its bookmark button and it waits here until you take it out.
-                    </p>
+                    <CardHeading>{t.empty}</CardHeading>
+                    <p className="body ng-soft">{t.emptyText}</p>
                 </Card>
             ) : (
                 blocks.map((block, i) => (
@@ -64,7 +85,7 @@ export default function Saved({ blocks, page, hasMore, total }: Props) {
             {hasMore && (
                 <div className="app-more">
                     <Button onClick={showMore} disabled={loading}>
-                        {loading ? 'Loading…' : 'Show more'}
+                        {loading ? t.loading : t.more}
                     </Button>
                 </div>
             )}

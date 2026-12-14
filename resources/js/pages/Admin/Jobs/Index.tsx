@@ -6,6 +6,8 @@ import { AdminShell } from '../../../components/AdminShell';
 import { AdminTiles } from '../../../components/AdminTile';
 import { Dialog } from '../../../components/Dialog';
 import { CardHeading, Lines } from '../../../components/Layout';
+import { useFormat } from '../../../lib/format';
+import { useTexts } from '../../../lib/i18n';
 
 interface Queue {
     queue: string;
@@ -75,56 +77,135 @@ type Confirm = { kind: 'forget'; job: Failed } | { kind: 'retry-all'; queue: Que
 /** A running job is highlighted from this share of its timeout on. */
 const nearTimeout = 0.75;
 
-const number = (n: number) => n.toLocaleString('en');
-
-const when = (iso: string) =>
-    new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'medium' }).format(new Date(iso));
+const texts = {
+    en: {
+        jobs: 'Jobs',
+        subtitle: 'The queues and the scheduler. Updates every 5 seconds while this tab is open.',
+        queue: 'Queue',
+        waiting: 'Waiting',
+        running: 'Running',
+        delayed: 'Delayed',
+        oldest: 'Oldest waiting',
+        failedCounts: 'Failed (24 h / all)',
+        job: 'Job',
+        attempt: 'Attempt',
+        started: 'Started',
+        runningFor: 'Running for',
+        failed: 'Failed',
+        error: 'Error',
+        task: 'Task',
+        whenUtc: 'When (UTC)',
+        lastRun: 'Last run',
+        result: 'Result',
+        over: (d: string) => `(over ${d})`,
+        show: 'Show',
+        retryAll: 'Retry all',
+        retry: 'Retry',
+        forget: 'Forget',
+        of: (a: string, b: string) => `${a} of ${b}`,
+        pastTimeout: 'past its timeout',
+        unknown: 'unknown',
+        took: (d: string) => `took ${d}`,
+        notRecorded: 'not recorded yet',
+        succeeded: 'Succeeded',
+        lastFailed: (w: string) => `last failed ${w}`,
+        waitingNote: 'can be taken now',
+        runningNote: 'a worker holds them',
+        delayedNote: 'due later',
+        failedNote: 'in the last 24 hours',
+        queues: 'Queues',
+        queuesNote:
+            'In the order workers take them. Done counts aren’t shown: the database queue deletes a job when it finishes and keeps no count.',
+        runningNow: 'Running now',
+        noneRunning: 'No job is running.',
+        failedJobs: 'Failed jobs',
+        failedOn: (q: string) => `Failed jobs on ${q}`,
+        allQueues: 'All queues',
+        noFailed: 'No failed jobs.',
+        newest: 'Newest',
+        older: 'Older',
+        scheduler: 'Scheduler',
+        forgetTitle: 'Forget this failed job?',
+        retryAllTitle: 'Retry all failed jobs of this queue?',
+        theJob: 'The job',
+        forgetBody: (job: string, q: string) => `${job} on ${q} won’t run again; its row in failed_jobs is deleted.`,
+        retryAllBody: (n: string, q: string) => `All ${n} failed jobs of the ${q} queue go back onto it, oldest first.`,
+        cancel: 'Cancel',
+        day: 'd',
+    },
+    de: {
+        jobs: 'Jobs',
+        subtitle: 'Die Warteschlangen und der Planer. Aktualisiert sich alle 5 Sekunden, solange dieser Tab offen ist.',
+        queue: 'Warteschlange',
+        waiting: 'Wartend',
+        running: 'Laufend',
+        delayed: 'Verzögert',
+        oldest: 'Wartet am längsten',
+        failedCounts: 'Fehlgeschlagen (24 h / alle)',
+        job: 'Job',
+        attempt: 'Versuch',
+        started: 'Gestartet',
+        runningFor: 'Läuft seit',
+        failed: 'Fehlgeschlagen',
+        error: 'Fehler',
+        task: 'Aufgabe',
+        whenUtc: 'Wann (UTC)',
+        lastRun: 'Letzter Lauf',
+        result: 'Ergebnis',
+        over: (d: string) => `(über ${d})`,
+        show: 'Anzeigen',
+        retryAll: 'Alle wiederholen',
+        retry: 'Wiederholen',
+        forget: 'Vergessen',
+        of: (a: string, b: string) => `${a} von ${b}`,
+        pastTimeout: 'über dem Zeitlimit',
+        unknown: 'unbekannt',
+        took: (d: string) => `dauerte ${d}`,
+        notRecorded: 'noch nicht erfasst',
+        succeeded: 'Erfolgreich',
+        lastFailed: (w: string) => `zuletzt fehlgeschlagen ${w}`,
+        waitingNote: 'können jetzt genommen werden',
+        runningNote: 'ein Worker hält sie',
+        delayedNote: 'später fällig',
+        failedNote: 'in den letzten 24 Stunden',
+        queues: 'Warteschlangen',
+        queuesNote:
+            'In der Reihenfolge, in der Worker sie nehmen. Erledigte Jobs werden nicht gezählt: Die Datenbank-Warteschlange löscht einen Job, wenn er fertig ist, und zählt nicht mit.',
+        runningNow: 'Läuft gerade',
+        noneRunning: 'Gerade läuft kein Job.',
+        failedJobs: 'Fehlgeschlagene Jobs',
+        failedOn: (q: string) => `Fehlgeschlagene Jobs in ${q}`,
+        allQueues: 'Alle Warteschlangen',
+        noFailed: 'Keine fehlgeschlagenen Jobs.',
+        newest: 'Neueste',
+        older: 'Ältere',
+        scheduler: 'Planer',
+        forgetTitle: 'Diesen fehlgeschlagenen Job vergessen?',
+        retryAllTitle: 'Alle fehlgeschlagenen Jobs dieser Warteschlange wiederholen?',
+        theJob: 'Der Job',
+        forgetBody: (job: string, q: string) =>
+            `${job} in ${q} läuft nicht noch einmal; seine Zeile in failed_jobs wird gelöscht.`,
+        retryAllBody: (n: string, q: string) =>
+            `Alle ${n} fehlgeschlagenen Jobs der Warteschlange ${q} kommen zurück in sie, die ältesten zuerst.`,
+        cancel: 'Abbrechen',
+        day: 'T',
+    },
+};
 
 /** 45 s, 12 min, 3 h 5 min, 2 d 4 h. */
-function duration(seconds: number): string {
-    const s = Math.max(0, Math.round(seconds));
-    if (s < 60) return `${s} s`;
-    if (s < 3600) return `${Math.floor(s / 60)} min`;
-    if (s < 86400) {
-        const m = Math.floor((s % 3600) / 60);
-        return m > 0 ? `${Math.floor(s / 3600)} h ${m} min` : `${Math.floor(s / 3600)} h`;
-    }
-    const h = Math.floor((s % 86400) / 3600);
-    return h > 0 ? `${Math.floor(s / 86400)} d ${h} h` : `${Math.floor(s / 86400)} d`;
+function durationIn(day: string) {
+    return (seconds: number): string => {
+        const s = Math.max(0, Math.round(seconds));
+        if (s < 60) return `${s} s`;
+        if (s < 3600) return `${Math.floor(s / 60)} min`;
+        if (s < 86400) {
+            const m = Math.floor((s % 3600) / 60);
+            return m > 0 ? `${Math.floor(s / 3600)} h ${m} min` : `${Math.floor(s / 3600)} h`;
+        }
+        const h = Math.floor((s % 86400) / 3600);
+        return h > 0 ? `${Math.floor(s / 86400)} ${day} ${h} h` : `${Math.floor(s / 86400)} ${day}`;
+    };
 }
-
-const queueColumns = [
-    { key: 'queue', label: 'Queue' },
-    { key: 'waiting', label: 'Waiting', align: 'right' as const },
-    { key: 'running', label: 'Running', align: 'right' as const },
-    { key: 'delayed', label: 'Delayed', align: 'right' as const },
-    { key: 'oldest', label: 'Oldest waiting' },
-    { key: 'failed', label: 'Failed (24 h / all)', align: 'right' as const },
-    { key: 'actions', label: '' },
-];
-
-const runningColumns = [
-    { key: 'name', label: 'Job' },
-    { key: 'queue', label: 'Queue' },
-    { key: 'attempt', label: 'Attempt', align: 'right' as const },
-    { key: 'started', label: 'Started' },
-    { key: 'for', label: 'Running for' },
-];
-
-const failedColumns = [
-    { key: 'at', label: 'Failed' },
-    { key: 'name', label: 'Job' },
-    { key: 'queue', label: 'Queue' },
-    { key: 'error', label: 'Error' },
-    { key: 'actions', label: '' },
-];
-
-const scheduleColumns = [
-    { key: 'name', label: 'Task' },
-    { key: 'expression', label: 'When (UTC)' },
-    { key: 'last', label: 'Last run' },
-    { key: 'result', label: 'Result' },
-];
 
 /**
  * The queues and the scheduler: what waits, runs and failed, with Retry and
@@ -133,6 +214,41 @@ const scheduleColumns = [
  */
 export default function Index({ queue, before, queues, running, failed, schedule }: Props) {
     const [confirm, setConfirm] = useState<Confirm | null>(null);
+    const t = useTexts(texts);
+    const format = useFormat();
+    const number = format.number;
+    const when = (iso: string) => format.dateTime(iso, { dateStyle: 'medium', timeStyle: 'medium' });
+    const duration = durationIn(t.day);
+
+    const queueColumns = [
+        { key: 'queue', label: t.queue },
+        { key: 'waiting', label: t.waiting, align: 'right' as const },
+        { key: 'running', label: t.running, align: 'right' as const },
+        { key: 'delayed', label: t.delayed, align: 'right' as const },
+        { key: 'oldest', label: t.oldest },
+        { key: 'failed', label: t.failedCounts, align: 'right' as const },
+        { key: 'actions', label: '' },
+    ];
+    const runningColumns = [
+        { key: 'name', label: t.job },
+        { key: 'queue', label: t.queue },
+        { key: 'attempt', label: t.attempt, align: 'right' as const },
+        { key: 'started', label: t.started },
+        { key: 'for', label: t.runningFor },
+    ];
+    const failedColumns = [
+        { key: 'at', label: t.failed },
+        { key: 'name', label: t.job },
+        { key: 'queue', label: t.queue },
+        { key: 'error', label: t.error },
+        { key: 'actions', label: '' },
+    ];
+    const scheduleColumns = [
+        { key: 'name', label: t.task },
+        { key: 'expression', label: t.whenUtc },
+        { key: 'last', label: t.lastRun },
+        { key: 'result', label: t.result },
+    ];
     usePoll(5000, { only: ['queues', 'running', 'failed', 'schedule'] }, { background: 'pause', mode: 'rest' });
 
     const page = (change: { queue?: string; before?: number }) => {
@@ -175,7 +291,7 @@ export default function Index({ queue, before, queues, running, failed, schedule
             q.oldestWaiting === null ? (
                 <span className="ng-muted">–</span>
             ) : q.late ? (
-                <StatusBadge status="warn">{`${duration(q.oldestWaitSeconds)} (over ${duration(q.maxWaitSeconds)})`}</StatusBadge>
+                <StatusBadge status="warn">{`${duration(q.oldestWaitSeconds)} ${t.over(duration(q.maxWaitSeconds))}`}</StatusBadge>
             ) : (
                 duration(q.oldestWaitSeconds)
             ),
@@ -184,10 +300,10 @@ export default function Index({ queue, before, queues, running, failed, schedule
             q.failed > 0 ? (
                 <div className="app-buttons">
                     <Button size="sm" onClick={() => page({ queue: q.queue })}>
-                        Show
+                        {t.show}
                     </Button>
                     <Button size="sm" onClick={() => setConfirm({ kind: 'retry-all', queue: q })}>
-                        Retry all
+                        {t.retryAll}
                     </Button>
                 </div>
             ) : null,
@@ -195,15 +311,15 @@ export default function Index({ queue, before, queues, running, failed, schedule
 
     const runningRows = running.map((j) => {
         const share = j.runningSeconds / j.timeoutSeconds;
-        const text = `${duration(j.runningSeconds)} of ${duration(j.timeoutSeconds)}`;
+        const text = t.of(duration(j.runningSeconds), duration(j.timeoutSeconds));
         return {
-            name: j.name || <span className="ng-muted">unknown</span>,
+            name: j.name || <span className="ng-muted">{t.unknown}</span>,
             queue: j.queue,
             attempt: number(j.attempt),
             started: when(j.startedAt),
             for:
                 share >= 1 ? (
-                    <StatusBadge status="warn">{`${text}: past its timeout`}</StatusBadge>
+                    <StatusBadge status="warn">{`${text}: ${t.pastTimeout}`}</StatusBadge>
                 ) : share >= nearTimeout ? (
                     <StatusBadge status="warn">{text}</StatusBadge>
                 ) : (
@@ -214,121 +330,115 @@ export default function Index({ queue, before, queues, running, failed, schedule
 
     const failedRows = failed.jobs.map((j) => ({
         at: when(j.failedAt),
-        name: j.name || <span className="ng-muted">unknown</span>,
+        name: j.name || <span className="ng-muted">{t.unknown}</span>,
         queue: j.queue,
         error: <span className="meta app-break">{j.error}</span>,
         actions: (
             <div className="app-buttons">
                 <Button size="sm" onClick={() => retry(j)}>
-                    Retry
+                    {t.retry}
                 </Button>
                 <Button size="sm" onClick={() => setConfirm({ kind: 'forget', job: j })}>
-                    Forget
+                    {t.forget}
                 </Button>
             </div>
         ),
     }));
 
-    const scheduleRows = schedule.map((t) => ({
-        name: t.name,
-        expression: <code className="meta">{t.expression}</code>,
-        last: t.lastRun ? (
+    const scheduleRows = schedule.map((task) => ({
+        name: task.name,
+        expression: <code className="meta">{task.expression}</code>,
+        last: task.lastRun ? (
             <Lines>
-                <span>{when(t.lastRun.finishedAt)}</span>
-                <span className="meta ng-muted">took {duration(t.lastRun.durationMs / 1000)}</span>
+                <span>{when(task.lastRun.finishedAt)}</span>
+                <span className="meta ng-muted">{t.took(duration(task.lastRun.durationMs / 1000))}</span>
             </Lines>
         ) : (
-            <span className="ng-muted">not recorded yet</span>
+            <span className="ng-muted">{t.notRecorded}</span>
         ),
-        result: !t.lastRun ? null : t.lastRun.succeeded ? (
+        result: !task.lastRun ? null : task.lastRun.succeeded ? (
             <Lines>
-                <StatusBadge status="ok">Succeeded</StatusBadge>
-                {t.lastRun.lastFailedAt && (
-                    <span className="meta ng-muted">last failed {when(t.lastRun.lastFailedAt)}</span>
+                <StatusBadge status="ok">{t.succeeded}</StatusBadge>
+                {task.lastRun.lastFailedAt && (
+                    <span className="meta ng-muted">{t.lastFailed(when(task.lastRun.lastFailedAt))}</span>
                 )}
             </Lines>
         ) : (
             <Lines>
-                <StatusBadge status="warn">Failed</StatusBadge>
-                <span className="meta app-break">{t.lastRun.error}</span>
+                <StatusBadge status="warn">{t.failed}</StatusBadge>
+                <span className="meta app-break">{task.lastRun.error}</span>
             </Lines>
         ),
     }));
 
     return (
-        <AdminShell title="Jobs">
-            <PageHeader
-                title="Jobs"
-                subtitle="The queues and the scheduler. Updates every 5 seconds while this tab is open."
-            />
+        <AdminShell title={t.jobs}>
+            <PageHeader title={t.jobs} subtitle={t.subtitle} />
             <AdminTiles>
-                <StatTile label="Waiting" value={number(totals.waiting)} note="can be taken now" />
-                <StatTile label="Running" value={number(totals.running)} note="a worker holds them" />
-                <StatTile label="Delayed" value={number(totals.delayed)} note="due later" />
-                <StatTile label="Failed" value={number(totals.failed24h)} note="in the last 24 hours" />
+                <StatTile label={t.waiting} value={number(totals.waiting)} note={t.waitingNote} />
+                <StatTile label={t.running} value={number(totals.running)} note={t.runningNote} />
+                <StatTile label={t.delayed} value={number(totals.delayed)} note={t.delayedNote} />
+                <StatTile label={t.failed} value={number(totals.failed24h)} note={t.failedNote} />
             </AdminTiles>
             <Card>
-                <CardHeading>Queues</CardHeading>
+                <CardHeading>{t.queues}</CardHeading>
                 <div className="app-stack">
-                    <p className="meta ng-muted">
-                        In the order workers take them. Done counts aren’t shown: the database queue deletes a job when
-                        it finishes and keeps no count.
-                    </p>
+                    <p className="meta ng-muted">{t.queuesNote}</p>
                     <DataTable columns={queueColumns} rows={queueRows} minWidth={760} />
                 </div>
             </Card>
             <Card>
-                <CardHeading>Running now</CardHeading>
+                <CardHeading>{t.runningNow}</CardHeading>
                 {running.length > 0 ? (
                     <DataTable columns={runningColumns} rows={runningRows} minWidth={720} />
                 ) : (
-                    <p className="body ng-muted">No job is running.</p>
+                    <p className="body ng-muted">{t.noneRunning}</p>
                 )}
             </Card>
             <Card>
-                <CardHeading>{queue ? `Failed jobs on ${queue}` : 'Failed jobs'}</CardHeading>
+                <CardHeading>{queue ? t.failedOn(queue) : t.failedJobs}</CardHeading>
                 <div className="app-stack">
                     {queue && (
                         <div className="app-buttons">
                             <Button size="sm" onClick={() => page({ queue: '' })}>
-                                All queues
+                                {t.allQueues}
                             </Button>
                         </div>
                     )}
                     {failed.jobs.length > 0 ? (
                         <DataTable columns={failedColumns} rows={failedRows} minWidth={880} />
                     ) : (
-                        <p className="body ng-muted">No failed jobs.</p>
+                        <p className="body ng-muted">{t.noFailed}</p>
                     )}
                 </div>
             </Card>
             {(before > 0 || failed.next > 0) && (
                 <div className="app-buttons">
-                    {before > 0 && <Button onClick={() => page({ before: 0 })}>Newest</Button>}
-                    {failed.next > 0 && <Button onClick={() => page({ before: failed.next })}>Older</Button>}
+                    {before > 0 && <Button onClick={() => page({ before: 0 })}>{t.newest}</Button>}
+                    {failed.next > 0 && <Button onClick={() => page({ before: failed.next })}>{t.older}</Button>}
                 </div>
             )}
             <Card>
-                <CardHeading>Scheduler</CardHeading>
+                <CardHeading>{t.scheduler}</CardHeading>
                 <DataTable columns={scheduleColumns} rows={scheduleRows} minWidth={720} />
             </Card>
             <Dialog
                 open={confirm !== null}
-                title={confirm?.kind === 'forget' ? 'Forget this failed job?' : 'Retry all failed jobs of this queue?'}
+                title={confirm?.kind === 'forget' ? t.forgetTitle : t.retryAllTitle}
                 onClose={() => setConfirm(null)}
             >
                 <p className="body">
                     {confirm?.kind === 'forget'
-                        ? `${confirm.job.name || 'The job'} on ${confirm.job.queue} won’t run again; its row in failed_jobs is deleted.`
+                        ? t.forgetBody(confirm.job.name || t.theJob, confirm.job.queue)
                         : confirm?.kind === 'retry-all'
-                          ? `All ${number(confirm.queue.failed)} failed jobs of the ${confirm.queue.queue} queue go back onto it, oldest first.`
+                          ? t.retryAllBody(number(confirm.queue.failed), confirm.queue.queue)
                           : null}
                 </p>
                 <div className="app-buttons">
                     <Button variant="primary" onClick={confirmed}>
-                        {confirm?.kind === 'forget' ? 'Forget' : 'Retry all'}
+                        {confirm?.kind === 'forget' ? t.forget : t.retryAll}
                     </Button>
-                    <Button onClick={() => setConfirm(null)}>Cancel</Button>
+                    <Button onClick={() => setConfirm(null)}>{t.cancel}</Button>
                 </div>
             </Dialog>
         </AdminShell>

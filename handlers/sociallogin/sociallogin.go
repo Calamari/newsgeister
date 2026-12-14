@@ -18,6 +18,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/accounts"
+	"app/legal"
 	"app/models"
 	appsocial "app/social"
 )
@@ -67,14 +68,14 @@ func Callback(r *web.Request) *web.Response {
 
 	email := profile.VerifiedEmail()
 	if email == "" {
-		inertia.Flash(r, "toast", "We couldn't confirm your email address with that provider. Sign up with an email instead.")
+		inertia.Flash(r, "toast", legal.Pick(r, "We couldn't confirm your email address with that provider. Sign up with an email instead.", "Wir konnten deine E-Mail-Adresse bei diesem Anbieter nicht bestätigen. Registrier dich stattdessen mit einer E-Mail-Adresse."))
 
 		return web.RedirectRoute("login")
 	}
 	if open, err := appsocial.MayRegister(r); err != nil {
 		return web.Fail(err)
 	} else if !open {
-		inertia.Flash(r, "toast", "Sign-ups are closed right now.")
+		inertia.Flash(r, "toast", legal.Pick(r, "Sign-ups are closed right now.", "Registrierungen sind gerade geschlossen."))
 
 		return web.RedirectRoute("login")
 	}
@@ -92,9 +93,9 @@ func confirm(r *web.Request, user *models.User, profile *social.Profile) *web.Re
 	if confirming && user.Provider != nil && *user.Provider == profile.Provider &&
 		user.ProviderID != nil && *user.ProviderID == profile.ID {
 		r.Session().Put(accounts.SocialConfirmedKey, date.Now(r))
-		inertia.Flash(r, "toast", "Confirmed. You can change your email now.")
+		inertia.Flash(r, "toast", legal.Pick(r, "Confirmed. You can change your email now.", "Bestätigt. Du kannst deine E-Mail-Adresse jetzt ändern."))
 	} else if confirming {
-		inertia.Flash(r, "toast", "That wasn't the account you signed up with.")
+		inertia.Flash(r, "toast", legal.Pick(r, "That wasn't the account you signed up with.", "Das war nicht das Konto, mit dem du dich registriert hast."))
 	}
 
 	return web.RedirectRoute("settings.show")

@@ -162,7 +162,7 @@ func TestAPasswordResetReachesAnAddressThatBounced(t *testing.T) {
 	unknown := client.NewBrowser().WithoutRedirects().Post("/forgot-password", url.Values{"email": {"nobody@example.com"}})
 	bounced.AssertRedirect("/")
 	unknown.AssertRedirect("/")
-	if got := transport.to("ana@example.com"); !slices.Equal(got, []string{"auth.ResetPasswordEmail"}) {
+	if got := transport.to("ana@example.com"); !slices.Equal(got, []string{"accounts.ResetPasswordEmail"}) {
 		t.Errorf("sent to the bounced address: %v", got)
 	}
 

@@ -15,6 +15,7 @@ import (
 	"app/internal/domain"
 	"app/internal/policy"
 	"app/internal/store"
+	"app/legal"
 	"app/models"
 	"app/social"
 )
@@ -51,15 +52,15 @@ func Store(r *web.Request) *web.Response {
 	}
 	switch result {
 	case store.RequestFriends:
-		inertia.Flash(r, "toast", "You are friends now.")
+		inertia.Flash(r, "toast", legal.Pick(r, "You are friends now.", "Ihr seid jetzt Freunde."))
 	case store.RequestNothing:
 		if rel.Friends {
-			inertia.Flash(r, "toast", "You are friends already.")
+			inertia.Flash(r, "toast", legal.Pick(r, "You are friends already.", "Ihr seid schon Freunde."))
 		} else {
-			inertia.Flash(r, "toast", "Request sent.")
+			inertia.Flash(r, "toast", legal.Pick(r, "Request sent.", "Anfrage gesendet."))
 		}
 	default:
-		inertia.Flash(r, "toast", "Request sent.")
+		inertia.Flash(r, "toast", legal.Pick(r, "Request sent.", "Anfrage gesendet."))
 	}
 
 	return web.Back()
@@ -101,9 +102,9 @@ func Update(r *web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)
 	}
 	if form.Accept {
-		inertia.Flash(r, "toast", "You and @"+domainHandle(r)+" are friends now.")
+		inertia.Flash(r, "toast", legal.Pick(r, "You and @"+domainHandle(r)+" are friends now.", "Du und @"+domainHandle(r)+" seid jetzt Freunde."))
 	} else {
-		inertia.Flash(r, "toast", "Request declined. @"+domainHandle(r)+" isn't told.")
+		inertia.Flash(r, "toast", legal.Pick(r, "Request declined. @"+domainHandle(r)+" isn't told.", "Anfrage abgelehnt. @"+domainHandle(r)+" erfährt davon nichts."))
 	}
 
 	return web.Back()
@@ -126,7 +127,7 @@ func Destroy(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	inertia.Flash(r, "toast", "Request taken back.")
+	inertia.Flash(r, "toast", legal.Pick(r, "Request taken back.", "Anfrage zurückgenommen."))
 
 	return web.Back()
 }

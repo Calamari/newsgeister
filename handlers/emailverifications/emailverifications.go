@@ -11,6 +11,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/accounts"
+	"app/legal"
 	"app/models"
 )
 
@@ -52,7 +53,7 @@ func Store(r *web.Request) *web.Response {
 			return web.Fail(err)
 		}
 	}
-	inertia.Flash(r, "toast", "We've sent you a new link.")
+	inertia.Flash(r, "toast", legal.Pick(r, "We've sent you a new link.", "Wir haben dir einen neuen Link geschickt."))
 
 	return web.Back()
 }

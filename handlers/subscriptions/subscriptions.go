@@ -16,6 +16,7 @@ import (
 
 	"app/internal/ingest"
 	"app/internal/store"
+	"app/legal"
 	"app/models"
 	"app/services"
 	"app/stream"
@@ -81,7 +82,7 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	inertia.Flash(r, "toast", source.Title+" is in your sources. Its stories appear in your stream as they arrive.")
+	inertia.Flash(r, "toast", legal.Pick(r, source.Title+" is in your sources. Its stories appear in your stream as they arrive.", source.Title+" ist jetzt in deinen Quellen. Ihre Artikel erscheinen in deinem Stream, sobald sie eintreffen."))
 
 	return web.RedirectRoute("sources.index")
 }
@@ -136,7 +137,7 @@ func Destroy(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	inertia.Flash(r, "toast", "Removed from your sources.")
+	inertia.Flash(r, "toast", legal.Pick(r, "Removed from your sources.", "Aus deinen Quellen entfernt."))
 
 	return web.Back()
 }

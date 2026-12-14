@@ -1,7 +1,10 @@
+import { useTexts } from '../lib/i18n';
 import type { StreamStory } from '../types/stream';
 import { COVER_SIZES, StoryCover } from './StoryCover';
 import { StoryActions, StoryMeta, StreamTile } from './StreamTile';
 import { StorySignals } from './StorySignals';
+
+const texts = { en: { why: 'Why?' }, de: { why: 'Warum?' } };
 
 interface Props {
     stories: StreamStory[];
@@ -47,6 +50,7 @@ interface ListProps extends Props {
  * on the lead story of each block, or everywhere when the setting says so.
  */
 export function StreamList({ stories, showWhyEverywhere, leads, tileRef, onRecommend }: ListProps) {
+    const t = useTexts(texts);
     const lead = (story: StreamStory, i: number) => (leads ? leads.includes(story.id) : i % 7 === 0);
 
     return (
@@ -69,7 +73,7 @@ export function StreamList({ stories, showWhyEverywhere, leads, tileRef, onRecom
                         </h2>
                         {(showWhyEverywhere || lead(story, i)) && story.why !== '' && (
                             <p className="meta ng-soft">
-                                <span className="ng-why">Why? </span>
+                                <span className="ng-why">{t.why} </span>
                                 {story.why}
                             </p>
                         )}

@@ -10,6 +10,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/internal/ingest"
+	"app/legal"
 	"app/services"
 )
 
@@ -28,7 +29,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "Queued: the fetcher picks this source up in its next round.")
+	inertia.Flash(r, "toast", legal.Pick(r, "Queued: the fetcher picks this source up in its next round.", "In der Warteschlange: Der Fetcher nimmt diese Quelle in seiner nächsten Runde mit."))
 
 	return web.RedirectRoute("admin.sources.show", "source", id)
 }

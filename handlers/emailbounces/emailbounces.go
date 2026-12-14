@@ -9,6 +9,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/bounces"
+	"app/legal"
 	"app/models"
 )
 
@@ -17,7 +18,7 @@ func Destroy(r *web.Request) *web.Response {
 	if _, err := bounces.Forget(r, user.Email); err != nil {
 		return web.Fail(err)
 	}
-	inertia.Flash(r, "toast", "We'll send email to "+user.Email+" again. If it bounces again, this notice comes back.")
+	inertia.Flash(r, "toast", legal.Pick(r, "We'll send email to "+user.Email+" again. If it bounces again, this notice comes back.", "Wir schicken wieder E-Mails an "+user.Email+". Wenn sie noch einmal zurückkommen, erscheint dieser Hinweis wieder."))
 
 	return web.RedirectRoute("settings.show")
 }

@@ -13,13 +13,13 @@ import (
 	"time"
 
 	laravel "go.laravel.com"
-	"go.laravel.com/auth"
 	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/mailtest"
 	"go.laravel.com/queuetest"
 
+	"app/accounts"
 	"app/internal/domain"
 	"app/models"
 	"app/services"
@@ -420,7 +420,7 @@ func TestSigningUpWithAnInvitedAddressBringsTheInvites(t *testing.T) {
 	// a friend request from Mara and the recommendation in the inbox.
 	guest := client.NewBrowser()
 	guest.Post("/register", signUp("later", "later@example.org")).AssertRedirect("/email/verify")
-	verification := emails.Queued[auth.VerificationEmail]()
+	verification := emails.Queued[accounts.VerificationEmail]()
 	if len(verification) != 1 {
 		t.Fatalf("%d verification emails", len(verification))
 	}

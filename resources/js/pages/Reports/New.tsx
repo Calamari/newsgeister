@@ -5,7 +5,7 @@ import type { FormEvent } from 'react';
 import { GuestShell } from '../../components/GuestShell';
 import { TextArea } from '../../components/TextArea';
 import { TextLink } from '../../components/TextLink';
-import { useServerMessage, useTexts } from '../../lib/i18n';
+import { useTexts } from '../../lib/i18n';
 import { TextInput } from '../../components/TextInput';
 
 interface Props {
@@ -71,7 +71,6 @@ const texts = {
 /** The notice form (Art. 16 DSA), for everyone: location, reason, explanation, optional name and address, good faith. */
 export default function New({ location, recommendationId, commentId, signedIn }: Props) {
     const t = useTexts(texts);
-    const message = useServerMessage();
     const form = useForm({
         notice: true,
         location,
@@ -104,7 +103,7 @@ export default function New({ location, recommendationId, commentId, signedIn }:
                         type="url"
                         value={form.data.location}
                         onChange={(event) => form.setData('location', event.target.value)}
-                        error={message(form.errors.location)}
+                        error={form.errors.location}
                         hint={t.locationHint}
                     />
                     <SelectField
@@ -124,7 +123,7 @@ export default function New({ location, recommendationId, commentId, signedIn }:
                         maxLength={2000}
                         rows={6}
                         onChange={(event) => form.setData('explanation', event.target.value)}
-                        error={message(form.errors.explanation)}
+                        error={form.errors.explanation}
                         hint={t.explanationHint}
                     />
                     {signedIn ? (
@@ -137,7 +136,7 @@ export default function New({ location, recommendationId, commentId, signedIn }:
                                 autoComplete="name"
                                 value={form.data.name}
                                 onChange={(event) => form.setData('name', event.target.value)}
-                                error={message(form.errors.name)}
+                                error={form.errors.name}
                             />
                             <TextInput
                                 label={t.email}
@@ -146,7 +145,7 @@ export default function New({ location, recommendationId, commentId, signedIn }:
                                 autoComplete="email"
                                 value={form.data.email}
                                 onChange={(event) => form.setData('email', event.target.value)}
-                                error={message(form.errors.email)}
+                                error={form.errors.email}
                             />
                         </>
                     )}
@@ -155,11 +154,11 @@ export default function New({ location, recommendationId, commentId, signedIn }:
                         name="goodFaith"
                         checked={form.data.goodFaith}
                         onChange={(event) => form.setData('goodFaith', event.target.checked)}
-                        description={form.errors.goodFaith ? message(form.errors.goodFaith) : undefined}
+                        description={form.errors.goodFaith ? form.errors.goodFaith : undefined}
                     />
                     {form.errors.reason && (
                         <p className="app-error meta" role="alert">
-                            {message(form.errors.reason)}
+                            {form.errors.reason}
                         </p>
                     )}
                     <div>

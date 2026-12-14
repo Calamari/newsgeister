@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"go.laravel.com/auth"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/mailtest"
 	"go.laravel.com/webtest"
@@ -69,7 +68,7 @@ func TestPasswordLinksAreLimitedPerAddressWhetherOrNotItHasAnAccount(t *testing.
 			AssertFlash("toast", "If that email has an account, we've sent it a link to reset the password.")
 		client.Travel(61 * time.Second)
 	}
-	sent := func() int { return len(emails.Queued[auth.ResetPasswordEmail]()) }
+	sent := func() int { return len(emails.Queued[accounts.ResetPasswordEmail]()) }
 
 	for range 4 {
 		ask("lea@example.com")
@@ -113,7 +112,7 @@ func TestVerificationLinksAreLimitedPerPersonADay(t *testing.T) {
 	})
 	client.Travel(61 * time.Second)
 	as.Post("/email/verification-notification", nil).AssertStatus(http.StatusTooManyRequests)
-	if n := len(emails.Queued[auth.VerificationEmail]()); n == 0 || n > 10 {
+	if n := len(emails.Queued[accounts.VerificationEmail]()); n == 0 || n > 10 {
 		t.Errorf("%d verification emails", n)
 	}
 }

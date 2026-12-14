@@ -17,6 +17,7 @@ import (
 	"app/internal/ingest"
 	"app/internal/store"
 	"app/jobs"
+	"app/legal"
 	"app/models"
 	"app/services"
 )
@@ -64,13 +65,13 @@ func Store(r *web.Request) *web.Response {
 		"admin", models.CurrentUser(r).Handle, "sources", form.Sources, "items", queued)
 	switch {
 	case queued == 0 && !left:
-		inertia.Flash(r, "toast", "No failed items to run again in these sources.")
+		inertia.Flash(r, "toast", legal.Pick(r, "No failed items to run again in these sources.", "In diesen Quellen gibt es keine fehlgeschlagenen Einträge zum erneuten Ausführen."))
 	case left:
-		inertia.Flash(r, "toast", fmt.Sprintf("Queued %d failed items to run again. More are left: press Retry again.", queued))
+		inertia.Flash(r, "toast", legal.Pick(r, fmt.Sprintf("Queued %d failed items to run again. More are left: press Retry again.", queued), fmt.Sprintf("%d fehlgeschlagene Einträge laufen erneut. Es sind noch mehr übrig: Drück noch einmal auf Wiederholen.", queued)))
 	case queued == 1:
-		inertia.Flash(r, "toast", "Queued 1 failed item to run again.")
+		inertia.Flash(r, "toast", legal.Pick(r, "Queued 1 failed item to run again.", "1 fehlgeschlagener Eintrag läuft erneut."))
 	default:
-		inertia.Flash(r, "toast", fmt.Sprintf("Queued %d failed items to run again.", queued))
+		inertia.Flash(r, "toast", legal.Pick(r, fmt.Sprintf("Queued %d failed items to run again.", queued), fmt.Sprintf("%d fehlgeschlagene Einträge laufen erneut.", queued)))
 	}
 
 	return web.Back()

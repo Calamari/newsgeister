@@ -6,7 +6,7 @@ import { GuestShell } from '../../components/GuestShell';
 import { TextArea } from '../../components/TextArea';
 import { TextInput } from '../../components/TextInput';
 import { TextLink } from '../../components/TextLink';
-import { useServerMessage, useTexts } from '../../lib/i18n';
+import { useTexts } from '../../lib/i18n';
 
 interface Props {
     signedIn: boolean;
@@ -48,7 +48,6 @@ const texts = {
 /** The contact form, linked from the Impressum: a message to the operator by email (LEGAL_EMAIL). */
 export default function Show({ signedIn, available }: Props) {
     const t = useTexts(texts);
-    const message = useServerMessage();
     const form = useForm({ name: '', email: '', message: '' });
 
     function submit(event: FormEvent) {
@@ -79,7 +78,7 @@ export default function Show({ signedIn, available }: Props) {
                                 maxLength={200}
                                 value={form.data.name}
                                 onChange={(event) => form.setData('name', event.target.value)}
-                                error={message(form.errors.name)}
+                                error={form.errors.name}
                             />
                             <TextInput
                                 label={t.email}
@@ -89,7 +88,7 @@ export default function Show({ signedIn, available }: Props) {
                                 required
                                 value={form.data.email}
                                 onChange={(event) => form.setData('email', event.target.value)}
-                                error={message(form.errors.email)}
+                                error={form.errors.email}
                             />
                         </>
                     )}
@@ -101,7 +100,7 @@ export default function Show({ signedIn, available }: Props) {
                         maxLength={5000}
                         value={form.data.message}
                         onChange={(event) => form.setData('message', event.target.value)}
-                        error={message(form.errors.message)}
+                        error={form.errors.message}
                     />
                     <div>
                         <Button type="submit" variant="primary" disabled={form.processing || !available}>

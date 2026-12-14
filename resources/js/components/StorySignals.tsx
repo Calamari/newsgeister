@@ -1,4 +1,28 @@
+import { useTexts } from '../lib/i18n';
 import type { Signals } from '../types/sources';
+
+const texts = {
+    en: {
+        notScored: 'Not scored yet',
+        facts: 'Facts',
+        hype: 'Hype',
+        ai: 'AI',
+        kinds: { rss: 'RSS', atom: 'Atom', page: 'Web page' } as Record<string, string>,
+        fewReaders: 'A few readers',
+        noReaders: 'No readers yet',
+        readers: (n: number) => `${n} readers`,
+    },
+    de: {
+        notScored: 'Noch nicht bewertet',
+        facts: 'Fakten',
+        hype: 'Hype',
+        ai: 'KI',
+        kinds: { rss: 'RSS', atom: 'Atom', page: 'Webseite' } as Record<string, string>,
+        fewReaders: 'Ein paar Leser',
+        noReaders: 'Noch keine Leser',
+        readers: (n: number) => `${n} Leser`,
+    },
+};
 
 const clamp = (n: number) => Math.max(0, Math.min(100, n));
 
@@ -16,11 +40,12 @@ interface Bar {
  * little confidence "AI ?", all with empty tracks.
  */
 export function StorySignals({ signals }: { signals: Signals }) {
+    const t = useTexts(texts);
     if (signals.facts === null && signals.hype === null && signals.ai === null) {
         return (
             <div className="ng-signals caption">
                 <div className="ng-signals__item">
-                    Not scored yet
+                    {t.notScored}
                     <div className="ng-signals__track" />
                 </div>
             </div>
@@ -28,9 +53,9 @@ export function StorySignals({ signals }: { signals: Signals }) {
     }
 
     const bars: Bar[] = [
-        { key: 'facts', label: 'Facts', value: signals.facts },
-        { key: 'hype', label: 'Hype', value: signals.hype },
-        { key: 'ai', label: 'AI', value: signals.ai, unsure: signals.aiUnsure },
+        { key: 'facts', label: t.facts, value: signals.facts },
+        { key: 'hype', label: t.hype, value: signals.hype },
+        { key: 'ai', label: t.ai, value: signals.ai, unsure: signals.aiUnsure },
     ];
 
     return (
@@ -55,30 +80,35 @@ export function StorySignals({ signals }: { signals: Signals }) {
     );
 }
 
-/** Average signals as one line of text, e.g. "Facts 84 · Hype 14 · AI 6". */
-export function signalText(signals: { facts: number | null; hype: number | null; ai: number | null }): string {
-    if (signals.facts === null && signals.hype === null && signals.ai === null) {
-        return 'Not scored yet';
-    }
+/**
+ * Source texts in the page's language: average signals as one line
+ * ("Facts 84 · Hype 14 · AI 6"), the type of a source as its chip reads
+ * (RSS, Atom or Web page) and anonymous reader counts (the server sends
+ * counts below five as fewReaders only).
+ */
+export function useSourceTexts() {
+    const t = useTexts(texts);
 
-    return `Facts ${signals.facts ?? '–'} · Hype ${signals.hype ?? '–'} · AI ${signals.ai ?? '–'}`;
-}
+    return {
+        signalText: (signals: { facts: number | null; hype: number | null; ai: number | null }): string => {
+            if (signals.facts === null && signals.hype === null && signals.ai === null) {
+                return t.notScored;
+            }
 
-const kinds: Record<string, string> = { rss: 'RSS', atom: 'Atom', page: 'Web page' };
+            return `${t.facts} ${signals.facts ?? '–'} · ${t.hype} ${signals.hype ?? '–'} · ${t.ai} ${signals.ai ?? '–'}`;
+        },
+        kindLabel: (kind: string): string => {
+            return t.kinds[kind] ?? kind;
+        },
+        readersText: ({ readers, fewReaders }: { readers: number; fewReaders: boolean }): string => {
+            if (fewReaders) {
+                return t.fewReaders;
+            }
+            if (readers === 0) {
+                return t.noReaders;
+            }
 
-/** The type of a source as its chip reads: RSS, Atom or Web page. */
-export function kindLabel(kind: string): string {
-    return kinds[kind] ?? kind;
-}
-
-/** Anonymous reader counts: the server sends counts below five as fewReaders only. */
-export function readersText({ readers, fewReaders }: { readers: number; fewReaders: boolean }): string {
-    if (fewReaders) {
-        return 'A few readers';
-    }
-    if (readers === 0) {
-        return 'No readers yet';
-    }
-
-    return `${readers} readers`;
+            return t.readers(readers);
+        },
+    };
 }

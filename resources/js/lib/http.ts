@@ -70,6 +70,13 @@ export async function request<T>(
         status: response.status,
         data: response.ok ? (json as T) : null,
         errors: response.ok ? {} : (failed.errors ?? {}),
-        message: response.ok ? '' : (failed.message ?? 'Something went wrong. Please try again.'),
+        message: response.ok ? '' : (failed.message ?? fallbackMessage()),
     };
+}
+
+/** The message for a failed request without one, in the page's language (<html lang>). */
+function fallbackMessage(): string {
+    return typeof document !== 'undefined' && document.documentElement.lang === 'de'
+        ? 'Etwas ist schiefgegangen. Bitte versuch es noch einmal.'
+        : 'Something went wrong. Please try again.';
 }

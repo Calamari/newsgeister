@@ -7,7 +7,7 @@ import { Notice } from '../../components/Notice';
 import { SocialButtons } from '../../components/SocialButtons';
 import { TermsConsent } from '../../components/TermsConsent';
 import { TextLink } from '../../components/TextLink';
-import { useServerMessage, useTexts } from '../../lib/i18n';
+import { useTexts } from '../../lib/i18n';
 import type { SocialProvider } from '../../types/app';
 import { TextInput } from '../../components/TextInput';
 
@@ -49,7 +49,6 @@ const texts = {
 
 export default function Register({ open, socialProviders }: Props) {
     const t = useTexts(texts);
-    const message = useServerMessage();
 
     if (!open) {
         return (
@@ -69,14 +68,14 @@ export default function Register({ open, socialProviders }: Props) {
                 <Form action="/register" method="post" resetOnError={['password']}>
                     {({ errors, processing }) => (
                         <div className="app-stack">
-                            <HandleField error={message(errors.handle)} label={t.handle} hint={t.handleHint} />
+                            <HandleField error={errors.handle} label={t.handle} hint={t.handleHint} />
                             <TextInput
                                 label={t.email}
                                 name="email"
                                 type="email"
                                 autoComplete="email"
                                 required
-                                error={message(errors.email)}
+                                error={errors.email}
                                 hint={t.emailHint}
                             />
                             <TextInput
@@ -85,10 +84,10 @@ export default function Register({ open, socialProviders }: Props) {
                                 type="password"
                                 autoComplete="new-password"
                                 required
-                                error={message(errors.password)}
+                                error={errors.password}
                                 hint={t.passwordHint}
                             />
-                            <TermsConsent error={message(errors.terms)} />
+                            <TermsConsent error={errors.terms} />
                             <div>
                                 <Button type="submit" variant="primary" disabled={processing}>
                                     {t.submit}

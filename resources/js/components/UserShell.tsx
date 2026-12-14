@@ -3,7 +3,7 @@ import type { NavItem } from '@ds';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
-import { useLocale } from '../lib/i18n';
+import { useLocale, useTexts } from '../lib/i18n';
 import type { TermsUpdate } from '../types/app';
 import { Footer } from './Footer';
 import { Notice, NoticeBox, toastLink } from './Notice';
@@ -11,13 +11,52 @@ import { usePhoneNav } from './PhoneNav';
 
 export type Area = 'stream' | 'sources' | 'friends' | 'stats' | 'agent' | 'settings';
 
-const items: NavItem[] = [
-    { key: 'stream', label: 'Stream', icon: 'stream', href: '/stream' },
-    { key: 'sources', label: 'Sources', icon: 'sources', href: '/sources' },
-    { key: 'friends', label: 'Friends', icon: 'friends', href: '/friends' },
-    { key: 'stats', label: 'Stats', icon: 'stats', href: '/stats' },
-    { key: 'agent', label: 'Agent', icon: 'agent', href: '/agent' },
-    { key: 'settings', label: 'Settings', icon: 'settings', href: '/settings' },
+const texts = {
+    en: {
+        nav: {
+            stream: 'Stream',
+            sources: 'Sources',
+            friends: 'Friends',
+            stats: 'Stats',
+            agent: 'Agent',
+            settings: 'Settings',
+        },
+        newTerms: 'New terms',
+        accept: 'Accept',
+        readTerms: 'Read the terms',
+        version: (version: string) => `Version ${version}.`,
+        myRecommendations: 'My recommendations',
+        signOut: 'Sign out',
+        upgrade: 'Upgrade',
+        menu: 'Menu',
+    },
+    de: {
+        nav: {
+            stream: 'Stream',
+            sources: 'Quellen',
+            friends: 'Freunde',
+            stats: 'Statistik',
+            agent: 'Agent',
+            settings: 'Einstellungen',
+        },
+        newTerms: 'Neue Nutzungsbedingungen',
+        accept: 'Akzeptieren',
+        readTerms: 'Nutzungsbedingungen lesen',
+        version: (version: string) => `Version ${version}.`,
+        myRecommendations: 'Meine Empfehlungen',
+        signOut: 'Abmelden',
+        upgrade: 'Upgrade',
+        menu: 'Menü',
+    },
+};
+
+const items: Omit<NavItem, 'label'>[] = [
+    { key: 'stream', icon: 'stream', href: '/stream' },
+    { key: 'sources', icon: 'sources', href: '/sources' },
+    { key: 'friends', icon: 'friends', href: '/friends' },
+    { key: 'stats', icon: 'stats', href: '/stats' },
+    { key: 'agent', icon: 'agent', href: '/agent' },
+    { key: 'settings', icon: 'settings', href: '/settings' },
 ];
 
 interface Props {
@@ -35,6 +74,7 @@ interface Props {
 export function TermsBanner({ update }: { update?: TermsUpdate }) {
     const page = usePage().props.termsUpdate;
     const locale = useLocale();
+    const t = useTexts(texts);
     const termsUpdate = update ?? page;
     if (!termsUpdate) {
         return null;
@@ -43,19 +83,19 @@ export function TermsBanner({ update }: { update?: TermsUpdate }) {
     return (
         <NoticeBox
             status="warn"
-            title="New terms"
+            title={t.newTerms}
             actions={
                 <>
                     <Button size="sm" onClick={() => router.post('/terms/acceptance')}>
-                        Accept
+                        {t.accept}
                     </Button>
                     <Link className="app-link app-underline meta" href="/terms">
-                        Read the terms
+                        {t.readTerms}
                     </Link>
                 </>
             }
         >
-            <span lang={locale}>{termsUpdate.changes}</span> Version {termsUpdate.version}.
+            <span lang={locale}>{termsUpdate.changes}</span> {t.version(termsUpdate.version)}
         </NoticeBox>
     );
 }
@@ -70,26 +110,29 @@ export function TermsBanner({ update }: { update?: TermsUpdate }) {
  */
 export function UserShell({ title, area, children }: Props) {
     const { props, flash } = usePage();
+    const t = useTexts(texts);
     const handle = props.auth.user?.handle ?? '';
     const canUpgrade = props.auth.user?.canUpgrade ?? false;
     const unread = typeof props.friendsUnread === 'number' ? props.friendsUnread : 0;
     // The Friends entry carries the count of recommendations sent to you
     // that you haven't seen yet; the server stops counting at 100.
     const count = unread > 99 ? '99+' : String(unread);
-    const nav = items.map((item) =>
-        item.key === 'friends' && unread > 0 ? { ...item, label: `${item.label} · ${count}` } : item,
-    );
+    const nav: NavItem[] = items.map((item) => {
+        const label = t.nav[item.key as Area];
+
+        return { ...item, label: item.key === 'friends' && unread > 0 ? `${label} · ${count}` : label };
+    });
     const userLinks = (
         <>
             <Link className="app-link app-underline" href={`/@${handle}/recommends`}>
-                My recommendations
+                {t.myRecommendations}
             </Link>
             <Link className="app-link app-signout" href="/logout" method="post" as="button">
-                Sign out
+                {t.signOut}
             </Link>
         </>
     );
-    const phone = usePhoneNav();
+    const phone = usePhoneNav(t.menu);
     return (
         <div className="ng-shell">
             <Head title={title} />
@@ -102,13 +145,13 @@ export function UserShell({ title, area, children }: Props) {
                         {phone.button}
                         <span className="app-desktop-only">
                             <Link className="app-link app-underline" href={`/@${handle}/recommends`}>
-                                My recommendations
+                                {t.myRecommendations}
                             </Link>
                         </span>
                         <span>@{handle}</span>
                         <span className="app-desktop-only">
                             <Link className="app-link app-signout" href="/logout" method="post" as="button">
-                                Sign out
+                                {t.signOut}
                             </Link>
                         </span>
                     </div>
@@ -123,7 +166,7 @@ export function UserShell({ title, area, children }: Props) {
                                 footer={
                                     !canUpgrade ? undefined : (
                                         <Link className="app-link app-underline" href="/settings#plan">
-                                            Upgrade
+                                            {t.upgrade}
                                         </Link>
                                     )
                                 }

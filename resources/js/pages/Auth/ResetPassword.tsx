@@ -2,7 +2,7 @@ import { Button, Card, PageHeader } from '@ds';
 import { Form } from '@inertiajs/react';
 
 import { GuestShell } from '../../components/GuestShell';
-import { useServerMessage, useTexts } from '../../lib/i18n';
+import { useTexts } from '../../lib/i18n';
 import { TextInput } from '../../components/TextInput';
 
 interface Props {
@@ -29,7 +29,6 @@ const texts = {
 
 export default function ResetPassword({ token, email }: Props) {
     const t = useTexts(texts);
-    const message = useServerMessage();
 
     return (
         <GuestShell title={t.title}>
@@ -46,7 +45,7 @@ export default function ResetPassword({ token, email }: Props) {
                                 autoComplete="email"
                                 defaultValue={email}
                                 required
-                                error={message(errors.email ?? errors.token)}
+                                error={errors.email ?? errors.token}
                             />
                             <TextInput
                                 label={t.password}
@@ -54,7 +53,7 @@ export default function ResetPassword({ token, email }: Props) {
                                 type="password"
                                 autoComplete="new-password"
                                 required
-                                error={message(errors.password)}
+                                error={errors.password}
                                 hint={t.hint}
                             />
                             <div>

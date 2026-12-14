@@ -13,6 +13,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/accounts"
+	"app/legal"
 	"app/models"
 	"app/social"
 )
@@ -58,7 +59,7 @@ func Store(r *web.Request) *web.Response {
 		// An invite link that let them in before was used meanwhile.
 		if social.HoldsInvite(r) {
 			r.Session().Forget(social.InviteKey)
-			inertia.Flash(r, "toast", social.ErrInviteUsed.Error())
+			inertia.Flash(r, "toast", legal.Translate(r, social.ErrInviteUsed.Error()))
 		}
 		return web.Redirect("/register")
 	}
@@ -84,7 +85,7 @@ func Store(r *web.Request) *web.Response {
 			return accounts.Create(ctx, accounts.NewAccount{Handle: form.Handle, Email: form.Email, Password: &hashed, TermsAccepted: true})
 		})
 		if errors.Is(err, social.ErrInviteUsed) {
-			inertia.Flash(r, "toast", err.Error())
+			inertia.Flash(r, "toast", legal.Translate(r, err.Error()))
 			return web.Redirect("/register")
 		}
 		if err == nil {
@@ -94,7 +95,7 @@ func Store(r *web.Request) *web.Response {
 		taken = errors.Is(err, accounts.ErrEmailTaken)
 	}
 	if taken {
-		err = accounts.NotifyAddressInUse(r, form.Email, "create an account")
+		err = accounts.NotifyAddressInUse(r, form.Email, accounts.AttemptSignUp)
 	}
 	if err != nil {
 		return web.Fail(err)

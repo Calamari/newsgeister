@@ -1,8 +1,11 @@
-import { Card, DailyBars, DataTable, PageHeader, StatTile } from '@ds';
+import { Card, DataTable, PageHeader, StatTile } from '@ds';
 
 import { AdminShell } from '../../../components/AdminShell';
 import { CardHeading, Lines, Row } from '../../../components/Layout';
 import { Notice } from '../../../components/Notice';
+import { PeriodBars } from '../../../components/PeriodBars';
+import { useFormat } from '../../../lib/format';
+import { useTexts } from '../../../lib/i18n';
 
 interface CostRow {
     day: string;
@@ -27,28 +30,81 @@ interface Props {
     disabled: Record<string, string>;
 }
 
-const columns = [
-    { key: 'day', label: 'Day' },
-    { key: 'task', label: 'Task' },
-    { key: 'model', label: 'Model', width: 22 },
-    { key: 'calls', label: 'Calls', align: 'right' as const },
-    { key: 'errors', label: 'Errors', align: 'right' as const },
-    { key: 'tokens', label: 'Tokens in / out', align: 'right' as const },
-    { key: 'cost', label: 'Cost', align: 'right' as const },
-    { key: 'latency', label: 'p95 latency', align: 'right' as const },
-];
+const texts = {
+    en: {
+        day: 'Day',
+        task: 'Task',
+        model: 'Model',
+        calls: 'Calls',
+        errors: 'Errors',
+        tokens: 'Tokens in / out',
+        cost: 'Cost',
+        latency: 'p95 latency',
+        noPrice: 'no price',
+        unpriced: (n: number) => `${n} unpriced`,
+        cache: (read: string, written: string) => `cache ${read} read, ${written} written`,
+        title: 'Costs',
+        subtitle: (days: number) => `Model calls in the last ${days} days, per day, task and model`,
+        off: (provider: string, reason: string) => `${provider} is switched off: ${reason}. Its tasks are skipped.`,
+        someUnpriced: 'some calls have no price',
+        lastDays: (days: number) => `last ${days} days`,
+        failed: 'failed attempts, retries included',
+        perDay: 'Calls per day',
+        line: (label: string, calls: number, errors: number) => `${label}: ${calls} calls, ${errors} errors`,
+        sum: (calls: number, errors: number, n: number) =>
+            `${calls} calls and ${errors} errors in ${n} ${n === 1 ? 'day' : 'days'}. Point at a day for its numbers.`,
+        errorCount: (n: number) => `${n} errors`,
+        none: 'No model calls yet.',
+    },
+    de: {
+        day: 'Tag',
+        task: 'Aufgabe',
+        model: 'Modell',
+        calls: 'Aufrufe',
+        errors: 'Fehler',
+        tokens: 'Tokens ein / aus',
+        cost: 'Kosten',
+        latency: 'p95-Latenz',
+        noPrice: 'kein Preis',
+        unpriced: (n: number) => `${n} ohne Preis`,
+        cache: (read: string, written: string) => `Cache: ${read} gelesen, ${written} geschrieben`,
+        title: 'Kosten',
+        subtitle: (days: number) => `Modellaufrufe der letzten ${days} Tage, nach Tag, Aufgabe und Modell`,
+        off: (provider: string, reason: string) =>
+            `${provider} ist abgeschaltet: ${reason}. Seine Aufgaben werden übersprungen.`,
+        someUnpriced: 'manche Aufrufe haben keinen Preis',
+        lastDays: (days: number) => `letzte ${days} Tage`,
+        failed: 'fehlgeschlagene Versuche, Wiederholungen eingeschlossen',
+        perDay: 'Aufrufe pro Tag',
+        line: (label: string, calls: number, errors: number) => `${label}: ${calls} Aufrufe, ${errors} Fehler`,
+        sum: (calls: number, errors: number, n: number) =>
+            `${calls} Aufrufe und ${errors} Fehler in ${n} ${n === 1 ? 'Tag' : 'Tagen'}. Zeig auf einen Tag, um die Zahlen zu sehen.`,
+        errorCount: (n: number) => `${n} Fehler`,
+        none: 'Noch keine Modellaufrufe.',
+    },
+};
 
-const number = (n: number) => n.toLocaleString('en');
 const dollars = (n: number) => `$${n.toFixed(n < 1 ? 4 : 2)}`;
 
-function cost(row: CostRow) {
-    if (row.cost === null) {
-        return 'no price';
-    }
-    return row.unpriced > 0 ? `${dollars(row.cost)} + ${row.unpriced} unpriced` : dollars(row.cost);
-}
-
 export default function Index({ rows, days, disabled }: Props) {
+    const t = useTexts(texts);
+    const number = useFormat().number;
+    const columns = [
+        { key: 'day', label: t.day },
+        { key: 'task', label: t.task },
+        { key: 'model', label: t.model, width: 22 },
+        { key: 'calls', label: t.calls, align: 'right' as const },
+        { key: 'errors', label: t.errors, align: 'right' as const },
+        { key: 'tokens', label: t.tokens, align: 'right' as const },
+        { key: 'cost', label: t.cost, align: 'right' as const },
+        { key: 'latency', label: t.latency, align: 'right' as const },
+    ];
+    const cost = (row: CostRow) => {
+        if (row.cost === null) {
+            return t.noPrice;
+        }
+        return row.unpriced > 0 ? `${dollars(row.cost)} + ${t.unpriced(row.unpriced)}` : dollars(row.cost);
+    };
     const total = rows.reduce((sum, r) => sum + (r.cost ?? 0), 0);
     const calls = rows.reduce((sum, r) => sum + r.calls, 0);
     const errors = rows.reduce((sum, r) => sum + r.errors, 0);
@@ -78,7 +134,9 @@ export default function Index({ rows, days, disabled }: Props) {
             <Lines>
                 <span>{`${number(r.inputTokens)} / ${number(r.outputTokens)}`}</span>
                 {r.cacheReadTokens + r.cacheWriteTokens > 0 && (
-                    <span className="meta ng-muted">{`cache ${number(r.cacheReadTokens)} read, ${number(r.cacheWriteTokens)} written`}</span>
+                    <span className="meta ng-muted">
+                        {t.cache(number(r.cacheReadTokens), number(r.cacheWriteTokens))}
+                    </span>
                 )}
             </Lines>
         ),
@@ -87,29 +145,31 @@ export default function Index({ rows, days, disabled }: Props) {
     }));
 
     return (
-        <AdminShell title="Costs">
-            <PageHeader title="Costs" subtitle={`Model calls in the last ${days} days, per day, task and model`} />
+        <AdminShell title={t.title}>
+            <PageHeader title={t.title} subtitle={t.subtitle(days)} />
             {Object.entries(disabled).map(([provider, reason]) => (
                 <Notice key={provider} status="warn">
-                    {provider} is switched off: {reason}. Its tasks are skipped.
+                    {t.off(provider, reason)}
                 </Notice>
             ))}
             <Row>
-                <StatTile
-                    label="Cost"
-                    value={dollars(total)}
-                    note={unpriced ? 'some calls have no price' : `last ${days} days`}
-                />
-                <StatTile label="Calls" value={number(calls)} note={`last ${days} days`} />
-                <StatTile label="Errors" value={number(errors)} note="failed attempts, retries included" />
+                <StatTile label={t.cost} value={dollars(total)} note={unpriced ? t.someUnpriced : t.lastDays(days)} />
+                <StatTile label={t.calls} value={number(calls)} note={t.lastDays(days)} />
+                <StatTile label={t.errors} value={number(errors)} note={t.failed} />
             </Row>
             {perDay.size > 0 && (
                 <Card>
-                    <CardHeading>Calls per day</CardHeading>
-                    <DailyBars
-                        days={Array.from(perDay, ([label, d]) => ({ label: label.slice(5), ...d }))}
-                        totalLabel="Calls"
-                        partLabel="Errors"
+                    <CardHeading>{t.perDay}</CardHeading>
+                    <PeriodBars
+                        bars={Array.from(perDay, ([start, d]) => ({ start, arrived: d.total, read: d.part }))}
+                        unit="day"
+                        words={{
+                            total: t.calls,
+                            part: t.errors,
+                            line: t.line,
+                            sum: t.sum,
+                            partCount: t.errorCount,
+                        }}
                     />
                 </Card>
             )}
@@ -117,7 +177,7 @@ export default function Index({ rows, days, disabled }: Props) {
                 {rows.length > 0 ? (
                     <DataTable columns={columns} rows={tableRows} minWidth={960} />
                 ) : (
-                    <p className="app-empty body">No model calls yet.</p>
+                    <p className="app-empty body">{t.none}</p>
                 )}
             </Card>
         </AdminShell>

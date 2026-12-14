@@ -9,6 +9,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/legal"
 	"app/models"
 )
 
@@ -43,7 +44,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "Your password has been reset. Sign in with the new one.")
+	inertia.Flash(r, "toast", legal.Pick(r, "Your password has been reset. Sign in with the new one.", "Dein Passwort ist zurückgesetzt. Melde dich mit dem neuen an."))
 
 	return web.RedirectRoute("login")
 }

@@ -1,6 +1,9 @@
 import { useEffect, useId, useRef } from 'react';
 import type { ReactNode } from 'react';
+import { useTexts } from '../lib/i18n';
 import { CloseButton } from './CloseButton';
+
+const texts = { en: { close: 'Close' }, de: { close: 'Schließen' } };
 
 interface Props {
     open: boolean;
@@ -16,7 +19,8 @@ interface Props {
  * closes with Escape, and gives focus back to what opened it. Drawn as a
  * design-system card over a dimmed page.
  */
-export function Dialog({ open, title, onClose, closeLabel = 'Close', children }: Props) {
+export function Dialog({ open, title, onClose, closeLabel, children }: Props) {
+    const t = useTexts(texts);
     const ref = useRef<HTMLDialogElement>(null);
     const titleId = useId();
 
@@ -40,7 +44,7 @@ export function Dialog({ open, title, onClose, closeLabel = 'Close', children }:
                         <h2 id={titleId} className="title-section app-cardhead">
                             {title}
                         </h2>
-                        <CloseButton label={closeLabel} className="app-dialog__close" onClick={onClose} />
+                        <CloseButton label={closeLabel ?? t.close} className="app-dialog__close" onClick={onClose} />
                     </div>
                     {children}
                 </div>

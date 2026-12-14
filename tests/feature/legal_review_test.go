@@ -108,8 +108,8 @@ func TestTheAppIsNeverCalledLaravel(t *testing.T) {
 	}
 }
 
-// <html lang> is the language the page is written in: signed-in pages are
-// English, guest pages follow the request's language.
+// <html lang> is the language the page is written in: every page follows
+// the request's language, except the English-only dev pages.
 func TestTheHTMLLangIsThePagesLanguage(t *testing.T) {
 	client := tests.New(t)
 	client.WithHeader("Accept-Language", "de").Get("/login").AssertOK().AssertSee(`<html lang="de">`)
@@ -117,41 +117,32 @@ func TestTheHTMLLangIsThePagesLanguage(t *testing.T) {
 
 	mara := person(t, client, "mara")
 	as := client.ActingAs(&mara).WithHeader("Accept-Language", "de")
-	as.Get("/settings").AssertOK().AssertSee(`<html lang="en">`)
+	as.Get("/settings").AssertOK().AssertSee(`<html lang="de">`)
 	as.Get("/privacy").AssertOK().AssertSee(`<html lang="de">`)
+	client.ActingAs(&mara).WithHeader("Accept-Language", "en").Get("/settings").AssertOK().AssertSee(`<html lang="en">`)
 }
 
-// The bilingual pages are listed twice, for the server and for the
-// client's visits; both lists match, name real pages and include every
-// guest page with texts in both languages.
-func TestTheBilingualPagesAreListedOnce(t *testing.T) {
+// The English-only page prefixes are listed twice, for the server and for
+// the client's visits; both lists match and name real page folders.
+func TestTheEnglishOnlyPagesAreListedOnce(t *testing.T) {
 	source, err := os.ReadFile("../../resources/js/lib/i18n.ts")
 	if err != nil {
 		t.Fatal(err)
 	}
-	block := regexp.MustCompile(`(?s)export const bilingualPages = \[(.*?)\];`).FindSubmatch(source)
+	block := regexp.MustCompile(`(?s)export const englishOnly = \[(.*?)\];`).FindSubmatch(source)
 	if block == nil {
-		t.Fatal("no bilingualPages in i18n.ts")
+		t.Fatal("no englishOnly in i18n.ts")
 	}
 	var client []string
 	for _, m := range regexp.MustCompile(`'([^']+)'`).FindAllSubmatch(block[1], -1) {
 		client = append(client, string(m[1]))
 	}
-	if !slices.Equal(client, applegal.Bilingual) {
-		t.Errorf("bilingualPages = %v, legal.Bilingual = %v", client, applegal.Bilingual)
+	if !slices.Equal(client, applegal.EnglishOnly) {
+		t.Errorf("englishOnly = %v, legal.EnglishOnly = %v", client, applegal.EnglishOnly)
 	}
-	for _, page := range applegal.Bilingual {
-		if _, err := os.Stat("../../resources/js/pages/" + page + ".tsx"); err != nil {
-			t.Errorf("legal.Bilingual names %s, which isn't a page", page)
-		}
-	}
-	for _, page := range []string{"Welcome", "Auth/Login", "Reports/New", "Reports/Objection", "Invites/Show", "Contact/Show"} {
-		text, err := os.ReadFile("../../resources/js/pages/" + page + ".tsx")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(text), "useTexts(") && !slices.Contains(applegal.Bilingual, page) {
-			t.Errorf("%s has texts in both languages but isn't in legal.Bilingual", page)
+	for _, prefix := range applegal.EnglishOnly {
+		if _, err := os.Stat("../../resources/js/pages/" + prefix); err != nil {
+			t.Errorf("legal.EnglishOnly names %s, which isn't a page folder", prefix)
 		}
 	}
 }

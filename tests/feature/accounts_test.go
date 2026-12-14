@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"go.laravel.com/auth"
 	"go.laravel.com/auth/social"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
@@ -33,7 +32,7 @@ func TestPeopleSignUpWithAHandleAndVerifyTheirEmail(t *testing.T) {
 	client.AssertDatabaseHas("users", db.Values{"handle": "night_owl", "email": "owl@example.com", "email_verified_at": nil})
 	client.Get("/email/verify").AssertOK().AssertInertia("Auth/VerifyEmail").AssertProp("email", "owl@example.com")
 
-	sent := emails.Queued[auth.VerificationEmail]()
+	sent := emails.Queued[accounts.VerificationEmail]()
 	if len(sent) != 1 || sent[0].Queue != accounts.MailQueue {
 		t.Fatalf("queued %d verification emails (%+v), want one on the mail queue", len(sent), sent)
 	}
@@ -144,7 +143,7 @@ func TestSigningUpWithATakenEmailGivesNothingAway(t *testing.T) {
 
 	client.AssertDatabaseCount("users", 1)
 	client.AssertDatabaseMissing("users", db.Values{"handle": "kim_again"})
-	if sent := emails.Queued[auth.VerificationEmail](); len(sent) != 0 {
+	if sent := emails.Queued[accounts.VerificationEmail](); len(sent) != 0 {
 		t.Errorf("queued %d verification emails for a taken address", len(sent))
 	}
 	notes := emails.Queued[accounts.AddressInUse]()
@@ -266,7 +265,7 @@ func TestPeopleResetTheirPassword(t *testing.T) {
 	client.Post("/forgot-password", url.Values{"email": {user.Email}}).AssertRedirect("/")
 	client.Post("/forgot-password", url.Values{"email": {"nobody@example.com"}}).AssertRedirect("/")
 
-	sent := emails.Queued[auth.ResetPasswordEmail]()
+	sent := emails.Queued[accounts.ResetPasswordEmail]()
 	if len(sent) != 1 || sent[0].Queue != accounts.MailQueue {
 		t.Fatalf("queued %d reset emails (%+v), want one on the mail queue", len(sent), sent)
 	}

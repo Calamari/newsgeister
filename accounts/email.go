@@ -19,6 +19,7 @@ import (
 
 	"app/billing"
 	"app/internal/domain"
+	"app/legal"
 	"app/limits"
 	"app/models"
 	"app/services"
@@ -34,13 +35,36 @@ var ErrEmailTaken = errors.New("This address belongs to another account.")
 // AddressInUse tells the owner of an address that someone tried to use it
 // for an account, without giving anything away to that someone.
 type AddressInUse struct {
-	// Attempt says what was tried, e.g. "create an account".
+	// Attempt says what was tried: AttemptSignUp or AttemptEmailChange.
 	Attempt  string
 	LoginURL string
 	ResetURL string
+	Language string
 }
 
+// What someone tried with an address in use.
+const (
+	AttemptSignUp      = "create an account"
+	AttemptEmailChange = "move an account to"
+)
+
 func (m AddressInUse) Build() mail.Message {
+	if m.Language == "de" {
+		attempt := "ein Konto anzulegen"
+		if m.Attempt == AttemptEmailChange {
+			attempt = "ein Konto darauf umzuziehen"
+		}
+		return mail.Message{
+			Subject: "Jemand wollte deine Adresse bei NewsGeister verwenden",
+			Text: fmt.Sprintf(`Jemand hat versucht, mit dieser E-Mail-Adresse bei NewsGeister %s. Sie gehört schon zu deinem Konto, darum hat sich nichts geändert.
+
+Wenn du das warst, melde dich an: %s
+Passwort vergessen? %s
+
+Wenn du es nicht warst, kannst du diese E-Mail ignorieren.`, attempt, m.LoginURL, m.ResetURL),
+		}
+	}
+
 	return mail.Message{
 		Subject: "Someone tried to use your address on NewsGeister",
 		Text: fmt.Sprintf(`Someone tried to %s with this email address on NewsGeister. It already belongs to your account, so nothing has changed.
@@ -54,11 +78,25 @@ If it wasn't you, you can ignore this email.`, m.Attempt, m.LoginURL, m.ResetURL
 
 // EmailChangeLink asks the owner of a new address to confirm it.
 type EmailChangeLink struct {
-	Handle string
-	URL    string
+	Handle   string
+	URL      string
+	Language string
 }
 
 func (m EmailChangeLink) Build() mail.Message {
+	minutes := int(EmailChangeLifetime.Minutes())
+	if m.Language == "de" {
+		return mail.Message{
+			Subject: "Bestätige deine neue E-Mail-Adresse",
+			Text: fmt.Sprintf(`@%s möchte diese Adresse für das eigene NewsGeister-Konto verwenden. Öffne diesen Link, um sie zu bestätigen; er gilt %d Minuten:
+
+%s
+
+Bis dahin behält das Konto seine bisherige Adresse. Wenn du das nicht angefordert hast, kannst du diese E-Mail ignorieren.`,
+				m.Handle, minutes, m.URL),
+		}
+	}
+
 	return mail.Message{
 		Subject: "Confirm your new email address",
 		Text: fmt.Sprintf(`@%s asked to use this address for their NewsGeister account. Open this link to confirm it; it works for %d minutes:
@@ -66,7 +104,7 @@ func (m EmailChangeLink) Build() mail.Message {
 %s
 
 Until then, the account keeps its current address. If you didn't ask for this, you can ignore this email.`,
-			m.Handle, int(EmailChangeLifetime.Minutes()), m.URL),
+			m.Handle, minutes, m.URL),
 	}
 }
 
@@ -91,7 +129,7 @@ func NotifyAddressInUse(ctx context.Context, email, attempt string) error {
 		return err
 	}
 
-	return mail.To(mail.Addr(email)).OnQueue(MailQueue).Queue(ctx, AddressInUse{Attempt: attempt, LoginURL: login, ResetURL: reset})
+	return mail.To(mail.Addr(email)).OnQueue(MailQueue).Queue(ctx, AddressInUse{Attempt: attempt, LoginURL: login, ResetURL: reset, Language: legal.Lang(ctx)})
 }
 
 // RequestEmailChange keeps email as the user's pending address and mails it
@@ -112,7 +150,7 @@ func RequestEmailChange(ctx context.Context, user *models.User, email string) er
 		return err
 	}
 	if taken {
-		return NotifyAddressInUse(ctx, email, "move an account to")
+		return NotifyAddressInUse(ctx, email, AttemptEmailChange)
 	}
 
 	if !limits.Recipient(ctx, limits.EmailChangeLinks, email) {
@@ -124,7 +162,7 @@ func RequestEmailChange(ctx context.Context, user *models.User, email string) er
 		return err
 	}
 
-	return mail.To(mail.Addr(email)).OnQueue(MailQueue).Queue(ctx, EmailChangeLink{Handle: user.Handle, URL: link})
+	return mail.To(mail.Addr(email)).OnQueue(MailQueue).Queue(ctx, EmailChangeLink{Handle: user.Handle, URL: link, Language: legal.Lang(ctx)})
 }
 
 // ConfirmEmailChange makes the user's pending address their email, if hash

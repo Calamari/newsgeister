@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 
+import { useTexts } from '../lib/i18n';
 import { TextInput } from './TextInput';
+
+const texts = {
+    en: { hint: '3 to 30 letters, digits or _. This is how others see you.' },
+    de: { hint: '3 bis 30 Buchstaben, Ziffern oder _. So sehen dich andere.' },
+};
 
 interface Props {
     /** The handle the field starts with, e.g. the current one in Settings. */
@@ -26,6 +32,7 @@ interface Availability {
  * someone types, whether the handle is free, and says so in its hint.
  */
 export function HandleField({ initial = '', error, hint, label = 'Handle', onValueChange }: Props) {
+    const t = useTexts(texts);
     const [value, setValue] = useState(initial);
     const [check, setCheck] = useState<Availability | null>(null);
     const handle = value.trim().replace(/^@/, '').toLowerCase();
@@ -53,7 +60,7 @@ export function HandleField({ initial = '', error, hint, label = 'Handle', onVal
     }, [handle, initial]);
 
     const live = check && check.handle === handle ? check.message : '';
-    const message = live || hint || '3 to 30 letters, digits or _. This is how others see you.';
+    const message = live || hint || t.hint;
 
     return (
         <TextInput
