@@ -745,3 +745,26 @@
         border-bottom: 1px solid var(--line-soft);
     }
 }
+
+/* BulkActions: the bar above a table with row checkboxes. */
+.app-bulkbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-12) var(--space-20);
+}
+.app-bulkbar > .ng-check {
+    min-height: 0;
+    padding: 0;
+    align-items: center;
+}
+.app-bulkbar > .app-buttons {
+    margin-left: auto;
+}
+
+/* A badge with an icon button right after it, in one table cell. */
+.app-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-4);
+}

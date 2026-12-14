@@ -5,6 +5,7 @@ import { AdminShell } from '../../../components/AdminShell';
 import { FactList } from '../../../components/FactList';
 import { CardHeading, Lines, Row } from '../../../components/Layout';
 import { Notice } from '../../../components/Notice';
+import { ReloadButton } from '../../../components/ReloadButton';
 import { HealthStatus, ItemStatus } from '../../../components/SourceStatus';
 import { TextLink } from '../../../components/TextLink';
 import { duration, fromNow } from '../../../lib/format';
@@ -39,14 +40,14 @@ function failedAt(item: ItemSummary): string {
     return item.failedStep === 'enrichment' ? 'Enrichment' : item.failedStep || 'Fetch or extract';
 }
 
+function runAgain(item: ItemSummary) {
+    router.post(`/admin/items/${item.id}/runs`, {}, { preserveScroll: true });
+}
+
 /** "Run again" for a failed item: queues the step it failed at again (scoring:backfill --item). */
 function RunAgain({ item }: { item: ItemSummary }) {
     return (
-        <Button
-            size="sm"
-            aria-label={`Run item #${item.id} again`}
-            onClick={() => router.post(`/admin/items/${item.id}/runs`, {}, { preserveScroll: true })}
-        >
+        <Button size="sm" aria-label={`Run item #${item.id} again`} onClick={() => runAgain(item)}>
             Run again
         </Button>
     );
@@ -91,10 +92,10 @@ export default function Show({ source, items, failed, windowDays, now }: Props) 
         ),
         state:
             item.state === 'failed' ? (
-                <Lines>
+                <span className="app-inline">
                     <ItemStatus value={item.state} />
-                    <RunAgain item={item} />
-                </Lines>
+                    <ReloadButton label={`Run item #${item.id} again`} onClick={() => runAgain(item)} />
+                </span>
             ) : (
                 <ItemStatus value={item.state} />
             ),

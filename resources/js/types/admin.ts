@@ -43,6 +43,11 @@ export interface SourceSummary {
     /** The window's items with a stored picture, and with one that couldn't be used. */
     imagesReady: number;
     imagesFailed: number;
+    /** People subscribed who read it, and those who paused it. Exact: admins only. */
+    readers: number;
+    pausedReaders: number;
+    /** All the source's failed items, also those older than the window: what Retry failed runs again. */
+    failedItems: number;
 }
 
 export interface ItemSummary {
