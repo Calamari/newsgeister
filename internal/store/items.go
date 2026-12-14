@@ -17,7 +17,7 @@ import (
 
 const itemColumns = `id, source_id, url, canonical_url, guid, title, author, published_at, image_url,
 	language, state, simhash, cluster_id, duplicate_of, reading_minutes, fetched_at, fetched_url,
-	content_type, feed_content, content_origin, error, created_at`
+	content_type, feed_content, content_origin, error, created_at, parent_item_id`
 
 // InsertItems inserts each entry as a discovered item unless the source
 // already has its URL or canonical URL.
@@ -27,12 +27,14 @@ func (s *Store) InsertItems(ctx context.Context, sourceID int64, entries []inges
 		var id int64
 		err := s.db(ctx).QueryRowContext(ctx, `
 			insert into items (source_id, url, canonical_url, guid, title, author, published_at,
-				image_url, language, feed_content, state, created_at, updated_at)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'discovered', $11, $11)
+				image_url, language, feed_content, state, created_at, updated_at,
+				parent_item_id, digest_section, digest_position)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'discovered', $11, $11, $12, $13, $14)
 			on conflict do nothing
 			returning id`,
 			sourceID, e.URL, e.CanonicalURL, text(e.GUID), text(domain.CleanLine(e.Title)), text(domain.CleanLine(e.Author)), e.PublishedAt,
 			text(e.ImageURL), text(e.Language), text(domain.CleanText(e.Content)), now,
+			parentArg(e.Parent), text(e.Section), positionArg(e.Position),
 		).Scan(&id)
 		if isNoRows(err) {
 			continue
@@ -322,7 +324,7 @@ func (s *Store) MarkDuplicate(ctx context.Context, id, originalID int64) error {
 func (s *Store) MarkFailed(ctx context.Context, id int64, message string) error {
 	_, err := s.exec(ctx, `
 		update items set state = 'failed', error = $2, updated_at = $3
-		where id = $1 and state not in ('ready', 'duplicate', 'skipped')`,
+		where id = $1 and state not in ('ready', 'duplicate', 'skipped', 'expanded')`,
 		id, message, s.now(ctx))
 
 	return err
@@ -375,12 +377,15 @@ func scanItem(row scanner) (domain.Item, error) {
 		feedContent, contentOrigin                   sql.NullString
 		publishedAt, fetchedAt                       sql.NullTime
 		simhash, clusterID, duplicateOf, readingMins sql.NullInt64
+		parent                                       sql.NullInt64
 	)
 	err := row.Scan(&item.ID, &item.SourceID, &item.URL, &canonical, &guid, &title, &author, &publishedAt,
-		&image, &lang, &state, &simhash, &clusterID, &duplicateOf, &readingMins, &fetchedAt, &fetchedURL, &contentType, &feedContent, &contentOrigin, &errMsg, &item.CreatedAt)
+		&image, &lang, &state, &simhash, &clusterID, &duplicateOf, &readingMins, &fetchedAt, &fetchedURL, &contentType, &feedContent, &contentOrigin, &errMsg, &item.CreatedAt,
+		&parent)
 	if err != nil {
 		return item, err
 	}
+	item.ParentItemID = nullInt(parent)
 
 	item.CanonicalURL = nullString(canonical)
 	item.GUID = nullString(guid)

@@ -17,7 +17,7 @@ func (s *Store) ImageCandidate(ctx context.Context, id int64) (images.Candidate,
 		from items i
 		join sources s on s.id = i.source_id
 		left join item_images im on im.item_id = i.id
-		where i.id = $1 and i.state not in ('failed', 'duplicate', 'skipped')`,
+		where i.id = $1 and i.state not in ('failed', 'duplicate', 'skipped', 'expanded')`,
 		id).Scan(&c.ImageURL, &c.ShowImages, &c.TDMReserved, &c.Status)
 	if isNoRows(err) {
 		return c, ingest.ErrNotFound

@@ -60,6 +60,16 @@ type Store interface {
 	// excerpt, loses any stored text, and moves to extracted without a
 	// simhash (ADR 0009).
 	MarkReserved(ctx context.Context, id int64, excerpt, policy string, at time.Time) error
+
+	// ExpandersFor returns the switched-on expanders that may apply to the
+	// source's items, and whether the source is a digest.
+	ExpandersFor(ctx context.Context, sourceID int64) (ExpanderSet, error)
+	// SaveExpansion records a run of an expander and updates the
+	// expander's health with its outcome.
+	SaveExpansion(ctx context.Context, run Expansion) error
+	// MarkExpanded moves a digest item whose links became items to
+	// expanded.
+	MarkExpanded(ctx context.Context, id int64) error
 }
 
 // FetchOutcome is what a feed fetch changes on its source.

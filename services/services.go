@@ -25,6 +25,7 @@ import (
 	"app/internal/domain"
 	"app/internal/images"
 	"app/internal/ingest"
+	"app/internal/ingest/expand"
 	"app/internal/mailhooks"
 	"app/internal/store"
 	"app/mailers"
@@ -238,7 +239,13 @@ func New(env *config.Env, app *laravel.App) Services {
 			Store:       st,
 			Raw:         raw,
 			Transaction: db.Transaction,
-			Now:         date.Now,
+			ExpandLimits: expand.Limits{
+				MaxSteps:  uint64(env.Int("EXPANDER_MAX_STEPS", int(expand.DefaultLimits().MaxSteps))),
+				Timeout:   duration("EXPANDER_TIMEOUT", expand.DefaultLimits().Timeout),
+				MaxLinks:  expand.DefaultLimits().MaxLinks,
+				MaxOutput: expand.DefaultLimits().MaxOutput,
+			},
+			Now: date.Now,
 		},
 		Sweeper: Sweeper{
 			After:       duration("ITEM_SWEEP_AFTER", 15*time.Minute),

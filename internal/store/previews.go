@@ -54,7 +54,7 @@ func (s *Store) PreviewItems(ctx context.Context, sourceIDs []int64, perSource i
 		from unnest($1::bigint[]) with ordinality as src(id, n)
 		cross join lateral (
 			select * from items i
-			where i.source_id = src.id and i.state not in ('failed', 'duplicate', 'skipped')
+			where i.source_id = src.id and i.state not in ('failed', 'duplicate', 'skipped', 'expanded')
 			order by coalesce(i.published_at, i.created_at) desc, i.id desc
 			limit $2
 		) i
