@@ -37,7 +37,7 @@ func LoadStory(ctx context.Context, user *models.User, id int64) (Story, error) 
 	if !visible {
 		return Story{}, ErrNoStory
 	}
-	tiles, err := svc.Store.StreamStories(ctx, user.ID, []int64{id}, user.StreamSettings().SummaryLanguage)
+	tiles, err := svc.Store.StreamStories(ctx, user.ID, []int64{id})
 	if err != nil {
 		return Story{}, err
 	}

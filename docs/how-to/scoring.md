@@ -58,7 +58,7 @@ A disabled provider (no key) doesn't fail items: they wait, and the sweeper (`IT
 
 ## Summaries
 
-The prompt asks for one short sentence, or two when one can't hold the main fact, at most 200 characters (`ai.SummaryTarget`). It also asks the model not to refer to the article ("Der Artikel …"). The model doesn't always keep to the length, so an answer longer than 280 characters (`ai.SummaryMaxLength`) is cut after its last whole sentence that fits (`ai.CapSummary`). When the first sentence alone is too long, or the only stop is within its first words (an abbreviation such as "Nr. 5"), it is cut at a word and ends with "…". Translations of a summary get the same cap.
+The prompt asks for one short sentence, or two when one can't hold the main fact, at most 200 characters (`ai.SummaryTarget`). It also asks the model not to refer to the article ("Der Artikel …"). The model doesn't always keep to the length, so an answer longer than 280 characters (`ai.SummaryMaxLength`) is cut after its last whole sentence that fits (`ai.CapSummary`). When the first sentence alone is too long, or the only stop is within its first words (an abbreviation such as "Nr. 5"), it is cut at a word and ends with "…".
 
 ## Recovering items
 

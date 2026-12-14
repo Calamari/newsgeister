@@ -290,6 +290,7 @@ const streamStory = (id: number, title: string, more: Partial<StreamStory> = {})
     saved: false,
     vote: 0,
     language: 'en',
+    whatLanguage: 'en',
     why: 'Your topic "transit".',
     read: false,
     ...more,

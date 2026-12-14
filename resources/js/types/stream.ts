@@ -13,14 +13,17 @@ export interface StreamStory {
     imageSrcset: string;
     /** The "what" line: a summary, or an excerpt while there is none. */
     what: string;
-    /** summary: in the reader's language; original: in the article's language while a translation is on its way; excerpt: the article's opening. */
-    whatKind: 'summary' | 'original' | 'excerpt';
+    /** summary: our summary; excerpt: the article's opening while there is none. Both are in the article's language. */
+    whatKind: 'summary' | 'excerpt';
+    /** The language of `what`: the article's, or "en" for the summary of an article whose language is unknown. */
+    whatLanguage: string;
     type: string;
     labels: string[];
     signals: Signals;
     saved: boolean;
     /** 1 liked, -1 disliked, 0 neither. */
     vote: number;
+    /** The article's language, and so its title's, summary's and excerpt's; empty when unknown. */
     language: string;
     /** Why the story has its place; empty in the Saved view. */
     why: string;

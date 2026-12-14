@@ -37,9 +37,11 @@ type EmailStory struct {
 	Title, Source string
 	// At is when it was published, in the person's timezone.
 	At time.Time
-	// What is the summary, or the excerpt when there is none.
-	What    string
-	Signals domain.Signals
+	// What is the summary, or the excerpt when there is none. Language is
+	// the article's ("" when unknown), WhatLanguage What's.
+	What                   string
+	Language, WhatLanguage string
+	Signals                domain.Signals
 	// Why is empty when the person turned "Show Why?" off.
 	Why string
 	URL string
@@ -165,7 +167,10 @@ type legalLink struct{ Label, URL string }
 
 type storyView struct {
 	Title, Source, Time, What, Why, URL string
-	Signals                             []signalView
+	// Lang and WhatLang are the languages of the title and of What, for
+	// their lang attributes.
+	Lang, WhatLang string
+	Signals        []signalView
 	// SignalText is the signals as one line, for the text part.
 	SignalText string
 }
@@ -297,7 +302,7 @@ func (m Email) Build() mail.Message {
 }
 
 func (m Email) story(t emailTexts, s EmailStory) storyView {
-	v := storyView{Title: oneLine(s.Title), Source: oneLine(s.Source), What: oneLine(s.What), Why: oneLine(s.Why), URL: s.URL, Time: m.clock(t, s.At)}
+	v := storyView{Title: oneLine(s.Title), Source: oneLine(s.Source), What: oneLine(s.What), Lang: s.Language, WhatLang: s.WhatLanguage, Why: oneLine(s.Why), URL: s.URL, Time: m.clock(t, s.At)}
 	bars := []struct {
 		label  string
 		value  *int

@@ -6,7 +6,7 @@ import { GuestShell } from '../../components/GuestShell';
 interface Props {
     code: string;
     done: boolean;
-    /** The person's summary language, the digest's: en or de. */
+    /** The person's email language (stored as summary_language), the digest's: en or de. */
     language: string;
 }
 

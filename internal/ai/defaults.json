@@ -20,11 +20,6 @@
             "model": "claude-haiku-5-5",
             "params": { "max_tokens": 1500, "effort": "low" }
         },
-        "translation": {
-            "provider": "anthropic",
-            "model": "claude-haiku-5-5",
-            "params": { "max_tokens": 1000, "effort": "low" }
-        },
         "embedding": {
             "provider": "voyage",
             "model": "voyage-4",

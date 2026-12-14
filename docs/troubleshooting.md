@@ -167,9 +167,9 @@ The configured embedding model isn't listed in `nested_256_models` of the embedd
 
 The taste is updated by the `UpdateTaste` job on the `reading` queue. A worker started with its own `--queue=…` list must include `reading` (`docs/how-to/local-setup.md`). The change shows from the next "Show more" or reload.
 
-## Tiles show summaries in another language or excerpts
+## Tiles show excerpts instead of summaries
 
-Without `ANTHROPIC_API_KEY` there are no summaries or translations: tiles show an excerpt of the feed or article. With the key, a summary in another language shows until its translation (the `summaries` queue, `make scoring`) is done.
+Without `ANTHROPIC_API_KEY` there are no summaries: tiles show an excerpt of the feed or article. With the key, the excerpt shows until the summary job (the `summaries` queue, `make scoring`) is done. Summaries are always in the article's language, not the reader's.
 
 ## Agent, rules and labels
 

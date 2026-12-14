@@ -7,7 +7,6 @@ var All = []any{
 	SweepItems{},
 	EnrichItem{},
 	SummarizeItem{},
-	TranslateSummary{},
 	UpdateTaste{},
 	CreateEventPartitions{},
 	RescoreItem{},

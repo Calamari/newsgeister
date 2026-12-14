@@ -126,11 +126,10 @@ func (j ShadowScoreItem) Failed(ctx context.Context, err error) error {
 	return nil
 }
 
-// SummarizeItem writes an item's "what" line in Language (the article's own
-// when empty). Without an LLM it does nothing; items don't wait for it.
+// SummarizeItem writes an item's "what" line in the article's language.
+// Without an LLM it does nothing; items don't wait for it.
 type SummarizeItem struct {
-	ItemID   int64  `json:"item_id"`
-	Language string `json:"language,omitempty"`
+	ItemID int64 `json:"item_id"`
 }
 
 func (SummarizeItem) JobName() string { return "items.summarize" }
@@ -146,7 +145,7 @@ func (SummarizeItem) JobOptions() queue.Options {
 }
 
 func (j SummarizeItem) Handle(ctx context.Context) error {
-	err := services.From(ctx).Enricher.Summarize(ctx, j.ItemID, j.Language)
+	err := services.From(ctx).Enricher.Summarize(ctx, j.ItemID)
 	if errors.Is(err, ai.ErrDisabled) {
 		return nil
 	}
@@ -155,56 +154,9 @@ func (j SummarizeItem) Handle(ctx context.Context) error {
 }
 
 func (j SummarizeItem) Failed(ctx context.Context, err error) error {
-	slog.WarnContext(ctx, "No summary for the item.", "item", j.ItemID, "language", j.Language, "error", err)
+	slog.WarnContext(ctx, "No summary for the item.", "item", j.ItemID, "error", err)
 
 	return nil
-}
-
-// TranslateSummary puts an item's summary into a reader's language, for the
-// stream. Without an LLM it does nothing; the stream shows the summary in the
-// article's language meanwhile.
-type TranslateSummary struct {
-	ItemID   int64  `json:"item_id"`
-	Language string `json:"language"`
-}
-
-func (TranslateSummary) JobName() string { return "items.translate" }
-
-func (TranslateSummary) JobOptions() queue.Options {
-	return queue.Options{
-		Queue:     "summaries",
-		RetryFor:  time.Hour,
-		MaxErrors: 3,
-		Backoff:   []time.Duration{time.Minute, 10 * time.Minute},
-		Timeout:   time.Minute,
-	}
-}
-
-func (j TranslateSummary) Handle(ctx context.Context) error {
-	err := services.From(ctx).Enricher.Translate(ctx, j.ItemID, j.Language)
-	if errors.Is(err, ai.ErrDisabled) {
-		return nil
-	}
-
-	return failIfPermanent(err)
-}
-
-func (j TranslateSummary) Failed(ctx context.Context, err error) error {
-	slog.WarnContext(ctx, "No translated summary for the item.", "item", j.ItemID, "language", j.Language, "error", err)
-
-	return nil
-}
-
-// QueueTranslation queues the translation of an item's summary unless one
-// was queued within the hour.
-func QueueTranslation(ctx context.Context, itemID int64, language string) error {
-	added, err := cache.Add(ctx, fmt.Sprintf("items.translate:%d:%s", itemID, language), true, time.Hour)
-	if err != nil || !added {
-		return err
-	}
-	_, err = queue.Dispatch(ctx, TranslateSummary{ItemID: itemID, Language: language})
-
-	return err
 }
 
 // RescoreItem scores an item with Scorer for the current rubric, for the
