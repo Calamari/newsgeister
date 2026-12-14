@@ -49,6 +49,7 @@ import { FactList } from '../../components/FactList';
 import { Footer, LanguageSwitch } from '../../components/Footer';
 import { GuestShell } from '../../components/GuestShell';
 import { HandleField } from '../../components/HandleField';
+import { CloseButton } from '../../components/CloseButton';
 import { Dialog } from '../../components/Dialog';
 import { DigestFields, DigestOffer } from '../../components/Digest';
 import type { DigestChoice } from '../../components/Digest';
@@ -975,6 +976,10 @@ function SocialSamples() {
                     })}
                     context="page"
                 />
+            </Sample>
+            <Sample name="CloseButton">
+                <CloseButton />
+                <CloseButton label="Schließen" />
             </Sample>
             <Sample name="Dialog, RecommendDialog, ReportDialog">
                 <Button onClick={() => setDialog(true)}>Open a dialog</Button>
