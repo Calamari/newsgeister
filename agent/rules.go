@@ -187,7 +187,9 @@ func EffectLine(t text.Lang, r rules.Rule, e rank.Effect, newLabels []llm.NewLab
 	if !ok {
 		return ""
 	}
-	line := t.T("agent.effect."+r.Action.Type, map[string]any{"Count": n, "Stories": t.N("agent.stories", e.Ranked, nil)})
+	line := t.T("agent.effect."+r.Action.Type, map[string]any{
+		"Count": n, "Stories": t.N("agent.stories", e.Ranked, nil), "StoriesDative": t.N("agent.storiesDative", e.Ranked, nil),
+	})
 	switch {
 	case work != "":
 		line += " " + text.SentenceCase(work) + "."

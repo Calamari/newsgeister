@@ -84,7 +84,9 @@ func labelWork(t text.Lang, keys []string, labels map[string]store.LabelInfo, la
 		}
 	}
 	if total > 0 {
-		return t.T("agent.effect.checking", map[string]any{"Done": done, "Stories": t.N("agent.stories", total, nil)})
+		return t.T("agent.effect.checking", map[string]any{
+			"Done": done, "Stories": t.N("agent.stories", total, nil), "StoriesDative": t.N("agent.storiesDative", total, nil),
+		})
 	}
 
 	return ""

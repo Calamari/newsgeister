@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"app/internal/text"
 )
 
 // Version is the rule format this package reads and writes.
@@ -217,7 +219,7 @@ func Validate(r Rule, ctx Context) (newLabels []string, err error) {
 	switch r.Action.Type {
 	case Hide, AlwaysShow:
 		if r.Action.Factor != 0 {
-			p = append(p, fmt.Sprintf("%s takes no factor.", sentenceCase(actionWord(r.Action.Type))))
+			p = append(p, fmt.Sprintf("%s takes no factor.", text.SentenceCase(actionWord(r.Action.Type))))
 		}
 	case Downrank:
 		if r.Action.Factor < MinDownrank || r.Action.Factor > MaxDownrank {

@@ -20,7 +20,7 @@ func TestExplanationsInGerman(t *testing.T) {
 		{`{"when":{"any":[{"type":"listicle"},{"signal":"hype","gte":70}]},"scope":{"sources":[1,2,9]},"action":{"type":"boost","factor":1.2}}`,
 			"Artikel entweder vom Typ „Listicle“ oder mit Hype von 70 oder mehr aus LifeLoop, Stadtbote und einer früheren Quelle leicht hochstufen."},
 		{`{"when":{"all":[{"language":"de"},{"not":{"label":"local"}},{"not":{"signal":"facts","lte":30}}]},"scope":{"sources":"any"},"action":{"type":"hide"}}`,
-			"Artikel auf Deutsch und nicht mit dem Label „Local“ und mit Fakten über 30 aus jeder Quelle ausblenden. Artikel ohne Fakten-Wert passen nicht."},
+			"Artikel auf Deutsch und nicht mit dem Label „Local“ und mit Fakten über 30 aus jeder Quelle ausblenden. Artikel, denen ein Wert für Fakten fehlt, passen nicht."},
 	}
 	for _, tc := range cases {
 		r := parse(t, `{"version":1,"name":"r","enabled":true,`+tc.rule[1:])

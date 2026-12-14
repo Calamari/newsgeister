@@ -414,4 +414,13 @@ func TestQuickAnswersAndRulesInGerman(t *testing.T) {
 	if english[0].Explanation != "Hide stories with hype above 70, from LifeLoop." {
 		t.Errorf("English rules %+v", english)
 	}
+
+	score := quickAnswer(t, client, reader, user.ID, story, "score")
+	if !strings.HasPrefix(score.Body, "Danke.") {
+		t.Errorf("score answer %q", score.Body)
+	}
+	conversation := latestConversation(t, client, reader, user.ID)
+	reader.From("/agent").PostJSON("/agent/messages", map[string]any{"conversation": conversation.ID, "text": "Zu viele Quellen fehlen."}).
+		AssertRedirectContains("/agent?conversation=")
+	client.AssertDatabaseHas("eval_flags", db.Values{"item_id": story, "note": "Zu viele Quellen fehlen."})
 }

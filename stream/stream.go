@@ -105,6 +105,8 @@ func Serve(r *web.Request, user *models.User, page int) (Page, error) {
 	if err != nil {
 		return Page{}, err
 	}
+	// The entries' Why is written in the request's language.
+	key += ":" + legal.Lang(r)
 	ranking, ok, err := cache.Get[Ranking](r, key)
 	if err != nil {
 		return Page{}, err
@@ -134,8 +136,8 @@ func generationKey(userID int64) string {
 	return fmt.Sprintf("stream.generation:%d", userID)
 }
 
-// cacheKey carries the person's generation, the global label generation
-// (jobs.LabelsChanged) and the language the entries' Why is written in.
+// cacheKey carries the person's generation and the global label
+// generation (jobs.LabelsChanged).
 func cacheKey(ctx context.Context, userID int64, visit time.Time) (string, error) {
 	generation, _, err := cache.Get[int64](ctx, generationKey(userID))
 	if err != nil {
@@ -143,7 +145,7 @@ func cacheKey(ctx context.Context, userID int64, visit time.Time) (string, error
 	}
 	labels, err := jobs.LabelsGeneration(ctx)
 
-	return fmt.Sprintf("stream:%d:%d:%d:%d:%s", userID, visit.UnixMicro(), generation, labels, legal.Lang(ctx)), err
+	return fmt.Sprintf("stream:%d:%d:%d:%d", userID, visit.UnixMicro(), generation, labels), err
 }
 
 // Forget drops the person's cached rankings on all their devices, so that

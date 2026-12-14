@@ -56,6 +56,9 @@ always_show = "always show"
 [agent]
 stories.one = "1 story"
 stories.other = "{{.Count}} stories"
+# The same after a preposition, for languages that inflect it there.
+storiesDative.one = "1 story"
+storiesDative.other = "{{.Count}} stories"
 flagThanks = "Thanks. The story goes to the score review, where an admin looks at its scores again. If you like, write what seems wrong and send it: it goes along with the flag."
 flagNoted = "Your note goes along with the flag. Thanks."
 hypeNone = "This story has no hype value yet, so a hype rule can't catch it. You can dislike it instead."
@@ -101,14 +104,14 @@ unsubscribeConfirm = "Unsubscribe from {{.Source}}?"
 # wait for.
 [agent.effect]
 hide = "Would have hidden {{.Count}} of the {{.Stories}} your stream showed in the last 7 days."
-always_show = "Would have shown {{.Count}} more next to the {{.Stories}} your stream showed in the last 7 days."
+always_show = "Would have shown {{.Count}} more next to the {{.StoriesDative}} your stream showed in the last 7 days."
 downrank = "Would have turned down {{.Count}} of the {{.Stories}} your stream showed in the last 7 days."
 boost = "Would have turned up {{.Count}} of the {{.Stories}} your stream showed in the last 7 days."
 newLabels.one = "{{.Labels}} is new: the stories of the last 7 days are checked for it once you apply the rule."
 newLabels.other = "{{.Labels}} are new: the stories of the last 7 days are checked for them once you apply the rule."
 labelOff = "label {{.Label}} turned off: matches nothing until it is back on"
 noLabeller = "waits for labelling: without a language model labeller no story has labels yet"
-checking = "checking the last 7 days: {{.Done}} of {{.Stories}}"
+checking = "checking the last 7 days: {{.Done}} of {{.StoriesDative}}"
 
 # Your rules: what each rule would do on its own.
 [agent.count]

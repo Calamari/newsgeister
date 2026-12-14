@@ -6,10 +6,6 @@ import (
 	"app/internal/text"
 )
 
-// AINote follows the explanation of every rule that compares the AI
-// signal: such a rule only acts on values the hard filter trusts too.
-const AINote = "AI counts only where a language model gave it with enough confidence."
-
 // Explain is ExplainIn in English, for the agent's language model.
 func Explain(r Rule, sources map[int64]string) string {
 	return ExplainIn(r, sources, text.In(text.Source))
@@ -250,15 +246,7 @@ func signalName(signal string) string {
 // LabelName shows a label or type key as words: "funding_announcement"
 // is "Funding announcement".
 func LabelName(key string) string {
-	return sentenceCase(strings.ReplaceAll(key, "_", " "))
-}
-
-func sentenceCase(s string) string {
-	if s == "" {
-		return s
-	}
-
-	return strings.ToUpper(s[:1]) + s[1:]
+	return text.SentenceCase(strings.ReplaceAll(key, "_", " "))
 }
 
 // actionWord is an action's verb in English, for the rule checks.

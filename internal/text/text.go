@@ -63,14 +63,21 @@ type Lang struct {
 	localizer *i18n.Localizer
 }
 
-// In is the language code ("en", "de"); a language without a file, or an
-// empty code, is the source language.
+var matcher = language.NewMatcher(bundle.LanguageTags())
+
+// In is the language code ("en", "de-AT"); a language without a file, or
+// an empty code, is the source language.
 func In(code string) Lang {
 	tag, err := language.Parse(code)
 	if err != nil || code == "" {
 		tag = language.English
 	}
-	base, _ := tag.Base()
+	_, index, confidence := matcher.Match(tag)
+	matched := language.English
+	if confidence >= language.High {
+		matched = bundle.LanguageTags()[index]
+	}
+	base, _ := matched.Base()
 
 	return Lang{code: base.String(), localizer: i18n.NewLocalizer(bundle, base.String(), Source)}
 }
@@ -102,6 +109,11 @@ func (l Lang) localize(c *i18n.LocalizeConfig) string {
 		l = In(Source)
 	}
 	s, err := l.localizer.Localize(c)
+	if s != "" {
+		// A message missing in the language comes back in the source
+		// language, with an error that says so.
+		return s
+	}
 	if err != nil {
 		// A missing message is a bug the locale tests catch; show its id
 		// rather than nothing.
@@ -132,6 +144,11 @@ func (l Lang) LanguageName(code string) string {
 	name := display.Languages(language.Make(l.code)).Name(tag)
 	if name == "" {
 		return code
+	}
+	if base, _ := tag.Base(); base.String() == "no" {
+		// CLDR names "no" after Bokmål; an article's language "no" is
+		// Norwegian of either written form.
+		name, _, _ = strings.Cut(name, " ")
 	}
 
 	return name

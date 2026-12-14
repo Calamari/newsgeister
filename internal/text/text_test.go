@@ -127,6 +127,9 @@ func TestPluralsListsAndNames(t *testing.T) {
 		{de.LanguageName("en"), "Englisch"},
 		{en.LanguageName("de"), "German"},
 		{de.Quote("x"), "„x“"},
+		{de.LanguageName("no"), "Norwegisch"},
+		{text.In("fr").LanguageName("de"), "German"},
+		{de.N("agent.storiesDative", 3, nil), "3 Artikeln"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("got %q, want %q", tc.got, tc.want)
