@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"slices"
 	"time"
@@ -255,6 +256,60 @@ func (s *Store) AdminLabels(ctx context.Context) ([]AdminLabel, error) {
 	}
 
 	return labels, rows.Err()
+}
+
+// LabelArticle is a story with a label, as the admin's list of the
+// label's stories shows it.
+type LabelArticle struct {
+	ID          int64      `json:"id"`
+	Title       string     `json:"title"`
+	URL         string     `json:"url"`
+	State       string     `json:"state"`
+	SourceID    int64      `json:"sourceId"`
+	Source      string     `json:"source"`
+	PublishedAt *time.Time `json:"publishedAt"`
+	CreatedAt   time.Time  `json:"createdAt"`
+}
+
+// LabelArticles lists a page of the stories whose trusted labels have the
+// key, newest first, and how many there are in all.
+func (s *Store) LabelArticles(ctx context.Context, key string, limit, offset int) ([]LabelArticle, int, error) {
+	var total int
+	err := s.db(ctx).QueryRowContext(ctx,
+		`select count(*) from item_enrichments where trusted_labels @> array[$1]::text[]`, key).Scan(&total)
+	if err != nil || total == 0 {
+		return []LabelArticle{}, total, err
+	}
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select i.id, i.title, i.url, i.state, s.id, coalesce(s.title, s.url), i.published_at, i.created_at
+		from item_enrichments e
+			join items i on i.id = e.item_id
+			join sources s on s.id = i.source_id
+		where e.trusted_labels @> array[$1]::text[]
+		order by coalesce(i.published_at, i.created_at) desc, i.id desc
+		limit $2 offset $3`, key, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	articles := []LabelArticle{}
+	for rows.Next() {
+		var (
+			a           LabelArticle
+			title       sql.NullString
+			publishedAt sql.NullTime
+		)
+		if err := rows.Scan(&a.ID, &title, &a.URL, &a.State, &a.SourceID, &a.Source, &publishedAt, &a.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		a.Title = nullString(title)
+		a.PublishedAt = nullTime(publishedAt)
+		a.CreatedAt = a.CreatedAt.UTC()
+		articles = append(articles, a)
+	}
+
+	return articles, total, rows.Err()
 }
 
 // SetLabelActive turns a label on or off. A label that is off is asked of

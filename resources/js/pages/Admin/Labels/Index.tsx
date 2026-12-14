@@ -6,6 +6,7 @@ import { AdminShell } from '../../../components/AdminShell';
 import { CardHeading, Lines } from '../../../components/Layout';
 import { Notice } from '../../../components/Notice';
 import { labelText } from '../../../components/StreamTile';
+import { TextLink } from '../../../components/TextLink';
 import { useTexts } from '../../../lib/i18n';
 
 const texts = {
@@ -109,7 +110,9 @@ export default function Index({ labels, labeller, maxActive }: Props) {
                     rows={labels.map((l) => ({
                         label: (
                             <Lines>
-                                <span className="body-strong">{labelText(l.key)}</span>
+                                <span className="body-strong">
+                                    <TextLink href={`/admin/labels/${l.id}`}>{labelText(l.key)}</TextLink>
+                                </span>
                                 <span className="meta ng-muted">{l.description}</span>
                             </Lines>
                         ),

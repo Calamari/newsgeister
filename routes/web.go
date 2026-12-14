@@ -318,6 +318,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Get("/eval/runs", adminevalruns.Index).Name("eval.runs.index")
 			route.Get("/costs", admincosts.Index).Name("costs.index")
 			route.Get("/labels", adminlabels.Index).Name("labels.index")
+			route.Get("/labels/{label}", adminlabels.Show).Name("labels.show")
 			route.Patch("/labels/{label}", adminlabels.Update).Name("labels.update")
 			route.Post("/labels/{label}/merges", adminlabelmerges.Store).Name("labels.merges.store")
 			route.Get("/reports", adminreports.Index).Name("reports.index")
