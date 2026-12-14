@@ -76,7 +76,7 @@ The taste update after a vote runs on the `reading` queue, ahead of ingest and s
 
 ## Summaries
 
-The tile shows the "what" summary in the article's language, whoever reads it: an English article gets an English line, a German one a German line (`SummarizeItem` on the `summaries` queue writes it once per item). Nothing is translated. An article whose language is unknown gets an English summary. The title and summary carry the article's `lang`. Without `ANTHROPIC_API_KEY` there are no summaries; the tile shows a trimmed excerpt of the feed description or the article instead.
+The tile shows the "what" summary in the article's language, whoever reads it: an English article gets an English line, a German one a German line (`SummarizeItem` on the `summaries` queue writes it once per item). Nothing is translated, and topics and rules match the title and this one summary. An article whose language is unknown gets an English summary. The title and summary carry the article's `lang`. Without `ANTHROPIC_API_KEY` there are no summaries; the tile shows a trimmed excerpt of the feed description or the article instead.
 
 Images: our copy of the article's picture (`/img/…`, 480 and 960 px in `srcset`, `StoryCover`), when there is one and the source's pictures are on; otherwise, or when it doesn't load, the generated cover with a palette from the item's id. The picture is decorative (empty `alt`, hidden from screen readers): the title next to it names the story. Pipeline: `docs/how-to/ingest.md`, "Pictures".
 

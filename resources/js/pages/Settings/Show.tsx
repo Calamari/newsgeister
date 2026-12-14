@@ -300,11 +300,14 @@ export default function Show({
                                 <div className="app-fields">
                                     <SelectField
                                         label={t.emailLanguage}
+                                        aria-describedby="email-language-hint"
                                         options={languages}
                                         value={form.data.summaryLanguage}
                                         onChange={(event) => form.setData('summaryLanguage', event.target.value)}
                                     />
-                                    <p className="meta ng-muted">{t.emailLanguageHint}</p>
+                                    <p id="email-language-hint" className="meta ng-muted">
+                                        {t.emailLanguageHint}
+                                    </p>
                                 </div>
                             </div>
                         </Card>

@@ -236,7 +236,7 @@ func (s *seeder) itemChunk(ctx context.Context, from, to int) error {
 		var what string
 		if r.IntN(2) == 0 {
 			what = sentences(r, 160)
-			summaries = append(summaries, []any{id, "en", what, "seeded", at.Add(12 * time.Minute)})
+			summaries = append(summaries, []any{id, lang, what, "seeded", at.Add(12 * time.Minute)})
 		}
 		url := s.shape.ArticleURL(int(it.source), fmt.Sprintf("old-%d", k))
 		items = append(items, []any{
