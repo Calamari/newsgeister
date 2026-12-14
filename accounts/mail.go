@@ -44,12 +44,12 @@ func SendVerificationLink(r *web.Request, user *models.User) error {
 // {id} and {hash} parameters and returns the same errors, and
 // auth.ErrInvalidVerificationLink for an account being deleted.
 func VerifyEmailSignedOut(r *web.Request) (*models.User, error) {
+	if err := urls.Verify(r, r.URL); err != nil {
+		return nil, err
+	}
 	signUp, ok := r.Session().Value[SignUp](SignUpKey)
 	if !ok || signUp.UserID == 0 || strconv.FormatInt(signUp.UserID, 10) != r.PathValue("id") {
 		return nil, auth.ErrUnauthenticated
-	}
-	if err := urls.Verify(r, r.URL); err != nil {
-		return nil, err
 	}
 
 	user, err := model.Find[models.User](r, signUp.UserID)

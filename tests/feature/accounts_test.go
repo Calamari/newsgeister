@@ -90,6 +90,33 @@ func TestALinkVerifiesOnlyItsOwnAccount(t *testing.T) {
 	client.AssertDatabaseHas("users", db.Values{"handle": "night_owl", "email_verified_at": nil})
 }
 
+func TestTheLinkOfAnAccountBeingDeletedVerifiesNothing(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+
+	client.Post("/register", signUp("night_owl", "owl@example.com")).AssertRedirect("/email/verify")
+	link, _ := url.Parse(emails.Queued[auth.VerificationEmail]()[0].Mailable.URL)
+	exec(t, client.Context(), `update users set deletion_requested_at = now() where handle = 'night_owl'`)
+
+	client.Get(link.RequestURI()).AssertRedirect("/email/verify").
+		AssertFlash("toast", "That link has expired or is not valid. Ask for a new one below.")
+	client.AssertDatabaseHas("users", db.Values{"handle": "night_owl", "email_verified_at": nil})
+}
+
+func TestASignUpWithATakenEmailVerifiesNothingSignedOut(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+
+	client.Post("/register", signUp("night_owl", "owl@example.com")).AssertRedirect("/email/verify")
+	link, _ := url.Parse(emails.Queued[auth.VerificationEmail]()[0].Mailable.URL)
+
+	// This session's sign-up created nothing, so it proves nothing.
+	other := client.NewBrowser()
+	other.Post("/register", signUp("owl_again", "owl@example.com")).AssertRedirect("/email/verify")
+	other.Get(link.RequestURI()).AssertRedirect("/login").AssertFlash("toast", "Sign in to confirm your email.")
+	client.AssertDatabaseHas("users", db.Values{"handle": "night_owl", "email_verified_at": nil})
+}
+
 func TestABrokenVerificationLinkVerifiesNothing(t *testing.T) {
 	client := tests.New(t)
 	emails := mailtest.New(client)
