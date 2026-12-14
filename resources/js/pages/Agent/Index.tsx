@@ -58,7 +58,7 @@ const texts = {
         allRules: 'Alle deine Regeln',
         name: 'NewsGeister-Agent',
         llm: 'Ein Sprachmodell antwortet auf das, was du schreibst. Es macht nur Vorschläge; nichts ändert sich, bevor du einen übernimmst.',
-        noLlm: 'Nur schnelle Antworten: Hier ist kein Sprachmodell eingerichtet. Sie werden aus deinen eigenen Daten berechnet.',
+        noLlm: 'Nur schnelle Antworten: Hier ist kein Sprachmodell eingerichtet. Die Antworten werden aus deinen eigenen Daten berechnet.',
         working: 'Der Agent arbeitet an einer Antwort…',
         message: 'Nachricht an den Agenten',
         placeholderStory: 'Sag, was an dieser Art von Artikel nicht stimmt',

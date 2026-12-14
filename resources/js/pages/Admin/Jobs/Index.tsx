@@ -188,7 +188,7 @@ const texts = {
         retryAllBody: (n: string, q: string) =>
             `Alle ${n} fehlgeschlagenen Jobs der Warteschlange ${q} kommen zurück in sie, die ältesten zuerst.`,
         cancel: 'Abbrechen',
-        day: 'T',
+        day: 'Tg.',
     },
 };
 

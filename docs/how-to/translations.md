@@ -30,5 +30,6 @@ Words used so far: Quellen, Artikel (stories), Stream, Freunde, Einstellungen, G
 
 ## Still English
 
-- Operator texts: the admin overview's warnings and monitor:check's alert emails, label keys (shown humanised), the rubric prompt, and logs.
+- Operator texts: the admin overview's warnings and monitor:check's alert emails, the rubric prompt, and logs.
+- Label keys, shown humanised as chips on articles and in admin (e.g. "Open source"): they are operator-defined taxonomy.
 - Generated sentences: rule explanations (`internal/rules/explain.go`), the agent's quick-answer replies and proposals (`agent/quick.go`), and why a story is shown (`internal/rank/why.go`).

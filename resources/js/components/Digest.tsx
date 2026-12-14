@@ -38,7 +38,7 @@ const texts = {
         sendText:
             'Eine E-Mail mit deinen wichtigsten neuen Artikeln, in der Reihenfolge deines Streams. Ohne Tracking-Pixel.',
         suppressed: (why: string) =>
-            `Wir haben ihn abgeschaltet, weil deine Adresse ihn nicht angenommen hat (${why === 'complaint' ? 'Beschwerde' : why === 'bounce' ? 'Bounce' : why}). Schalte ihn ein, um es noch einmal zu versuchen.`,
+            `Wir haben ihn abgeschaltet, weil deine Adresse ihn nicht angenommen hat (${why === 'complaint' ? 'Beschwerde' : why === 'bounce' ? 'unzustellbar' : why}). Schalte ihn ein, um es noch einmal zu versuchen.`,
         time: 'Uhrzeit',
         timezone: 'Zeitzone',
         device: (zone: string) => `Dieses Gerät ist in ${zone}.`,

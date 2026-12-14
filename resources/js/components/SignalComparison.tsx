@@ -11,7 +11,7 @@ const texts = {
     de: {
         names: { facts: 'Fakten', hype: 'Hype', ai: 'KI' },
         read: 'du liest',
-        arrivals: 'alle Eingänge',
+        arrivals: 'alle eingetroffenen',
     },
 };
 

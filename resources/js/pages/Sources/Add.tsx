@@ -61,7 +61,7 @@ const texts = {
         tipText: 'Most news sites link their feed in the page, so the address of the section you read is enough.',
     },
     de: {
-        noDates: 'Ihre Artikel haben kein Datum, deshalb können wir nicht sagen, wie viele eintreffen.',
+        noDates: 'Die Artikel dieser Quelle haben kein Datum, deshalb können wir nicht sagen, wie viele eintreffen.',
         fewerThanOne: 'Zuletzt weniger als ein Artikel pro Woche.',
         about: (n: number, many: boolean) =>
             `Etwa ${n} Artikel pro Woche${many ? ', dein Filter hat also einiges zu tun' : ''}.`,
@@ -90,7 +90,7 @@ const texts = {
         addToMine: 'Zu meinen Quellen hinzufügen',
         cancel: 'Abbrechen',
         orPick: 'Oder wähl aus dem Katalog',
-        othersRead: 'Quellen, die andere hier schon lesen. Sie liefern sofort.',
+        othersRead: 'Quellen, die andere hier schon lesen. Diese Quellen liefern sofort.',
         searchName: 'Nach Namen suchen',
         nothingMatches: 'Nichts im Katalog passt.',
         add: 'Hinzufügen',

@@ -162,7 +162,7 @@ const texts = {
         publicOn: 'Deine Empfehlungen sind öffentlich auf',
         friendsSee: '. Freunde sehen, was du empfiehlst, nie, was du liest.',
         blocked: 'Blockierte Menschen',
-        nobody: 'Niemand. Wen du blockierst, der kann dich nicht finden, deine Seite nicht sehen und dir nichts schicken, und du siehst ihn nicht.',
+        nobody: 'Niemand. Wer blockiert ist, kann dich nicht finden, deine Seite nicht sehen und dir nichts schicken, und du siehst die Person nicht.',
         unblock: 'Blockierung aufheben',
         ranking: 'Sortierung und Signale',
         factsBelow: 'Artikel mit Fakten unter diesem Wert ausblenden',

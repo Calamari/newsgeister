@@ -64,8 +64,8 @@ func Update(r *web.Request) *web.Response {
 // intervalDE is a billing interval as a German sentence names it.
 func intervalDE(interval string) string {
 	if interval == billing.Yearly {
-		return "jährliche Zahlung"
+		return "jährliche Abrechnung"
 	}
 
-	return "monatliche Zahlung"
+	return "monatliche Abrechnung"
 }

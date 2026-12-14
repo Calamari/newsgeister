@@ -76,7 +76,7 @@ const texts = {
         source: ['Quelle', 'Quellen'] as [string, string],
         item: ['Eintrag', 'Einträge'] as [string, string],
         failedItem: ['fehlgeschlagenen Eintrag', 'fehlgeschlagene Einträge'] as [string, string],
-        subscription: ['Abonnement', 'Abonnements'] as [string, string],
+        subscription: ['Abo', 'Abos'] as [string, string],
         notHealthy: (n: number) => `${n} mit Problemen`,
         inLast: (items: string, days: number) => `${items} in den letzten ${days} Tagen`,
         selected: (sources: string) => `${sources} ausgewählt`,
@@ -86,7 +86,7 @@ const texts = {
         confirmOne: 'Diese Quelle löschen?',
         confirmMany: (n: number) => `${n} Quellen löschen?`,
         warning: (one: string | null, readers: string, ending: number) =>
-            `${one ? `${one} wird` : 'Sie werden'} mit allen ${one ? 'seinen' : 'ihren'} Artikeln gelöscht. Gemerkte Artikel, Bewertungen, Empfehlungen und Eval-Stichproben dieser Artikel und die Leserstatistiken ${one ? 'der Quelle' : 'der Quellen'} verschwinden ebenfalls. ${ending > 0 ? `${readers} ${ending === 1 ? 'endet' : 'enden'}. ` : ''}Das lässt sich nicht rückgängig machen.`,
+            `${one ? `Die Quelle „${one}“ wird` : 'Die Quellen werden'} mit allen ihren Artikeln gelöscht. Gemerkte Artikel, Bewertungen, Empfehlungen und Eval-Stichproben dieser Artikel und die Leserstatistiken ${one ? 'der Quelle' : 'der Quellen'} verschwinden ebenfalls. ${ending > 0 ? `${readers} ${ending === 1 ? 'endet' : 'enden'}. ` : ''}Das lässt sich nicht rückgängig machen.`,
         cancel: 'Abbrechen',
     },
 };

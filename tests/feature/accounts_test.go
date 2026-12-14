@@ -55,7 +55,7 @@ func TestTheLinkInAnotherBrowserAsksToSignInFirst(t *testing.T) {
 	emails := mailtest.New(client)
 
 	client.Post("/register", signUp("night_owl", "owl@example.com")).AssertRedirect("/email/verify")
-	link, _ := url.Parse(emails.Queued[auth.VerificationEmail]()[0].Mailable.URL)
+	link, _ := url.Parse(emails.Queued[accounts.VerificationEmail]()[0].Mailable.URL)
 
 	// Whoever opens the link elsewhere may not be who signed up: the email
 	// is verified only once they sign in.
@@ -74,7 +74,7 @@ func TestALinkVerifiesOnlyItsOwnAccount(t *testing.T) {
 	emails := mailtest.New(client)
 
 	client.Post("/register", signUp("night_owl", "owl@example.com")).AssertRedirect("/email/verify")
-	owl, _ := url.Parse(emails.Queued[auth.VerificationEmail]()[0].Mailable.URL)
+	owl, _ := url.Parse(emails.Queued[accounts.VerificationEmail]()[0].Mailable.URL)
 	other := client.NewBrowser()
 	other.Post("/register", signUp("lark", "lark@example.com")).AssertRedirect("/email/verify")
 
@@ -94,7 +94,7 @@ func TestTheLinkOfAnAccountBeingDeletedVerifiesNothing(t *testing.T) {
 	emails := mailtest.New(client)
 
 	client.Post("/register", signUp("night_owl", "owl@example.com")).AssertRedirect("/email/verify")
-	link, _ := url.Parse(emails.Queued[auth.VerificationEmail]()[0].Mailable.URL)
+	link, _ := url.Parse(emails.Queued[accounts.VerificationEmail]()[0].Mailable.URL)
 	exec(t, client.Context(), `update users set deletion_requested_at = now() where handle = 'night_owl'`)
 
 	client.Get(link.RequestURI()).AssertRedirect("/email/verify").
@@ -107,7 +107,7 @@ func TestASignUpWithATakenEmailVerifiesNothingSignedOut(t *testing.T) {
 	emails := mailtest.New(client)
 
 	client.Post("/register", signUp("night_owl", "owl@example.com")).AssertRedirect("/email/verify")
-	link, _ := url.Parse(emails.Queued[auth.VerificationEmail]()[0].Mailable.URL)
+	link, _ := url.Parse(emails.Queued[accounts.VerificationEmail]()[0].Mailable.URL)
 
 	// This session's sign-up created nothing, so it proves nothing.
 	other := client.NewBrowser()
@@ -121,7 +121,7 @@ func TestABrokenVerificationLinkVerifiesNothing(t *testing.T) {
 	emails := mailtest.New(client)
 
 	client.Post("/register", signUp("night_owl", "owl@example.com")).AssertRedirect("/email/verify")
-	link, _ := url.Parse(emails.Queued[auth.VerificationEmail]()[0].Mailable.URL)
+	link, _ := url.Parse(emails.Queued[accounts.VerificationEmail]()[0].Mailable.URL)
 	query := link.Query()
 	query.Set("signature", strings.Repeat("0", len(query.Get("signature"))))
 	link.RawQuery = query.Encode()

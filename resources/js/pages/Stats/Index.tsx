@@ -137,7 +137,7 @@ const texts = {
             week: 'Eingetroffen und gelesen pro Woche',
             month: 'Eingetroffen und gelesen pro Monat',
         },
-        signals: 'Signale dessen, was du liest, und aller Eingänge',
+        signals: 'Signale dessen, was du liest, und aller eingetroffenen Artikel',
         noScored: 'In diesem Zeitraum hast du noch keinen bewerteten Artikel gelesen.',
         averages: (scored: string, read: string) =>
             `Durchschnitte über die ${scored} bewerteten Artikel, die eingetroffen sind, und die ${read} davon, die du gelesen hast. KI zählt nur, wo ein Sprachmodell den Wert mit genug Sicherheit angegeben hat.`,
