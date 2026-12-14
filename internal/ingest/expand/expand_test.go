@@ -132,3 +132,26 @@ func TestCheck(t *testing.T) {
 		t.Error("Check accepts a script without expand")
 	}
 }
+
+func TestTrimHTMLKeepsStructureAndLinks(t *testing.T) {
+	page := []byte(`<html><head><title>T</title><style>p{}</style></head><body>
+<script>alert(1)</script><!-- note -->
+<section class="s" data-x="1" style="color:red"><h3>Big Tech</h3>
+<article><a href="https://a.example/" onclick="x()"><h3>Title</h3></a><div class="newsletter-html">` + strings.Repeat("word ", 100) + `</div></article>
+<img src="x.png"></section></body></html>`)
+
+	got := TrimHTML(page, "text/html", 40, 10_000)
+	for _, want := range []string{`<section class="s">`, `<a href="https://a.example/"><h3>Title</h3></a>`, `<div class="newsletter-html">word word`, "…</div>"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("trimmed page lacks %q:\n%s", want, got)
+		}
+	}
+	for _, gone := range []string{"alert", "note", "style", "data-x", "onclick", "img", "<title>"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("trimmed page keeps %q:\n%s", gone, got)
+		}
+	}
+	if short := TrimHTML(page, "text/html", 40, 50); !strings.HasSuffix(short, "<!-- cut here: the page goes on -->") {
+		t.Errorf("a long page isn't cut: %q", short)
+	}
+}

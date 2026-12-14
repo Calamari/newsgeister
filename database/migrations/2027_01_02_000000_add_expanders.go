@@ -51,6 +51,8 @@ func addExpanders(ctx context.Context) error {
 			created_at timestamp(0) without time zone not null
 		)`,
 		`create index expander_versions_expander_index on expander_versions (expander_id, id desc)`,
+		`create index expanders_created_by_index on expanders (created_by) where created_by is not null`,
+		`create index expander_versions_created_by_index on expander_versions (created_by) where created_by is not null`,
 		`alter table expanders add constraint expanders_active_version_foreign
 			foreign key (active_version_id) references expander_versions (id) on delete set null`,
 		`create table item_expansions (

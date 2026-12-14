@@ -449,8 +449,8 @@ func scanExpansionRuns(rows *sql.Rows) ([]ExpansionRun, error) {
 }
 
 // ExpansionRuns lists an expander's runs, newest first, and their count.
-func (s *Store) ExpansionRuns(ctx context.Context, expanderID int64, limit, offset int) ([]ExpansionRun, int64, error) {
-	var total int64
+func (s *Store) ExpansionRuns(ctx context.Context, expanderID int64, limit, offset int) ([]ExpansionRun, int, error) {
+	var total int
 	if err := s.db(ctx).QueryRowContext(ctx, `select count(*) from item_expansions where expander_id = $1`, expanderID).Scan(&total); err != nil {
 		return nil, 0, err
 	}
@@ -631,4 +631,155 @@ func (s *Store) GoodExpansions(ctx context.Context, expanderID int64, limit int)
 	}
 
 	return good, rows.Err()
+}
+
+// KnownURLs reports which of the canonical URLs source already has an item
+// for.
+func (s *Store) KnownURLs(ctx context.Context, sourceID int64, canonical []string) (map[string]bool, error) {
+	known := map[string]bool{}
+	if len(canonical) == 0 {
+		return known, nil
+	}
+	rows, err := s.db(ctx).QueryContext(ctx, `
+		select canonical_url from items
+		where source_id = $1 and canonical_url = any($2)`,
+		sourceID, canonical)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			return nil, err
+		}
+		known[u] = true
+	}
+
+	return known, rows.Err()
+}
+
+// ExpanderDraft is a request to the assistant.
+type ExpanderDraft struct {
+	ID            int64     `json:"id"`
+	ExpanderID    int64     `json:"expanderId"`
+	Kind          string    `json:"kind"`
+	Instruction   string    `json:"instruction"`
+	ItemIDs       []int64   `json:"itemIds"`
+	BaseVersionID *int64    `json:"baseVersionId"`
+	Status        string    `json:"status"`
+	VersionID     *int64    `json:"versionId"`
+	Rounds        int       `json:"rounds"`
+	Error         string    `json:"error"`
+	RequestedBy   string    `json:"requestedBy"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
+}
+
+// NewExpanderDraft is a request to save.
+type NewExpanderDraft struct {
+	ExpanderID    int64
+	Kind          string
+	Instruction   string
+	ItemIDs       []int64
+	BaseVersionID *int64
+	By            int64
+}
+
+func (s *Store) CreateExpanderDraft(ctx context.Context, d NewExpanderDraft) (int64, error) {
+	var id int64
+	now := s.now(ctx)
+	err := s.db(ctx).QueryRowContext(ctx, `
+		insert into expander_drafts (expander_id, kind, instruction, item_ids, base_version_id, requested_by, created_at, updated_at)
+		values ($1, $2, $3, $4, $5, $6, $7, $7)
+		returning id`,
+		d.ExpanderID, d.Kind, d.Instruction, int64s(d.ItemIDs), d.BaseVersionID, d.By, now,
+	).Scan(&id)
+
+	return id, err
+}
+
+const draftColumns = `d.id, d.expander_id, d.kind, d.instruction, to_jsonb(d.item_ids), d.base_version_id, d.status,
+	d.version_id, d.rounds, coalesce(d.error, ''), coalesce(u.handle, ''), d.created_at, d.updated_at`
+
+func scanDraft(row scanner) (ExpanderDraft, error) {
+	var (
+		d             ExpanderDraft
+		items         []byte
+		base, version sql.NullInt64
+	)
+	err := row.Scan(&d.ID, &d.ExpanderID, &d.Kind, &d.Instruction, &items, &base, &d.Status, &version, &d.Rounds,
+		&d.Error, &d.RequestedBy, &d.CreatedAt, &d.UpdatedAt)
+	if err != nil {
+		return d, err
+	}
+	d.BaseVersionID, d.VersionID = nullInt(base), nullInt(version)
+	d.ItemIDs, err = jsonInt64s(items)
+
+	return d, err
+}
+
+func (s *Store) ExpanderDraft(ctx context.Context, id int64) (ExpanderDraft, error) {
+	d, err := scanDraft(s.db(ctx).QueryRowContext(ctx, `select `+draftColumns+`
+		from expander_drafts d left join users u on u.id = d.requested_by where d.id = $1`, id))
+	if isNoRows(err) {
+		return d, ingest.ErrNotFound
+	}
+
+	return d, err
+}
+
+// ExpanderDrafts lists an expander's latest drafts.
+func (s *Store) ExpanderDrafts(ctx context.Context, expanderID int64, limit int) ([]ExpanderDraft, error) {
+	rows, err := s.db(ctx).QueryContext(ctx, `select `+draftColumns+`
+		from expander_drafts d left join users u on u.id = d.requested_by
+		where d.expander_id = $1 order by d.id desc limit $2`, expanderID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	drafts := []ExpanderDraft{}
+	for rows.Next() {
+		d, err := scanDraft(rows)
+		if err != nil {
+			return nil, err
+		}
+		drafts = append(drafts, d)
+	}
+
+	return drafts, rows.Err()
+}
+
+// PendingExpanderDraft reports whether an expander has a draft being
+// written.
+func (s *Store) PendingExpanderDraft(ctx context.Context, expanderID int64) (bool, error) {
+	var pending bool
+	err := s.db(ctx).QueryRowContext(ctx, `select exists (select 1 from expander_drafts where expander_id = $1 and status = 'pending')`, expanderID).Scan(&pending)
+
+	return pending, err
+}
+
+// ExpanderDraftsSince counts the drafts an admin asked for since since.
+func (s *Store) ExpanderDraftsSince(ctx context.Context, userID int64, since time.Time) (int, error) {
+	var n int
+	err := s.db(ctx).QueryRowContext(ctx, `select count(*) from expander_drafts where requested_by = $1 and created_at >= $2`, userID, since).Scan(&n)
+
+	return n, err
+}
+
+// FinishExpanderDraft records the version the assistant wrote.
+func (s *Store) FinishExpanderDraft(ctx context.Context, id, versionID int64, rounds int) error {
+	_, err := s.exec(ctx, `update expander_drafts set status = 'done', version_id = $2, rounds = $3, error = null, updated_at = $4
+		where id = $1`, id, versionID, rounds, s.now(ctx))
+
+	return err
+}
+
+// FailExpanderDraft records why the assistant gave no usable script.
+func (s *Store) FailExpanderDraft(ctx context.Context, id int64, rounds int, message string) error {
+	_, err := s.exec(ctx, `update expander_drafts set status = 'failed', rounds = $2, error = $3, updated_at = $4
+		where id = $1 and status = 'pending'`, id, rounds, message, s.now(ctx))
+
+	return err
 }

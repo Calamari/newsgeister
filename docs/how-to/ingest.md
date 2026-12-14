@@ -18,12 +18,13 @@ The worker takes `queue:work` options, e.g. `go run ./cmd/worker --concurrency=8
 
 ## What happens to an item
 
-`discovered` (from the feed) → `fetched` (article downloaded, raw HTML stored) → `extracted` (text and minimal HTML in `item_contents`; passed dedup when it has a `cluster_id`) → `enriched` → `ready` (scoring: `docs/how-to/scoring.md`), or `duplicate` (with `duplicate_of`), `skipped` (no article text, see below) or `failed` (with `error`).
+`discovered` (from the feed) → `fetched` (article downloaded, raw HTML stored) → `extracted` (text and minimal HTML in `item_contents`; passed dedup when it has a `cluster_id`) → `enriched` → `ready` (scoring: `docs/how-to/scoring.md`), or `duplicate` (with `duplicate_of`), `skipped` (no article text, see below) or `failed` (with `error`). A newsletter issue that an expander turned into its linked articles is `expanded` (`docs/how-to/expanders.md`).
 
 - Each step can run again: a job that crashed continues from the item's state. When the raw HTML of a `fetched` item is gone, the item is fetched again.
 - 4xx answers (except 408, 425, 429), robots.txt refusals, pages over 5 MB, non-HTML pages and private addresses fail an item at once. Network and server errors are retried after 30 s, 2 min and 10 min; after the fourth error the item is `failed`.
 - While another request to the same host runs (or the 2 s gap after it), a job waits up to `INGEST_ARTICLE_MAX_WAIT` and then puts itself back on the queue with a random delay of up to a minute; when another job of the same worker is already waiting for that host, or another process (worker or fetcher) is fetching from it, it goes back at once. The turns are shared between processes in the `host_turns` table. These releases don't count as errors. The worker log shows them as `released`.
 - A lost job (its push after the database commit failed, or a queue was wiped) leaves an item unfinished. The `items.sweep` job re-queues unfinished items that no job has touched for `ITEM_SWEEP_AFTER` (15 min), every 5 minutes; items waiting for enrichment only after `ITEM_ENRICH_SWEEP_AFTER` (6 h), since they can queue for hours behind Laya. Every attempt of an item's job touches the item, so items that are only waiting for a busy host are left alone.
+- Digest issues (`sources.is_digest`) are never shown as one article and never fall back to their feed entry: an expander turns them into the articles they link to, or they fail (`docs/how-to/expanders.md`).
 - Feed content fallback: when the article page can't be fetched for good (403, robots.txt, other 4xx) or has no article text (video, live, list pages: readability's "readerable" check fails), the feed entry's own content (`content:encoded`, else the description) stands in if it has at least `INGEST_MIN_FEED_WORDS` (15) words; `items.content_origin` is then `feed` instead of `page`. Often that is only a teaser: the New York Times feed, for example, carries one or two sentences per article. Feeds like hnrss.org's carry only links and points (about 11 words), which don't count.
 - Without usable feed content, a page without article text becomes `skipped` (with the reason in `error`); the admin counts it as "No text", not as a failure. A page that couldn't be fetched stays `failed`.
 - Duplicates: same canonical URL in the same source, or a simhash at most 3 bits from an item of the last 7 days that passed dedup. Texts under 50 words are never compared.
@@ -91,6 +92,7 @@ All in `.env` (see `.env.example`):
 | `IMAGES_DECODERS` | `1` | Pictures decoded at once per process; each takes up to 192 MiB |
 | `ITEM_SWEEP_AFTER` | `15m` | Unfinished items untouched this long are re-queued |
 | `ITEM_ENRICH_SWEEP_AFTER` | `6h` | The same for items waiting for enrichment |
+| `EXPANDER_MAX_STEPS` / `EXPANDER_TIMEOUT` | `10000000` / `2s` | Limits of one expander run (`docs/how-to/expanders.md`) |
 
 ## Look at the data
 

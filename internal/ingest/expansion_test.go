@@ -39,7 +39,7 @@ func TestExpanderPattern(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: %v", c.pattern, err)
 		}
-		if got := pattern.MatchString(patternTarget(mustURL(t, c.url))); got != c.match {
+		if got := pattern.MatchString(PatternTarget(mustURL(t, c.url))); got != c.match {
 			t.Errorf("%q on %q = %v, want %v", c.pattern, c.url, got, c.match)
 		}
 	}

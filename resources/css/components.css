@@ -778,3 +778,29 @@
     align-items: center;
     gap: var(--space-4);
 }
+
+/* Code: expander scripts, their dry-run output and diffs. The tokens have
+   no monospace face; the system's monospace stack keeps indentation, which
+   Starlark depends on, readable (listed for review). */
+.app-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre;
+    overflow-x: auto;
+    tab-size: 4;
+}
+.app-codeblock {
+    margin: 0;
+    padding: var(--space-12) var(--space-14);
+    background: var(--surface-sunken);
+    border-radius: var(--radius-lg);
+    color: var(--ink);
+}
+.app-diff__line {
+    display: block;
+}
+.app-diff__add {
+    color: var(--status-ok);
+}
+.app-diff__del {
+    color: var(--status-warn);
+}

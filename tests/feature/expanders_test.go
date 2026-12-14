@@ -134,6 +134,18 @@ func TestADigestEntryBecomesItsLinkedArticles(t *testing.T) {
 		t.Errorf("runs = %+v, want one that dropped the sponsor", runs)
 	}
 	client.AssertDatabaseMissing("item_contents", db.Values{"item_id": digestID})
+
+	var articleID int64
+	if err := db.From(ctx).QueryRowContext(ctx, `select id from items where digest_position = 1`).Scan(&articleID); err != nil {
+		t.Fatal(err)
+	}
+	stories, err := services.From(ctx).Store.StreamStories(ctx, 0, []int64{articleID}, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stories) != 1 || stories[0].Source != "127.0.0.1" || stories[0].Via != "Digest" {
+		t.Errorf("tile = %+v, want the article's site via the digest", stories)
+	}
 }
 
 func TestAnEntryWithItsLinksInTheFeedIsExpandedWithoutFetchingItsPage(t *testing.T) {

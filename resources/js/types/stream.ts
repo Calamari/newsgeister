@@ -3,7 +3,10 @@ import type { Signals } from './sources';
 /** A story as its stream tile shows it. */
 export interface StreamStory {
     id: number;
+    /** The source's name; for an article a digest linked, the article's own site. */
     source: string;
+    /** The digest that linked the article (“via TLDR Tech”). */
+    via?: string;
     title: string;
     publishedAt: string;
     readingMinutes: number | null;

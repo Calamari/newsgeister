@@ -77,8 +77,8 @@ func ExpanderPattern(pattern string) (*regexp.Regexp, error) {
 	return regexp.Compile(expr)
 }
 
-// patternTarget is what a pattern is matched against.
-func patternTarget(u *url.URL) string {
+// PatternTarget is what an expander pattern is matched against.
+func PatternTarget(u *url.URL) string {
 	path := u.EscapedPath()
 	if path == "" {
 		path = "/"
@@ -97,7 +97,7 @@ func MatchExpander(expanders []domain.Expander, sourceID int64, u *url.URL, inpu
 	if u == nil {
 		return domain.Expander{}, false
 	}
-	target := patternTarget(u)
+	target := PatternTarget(u)
 	var matches []domain.Expander
 	for _, e := range expanders {
 		if e.Input != input || e.VersionID == nil {

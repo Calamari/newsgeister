@@ -93,6 +93,21 @@ var german = map[string]string{
 	"Write the facts: the author gets them.":                    "Schreib den Sachverhalt auf: Die Person, die es geschrieben hat, bekommt ihn.",
 	"The label is unknown.":                                     "Das Label ist unbekannt.",
 	"The article doesn't exist.":                                "Den Artikel gibt es nicht.",
+
+	// Admin: expanders (ADR 0012).
+	"A pattern starts with the site's host, such as tldr.tech/tech/.":    "Ein Muster beginnt mit dem Host der Seite, etwa tldr.tech/tech/.",
+	"Try this version on a page first.":                                  "Probier diese Version zuerst an einer Seite aus.",
+	"Pick a version of this expander.":                                   "Wähl eine Version dieses Expanders.",
+	"Pick a stored page.":                                                "Wähl eine gespeicherte Seite.",
+	"Enter the page's full address, starting with https://.":             "Gib die vollständige Adresse der Seite ein, beginnend mit https://.",
+	"Pick a stored page or enter an address.":                            "Wähl eine gespeicherte Seite oder gib eine Adresse ein.",
+	"This page reserves text and data mining, so it isn’t read.":         "Diese Seite behält sich Text- und Data-Mining vor, darum wird sie nicht gelesen.",
+	"This page is no longer stored.":                                     "Diese Seite ist nicht mehr gespeichert.",
+	"Switch a version on first.":                                         "Schalte zuerst eine Version ein.",
+	"The assistant’s model is not configured.":                           "Das Modell des Assistenten ist nicht eingerichtet.",
+	"You asked the assistant for many drafts today. Try again tomorrow.": "Du hast den Assistenten heute um viele Entwürfe gebeten. Versuch es morgen wieder.",
+	"The assistant is still writing the last draft.":                     "Der Assistent schreibt noch am letzten Entwurf.",
+	"Pick the version to adapt.":                                         "Wähl die Version, die angepasst werden soll.",
 }
 
 type pattern struct {
