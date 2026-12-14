@@ -14,7 +14,11 @@ import (
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/webtest"
 
+	"app/agent"
 	"app/database/factories"
+	"app/internal/rank"
+	"app/internal/rules"
+	"app/internal/text"
 	"app/jobs"
 	"app/models"
 	"app/services"
@@ -318,6 +322,13 @@ func TestYourRulesRenameSwitchOffAndDelete(t *testing.T) {
 	if c := counts[strconv.FormatInt(ruleID, 10)]; c.Hidden != 1 || c.Text != "would hide 1 story since" {
 		t.Errorf("counts %+v", counts)
 	}
+	// The cached counts read in each person's language.
+	german := client.ActingAs(&user).WithHeader("Accept-Language", "de").Get("/rules").AssertOK().LoadDeferredProps().Prop[map[string]struct {
+		Text string `json:"text"`
+	}]("ruleCounts")
+	if c := german[strconv.FormatInt(ruleID, 10)]; c.Text != "würde seit Erstellung 1 Artikel ausblenden" {
+		t.Errorf("German counts %+v", german)
+	}
 
 	reader.From("/agent").PatchJSON(fmt.Sprintf("/rules/%d", ruleID), map[string]any{"name": "  No hype from LifeLoop "}).AssertRedirectBack()
 	reader.From("/agent").PatchJSON(fmt.Sprintf("/rules/%d", ruleID), map[string]any{"enabled": false}).AssertRedirectBack()
@@ -423,4 +434,20 @@ func TestQuickAnswersAndRulesInGerman(t *testing.T) {
 	reader.From("/agent").PostJSON("/agent/messages", map[string]any{"conversation": conversation.ID, "text": "Zu viele Quellen fehlen."}).
 		AssertRedirectContains("/agent?conversation=")
 	client.AssertDatabaseHas("eval_flags", db.Values{"item_id": story, "note": "Zu viele Quellen fehlen."})
+}
+
+func TestEffectLinesAgreeWithOneStory(t *testing.T) {
+	hide := rules.Rule{Action: rules.Action{Type: rules.Hide}}
+	show := rules.Rule{Action: rules.Action{Type: rules.AlwaysShow}}
+	de := text.In("de")
+	for _, tc := range []struct{ got, want string }{
+		{agent.EffectLine(de, hide, rank.Effect{Ranked: 1}, nil, ""), "Hätte 0 von 1 Artikel ausgeblendet, den dein Stream in den letzten 7 Tagen gezeigt hat."},
+		{agent.EffectLine(de, hide, rank.Effect{Ranked: 3, Hidden: 2}, nil, ""), "Hätte 2 der 3 Artikel ausgeblendet, die dein Stream in den letzten 7 Tagen gezeigt hat."},
+		{agent.EffectLine(de, show, rank.Effect{Ranked: 1, Shown: 2}, nil, ""), "Hätte 2 weitere neben dem 1 Artikel gezeigt, den dein Stream in den letzten 7 Tagen gezeigt hat."},
+		{agent.EffectLine(text.In("en"), hide, rank.Effect{Ranked: 1}, nil, ""), "Would have hidden 0 of the 1 story your stream showed in the last 7 days."},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("got  %q\nwant %q", tc.got, tc.want)
+		}
+	}
 }

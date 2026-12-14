@@ -160,6 +160,8 @@ func (e explainer) negated(c Condition) string {
 	switch {
 	case c.Signal != "":
 		return e.complement(c)
+	case c.Label != "" && c.All == nil && c.Any == nil && c.Not == nil:
+		return t.T("rule.notLabelled", map[string]any{"Label": t.Quote(LabelName(c.Label))})
 	case c.Label != "", c.Type != "", c.Source != 0, c.Language != "", c.Topic != "":
 		return t.T("rule.not", map[string]any{"Condition": e.phrase(c)})
 	}

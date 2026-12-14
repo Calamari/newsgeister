@@ -221,5 +221,5 @@ func countText(t text.Lang, r rules.Rule, c RuleCount, sinceMade bool) string {
 		when = t.T("agent.count.lastWeek", nil)
 	}
 
-	return t.T("agent.count."+r.Action.Type, map[string]any{"Stories": t.N("agent.stories", n, nil), "When": when})
+	return t.N("agent.count."+r.Action.Type, n, map[string]any{"Stories": t.N("agent.stories", n, nil), "When": when})
 }

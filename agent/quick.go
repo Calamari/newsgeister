@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"fmt"
-	"unicode"
 	"unicode/utf8"
 
 	"go.laravel.com/date"
@@ -225,7 +224,7 @@ func (q quick) topic() (string, []llm.Proposal, error) {
 			break
 		}
 		rs = append(rs, rules.Rule{
-			Version: rules.Version, Name: q.t.T("agent.name.turnDownLabel", map[string]any{"Label": q.labelInName(l)}), Enabled: true,
+			Version: rules.Version, Name: q.t.T("agent.name.turnDownLabel", map[string]any{"Label": rules.LabelName(l)}), Enabled: true,
 			When: rules.Condition{Label: l}, Action: rules.Action{Type: rules.Downrank, Factor: 0.3},
 		})
 	}
@@ -235,26 +234,6 @@ func (q quick) topic() (string, []llm.Proposal, error) {
 	}
 
 	return q.t.T("agent.topicRules", nil), p, err
-}
-
-// labelInName is a label's name as it reads mid-sentence: lowercased,
-// except in German, which capitalises nouns.
-func (q quick) labelInName(key string) string {
-	if q.t.Code() == "de" {
-		return rules.LabelName(key)
-	}
-
-	return lower(rules.LabelName(key))
-}
-
-// lower lowercases the first letter, as a label's name reads mid-sentence.
-func lower(s string) string {
-	r, n := utf8.DecodeRuneInString(s)
-	if r == utf8.RuneError {
-		return s
-	}
-
-	return string(unicode.ToLower(r)) + s[n:]
 }
 
 func (q quick) source() (string, []llm.Proposal, error) {

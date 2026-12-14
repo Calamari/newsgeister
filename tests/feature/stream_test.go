@@ -248,6 +248,14 @@ func TestTheStreamShowsOneRankedStoryPerClusterWithinTheFilters(t *testing.T) {
 	if got := byID[hyped].Why; got != "New from Volt Weekly. High hype, so ranked low." {
 		t.Errorf("hyped why = %q", got)
 	}
+	// Each language ranks into its own cache entry.
+	german := client.ActingAs(&user).WithHeader("Accept-Language", "de")
+	if got := streamOf(t, german, "/stream")[0].Why; got != "Dein Thema „night bus“." {
+		t.Errorf("German why = %q", got)
+	}
+	if got := streamOf(t, reader, "/stream")[0].Why; got != `Your topic “night bus”.` {
+		t.Errorf("English why after German = %q", got)
+	}
 	if got := byID[unsureAI].Signals; !got.AIUnsure || *got.AI != 95 {
 		t.Errorf("unsure AI signals = %+v", got)
 	}

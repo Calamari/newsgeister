@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
+	"golang.org/x/text/feature/plural"
+	"golang.org/x/text/language"
 
 	"app/internal/text"
 )
@@ -48,16 +50,59 @@ func messages(t *testing.T, file string) map[string]map[string]string {
 	return out
 }
 
-var field = regexp.MustCompile(`\{\{\s*\.(\w+)`)
+var (
+	action = regexp.MustCompile(`\{\{(.*?)\}\}`)
+	field  = regexp.MustCompile(`\.(\w+)`)
+)
 
 func fields(s string) []string {
 	var out []string
-	for _, m := range field.FindAllStringSubmatch(s, -1) {
-		out = append(out, m[1])
+	for _, a := range action.FindAllStringSubmatch(s, -1) {
+		for _, m := range field.FindAllStringSubmatch(a[1], -1) {
+			out = append(out, m[1])
+		}
 	}
 	slices.Sort(out)
 
 	return slices.Compact(out)
+}
+
+// pluralForms are the CLDR plural forms whole numbers take in a language,
+// "other" always among them.
+func pluralForms(t *testing.T, file string) []string {
+	t.Helper()
+	tag := language.MustParse(strings.TrimSuffix(strings.TrimPrefix(file, "locales/"), ".toml"))
+	names := map[plural.Form]string{plural.Zero: "zero", plural.One: "one", plural.Two: "two", plural.Few: "few", plural.Many: "many", plural.Other: "other"}
+	forms := []string{"other"}
+	for n := range 1000 {
+		forms = append(forms, names[plural.Cardinal.MatchPlural(tag, n, 0, 0, 0, 0)])
+	}
+	slices.Sort(forms)
+
+	return slices.Compact(forms)
+}
+
+// Every plural message in every file has each form its language needs, so
+// a language with "few" and "many" can't fall back to "other" unnoticed.
+func TestPluralMessagesHaveEveryForm(t *testing.T) {
+	source := messages(t, "locales/en.toml")
+	files, err := fs.Glob(os.DirFS("."), "locales/*.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		need := pluralForms(t, file)
+		for id, forms := range messages(t, file) {
+			if len(forms) == 1 && len(source[id]) <= 1 {
+				continue
+			}
+			for _, f := range need {
+				if forms[f] == "" {
+					t.Errorf("%s: %s has no %s form", file, id, f)
+				}
+			}
+		}
+	}
 }
 
 // Every language has every message of the source, with "other" for a

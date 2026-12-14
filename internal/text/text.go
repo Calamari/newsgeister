@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+	"text/template"
 	"unicode"
 	"unicode/utf8"
 
@@ -108,6 +109,7 @@ func (l Lang) localize(c *i18n.LocalizeConfig) string {
 	if l.localizer == nil {
 		l = In(Source)
 	}
+	c.Funcs = funcs
 	s, err := l.localizer.Localize(c)
 	if s != "" {
 		// A message missing in the language comes back in the source
@@ -157,6 +159,19 @@ func (l Lang) LanguageName(code string) string {
 // Quote puts s in the language's quotation marks.
 func (l Lang) Quote(s string) string {
 	return l.T("quote", map[string]any{"Text": s})
+}
+
+// funcs are what message templates may call: {{lower .Label}} for a name
+// that reads lowercased mid-sentence in the language.
+var funcs = template.FuncMap{"lower": lowerFirst}
+
+func lowerFirst(s string) string {
+	r, n := utf8.DecodeRuneInString(s)
+	if r == utf8.RuneError {
+		return s
+	}
+
+	return string(unicode.ToLower(r)) + s[n:]
 }
 
 // SentenceCase capitalises the first letter.
