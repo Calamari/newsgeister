@@ -251,13 +251,13 @@ export default function Show({
     const chosen: Presentation = form.data.presentation || 'mosaic';
     const checkout = useFinishingUpgrade(plan, billing);
 
-    // Before a timezone is saved, the digest starts in this browser's.
+    // Before a timezone is saved, the digest starts in this browser's. It is
+    // a default, not an edit, so it doesn't count as an unsaved change.
     useEffect(() => {
         if (!form.data.digest.timezone) {
-            form.setData('digest', {
-                ...form.data.digest,
-                timezone: browserTimezone() || 'UTC',
-            });
+            const filled = { ...form.data.digest, timezone: browserTimezone() || 'UTC' };
+            form.setData('digest', filled);
+            form.setDefaults('digest', filled);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -269,12 +269,12 @@ export default function Show({
 
     return (
         <UserShell title={t.title} area="settings">
-            <form onSubmit={submit} className="app-stack">
+            <form onSubmit={submit} className="app-stack app-pagehead-top">
                 <PageHeader
                     title={t.title}
                     subtitle={t.subtitle}
                     actions={
-                        <Button type="submit" variant="primary" disabled={form.processing}>
+                        <Button type="submit" variant="primary" disabled={form.processing || !form.isDirty}>
                             {t.save}
                         </Button>
                     }
@@ -653,7 +653,9 @@ function EmailFields({
                 <Button
                     type="submit"
                     form={EMAIL_FORM}
-                    disabled={change.processing || (!check.password && !check.confirmed)}
+                    disabled={
+                        change.processing || change.data.email.trim() === '' || (!check.password && !check.confirmed)
+                    }
                 >
                     {t.changeEmail}
                 </Button>

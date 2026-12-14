@@ -17,6 +17,12 @@
     flex: 1 1 320px;
 }
 
+/* A page whose header action saves the form below it: the button sits at the
+   headline's top, not at the subtitle's baseline. */
+.app-pagehead-top > .ng-pagehead {
+    align-items: flex-start;
+}
+
 .app-cardhead {
     margin: 0 0 var(--space-16);
     color: var(--ink);
