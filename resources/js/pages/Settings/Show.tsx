@@ -264,7 +264,8 @@ export default function Show({
 
     function submit(event: FormEvent) {
         event.preventDefault();
-        // An edit made while the save is on its way stays unsaved.
+        // An edit made while the save is on its way stays unsaved. The handle
+        // is already lowercased, as the server stores it.
         const sent = form.data;
         form.put('/settings', { preserveScroll: true, onSuccess: () => form.setDefaults(sent) });
     }
@@ -290,7 +291,7 @@ export default function Show({
                                     initial={settings.handle}
                                     error={form.errors.handle}
                                     hint={t.handleHint}
-                                    onValueChange={(value) => form.setData('handle', value)}
+                                    onValueChange={(value) => form.setData('handle', value.toLowerCase())}
                                 />
                                 {emailBounces && <EmailBounceNotice email={email} />}
                                 <EmailFields email={email} pendingEmail={pendingEmail} check={emailCheck} />
