@@ -38,13 +38,71 @@ func TestPeopleSignUpWithAHandleAndVerifyTheirEmail(t *testing.T) {
 		t.Fatalf("queued %d verification emails (%+v), want one on the mail queue", len(sent), sent)
 	}
 
-	// Nobody is signed in until they open the link and sign in.
+	// Opened signed out in the browser that signed up, the link verifies the
+	// email and the sign-in page says so; signing in shows no second note.
 	link, _ := url.Parse(sent[0].Mailable.URL)
-	client.Get(link.RequestURI()).AssertRedirect("/login")
+	client.Get(link.RequestURI()).AssertRedirect("/login").
+		AssertFlash("toast", "Your email is confirmed. You can now sign in with it.")
+	client.AssertDatabaseMissing("users", db.Values{"handle": "night_owl", "email_verified_at": nil})
+	client.Get(link.RequestURI()).AssertRedirect("/login").
+		AssertFlash("toast", "Your email is confirmed. You can now sign in with it.")
 	client.Post("/login", url.Values{"email": {"owl@example.com"}, "password": {"correct horse battery"}}).
-		AssertRedirect(link.RequestURI())
-	client.Get(link.RequestURI()).AssertRedirect("/sources")
+		AssertRedirect("/stream").AssertFlashMissing("toast")
 	client.Get("/stream").AssertOK().AssertInertia("Stream/Index")
+}
+
+func TestTheLinkInAnotherBrowserAsksToSignInFirst(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+
+	client.Post("/register", signUp("night_owl", "owl@example.com")).AssertRedirect("/email/verify")
+	link, _ := url.Parse(emails.Queued[auth.VerificationEmail]()[0].Mailable.URL)
+
+	// Whoever opens the link elsewhere may not be who signed up: the email
+	// is verified only once they sign in.
+	other := client.NewBrowser()
+	other.Get(link.RequestURI()).AssertRedirect("/login").AssertFlash("toast", "Sign in to confirm your email.")
+	client.AssertDatabaseHas("users", db.Values{"handle": "night_owl", "email_verified_at": nil})
+	other.Post("/login", url.Values{"email": {"owl@example.com"}, "password": {"correct horse battery"}}).
+		AssertRedirect(link.RequestURI())
+	other.Get(link.RequestURI()).AssertRedirect("/sources").
+		AssertFlash("toast", "Your email is verified. Add a few sources to start your stream.")
+	client.AssertDatabaseMissing("users", db.Values{"handle": "night_owl", "email_verified_at": nil})
+}
+
+func TestALinkVerifiesOnlyItsOwnAccount(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+
+	client.Post("/register", signUp("night_owl", "owl@example.com")).AssertRedirect("/email/verify")
+	owl, _ := url.Parse(emails.Queued[auth.VerificationEmail]()[0].Mailable.URL)
+	other := client.NewBrowser()
+	other.Post("/register", signUp("lark", "lark@example.com")).AssertRedirect("/email/verify")
+
+	// Lark's sign-up session doesn't open Night Owl's link.
+	other.Get(owl.RequestURI()).AssertRedirect("/login")
+	client.AssertDatabaseHas("users", db.Values{"handle": "night_owl", "email_verified_at": nil})
+
+	// Nor does a link to an address the account no longer has.
+	exec(t, client.Context(), `update users set email = 'owl2@example.com' where handle = 'night_owl'`)
+	client.Get(owl.RequestURI()).AssertRedirect("/email/verify").
+		AssertFlash("toast", "That link has expired or is not valid. Ask for a new one below.")
+	client.AssertDatabaseHas("users", db.Values{"handle": "night_owl", "email_verified_at": nil})
+}
+
+func TestABrokenVerificationLinkVerifiesNothing(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+
+	client.Post("/register", signUp("night_owl", "owl@example.com")).AssertRedirect("/email/verify")
+	link, _ := url.Parse(emails.Queued[auth.VerificationEmail]()[0].Mailable.URL)
+	query := link.Query()
+	query.Set("signature", strings.Repeat("0", len(query.Get("signature"))))
+	link.RawQuery = query.Encode()
+
+	client.Get(link.RequestURI()).AssertRedirect("/email/verify").
+		AssertFlash("toast", "That link has expired or is not valid. Ask for a new one below.")
+	client.AssertDatabaseHas("users", db.Values{"handle": "night_owl", "email_verified_at": nil})
 }
 
 func TestSigningUpWithATakenEmailGivesNothingAway(t *testing.T) {

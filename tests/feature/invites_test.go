@@ -425,10 +425,10 @@ func TestSigningUpWithAnInvitedAddressBringsTheInvites(t *testing.T) {
 		t.Fatalf("%d verification emails", len(verification))
 	}
 	link, _ := url.Parse(verification[0].Mailable.URL)
-	guest.Get(link.RequestURI()).AssertRedirect("/login")
+	guest.Get(link.RequestURI()).AssertRedirect("/login").
+		AssertFlash("toast", "Your email is confirmed. You can now sign in with it.")
 	guest.Post("/login", url.Values{"email": {"later@example.org"}, "password": {"correct horse battery"}}).
-		AssertRedirect(link.RequestURI())
-	guest.Get(link.RequestURI()).AssertRedirect("/sources")
+		AssertRedirect("/stream")
 	guest.Get("/friends").AssertProp("requests.incoming.0.handle", "mara")
 	if cards := guest.Get("/friends").Prop[[]social.Card]("inbox"); len(cards) != 1 {
 		t.Errorf("inbox has %d", len(cards))
