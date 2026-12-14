@@ -5,7 +5,7 @@ import { CardHeading, Lines } from '../../../components/Layout';
 import { Notice } from '../../../components/Notice';
 import { labelText } from '../../../components/StreamTile';
 import { TextLink } from '../../../components/TextLink';
-import { fromNow } from '../../../lib/format';
+import { useFormat } from '../../../lib/format';
 import { useTexts } from '../../../lib/i18n';
 import type { Paginated } from '../../../types/admin';
 
@@ -42,7 +42,8 @@ const texts = {
         allLabels: 'All labels',
         off: 'Off',
         heading: 'Articles with this label',
-        count: (n: number) => (n === 1 ? '1 article' : `${n} articles`),
+        articleOne: 'article',
+        articleMany: 'articles',
         page: (current: number, last: number) => `page ${current} of ${last}`,
         previous: 'Previous page',
         next: 'Next page',
@@ -57,13 +58,14 @@ const texts = {
         allLabels: 'Alle Labels',
         off: 'Aus',
         heading: 'Artikel mit diesem Label',
-        count: (n: number) => (n === 1 ? '1 Artikel' : `${n} Artikel`),
+        articleOne: 'Artikel',
+        articleMany: 'Artikel',
         page: (current: number, last: number) => `Seite ${current} von ${last}`,
         previous: 'Vorherige Seite',
         next: 'Nächste Seite',
         none: 'Noch kein Artikel hat dieses Label.',
         merged: 'Zusammengeführt mit',
-        mergedNote: 'seine Artikel haben jetzt dieses Label.',
+        mergedNote: 'seine Artikel tragen jetzt jenes Label.',
         article: 'Artikel',
         source: 'Quelle',
         published: 'Veröffentlicht',
@@ -72,6 +74,7 @@ const texts = {
 
 export default function Show({ label, mergedIntoId, articles, now }: Props) {
     const t = useTexts(texts);
+    const { fromNow, count } = useFormat();
     const name = labelText(label.key);
 
     const columns = [
@@ -121,7 +124,7 @@ export default function Show({ label, mergedIntoId, articles, now }: Props) {
                 {articles.total > 0 ? (
                     <>
                         <p className="meta ng-muted">
-                            {t.count(articles.total)}
+                            {count(articles.total, t.articleOne, t.articleMany)}
                             {articles.last_page > 1 && ` · ${t.page(articles.current_page, articles.last_page)}`}
                             {articles.prev_page_url && (
                                 <>

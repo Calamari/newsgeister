@@ -264,7 +264,6 @@ type LabelArticle struct {
 	ID          int64      `json:"id"`
 	Title       string     `json:"title"`
 	URL         string     `json:"url"`
-	State       string     `json:"state"`
 	SourceID    int64      `json:"sourceId"`
 	Source      string     `json:"source"`
 	PublishedAt *time.Time `json:"publishedAt"`
@@ -281,7 +280,7 @@ func (s *Store) LabelArticles(ctx context.Context, key string, limit, offset int
 		return []LabelArticle{}, total, err
 	}
 	rows, err := s.db(ctx).QueryContext(ctx, `
-		select i.id, i.title, i.url, i.state, s.id, coalesce(s.title, s.url), i.published_at, i.created_at
+		select i.id, i.title, i.url, s.id, coalesce(s.title, s.url), i.published_at, i.created_at
 		from item_enrichments e
 			join items i on i.id = e.item_id
 			join sources s on s.id = i.source_id
@@ -300,7 +299,7 @@ func (s *Store) LabelArticles(ctx context.Context, key string, limit, offset int
 			title       sql.NullString
 			publishedAt sql.NullTime
 		)
-		if err := rows.Scan(&a.ID, &title, &a.URL, &a.State, &a.SourceID, &a.Source, &publishedAt, &a.CreatedAt); err != nil {
+		if err := rows.Scan(&a.ID, &title, &a.URL, &a.SourceID, &a.Source, &publishedAt, &a.CreatedAt); err != nil {
 			return nil, 0, err
 		}
 		a.Title = nullString(title)
