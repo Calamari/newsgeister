@@ -693,7 +693,8 @@ func TestTheEmailEscapesAndSpeaksGerman(t *testing.T) {
 	readyStories(t, client, ana,
 		fixtureStory{Title: `Rathaus <script>alert("x")</script> & Co`, Facts: 90, Language: "de",
 			Summaries: map[string]string{"de": "Was passiert ist: <b>fett</b> & mehr."}},
-		fixtureStory{Title: "Ohne Bewertung", Unscored: true, Feed: "Der Anfang des Artikels."},
+		fixtureStory{Title: "Ohne Bewertung", Unscored: true, Language: "de", Feed: "Der Anfang des Artikels."},
+		fixtureStory{Title: "Ferry approved", Facts: 80, Summaries: map[string]string{"en": "The council approved the ferry."}},
 	)
 	turnOn(t, client, ana.ID, digest.Choice{})
 	client.TravelTo(berlinMorning.Add(time.Second))
@@ -703,7 +704,7 @@ func TestTheEmailEscapesAndSpeaksGerman(t *testing.T) {
 		t.Fatalf("sent %d", len(sent))
 	}
 	e := sent[0]
-	if !strings.HasPrefix(e.Subject, "Der Digest: ") || !strings.HasSuffix(e.Subject, " und 1 weitere") {
+	if !strings.HasPrefix(e.Subject, "Der Digest: ") || !strings.HasSuffix(e.Subject, " und 2 weitere") {
 		t.Errorf("subject %q", e.Subject)
 	}
 	if strings.Contains(e.HTML, "<script>") || strings.Contains(e.HTML, "<b>fett") ||
@@ -716,7 +717,11 @@ func TestTheEmailEscapesAndSpeaksGerman(t *testing.T) {
 			t.Errorf("the text part lacks %q:\n%s", want, e.Text)
 		}
 	}
-	for _, want := range []string{`lang="de"`, "prefers-color-scheme: dark", "max-width:600px", "Fakten nicht bewertet"} {
+	// The English story's title and summary are marked English in the German email.
+	if n := strings.Count(e.HTML, `lang="en"`); n != 2 {
+		t.Errorf("%d parts marked English, want the English story's title and summary", n)
+	}
+	for _, want := range []string{`lang="de"`, "The council approved the ferry.", "prefers-color-scheme: dark", "max-width:600px", "Fakten nicht bewertet"} {
 		if !strings.Contains(e.HTML, want) {
 			t.Errorf("the HTML part lacks %q", want)
 		}

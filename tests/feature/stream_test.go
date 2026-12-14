@@ -162,18 +162,19 @@ func addStory(t *testing.T, client *laraveltest.Client, s fixtureStory) int64 {
 }
 
 type streamStory struct {
-	ID       int64          `json:"id"`
-	Title    string         `json:"title"`
-	Source   string         `json:"source"`
-	Type     string         `json:"type"`
-	Labels   []string       `json:"labels"`
-	What     string         `json:"what"`
-	WhatKind string         `json:"whatKind"`
-	Why      string         `json:"why"`
-	Signals  domain.Signals `json:"signals"`
-	Read     bool           `json:"read"`
-	Saved    bool           `json:"saved"`
-	Vote     int            `json:"vote"`
+	ID           int64          `json:"id"`
+	Title        string         `json:"title"`
+	Source       string         `json:"source"`
+	Type         string         `json:"type"`
+	Labels       []string       `json:"labels"`
+	What         string         `json:"what"`
+	WhatKind     string         `json:"whatKind"`
+	WhatLanguage string         `json:"whatLanguage"`
+	Why          string         `json:"why"`
+	Signals      domain.Signals `json:"signals"`
+	Read         bool           `json:"read"`
+	Saved        bool           `json:"saved"`
+	Vote         int            `json:"vote"`
 }
 
 type streamBlock struct {
@@ -310,11 +311,10 @@ func TestSummariesAreInTheArticlesLanguageWhateverTheReaderChose(t *testing.T) {
 		t.Fatalf("stories = %+v", stories)
 	}
 	for _, s := range stories {
-		if s.WhatKind != "summary" || s.What != want[s.ID] {
+		if s.WhatKind != "summary" || s.What != want[s.ID] || s.WhatLanguage != map[int64]string{english: "en", german: "de"}[s.ID] {
 			t.Errorf("story %d: %s %q, want %q", s.ID, s.WhatKind, s.What, want[s.ID])
 		}
 	}
-	client.AssertDatabaseMissing("item_summaries", db.Values{"item_id": german, "language": "en"})
 }
 
 func TestOpeningAStoryRecordsItAndLeadsToTheArticle(t *testing.T) {

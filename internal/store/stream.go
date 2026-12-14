@@ -551,8 +551,11 @@ type StreamStory struct {
 	Saved       bool           `json:"saved"`
 	Vote        int            `json:"vote"`
 	// Language is the article's language, and so its summary's and
-	// excerpt's.
+	// excerpt's; "" when unknown.
 	Language string `json:"language"`
+	// WhatLanguage is What's language: the article's, or "en" for the
+	// summary of an article whose language is unknown.
+	WhatLanguage string `json:"whatLanguage"`
 }
 
 // What kinds: the summary, or an excerpt while there is none.
@@ -610,8 +613,12 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64) ([
 		// Only our own copy of the picture: loading the publisher's would
 		// send the reader's address to its host (ADR 0009).
 		st.Image, st.ImageSrcset = pictureURLs(imageKey, imageWidths)
+		st.WhatLanguage = st.Language
 		if summary != "" {
 			st.What, st.WhatKind = summary, WhatSummary
+			if st.WhatLanguage == "" {
+				st.WhatLanguage = "en"
+			}
 		} else {
 			st.What, st.WhatKind = ingest.Excerpt(excerpt, domain.ExcerptLength), WhatExcerpt
 		}

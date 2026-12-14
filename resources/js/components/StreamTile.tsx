@@ -140,7 +140,7 @@ export function StreamTile({
                         <a href={`/items/${story.id}/open`}>{story.title}</a>
                     </h2>
                     {v.what && story.what && (
-                        <p className="body ng-soft" lang={story.language || undefined}>
+                        <p className="body ng-soft" lang={story.whatLanguage || undefined}>
                             {story.what}
                         </p>
                     )}

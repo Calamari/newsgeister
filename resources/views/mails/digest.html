@@ -33,7 +33,7 @@ a.ng-title:hover { text-decoration: underline !important; }
 <tr><td class="ng-pad" style="padding:16px 28px 0 28px;">
 <a class="ng-title" href="{{.URL}}"{{if .Lang}} lang="{{.Lang}}"{{end}} style="{{$.S.StoryTitle}}">{{.Title}}</a>
 <p class="ng-meta" style="{{$.S.StoryMeta}}">{{.Source}} · {{.Time}}</p>
-{{if .What}}<p class="ng-body"{{if .Lang}} lang="{{.Lang}}"{{end}} style="{{$.S.What}}">{{.What}}</p>{{end}}
+{{if .What}}<p class="ng-body"{{if .WhatLang}} lang="{{.WhatLang}}"{{end}} style="{{$.S.What}}">{{.What}}</p>{{end}}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0 0 0;">
 <tr>
 {{range .Signals}}<td class="ng-col" width="33%" valign="top" style="padding:0 12px 0 0;">

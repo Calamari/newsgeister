@@ -166,7 +166,7 @@ func Compose(ctx context.Context, user *models.User, d Digest, now time.Time) (E
 			return Email{}, err
 		}
 		m.Stories = append(m.Stories, EmailStory{
-			Title: s.Title, Source: s.Source, At: s.PublishedAt.In(now.Location()), What: s.What, Language: s.Language,
+			Title: s.Title, Source: s.Source, At: s.PublishedAt.In(now.Location()), What: s.What, Language: s.Language, WhatLanguage: s.WhatLanguage,
 			Signals: s.Signals, Why: s.Why, URL: link,
 		})
 	}

@@ -15,6 +15,8 @@ export interface StreamStory {
     what: string;
     /** summary: our summary; excerpt: the article's opening while there is none. Both are in the article's language. */
     whatKind: 'summary' | 'excerpt';
+    /** The language of `what`: the article's, or "en" for the summary of an article whose language is unknown. */
+    whatLanguage: string;
     type: string;
     labels: string[];
     signals: Signals;
