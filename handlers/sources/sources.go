@@ -54,7 +54,7 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	if props["popular"], err = st.PopularSources(r, user.ID, now, 2); err != nil {
+	if props["popular"], err = st.SuggestedSources(r, user.ID, now, 2); err != nil {
 		return web.Fail(err)
 	}
 

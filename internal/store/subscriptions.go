@@ -29,6 +29,10 @@ type AvgSignals struct {
 // minReaders is the smallest reader count the catalogue shows as a number.
 const minReaders = 5
 
+// minPopularReaders is how many readers a source needs before the catalogue
+// suggests it as popular.
+const minPopularReaders = 3
+
 // SourceRow is a source as the Sources page lists it.
 type SourceRow struct {
 	ID             int64      `json:"id"`
@@ -135,11 +139,27 @@ func (s *Store) Catalogue(ctx context.Context, userID int64, search string, now 
 // PopularSources are the most read activated sources the person doesn't
 // follow yet.
 func (s *Store) PopularSources(ctx context.Context, userID int64, now time.Time, limit int) ([]SourceRow, error) {
+	return s.popularSources(ctx, userID, now, 0, limit)
+}
+
+// SuggestedSources are the popular sources the Sources page suggests: those
+// with at least minPopularReaders readers, and none until there are limit of
+// them, so the page doesn't suggest sources hardly anyone reads.
+func (s *Store) SuggestedSources(ctx context.Context, userID int64, now time.Time, limit int) ([]SourceRow, error) {
+	list, err := s.popularSources(ctx, userID, now, minPopularReaders, limit)
+	if err != nil || len(list) < limit {
+		return []SourceRow{}, err
+	}
+
+	return list, nil
+}
+
+func (s *Store) popularSources(ctx context.Context, userID int64, now time.Time, readers, limit int) ([]SourceRow, error) {
 	return s.scanSourceRows(ctx, sourceRowSelect+`
-		where s.activated_at is not null and sub.id is null and s.health <> 'paused' and $3 = $3
+		where s.activated_at is not null and sub.id is null and s.health <> 'paused' and readers.n >= $3
 		order by `+byReaders+`, lower(coalesce(s.title, s.url)), s.id
 		limit $4`,
-		userID, now.Add(-7*24*time.Hour), "", limit)
+		userID, now.Add(-7*24*time.Hour), readers, limit)
 }
 
 // SourceRowFor returns one source as the person sees it.

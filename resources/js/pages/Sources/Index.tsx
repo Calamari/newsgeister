@@ -249,47 +249,51 @@ export default function Index({ tab, q, count, storiesThisWeek, sources, popular
                     <Catalogue sources={sources} />
                 )}
             </Card>
-            <div>
-                <h2 className="title-section app-cardhead app-flush">{t.popular}</h2>
-                <p className="meta ng-muted">{t.averages}</p>
-            </div>
-            <Row>
-                {popular.map((source) => (
-                    <Card key={source.id}>
-                        <div className="app-stack app-stack--tight">
-                            <div className="app-cardtop">
-                                <CardHeading as="h3">{source.title}</CardHeading>
-                                <Chip>{kindLabel(source.kind)}</Chip>
-                            </div>
-                            <p className="meta ng-muted">
-                                {readersText(source)} · {t.perWeek(source.storiesPerWeek)}
-                            </p>
-                            <StorySignals
-                                signals={{
-                                    facts: source.signals.facts,
-                                    hype: source.signals.hype,
-                                    ai: source.signals.ai,
-                                    aiUnsure: false,
-                                }}
-                            />
-                            <Button icon="plus" onClick={() => subscribe(source)}>
-                                {t.add}
-                            </Button>
-                        </div>
-                    </Card>
-                ))}
-                <Card className="app-dashed">
-                    <div className="app-stack app-stack--tight">
-                        <CardHeading as="h3">{t.else}</CardHeading>
-                        <p className="body ng-soft">{t.elseText}</p>
-                        <div>
-                            <Button icon="plus" href="/sources/add">
-                                {t.addSource}
-                            </Button>
-                        </div>
+            {popular.length > 0 && (
+                <>
+                    <div>
+                        <h2 className="title-section app-cardhead app-flush">{t.popular}</h2>
+                        <p className="meta ng-muted">{t.averages}</p>
                     </div>
-                </Card>
-            </Row>
+                    <Row>
+                        {popular.map((source) => (
+                            <Card key={source.id}>
+                                <div className="app-stack app-stack--tight">
+                                    <div className="app-cardtop">
+                                        <CardHeading as="h3">{source.title}</CardHeading>
+                                        <Chip>{kindLabel(source.kind)}</Chip>
+                                    </div>
+                                    <p className="meta ng-muted">
+                                        {readersText(source)} · {t.perWeek(source.storiesPerWeek)}
+                                    </p>
+                                    <StorySignals
+                                        signals={{
+                                            facts: source.signals.facts,
+                                            hype: source.signals.hype,
+                                            ai: source.signals.ai,
+                                            aiUnsure: false,
+                                        }}
+                                    />
+                                    <Button icon="plus" onClick={() => subscribe(source)}>
+                                        {t.add}
+                                    </Button>
+                                </div>
+                            </Card>
+                        ))}
+                        <Card className="app-dashed">
+                            <div className="app-stack app-stack--tight">
+                                <CardHeading as="h3">{t.else}</CardHeading>
+                                <p className="body ng-soft">{t.elseText}</p>
+                                <div>
+                                    <Button icon="plus" href="/sources/add">
+                                        {t.addSource}
+                                    </Button>
+                                </div>
+                            </div>
+                        </Card>
+                    </Row>
+                </>
+            )}
         </UserShell>
     );
 }
