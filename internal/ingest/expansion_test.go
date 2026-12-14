@@ -2,8 +2,10 @@ package ingest
 
 import (
 	"net/url"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"app/internal/domain"
 	"app/internal/ingest/expand"
@@ -128,5 +130,24 @@ func TestCheckLinks(t *testing.T) {
 	kept, _ = CheckLinks(page, parent, links, true)
 	if len(kept) != 4 {
 		t.Errorf("with same-site links allowed, kept %d, want 4", len(kept))
+	}
+}
+
+func TestCheckLinksCutsWhatAScriptReturns(t *testing.T) {
+	page := mustURL(t, "https://tldr.tech/tech/2026-12-11")
+	long := strings.Repeat("ä", 5000)
+	links := []expand.Link{
+		{URL: "https://news.example/a", Title: long, Teaser: long, Section: long, Keep: true},
+		{URL: "https://news.example/" + strings.Repeat("x", 3000), Title: "Long address", Keep: true},
+		{URL: "https://ads.example/", Title: long, Teaser: long, Reason: long},
+	}
+
+	kept, dropped := CheckLinks(page, domain.Item{ID: 1}, links, false)
+	if len(kept) != 1 || len(kept[0].Title) > 500 || len(kept[0].Section) > 200 || len(kept[0].Content) > domain.ExpandedLinkMaxTeaser ||
+		!utf8.ValidString(kept[0].Title) {
+		t.Errorf("kept = %d links, title %d bytes, section %d, teaser %d", len(kept), len(kept[0].Title), len(kept[0].Section), len(kept[0].Content))
+	}
+	if len(dropped) != 2 || dropped[0].Reason != ReasonInvalid || len(dropped[1].Reason) > 100 || dropped[1].Teaser != "" {
+		t.Errorf("dropped = %d, want the long address invalid and the ad cut", len(dropped))
 	}
 }

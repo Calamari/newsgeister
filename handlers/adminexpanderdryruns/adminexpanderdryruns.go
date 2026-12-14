@@ -86,8 +86,12 @@ func Store(r *web.Request) *web.Response {
 
 	run := expanders.Try(r, version.Script, expander.AllowSameSite, page)
 	run.VersionID = version.ID
-	if err := st.MarkVersionTried(r, version.ID); err != nil {
-		return web.Fail(err)
+	// Only a run that worked and kept something lets the version be
+	// switched on.
+	if run.Error == "" && len(run.Kept) > 0 {
+		if err := st.MarkVersionTried(r, version.ID); err != nil {
+			return web.Fail(err)
+		}
 	}
 	inertia.Flash(r, "dryRun", run)
 
@@ -100,6 +104,8 @@ func pageError(r *web.Request, field string, err error) *web.Response {
 		return web.Invalid(field, "This page reserves text and data mining, so it isn’t read.")
 	case errors.Is(err, expanders.ErrPageGone):
 		return web.Invalid(field, "This page is no longer stored.")
+	case errors.Is(err, expanders.ErrNotHTML):
+		return web.Invalid(field, "This address isn’t a web page.")
 	}
 
 	return web.Invalid(field, legal.Pick(r, "The page couldn’t be read: ", "Die Seite ließ sich nicht lesen: ")+ingest.ErrorMessage(err))

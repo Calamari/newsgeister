@@ -22,6 +22,10 @@ import (
 // story.
 var ErrNoExpander = errors.New("no expander matches this digest page")
 
+// ErrDigestReserved fails an entry of a digest source whose page reserves
+// text and data mining: no script reads it, and it isn't an article.
+var ErrDigestReserved = errors.New("this digest page reserves text and data mining, so it isn't expanded")
+
 // ErrExpanderKeptNothing fails a digest item whose expander kept no link;
 // the page's layout has probably changed.
 var ErrExpanderKeptNothing = errors.New("the expander kept no link")
@@ -163,8 +167,14 @@ func CheckLinks(page *url.URL, parent domain.Item, links []expand.Link, allowSam
 	seen := map[string]bool{}
 	for _, link := range links {
 		link.URL = webURL(page, link.URL)
-		link.Title = oneLine(link.Title)
+		if len(link.URL) > maxLinkURL {
+			link.URL = ""
+		}
+		link.Title = cut(oneLine(link.Title), maxLinkTitle)
+		link.Section = cut(oneLine(link.Section), maxLinkSection)
+		link.Reason = cut(oneLine(link.Reason), maxLinkReason)
 		if !link.Keep {
+			link.Teaser = ""
 			dropped = append(dropped, link)
 			continue
 		}
@@ -194,7 +204,7 @@ func CheckLinks(page *url.URL, parent domain.Item, links []expand.Link, allowSam
 			PublishedAt:  published,
 			Content:      teaser(link.Teaser),
 			Parent:       parent.ID,
-			Section:      oneLine(link.Section),
+			Section:      link.Section,
 			Position:     len(kept) + 1,
 		})
 	}
@@ -207,13 +217,26 @@ func oneLine(s string) string {
 	return strings.Join(strings.Fields(domain.CleanLine(s)), " ")
 }
 
+// The longest texts of a link that are stored; a script could return
+// strings of any length.
+const (
+	maxLinkURL     = 2000
+	maxLinkTitle   = 500
+	maxLinkSection = 200
+	maxLinkReason  = 100
+)
+
 func teaser(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= domain.ExpandedLinkMaxTeaser {
+	return cut(strings.TrimSpace(s), domain.ExpandedLinkMaxTeaser)
+}
+
+// cut is s in at most n bytes, without a broken character at the end.
+func cut(s string, n int) string {
+	if len(s) <= n {
 		return s
 	}
 
-	return strings.ToValidUTF8(s[:domain.ExpandedLinkMaxTeaser], "")
+	return strings.ToValidUTF8(s[:n], "")
 }
 
 // sameSite reports whether link is on the digest's own site (its

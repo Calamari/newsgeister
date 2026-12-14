@@ -108,6 +108,9 @@ func Store(r *web.Request) *web.Response {
 		}
 		return jobs.EnqueueExpanderDraft(ctx, draftID)
 	})
+	if errors.Is(err, store.ErrDraftPending) {
+		return web.Invalid("instruction", "The assistant is still writing the last draft.")
+	}
 	if err != nil {
 		return web.Fail(err)
 	}

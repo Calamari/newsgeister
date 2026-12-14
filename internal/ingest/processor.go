@@ -188,7 +188,7 @@ func (p *Processor) fetch(ctx context.Context, item domain.Item) (*Response, TDM
 		}
 	}
 	tdm = tdm.Override(TDMFromHeader(res.Header))
-	if !isHTML(res.Header.Get("Content-Type")) {
+	if !IsHTML(res.Header.Get("Content-Type")) {
 		if tdm.Reserved {
 			return nil, tdm, nil
 		}
@@ -216,6 +216,13 @@ func (p *Processor) reserve(ctx context.Context, item domain.Item, tdm TDM) erro
 		if err := p.Raw.Delete(ctx, RawKey(item.ID, *item.FetchedAt)); err != nil {
 			return fmt.Errorf("delete raw HTML: %w", err)
 		}
+	}
+	// A digest issue isn't an article, and no script may read a reserved
+	// page to find the articles in it: the issue fails (ADR 0012).
+	if digest, err := p.digestEntry(ctx, item); err != nil {
+		return err
+	} else if digest {
+		return Permanent(ErrDigestReserved)
 	}
 	excerpt := Excerpt(item.FeedContent, domain.ExcerptLength)
 	if err := p.Store.MarkReserved(ctx, item.ID, excerpt, tdm.Policy, p.Now(ctx)); err != nil {
@@ -374,7 +381,9 @@ func fillMissing(item *domain.Item, extraction Extraction) {
 	}
 }
 
-func isHTML(contentType string) bool {
+// IsHTML reports whether a response of contentType is an HTML page; no
+// type counts as one.
+func IsHTML(contentType string) bool {
 	if contentType == "" {
 		return true
 	}

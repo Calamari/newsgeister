@@ -100,7 +100,7 @@ func TestScriptErrors(t *testing.T) {
 		"too many links": {
 			script: "def expand(page):\n    return [keep('https://a.example/%d' % i) for i in range(5)]",
 			limits: func(l *Limits) { l.MaxLinks = 3 },
-			want:   "returned 5 links, more than the 3 allowed",
+			want:   "returned more than the 3 links allowed",
 		},
 	}
 	for name, c := range cases {

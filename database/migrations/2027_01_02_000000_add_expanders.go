@@ -87,6 +87,7 @@ func addExpanders(ctx context.Context) error {
 			updated_at timestamp(0) without time zone not null
 		)`,
 		`create index expander_drafts_expander_index on expander_drafts (expander_id, id desc)`,
+		`create unique index expander_drafts_pending_index on expander_drafts (expander_id) where status = 'pending'`,
 		`create index expander_drafts_requested_index on expander_drafts (requested_by, created_at)`,
 		`alter table items add column parent_item_id bigint references items (id) on delete set null`,
 		`alter table items add column digest_section text`,

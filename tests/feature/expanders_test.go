@@ -261,3 +261,34 @@ func TestADigestPageThatFailsDoesNotFallBackToItsFeedEntry(t *testing.T) {
 	client.AssertDatabaseHas("items", db.Values{"url": site.URL + "/tech/1", "state": "failed", "error": "HTTP 404 Not Found"})
 	client.AssertDatabaseCount("item_contents", 0)
 }
+
+func TestADigestPageThatReservesTextAndDataMiningFailsInsteadOfBecomingAnArticle(t *testing.T) {
+	client := tests.New(t, laraveltest.Queue("database"))
+	var site *httptest.Server
+	site = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/feed.xml":
+			w.Header().Set("Content-Type", "application/rss+xml")
+			fmt.Fprintf(w, `<?xml version="1.0"?><rss version="2.0"><channel><title>Digest</title>
+<item><title>Issue</title><link>%[1]s/tech/1</link><description>Buses and spring in one issue of the digest, with many links to read.</description></item></channel></rss>`, site.URL)
+		case "/tech/1":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("tdm-reservation", "1")
+			fmt.Fprint(w, `<html><body><article><a href="/articles/one">Night buses</a></article></body></html>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(site.Close)
+	sourceID := addSource(t, client, site.URL+"/feed.xml")
+	ctx := client.Context()
+	setDigest(t, ctx, sourceID)
+	addExpander(t, ctx, store.ExpanderSettings{Name: "Digest", URLPattern: hostPattern(site), AllowSameSite: true}, expand.Example)
+
+	client.Command("fetcher:run --once").AssertSuccessful()
+	client.Command("queue:work --queue=default --stop-when-empty").AssertSuccessful()
+
+	client.AssertDatabaseHas("items", db.Values{"url": site.URL + "/tech/1", "state": "failed",
+		"error": "this digest page reserves text and data mining, so it isn't expanded"})
+	client.AssertDatabaseCount("items", 1)
+}

@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"sync"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/andybalholm/cascadia"
@@ -230,29 +229,43 @@ func clean(s string) string {
 }
 
 // re uses Go's RE2 syntax, which runs in time linear in the input, so a
-// pattern can't hang a run.
-var patterns sync.Map
+// pattern can't hang a run. Compiled patterns are kept for one run only,
+// and only so many, so a script can't fill the worker's memory with them.
+const (
+	maxPattern       = 1000
+	maxCachedPattern = 100
+)
 
-func compiled(fn, pattern string) (*regexp.Regexp, error) {
-	if re, ok := patterns.Load(pattern); ok {
-		return re.(*regexp.Regexp), nil
+func compiled(thread *starlark.Thread, fn, pattern string) (*regexp.Regexp, error) {
+	if len(pattern) > maxPattern {
+		return nil, fmt.Errorf("%s: a pattern may have at most %d characters", fn, maxPattern)
+	}
+	cache, _ := thread.Local("patterns").(map[string]*regexp.Regexp)
+	if re, ok := cache[pattern]; ok {
+		return re, nil
 	}
 	re, err := regexp.Compile(pattern)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", fn, err)
 	}
-	patterns.Store(pattern, re)
+	if cache == nil {
+		cache = map[string]*regexp.Regexp{}
+		thread.SetLocal("patterns", cache)
+	}
+	if len(cache) < maxCachedPattern {
+		cache[pattern] = re
+	}
 
 	return re, nil
 }
 
 // re.search(pattern, s) reports whether pattern matches anywhere in s.
-func reSearch(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+func reSearch(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var pattern, s string
 	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 2, &pattern, &s); err != nil {
 		return nil, err
 	}
-	re, err := compiled(b.Name(), pattern)
+	re, err := compiled(thread, b.Name(), pattern)
 	if err != nil {
 		return nil, err
 	}
@@ -262,12 +275,12 @@ func reSearch(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwar
 
 // re.find(pattern, s) is the first match (its first group, if it has one),
 // or None.
-func reFind(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+func reFind(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var pattern, s string
 	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 2, &pattern, &s); err != nil {
 		return nil, err
 	}
-	re, err := compiled(b.Name(), pattern)
+	re, err := compiled(thread, b.Name(), pattern)
 	if err != nil {
 		return nil, err
 	}
@@ -283,12 +296,12 @@ func reFind(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs
 }
 
 // re.sub(pattern, replacement, s) replaces every match; $1 names a group.
-func reSub(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+func reSub(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var pattern, replacement, s string
 	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 3, &pattern, &replacement, &s); err != nil {
 		return nil, err
 	}
-	re, err := compiled(b.Name(), pattern)
+	re, err := compiled(thread, b.Name(), pattern)
 	if err != nil {
 		return nil, err
 	}

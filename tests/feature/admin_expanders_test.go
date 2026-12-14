@@ -62,7 +62,15 @@ func TestAnAdminTriesAVersionBeforeSwitchingItOn(t *testing.T) {
 			Equals("assistant", true).Etc()
 	})
 
-	admin.PostJSON(base+"/versions", map[string]any{"script": "def expand(page):\n    return page.nothing"}).AssertOK()
+	admin.PostJSON(base+"/versions", map[string]any{"script": "def expand(page):\n    return page.nothing", "note": "Broken."}).AssertOK()
+	var broken int64
+	if err := db.From(client.Context()).QueryRowContext(client.Context(),
+		`select id from expander_versions where note = 'Broken.'`).Scan(&broken); err != nil {
+		t.Fatal(err)
+	}
+	// A dry run that fails doesn't count as tried.
+	admin.PostJSON(base+"/dry-runs", map[string]any{"version": broken, "item": digestID}).AssertRedirect(base)
+	client.AssertDatabaseHas("expander_versions", db.Values{"id": broken, "tried_at": nil})
 	admin.PostJSON(base+"/versions", map[string]any{"script": "def run(page):\n    return []"}).AssertInvalid("script")
 	script := "def expand(page):\n    return [keep(a.attr(\"href\"), title = a.text) for a in page.select(\"article a\")]\n"
 	admin.PostJSON(base+"/versions", map[string]any{"script": script, "note": "Keeps every link."}).AssertValid()

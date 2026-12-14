@@ -302,6 +302,21 @@ export default function Show(props: Props) {
     const [tab, setTab] = useState<Tab>(() => firstTab(page.url));
     const [selected, setSelected] = useState<number | null>(expander.activeVersionId ?? versions[0]?.id ?? null);
     const [tryVersion, setTryVersion] = useState<number | null>(selected);
+    const [dryRun, setDryRun] = useState<DryRun | null>(null);
+    const { flash } = page;
+
+    // Flash data comes once, with the response to a save or a dry run; it
+    // is read here, where the tabs' switching can't read it twice.
+    useEffect(() => {
+        if (typeof flash.version === 'number') {
+            setSelected(flash.version);
+        }
+    }, [flash.version]);
+    useEffect(() => {
+        if (flash.dryRun) {
+            setDryRun(flash.dryRun as DryRun);
+        }
+    }, [flash.dryRun]);
 
     const openVersion = (id: number, where: Tab) => {
         if (where === 'try') {
@@ -346,7 +361,7 @@ export default function Show(props: Props) {
             />
 
             {tab === 'script' && <ScriptTab {...props} selected={selected} onSelect={setSelected} />}
-            {tab === 'try' && <TryTab {...props} version={tryVersion} onVersion={setTryVersion} />}
+            {tab === 'try' && <TryTab {...props} version={tryVersion} onVersion={setTryVersion} result={dryRun} />}
             {tab === 'runs' && <RunsTab {...props} />}
             {tab === 'assistant' && <AssistantTab {...props} onOpen={openVersion} />}
         </AdminShell>
@@ -367,19 +382,11 @@ function ScriptTab({
 }: Props & { selected: number | null; onSelect: (id: number) => void }) {
     const t = useTexts(texts);
     const { fromNow, number } = useFormat();
-    const { flash } = usePage();
     const { errors } = usePage<{ errors: Record<string, string> }>().props;
     const settings = useForm(settingsOf(expander));
     const version = versions.find((v) => v.id === selected);
     const script = useForm({ script: version?.script ?? example, note: '' });
     const edited = script.data.script !== (version?.script ?? example);
-
-    useEffect(() => {
-        // The id of the version just saved.
-        if (typeof flash.version === 'number') {
-            onSelect(flash.version);
-        }
-    }, [flash.version, onSelect]);
 
     useEffect(() => {
         script.setData({ script: version?.script ?? example, note: '' });
@@ -517,18 +524,11 @@ function TryTab({
     now,
     version,
     onVersion,
-}: Props & { version: number | null; onVersion: (id: number) => void }) {
+    result,
+}: Props & { version: number | null; onVersion: (id: number) => void; result: DryRun | null }) {
     const t = useTexts(texts);
     const { fromNow, number } = useFormat();
-    const { flash } = usePage();
-    const [result, setResult] = useState<DryRun | null>(null);
     const form = useForm({ version: version ?? 0, item: pages[0]?.itemId ?? 0, url: '' });
-
-    useEffect(() => {
-        if (flash.dryRun) {
-            setResult(flash.dryRun as DryRun);
-        }
-    }, [flash.dryRun]);
 
     useEffect(() => {
         if (version) {

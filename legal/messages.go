@@ -102,6 +102,7 @@ var german = map[string]string{
 	"Enter the page's full address, starting with https://.":             "Gib die vollständige Adresse der Seite ein, beginnend mit https://.",
 	"Pick a stored page or enter an address.":                            "Wähl eine gespeicherte Seite oder gib eine Adresse ein.",
 	"This page reserves text and data mining, so it isn’t read.":         "Diese Seite behält sich Text- und Data-Mining vor, darum wird sie nicht gelesen.",
+	"This address isn’t a web page.":                                     "Diese Adresse ist keine Webseite.",
 	"This page is no longer stored.":                                     "Diese Seite ist nicht mehr gespeichert.",
 	"Switch a version on first.":                                         "Schalte zuerst eine Version ein.",
 	"The assistant’s model is not configured.":                           "Das Modell des Assistenten ist nicht eingerichtet.",

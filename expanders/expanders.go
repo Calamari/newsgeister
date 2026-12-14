@@ -31,7 +31,8 @@ func Pages(ctx context.Context, e store.ExpanderSummary, failedOnly bool, limit 
 		return nil, err
 	}
 	since := date.Now(ctx).Add(-services.From(ctx).RawHTML.Retention)
-	candidates, err := services.From(ctx).Store.DigestPages(ctx, e.SourceIDs, since, failedOnly, 500)
+	// The pattern is matched here, so read more than limit candidates.
+	candidates, err := services.From(ctx).Store.DigestPages(ctx, e.SourceIDs, since, failedOnly, min(max(limit*10, 500), 5000))
 	if err != nil {
 		return nil, err
 	}
@@ -107,6 +108,9 @@ var ErrPageGone = errors.New("this page is no longer stored")
 // it isn't stored, and no model may read it.
 var ErrReserved = errors.New("this page reserves text and data mining")
 
+// ErrNotHTML is an address that doesn't answer with a web page.
+var ErrNotHTML = errors.New("this address isn't a web page")
+
 // Load reads a stored digest page for a script of the given input.
 func Load(ctx context.Context, page store.StoredPage, input string) (Page, error) {
 	if page.TDMReserved {
@@ -128,6 +132,11 @@ func Load(ctx context.Context, page store.StoredPage, input string) (Page, error
 	body, err := services.From(ctx).Processor.Raw.Get(ctx, ingest.RawKey(page.ItemID, *page.FetchedAt))
 	if err != nil {
 		return Page{}, fmt.Errorf("%w: %w", ErrPageGone, err)
+	}
+	// Stored before reservations were looked for: the page's own still
+	// counts.
+	if ingest.TDMFromHTML(body, page.ContentType).Reserved {
+		return Page{}, ErrReserved
 	}
 	loaded.Input = expand.Page{URL: address, HTML: body, ContentType: page.ContentType}
 
@@ -152,7 +161,19 @@ func Fetch(ctx context.Context, rawURL string) (Page, error) {
 	if err != nil {
 		return Page{}, err
 	}
+	if requested, err := url.Parse(rawURL); err == nil && (res.URL.Scheme != requested.Scheme || res.URL.Host != requested.Host) {
+		// Redirected to another site: its file applies.
+		if tdm, err = client.TDMFile(ctx, res.URL.String(), 10*time.Second); err != nil && !ingest.IsPermanent(err) {
+			return Page{}, err
+		}
+		if tdm.Reserved {
+			return Page{}, ErrReserved
+		}
+	}
 	contentType := res.Header.Get("Content-Type")
+	if !ingest.IsHTML(contentType) {
+		return Page{}, ErrNotHTML
+	}
 	if ingest.TDMFromHeader(res.Header).Override(ingest.TDMFromHTML(res.Body, contentType)).Reserved {
 		return Page{}, ErrReserved
 	}

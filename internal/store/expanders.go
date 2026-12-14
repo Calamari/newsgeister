@@ -692,12 +692,20 @@ func (s *Store) CreateExpanderDraft(ctx context.Context, d NewExpanderDraft) (in
 	err := s.db(ctx).QueryRowContext(ctx, `
 		insert into expander_drafts (expander_id, kind, instruction, item_ids, base_version_id, requested_by, created_at, updated_at)
 		values ($1, $2, $3, $4, $5, $6, $7, $7)
+		on conflict (expander_id) where status = 'pending' do nothing
 		returning id`,
 		d.ExpanderID, d.Kind, d.Instruction, int64s(d.ItemIDs), d.BaseVersionID, d.By, now,
 	).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrDraftPending
+	}
 
 	return id, err
 }
+
+// ErrDraftPending is a draft asked for while the assistant still writes
+// the expander's last one.
+var ErrDraftPending = errors.New("the assistant is still writing the last draft")
 
 const draftColumns = `d.id, d.expander_id, d.kind, d.instruction, to_jsonb(d.item_ids), d.base_version_id, d.status,
 	d.version_id, d.rounds, coalesce(d.error, ''), coalesce(u.handle, ''), d.created_at, d.updated_at`

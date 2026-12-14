@@ -13,7 +13,7 @@ Some feeds are newsletters: each entry is an issue that links to many articles (
 3. Its first version is the worked TLDR example. On the expander's page:
    - **Script**: edit it and **Save as new version**.
    - **Try it**: run a version on a stored issue, or fetch an address now. It shows what the pipeline keeps and drops, which links are stored already, and what the script printed. Nothing is written.
-   - Back on **Script**, **Switch this version on**. Only a version that ran without error in a dry run can be switched on.
+   - Back on **Script**, **Switch this version on**. Only a version that ran without error and kept links in a dry run can be switched on.
 4. The next issues are expanded. **Runs** lists each run with what it kept and dropped. **Run failed pages again** queues the held-back issues of the last 30 days once a version is switched on.
 
 ## Writing a script
@@ -58,6 +58,8 @@ Each kept link is an item of the newsletter's source with the issue's publicatio
 
 - **An issue failed with "no expander matches this digest page"**: the pattern doesn't match its address. Compare it with the address under Runs or on the source page.
 - **The expander is `failing`**: three runs in a row failed or kept nothing. The layout probably changed. Ask the assistant ("The layout changed"), try the draft, switch it on, then **Run failed pages again**.
+- **An issue failed with "reserves text and data mining"**: the newsletter reserves TDM for the page, so no script may read it. Nothing to fix on our side.
+- **Build no huge values in a script**: steps and time are limited, memory isn't, and `'a' * 1000000000` takes one step.
 - **A script is too slow**: each run may take `EXPANDER_MAX_STEPS` steps and `EXPANDER_TIMEOUT`. Select narrower elements instead of walking the whole page.
 
 ## Settings

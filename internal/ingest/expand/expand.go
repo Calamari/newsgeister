@@ -29,8 +29,9 @@ import (
 
 // Limits bound one run of a script.
 type Limits struct {
-	// MaxSteps is the most Starlark computation steps a run may take; it
-	// also bounds what a run can allocate.
+	// MaxSteps is the most Starlark computation steps a run may take. It
+	// doesn't bound memory: one step can build a huge string or list
+	// (ADR 0012, "Consequences").
 	MaxSteps uint64
 	Timeout  time.Duration
 	// MaxLinks is the most links a script may return.
@@ -89,7 +90,10 @@ var fileOptions = &syntax.FileOptions{Set: true, While: true, TopLevelControl: t
 // Check compiles script and runs its top level, and reports whether it
 // defines expand(page). Mistakes that depend on a page show in a dry run.
 func Check(script string) error {
-	thread := newThread(DefaultLimits(), nil)
+	limits := DefaultLimits()
+	thread := newThread(limits, nil)
+	stop := time.AfterFunc(limits.Timeout, func() { thread.Cancel("took longer than " + limits.Timeout.String()) })
+	defer stop.Stop()
 	_, err := compile(thread, script)
 
 	return err
@@ -115,18 +119,12 @@ func Run(ctx context.Context, script string, page Page, limits Limits) (Result, 
 	defer stop()
 
 	started := time.Now()
-	result, err := run(thread, script, doc, page.URL)
+	result, err := run(thread, script, doc, page.URL, limits.MaxLinks)
 	result.Steps = thread.ExecutionSteps()
 	result.Duration = time.Since(started)
 	result.Output = output
-	if err != nil {
-		return result, err
-	}
-	if len(result.Links) > limits.MaxLinks {
-		return result, scriptError("returned %d links, more than the %d allowed", len(result.Links), limits.MaxLinks)
-	}
 
-	return result, nil
+	return result, err
 }
 
 func newThread(limits Limits, print func(msg string)) *starlark.Thread {
@@ -161,7 +159,7 @@ func compile(thread *starlark.Thread, script string) (starlark.Callable, error) 
 	return fn, nil
 }
 
-func run(thread *starlark.Thread, script string, doc *goquery.Document, base *url.URL) (Result, error) {
+func run(thread *starlark.Thread, script string, doc *goquery.Document, base *url.URL, maxLinks int) (Result, error) {
 	fn, err := compile(thread, script)
 	if err != nil {
 		return Result{}, err
@@ -171,10 +169,10 @@ func run(thread *starlark.Thread, script string, doc *goquery.Document, base *ur
 		return Result{}, starlarkError(err)
 	}
 
-	return links(value)
+	return links(value, maxLinks)
 }
 
-func links(value starlark.Value) (Result, error) {
+func links(value starlark.Value, maxLinks int) (Result, error) {
 	iterable, ok := value.(starlark.Iterable)
 	if !ok || value == starlark.None {
 		return Result{}, scriptError("expand(page) must return a list of keep(...) and drop(...) results, not %s", value.Type())
@@ -187,6 +185,9 @@ func links(value starlark.Value) (Result, error) {
 		link, ok := item.(*linkValue)
 		if !ok {
 			return Result{}, scriptError("expand(page) returned a %s; use keep(...) or drop(...) for each link", item.Type())
+		}
+		if len(result.Links) == maxLinks {
+			return Result{}, scriptError("returned more than the %d links allowed", maxLinks)
 		}
 		result.Links = append(result.Links, link.Link)
 	}
