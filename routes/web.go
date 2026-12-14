@@ -108,10 +108,13 @@ func Web(route *routing.Router, cfg *config.Config) {
 		Middleware(middleware.ThrottlePerMinute(60).WithBucket("handles")).Name("handles.show")
 	// Signed in or not: a signed-in person may come back from their provider
 	// to confirm an email change, and the "check your email" page and its
-	// email change link work before anyone is signed in.
+	// email change link work before anyone is signed in, as does the
+	// verification link a new person opens.
 	route.Get("/auth/{provider}/callback", sociallogin.Callback).
 		Middleware(middleware.ThrottlePerMinute(20).WithBucket("social-callback")).Name("social.callback")
 	route.Get("/email/verify", emailverifications.Show).Name("verification.notice")
+	route.Get("/email/verify/{id}/{hash}", verifiedemails.Show).
+		Middleware(middleware.ThrottlePerMinute(6).WithBucket("verification-verify")).Name("verification.verify")
 	route.Post("/email/verification-notification", emailverifications.Store).
 		Middleware(middleware.ThrottlePerMinute(6).WithLimits(limits.VerificationLinksPerDay).WithBucket("verification-resend")).Name("verification.send")
 	route.Get("/settings/email/{user}/{hash}", emailchanges.Show).
@@ -207,8 +210,6 @@ func Web(route *routing.Router, cfg *config.Config) {
 			Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(10).WithBucket("deletions"))
 		route.Post("/settings/deletion/{user}/confirmation", deletions.Destroy).Name("deletions.destroy").
 			Middleware(middleware.ValidateSignature{}, middleware.ThrottlePerMinute(5).WithBucket("deletions"))
-		route.Get("/email/verify/{id}/{hash}", verifiedemails.Show).
-			Middleware(middleware.ThrottlePerMinute(6).WithBucket("verification-verify")).Name("verification.verify")
 
 		route.Middleware(auth.RequireVerifiedEmail{}).Group(func(route *routing.Router) {
 			route.Get("/stream", stream.Index).Name("home")

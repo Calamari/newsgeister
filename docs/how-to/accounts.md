@@ -12,7 +12,7 @@ make worker    # sends account mail (mail queue), so it must run
 
 1. Open http://127.0.0.1:8000/register, pick a handle, an email and a password, and tick "I accept the terms" (`docs/how-to/legal.md`).
 2. The next page says to check your email; you are not signed in yet. Account mail goes through the queue, so the **worker** sends it, to Mailpit with the `.env.example` settings: open the email at http://127.0.0.1:8125 and its verification link (`/email/verify/…`). With `MAIL_MAILER=log` the link is in the worker's output instead.
-3. Sign in; the link then verifies the address and you land on Sources. Subscribe to a few sources; the stream fills from their recent stories.
+3. Opened in the browser you signed up in, the link verifies the address without signing you in, and the sign-in page says the email is confirmed. Opened anywhere else (say, the phone's mail app), it asks you to sign in first and then verifies, so that nobody's click verifies an account someone else signed up with their address. Sign in and add a few sources; the stream fills from their recent stories.
 
 Sign-up never says whether an address already has an account: it answers the same, and the owner of that address gets a note (at most once an hour) instead of a link. That's why sign-up doesn't sign anyone in.
 
