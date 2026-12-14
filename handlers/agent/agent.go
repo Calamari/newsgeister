@@ -81,9 +81,7 @@ func Index(r *web.Request) *web.Response {
 
 	quickAnswers := []agent.QuickAnswer{}
 	if story != nil {
-		for _, q := range agent.QuickAnswers {
-			quickAnswers = append(quickAnswers, agent.QuickAnswer{Key: q.Key, Label: legal.Translate(r, q.Label)})
-		}
+		quickAnswers = agent.QuickAnswers(r)
 		// The quick answers' proposals are simulated over stories read
 		// while the person chooses one.
 		stream.WarmSimulator(r, user, story.Labels)

@@ -155,7 +155,7 @@ func (t tools) Propose(ctx context.Context, proposed llm.Proposed) (llm.Proposal
 		if t.story == nil {
 			return llm.Proposal{}, rules.Problems{"There is no story to dislike in this conversation."}
 		}
-		return JustThisOne(*t.story), nil
+		return JustThisOne(lang(ctx), *t.story), nil
 	case llm.KindRule:
 	default:
 		return llm.Proposal{}, rules.Problems{fmt.Sprintf("The kind %q isn't rule or just_this_one.", proposed.Kind)}

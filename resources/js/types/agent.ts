@@ -48,9 +48,11 @@ export interface RuleRow {
     /**
      * What the rule's labels wait for, or empty: "label “Coin hype” turned
      * off: matches nothing until it is back on", "waits for labelling",
-     * "checking the last 7 days: 120 of 900 stories".
+     * "checking the last 7 days: 120 of 900 stories", in the page's language.
      */
     status: string;
+    /** Whether the status is a label turned off: then no count comes. */
+    labelOff: boolean;
 }
 
 /**

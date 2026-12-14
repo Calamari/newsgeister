@@ -1,0 +1,135 @@
+# German. The verb goes last: "Artikel mit KI über 80 aus jeder Quelle
+# ausblenden." Sources follow "aus" or "von", so they are in the dative.
+
+quote = "„{{.Text}}“"
+
+[list]
+comma = ", "
+and = "{{.Head}} und {{.Last}}"
+
+[signal]
+facts = "Fakten"
+hype = "Hype"
+ai = "KI"
+
+[rule]
+sentence = "{{.Stories}} aus {{.Scope}} {{.Action}}."
+everyStory = "jeden Artikel"
+stories = "Artikel {{.Condition}}"
+and = " und "
+or = " oder "
+either = "entweder {{.Conditions}}"
+with = "mit {{.Comparisons}}"
+labelled = "mit dem Label {{.Label}}"
+ofType = "vom Typ {{.Type}}"
+fromSource = "von {{.Source}}"
+inLanguage = "auf {{.Language}}"
+about = "über {{.Topic}}"
+anyKind = "jeder Art"
+not = "nicht {{.Condition}}"
+except = "außer solchen {{.Condition}}"
+between = "{{.Signal}} von {{.Low}} bis {{.High}}"
+above = "{{.Signal}} über {{.Value}}"
+atLeast = "{{.Signal}} von {{.Value}} oder mehr"
+below = "{{.Signal}} unter {{.Value}}"
+atMost = "{{.Signal}} von {{.Value}} oder weniger"
+outside = "{{.Signal}} unter {{.Low}} oder über {{.High}}"
+noValue = "ohne {{.Signal}}-Wert"
+anySource = "jeder Quelle"
+unfollowedSource = "einer früheren Quelle"
+missingValue = "Artikel ohne {{.Signals}}-Wert passen nicht."
+aiNote = "KI zählt nur, wo ein Sprachmodell den Wert mit genug Sicherheit vergeben hat."
+
+[rule.action]
+hide = "ausblenden"
+downrank = "herabstufen"
+downrankStrongly = "stark herabstufen"
+downrankSlightly = "leicht herabstufen"
+boost = "hochstufen"
+boostStrongly = "stark hochstufen"
+boostSlightly = "leicht hochstufen"
+always_show = "immer zeigen"
+
+[agent]
+stories.one = "1 Artikel"
+stories.other = "{{.Count}} Artikel"
+flagThanks = "Danke. Der Artikel geht in die Bewertungsprüfung, wo sich jemand aus dem Admin-Team seine Werte noch einmal ansieht. Wenn du magst, schreib, was falsch wirkt, und schick es ab: Es geht mit der Markierung mit."
+flagNoted = "Deine Notiz geht mit der Markierung mit. Danke."
+hypeNone = "Dieser Artikel hat noch keinen Hype-Wert, deshalb kann ihn keine Hype-Regel erfassen. Du kannst ihn stattdessen mit „Gefällt mir nicht“ markieren."
+hypeIs = "Dieser Artikel hat Hype {{.Hype}}. Diese Regeln würden ihn und ähnliche Artikel erfassen."
+aiUnsure = "Kein Sprachmodell hat sicher genug bewertet, wie wahrscheinlich dieser Artikel maschinell geschrieben wurde, deshalb erfasst ihn eine KI-Regel noch nicht. {{.Note}}"
+aiLow = "Ein Sprachmodell hat die KI-Wahrscheinlichkeit dieses Artikels mit {{.AI}} bewertet, das ist niedrig: Diese Regeln erfassen Artikel über {{.Threshold}}, also nicht diesen. {{.Note}}"
+aiIs = "Ein Sprachmodell hat die KI-Wahrscheinlichkeit dieses Artikels mit {{.AI}} bewertet. {{.Note}}"
+topicNone = "Dieser Artikel hat keine Labels vom Sprachmodell, deshalb lässt sich sein Thema in keiner Regel nennen. Du kannst ihn stattdessen mit „Gefällt mir nicht“ markieren."
+topicRules = "Diese Regeln stufen Artikel zu den Themen dieses Artikels herab, aus jeder Quelle."
+notFollowing = "Du folgst {{.Source}} nicht, also gibt es daran nichts zu ändern."
+sourceIntro = "Das kannst du wegen {{.Source}} tun."
+sourceLine = "{{.Source}} hat letzte Woche {{.Stories}} geschickt. Du hast {{.Read}} gelesen."
+notInSources = "Er stammt aus keiner deiner aktuellen Quellen, deshalb zeigt ihn der Stream nicht."
+ruleHides = "Deine Regel {{.Rule}} blendet ihn gerade aus."
+filtersHide = "Deine Filter blenden ihn gerade aus."
+
+[agent.quick]
+hype = "Zu viel Hype"
+machine = "Wirkt maschinell geschrieben"
+topic = "Nicht mein Thema"
+score = "Die Bewertung wirkt falsch"
+source = "Schlechte Quelle"
+
+[agent.name]
+hideHypeFrom = "Hype über {{.Value}} von {{.Source}} ausblenden"
+turnDownHype = "Hype über {{.Value}} herabstufen"
+hideAI = "KI über {{.Value}} ausblenden"
+turnDownAIFrom = "KI über {{.Value}} von {{.Source}} herabstufen"
+turnDownLabel = "{{.Label}} herabstufen"
+turnDownSource = "{{.Source}} herabstufen"
+
+[agent.proposal]
+justThisOne = "Nur dieser"
+justThisOneText = "Diesen Artikel mit „Gefällt mir nicht“ markieren, ohne Regel. Was dir gefällt und was nicht, bringt dem Stream bei, was du magst."
+noRule = "Ändert keine Regel."
+strongOnly = "Nur starke Treffer von {{.Source}}"
+strongOnlyText = "Nur die Artikel von {{.Source}} zeigen, die nah an dem sind, was du magst."
+unsubscribe = "{{.Source}} abbestellen"
+unsubscribeText = "{{.Source}} aus deinen Quellen entfernen. Auf der Seite Quellen kannst du sie wieder abonnieren."
+unsubscribeConfirm = "{{.Source}} abbestellen?"
+
+[agent.effect]
+hide = "Hätte {{.Count}} der {{.Stories}} ausgeblendet, die dein Stream in den letzten 7 Tagen gezeigt hat."
+always_show = "Hätte {{.Count}} weitere neben den {{.Stories}} gezeigt, die dein Stream in den letzten 7 Tagen gezeigt hat."
+downrank = "Hätte {{.Count}} der {{.Stories}} herabgestuft, die dein Stream in den letzten 7 Tagen gezeigt hat."
+boost = "Hätte {{.Count}} der {{.Stories}} hochgestuft, die dein Stream in den letzten 7 Tagen gezeigt hat."
+newLabels.one = "{{.Labels}} ist neu: Die Artikel der letzten 7 Tage werden darauf geprüft, sobald du die Regel übernimmst."
+newLabels.other = "{{.Labels}} sind neu: Die Artikel der letzten 7 Tage werden darauf geprüft, sobald du die Regel übernimmst."
+labelOff = "Label {{.Label}} abgeschaltet: trifft nichts, bis es wieder an ist"
+noLabeller = "wartet auf Labels: Ohne Sprachmodell zum Labeln hat noch kein Artikel Labels"
+checking = "prüft die letzten 7 Tage: {{.Done}} von {{.Stories}}"
+
+[agent.count]
+hide = "würde {{.Stories}} {{.When}} ausblenden"
+always_show = "würde {{.Stories}} {{.When}} zeigen, die deine Einstellungen ausblenden"
+downrank = "würde {{.Stories}} {{.When}} herabstufen"
+boost = "würde {{.Stories}} {{.When}} hochstufen"
+since = "seitdem"
+lastWeek = "in den letzten 7 Tagen"
+
+[why]
+taste = "Ähnlich wie Artikel, die dir gefallen haben."
+often = "Du liest oft {{.Source}}."
+always = "Deine Regel {{.Rule}} zeigt diese immer."
+raised = "Deine Regel {{.Rule}} hat das höher eingestuft."
+new = "Neu von {{.Source}}."
+from = "Von deiner Quelle {{.Source}}."
+lowered = "Deine Regel {{.Rule}} hat das niedriger eingestuft."
+hype = "Viel Hype, daher weiter unten."
+unlike = "Anders als Artikel, die dir gefallen haben, daher weiter unten."
+disliked = "Dir haben Artikel dieser Quelle nicht gefallen, daher weiter unten."
+topics.one = "Dein Thema {{.Topics}}."
+topics.other = "Deine Themen {{.Topics}}."
+
+[agent.notice]
+noAgent = "Geschriebene Nachrichten brauchen den Agenten mit Sprachmodell, der hier nicht eingerichtet ist. Die schnellen Antworten gehen ohne ihn."
+failed = "Der Agent konnte gerade nicht antworten. Versuch es gleich noch einmal oder nimm die schnellen Antworten."
+refused = "Dabei kann der Agent nicht helfen. Die schnellen Antworten gehen weiterhin."
+tooLong = "Die Antwort des Agenten wurde zu lang und abgeschnitten. Frag nach weniger auf einmal oder nimm die schnellen Antworten."
+unavailable = "Der Assistent ist gerade nicht erreichbar. Die schnellen Antworten gehen weiterhin."

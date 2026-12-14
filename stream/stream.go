@@ -20,6 +20,7 @@ import (
 	"app/internal/rules"
 	"app/internal/store"
 	"app/jobs"
+	"app/legal"
 	"app/models"
 	"app/services"
 )
@@ -133,8 +134,8 @@ func generationKey(userID int64) string {
 	return fmt.Sprintf("stream.generation:%d", userID)
 }
 
-// cacheKey carries the person's generation and the global label
-// generation (jobs.LabelsChanged).
+// cacheKey carries the person's generation, the global label generation
+// (jobs.LabelsChanged) and the language the entries' Why is written in.
 func cacheKey(ctx context.Context, userID int64, visit time.Time) (string, error) {
 	generation, _, err := cache.Get[int64](ctx, generationKey(userID))
 	if err != nil {
@@ -142,7 +143,7 @@ func cacheKey(ctx context.Context, userID int64, visit time.Time) (string, error
 	}
 	labels, err := jobs.LabelsGeneration(ctx)
 
-	return fmt.Sprintf("stream:%d:%d:%d:%d", userID, visit.UnixMicro(), generation, labels), err
+	return fmt.Sprintf("stream:%d:%d:%d:%d:%s", userID, visit.UnixMicro(), generation, labels, legal.Lang(ctx)), err
 }
 
 // Forget drops the person's cached rankings on all their devices, so that
@@ -192,7 +193,7 @@ func Rank(ctx context.Context, user *models.User, visit time.Time, shown []int64
 	ordered, unread := Order(stories, read, MaxStories)
 	ranking := Ranking{Total: len(stories), Unread: unread, Entries: []Entry{}}
 	for _, s := range ordered {
-		ranking.Entries = append(ranking.Entries, Entry{ID: s.ItemID, Cluster: s.ClusterID, Why: rank.Why(s, w), Read: read[s.ClusterID]})
+		ranking.Entries = append(ranking.Entries, Entry{ID: s.ItemID, Cluster: s.ClusterID, Why: rank.WhyIn(s, w, legal.Lang(ctx)), Read: read[s.ClusterID]})
 	}
 
 	return ranking, nil

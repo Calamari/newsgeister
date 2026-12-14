@@ -1,47 +1,58 @@
 package rules
 
 import (
-	"fmt"
 	"strings"
+
+	"app/internal/text"
 )
 
 // AINote follows the explanation of every rule that compares the AI
 // signal: such a rule only acts on values the hard filter trusts too.
 const AINote = "AI counts only where a language model gave it with enough confidence."
 
-// Explain says in plain words what a rule does, such as "Hide stories with
-// AI above 80 and facts below 40, from any source." It is generated from the
-// rule alone, never by a model, and shows on proposals, in Your rules and
-// in "Why?". sources names the person's sources by id.
+// Explain is ExplainIn in English, for the agent's language model.
 func Explain(r Rule, sources map[int64]string) string {
-	var b strings.Builder
-	b.WriteString(sentenceCase(factorWord(r.Action) + actionWord(r.Action.Type)))
-	b.WriteString(" ")
-	b.WriteString(storiesPhrase(r.When, sources))
-	b.WriteString(", from ")
-	b.WriteString(scopePhrase(r.Scope, sources))
-	b.WriteString(".")
-	if signals := negatedSignals(r.When); len(signals) > 0 {
-		fmt.Fprintf(&b, " Stories without a %s value don't match.", strings.Join(signals, " or "))
+	return ExplainIn(r, sources, text.In(text.Source))
+}
+
+// ExplainIn says in plain words what a rule does, such as "Hide stories
+// with AI above 80 and facts below 40, from any source." It is generated
+// from the rule alone, never by a model, and shows on proposals, in Your
+// rules and in "Why?". sources names the person's sources by id.
+func ExplainIn(r Rule, sources map[int64]string, t text.Lang) string {
+	e := explainer{t: t, sources: sources}
+	action := e.action(r.Action)
+	sentence := t.T("rule.sentence", map[string]any{
+		"Action":  action,
+		"Stories": e.stories(r.When),
+		"Scope":   e.scope(r.Scope),
+	})
+	parts := []string{text.SentenceCase(sentence)}
+	if signals := e.negatedSignals(r.When); len(signals) > 0 {
+		parts = append(parts, t.T("rule.missingValue", map[string]any{"Signals": strings.Join(signals, t.T("rule.or", nil))}))
 	}
 	if r.UsesAI() {
-		b.WriteString(" ")
-		b.WriteString(AINote)
+		parts = append(parts, t.T("rule.aiNote", nil))
 	}
 
-	return b.String()
+	return strings.Join(parts, " ")
+}
+
+type explainer struct {
+	t       text.Lang
+	sources map[int64]string
 }
 
 // negatedSignals are the signals a rule compares under "not". A missing
 // value never matches, also there, which "not" alone would hide.
-func negatedSignals(c Condition) []string {
+func (e explainer) negatedSignals(c Condition) []string {
 	var names []string
 	seen := map[string]bool{}
 	var visit func(c Condition, negated bool)
 	visit = func(c Condition, negated bool) {
 		if c.Signal != "" && negated && !seen[c.Signal] {
 			seen[c.Signal] = true
-			names = append(names, signalName(c.Signal))
+			names = append(names, e.signal(c.Signal))
 		}
 		for _, k := range c.All {
 			visit(k, negated)
@@ -58,38 +69,29 @@ func negatedSignals(c Condition) []string {
 	return names
 }
 
-func actionWord(action string) string {
-	switch action {
-	case Hide:
-		return "hide"
-	case Downrank:
-		return "turn down"
-	case Boost:
-		return "turn up"
-	case AlwaysShow:
-		return "always show"
-	}
-
-	return action
-}
-
-func factorWord(a Action) string {
+// action is the action with its strength: "strongly turn down".
+func (e explainer) action(a Action) string {
+	id := "rule.action." + a.Type
 	switch {
 	case a.Type == Downrank && a.Factor <= 0.35, a.Type == Boost && a.Factor >= 2:
-		return "strongly "
+		id += "Strongly"
 	case a.Type == Downrank && a.Factor >= 0.75, a.Type == Boost && a.Factor <= 1.3:
-		return "slightly "
+		id += "Slightly"
+	}
+	switch a.Type {
+	case Hide, Downrank, Boost, AlwaysShow:
+		return e.t.T(id, nil)
 	}
 
-	return ""
+	return a.Type
 }
 
-func storiesPhrase(c Condition, sources map[int64]string) string {
+func (e explainer) stories(c Condition) string {
 	if isEmpty(c) {
-		return "every story"
+		return e.t.T("rule.everyStory", nil)
 	}
 
-	return "stories " + phrase(c, sources)
+	return e.t.T("rule.stories", map[string]any{"Condition": e.phrase(c)})
 }
 
 func isEmpty(c Condition) bool {
@@ -99,130 +101,150 @@ func isEmpty(c Condition) bool {
 
 // phrase describes a condition as what follows "stories": "with AI above
 // 80", "labelled Funding announcement".
-func phrase(c Condition, sources map[int64]string) string {
+func (e explainer) phrase(c Condition) string {
+	t := e.t
 	switch {
 	case c.All != nil:
-		return joinPhrases(c.All, " and ", sources)
+		return e.join(c.All, t.T("rule.and", nil))
 	case c.Any != nil:
 		if len(c.Any) == 1 {
-			return phrase(c.Any[0], sources)
+			return e.phrase(c.Any[0])
 		}
-		return "either " + joinPhrases(c.Any, " or ", sources)
+		return t.T("rule.either", map[string]any{"Conditions": e.join(c.Any, t.T("rule.or", nil))})
 	case c.Not != nil:
-		return negated(*c.Not, sources)
+		return e.negated(*c.Not)
 	case c.Signal != "":
-		return "with " + comparison(c)
+		return t.T("rule.with", map[string]any{"Comparisons": e.comparison(c)})
 	case c.Label != "":
-		return "labelled " + quoted(LabelName(c.Label))
+		return t.T("rule.labelled", map[string]any{"Label": t.Quote(LabelName(c.Label))})
 	case c.Type != "":
-		return "of the type " + quoted(LabelName(c.Type))
+		return t.T("rule.ofType", map[string]any{"Type": t.Quote(LabelName(c.Type))})
 	case c.Source != 0:
-		return "from " + sourceName(c.Source, sources)
+		return t.T("rule.fromSource", map[string]any{"Source": e.source(c.Source)})
 	case c.Language != "":
-		return "in " + languageName(c.Language)
+		return t.T("rule.inLanguage", map[string]any{"Language": t.LanguageName(c.Language)})
 	case c.Topic != "":
-		return "about " + quoted(strings.TrimSpace(c.Topic))
+		return t.T("rule.about", map[string]any{"Topic": t.Quote(strings.TrimSpace(c.Topic))})
 	}
 
-	return "of any kind"
+	return t.T("rule.anyKind", nil)
 }
 
-// joinPhrases joins conditions, merging neighbouring signal comparisons
-// under one "with": "with AI above 80 and facts below 40".
-func joinPhrases(cs []Condition, sep string, sources map[int64]string) string {
-	parts := make([]string, 0, len(cs))
-	for i, c := range cs {
-		p := phrase(c, sources)
-		if c.Signal != "" && i > 0 && cs[i-1].Signal != "" {
-			p = strings.TrimPrefix(p, "with ")
+// join joins conditions, merging neighbouring signal comparisons under
+// one "with": "with AI above 80 and facts below 40".
+func (e explainer) join(cs []Condition, sep string) string {
+	var parts, comparisons []string
+	flush := func() {
+		if len(comparisons) > 0 {
+			parts = append(parts, e.t.T("rule.with", map[string]any{"Comparisons": strings.Join(comparisons, sep)}))
+			comparisons = nil
 		}
-		parts = append(parts, p)
 	}
+	for _, c := range cs {
+		if isComparison(c) {
+			comparisons = append(comparisons, e.comparison(c))
+			continue
+		}
+		flush()
+		parts = append(parts, e.phrase(c))
+	}
+	flush()
 
 	return strings.Join(parts, sep)
 }
 
-func negated(c Condition, sources map[int64]string) string {
+// isComparison reports whether c is a plain signal comparison, which
+// "with" can take together with its neighbours.
+func isComparison(c Condition) bool {
+	return c.Signal != "" && c.All == nil && c.Any == nil && c.Not == nil
+}
+
+func (e explainer) negated(c Condition) string {
+	t := e.t
 	switch {
 	case c.Signal != "":
-		return "with " + complement(c)
+		return e.complement(c)
 	case c.Label != "", c.Type != "", c.Source != 0, c.Language != "", c.Topic != "":
-		return "not " + phrase(c, sources)
+		return t.T("rule.not", map[string]any{"Condition": e.phrase(c)})
 	}
 
-	return "except those " + phrase(c, sources)
+	return t.T("rule.except", map[string]any{"Condition": e.phrase(c)})
 }
 
-func comparison(c Condition) string {
-	name := signalName(c.Signal)
+func (e explainer) comparison(c Condition) string {
+	data := map[string]any{"Signal": e.signal(c.Signal)}
 	lo, hi := bounds(c)
+	id := ""
 	switch {
 	case lo > SignalMin && hi < SignalMax:
-		return fmt.Sprintf("%s from %d to %d", name, lo, hi)
+		id, data["Low"], data["High"] = "rule.between", lo, hi
 	case c.Gt != nil:
-		return fmt.Sprintf("%s above %d", name, *c.Gt)
+		id, data["Value"] = "rule.above", *c.Gt
 	case c.Gte != nil:
-		return fmt.Sprintf("%s of %d or more", name, *c.Gte)
+		id, data["Value"] = "rule.atLeast", *c.Gte
 	case c.Lt != nil:
-		return fmt.Sprintf("%s below %d", name, *c.Lt)
+		id, data["Value"] = "rule.below", *c.Lt
 	case c.Lte != nil:
-		return fmt.Sprintf("%s of %d or less", name, *c.Lte)
+		id, data["Value"] = "rule.atMost", *c.Lte
+	default:
+		return e.signal(c.Signal)
 	}
 
-	return name
+	return e.t.T(id, data)
 }
 
-// complement says which values "not" a comparison leaves: "not facts of
-// 30 or less" is "facts above 30".
-func complement(c Condition) string {
-	name := signalName(c.Signal)
+// complement says which values "not" a comparison leaves, with its
+// preposition: "not facts of 30 or less" is "with facts above 30".
+func (e explainer) complement(c Condition) string {
+	t := e.t
+	data := map[string]any{"Signal": e.signal(c.Signal)}
 	lo, hi := bounds(c)
 	switch {
 	case lo <= SignalMin && hi >= SignalMax:
-		return "no " + name + " value"
+		return t.T("rule.noValue", data)
 	case lo <= SignalMin:
-		return fmt.Sprintf("%s above %d", name, hi)
+		data["Value"] = hi
+		return t.T("rule.with", map[string]any{"Comparisons": t.T("rule.above", data)})
 	case hi >= SignalMax:
-		return fmt.Sprintf("%s below %d", name, lo)
+		data["Value"] = lo
+		return t.T("rule.with", map[string]any{"Comparisons": t.T("rule.below", data)})
 	}
+	data["Low"], data["High"] = lo, hi
 
-	return fmt.Sprintf("%s below %d or above %d", name, lo, hi)
+	return t.T("rule.with", map[string]any{"Comparisons": t.T("rule.outside", data)})
 }
 
-func scopePhrase(s Scope, sources map[int64]string) string {
+func (e explainer) scope(s Scope) string {
 	if s.Any() {
-		return "any source"
+		return e.t.T("rule.anySource", nil)
 	}
 	names := make([]string, len(s.Sources))
 	for i, id := range s.Sources {
-		names[i] = sourceName(id, sources)
-	}
-	if len(names) == 1 {
-		return names[0]
+		names[i] = e.source(id)
 	}
 
-	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+	return e.t.List(names)
 }
 
-func sourceName(id int64, sources map[int64]string) string {
-	if name, ok := sources[id]; ok && name != "" {
+func (e explainer) source(id int64) string {
+	if name, ok := e.sources[id]; ok && name != "" {
 		return name
 	}
 
-	return "a source you no longer follow"
+	return e.t.T("rule.unfollowedSource", nil)
 }
 
-func signalName(signal string) string {
+func (e explainer) signal(signal string) string {
 	switch signal {
-	case Facts:
-		return "facts"
-	case Hype:
-		return "hype"
-	case AI:
-		return "AI"
+	case Facts, Hype, AI:
+		return e.t.T("signal."+signal, nil)
 	}
 
 	return signal
+}
+
+func signalName(signal string) string {
+	return explainer{t: text.In(text.Source)}.signal(signal)
 }
 
 // LabelName shows a label or type key as words: "funding_announcement"
@@ -231,28 +253,20 @@ func LabelName(key string) string {
 	return sentenceCase(strings.ReplaceAll(key, "_", " "))
 }
 
-func quoted(s string) string {
-	return "“" + s + "”"
-}
-
-var languages = map[string]string{
-	"de": "German", "en": "English", "fr": "French", "es": "Spanish", "it": "Italian", "nl": "Dutch",
-	"pt": "Portuguese", "pl": "Polish", "sv": "Swedish", "da": "Danish", "fi": "Finnish", "no": "Norwegian",
-	"cs": "Czech", "hu": "Hungarian", "ro": "Romanian", "el": "Greek",
-}
-
-func languageName(code string) string {
-	if name, ok := languages[code]; ok {
-		return name
-	}
-
-	return code
-}
-
 func sentenceCase(s string) string {
 	if s == "" {
 		return s
 	}
 
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// actionWord is an action's verb in English, for the rule checks.
+func actionWord(action string) string {
+	switch action {
+	case Hide, Downrank, Boost, AlwaysShow:
+		return text.In(text.Source).T("rule.action."+action, nil)
+	}
+
+	return action
 }

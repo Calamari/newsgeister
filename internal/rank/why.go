@@ -1,43 +1,11 @@
 package rank
 
 import (
-	"fmt"
 	"strings"
 
 	"app/internal/rules"
+	"app/internal/text"
 )
-
-// whyTexts are Why's sentences in one language.
-type whyTexts struct {
-	Taste, Often, Always, Raised, New, From, Lowered, Hype, Unlike, Disliked string
-	Topic, Topics                                                            string
-	Open, Close                                                              string
-}
-
-// whyLanguages are the languages Why speaks: the stream's English, and the
-// summary languages for the digest.
-var whyLanguages = map[string]whyTexts{
-	"en": {
-		Taste: "Close to stories you liked.", Often: "You often read %s.",
-		Always: "Your rule %s always shows these.", Raised: "Your rule %s ranked this higher.",
-		New: "New from %s.", From: "From your source %s.",
-		Lowered: "Your rule %s ranked this lower.", Hype: "High hype, so ranked low.",
-		Unlike:   "Unlike stories you liked, so ranked low.",
-		Disliked: "You disliked stories from this source, so ranked low.",
-		Topic:    "Your topic %s.", Topics: "Your topics %s and %s.",
-		Open: "“", Close: "”",
-	},
-	"de": {
-		Taste: "Ähnlich wie Artikel, die dir gefallen haben.", Often: "Du liest oft %s.",
-		Always: "Deine Regel %s zeigt diese immer.", Raised: "Deine Regel %s hat das höher eingestuft.",
-		New: "Neu von %s.", From: "Von deiner Quelle %s.",
-		Lowered: "Deine Regel %s hat das niedriger eingestuft.", Hype: "Viel Hype, daher weiter unten.",
-		Unlike:   "Anders als Artikel, die dir gefallen haben, daher weiter unten.",
-		Disliked: "Dir haben Artikel dieser Quelle nicht gefallen, daher weiter unten.",
-		Topic:    "Dein Thema %s.", Topics: "Deine Themen %s und %s.",
-		Open: "„", Close: "“",
-	},
-}
 
 // Why says in one or two sentences what decided a story's place: its
 // strongest positive feature, then what pulled it down. The person's rules
@@ -47,14 +15,12 @@ func Why(s Story, w Weights) string {
 	return WhyIn(s, w, "en")
 }
 
-// WhyIn is Why in the language lang (a summary language), English for any
-// other.
+// WhyIn is Why in the language lang, the source language for one without
+// a message file.
 func WhyIn(s Story, w Weights, lang string) string {
-	t, ok := whyLanguages[lang]
-	if !ok {
-		t = whyLanguages["en"]
-	}
-	ruleName := func(name string) string { return t.Open + name + t.Close }
+	t := text.In(lang)
+	rule := func(id, name string) string { return t.T(id, map[string]any{"Rule": t.Quote(name)}) }
+	source := func(id string) string { return t.T(id, map[string]any{"Source": s.Source}) }
 	f := s.Features
 	var parts []string
 	var always, raised, lowered string
@@ -78,17 +44,17 @@ func WhyIn(s Story, w Weights, lang string) string {
 		reasons = append(reasons, reason{w.Topic, topicText(t, f.Topics)})
 	}
 	if f.Taste >= w.StrongSimilarity {
-		reasons = append(reasons, reason{w.Taste * f.Taste, t.Taste})
+		reasons = append(reasons, reason{w.Taste * f.Taste, t.T("why.taste", nil)})
 	}
 	// "Often" needs real reading, not one like that lifted the affinity.
 	if f.Affinity >= 0.3 && s.Opens >= OftenRead {
-		reasons = append(reasons, reason{w.Affinity * f.Affinity, fmt.Sprintf(t.Often, s.Source)})
+		reasons = append(reasons, reason{w.Affinity * f.Affinity, source("why.often")})
 	}
 	switch {
 	case always != "":
-		parts = append(parts, fmt.Sprintf(t.Always, ruleName(always)))
+		parts = append(parts, rule("why.always", always))
 	case raised != "":
-		parts = append(parts, fmt.Sprintf(t.Raised, ruleName(raised)))
+		parts = append(parts, rule("why.raised", raised))
 	case len(reasons) > 0:
 		top := reasons[0]
 		for _, r := range reasons[1:] {
@@ -98,20 +64,20 @@ func WhyIn(s Story, w Weights, lang string) string {
 		}
 		parts = append(parts, top.text)
 	case f.Freshness >= 0.5:
-		parts = append(parts, fmt.Sprintf(t.New, s.Source))
+		parts = append(parts, source("why.new"))
 	default:
-		parts = append(parts, fmt.Sprintf(t.From, s.Source))
+		parts = append(parts, source("why.from"))
 	}
 
 	switch {
 	case lowered != "":
-		parts = append(parts, fmt.Sprintf(t.Lowered, ruleName(lowered)))
+		parts = append(parts, rule("why.lowered", lowered))
 	case f.HypeLowered:
-		parts = append(parts, t.Hype)
+		parts = append(parts, t.T("why.hype", nil))
 	case f.Taste <= -0.3:
-		parts = append(parts, t.Unlike)
+		parts = append(parts, t.T("why.unlike", nil))
 	case f.Affinity <= -0.3:
-		parts = append(parts, t.Disliked)
+		parts = append(parts, t.T("why.disliked", nil))
 	}
 
 	return strings.Join(parts, " ")
@@ -121,14 +87,11 @@ func WhyIn(s Story, w Weights, lang string) string {
 // read it "often".
 const OftenRead = 3
 
-func topicText(t whyTexts, topics []string) string {
+func topicText(t text.Lang, topics []string) string {
 	quoted := make([]string, len(topics))
 	for i, topic := range topics {
-		quoted[i] = fmt.Sprintf("%q", topic)
-	}
-	if len(quoted) == 1 {
-		return fmt.Sprintf(t.Topic, quoted[0])
+		quoted[i] = t.Quote(topic)
 	}
 
-	return fmt.Sprintf(t.Topics, strings.Join(quoted[:len(quoted)-1], ", "), quoted[len(quoted)-1])
+	return t.N("why.topics", len(topics), map[string]any{"Topics": t.List(quoted)})
 }

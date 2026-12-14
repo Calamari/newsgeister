@@ -11,6 +11,7 @@ import (
 	"app/internal/rank"
 	"app/internal/rules"
 	"app/internal/store"
+	"app/legal"
 	"app/models"
 	"app/services"
 	"app/stream"
@@ -64,20 +65,20 @@ func whyShown(ctx context.Context, user *models.User, tile store.StreamStory) (s
 	}
 	i := slices.IndexFunc(candidates, func(c rank.Candidate) bool { return c.ItemID == tile.ID })
 	if i < 0 {
-		return "It isn't from one of your current sources, so the stream doesn't show it.", nil
+		return lang(ctx).T("agent.notInSources", nil), nil
 	}
 	limits := rank.LimitsOf(user.StreamSettings())
 	ranked := rank.Rank(candidates[i:i+1], limits, rank.DefaultWeights, set, date.Now(ctx))
 	if len(ranked) == 1 {
-		return rank.Why(ranked[0], rank.DefaultWeights), nil
+		return rank.WhyIn(ranked[0], rank.DefaultWeights, legal.Lang(ctx)), nil
 	}
 	if out := set.Apply(rank.RuleItem(&candidates[i])); out.Hide {
 		for _, m := range out.Matched {
 			if r := set.Rule(m); r.Action.Type == rules.Hide {
-				return "Your rule “" + r.Name + "” hides it now.", nil
+				return lang(ctx).T("agent.ruleHides", map[string]any{"Rule": lang(ctx).Quote(r.Name)}), nil
 			}
 		}
 	}
 
-	return "Your filters hide it now.", nil
+	return lang(ctx).T("agent.filtersHide", nil), nil
 }

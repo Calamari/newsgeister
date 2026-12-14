@@ -377,3 +377,41 @@ func TestAProposalAppliedTwiceAtOnceMakesOneRule(t *testing.T) {
 	reader.From("/agent").PostJSON("/agent/applications", map[string]any{"message": again.ID, "proposal": hide}).
 		AssertInvalid("proposal")
 }
+
+// Quick answers, their proposals and Your rules speak the person's
+// language; the rule a proposal makes keeps the name it was given.
+func TestQuickAnswersAndRulesInGerman(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	loop := streamSource(t, client, "LifeLoop")
+	follow(t, client, user.ID, loop, "filter")
+	story := addStory(t, client, fixtureStory{Source: loop, Title: "Zehn Tipps", Facts: 30, Hype: 74, AI: 91})
+	addStory(t, client, fixtureStory{Source: loop, Title: "Noch einer", Facts: 60, Hype: 20, AI: 10, Age: 2 * time.Hour})
+	reader := client.ActingAs(&user).WithHeader("Accept-Language", "de")
+
+	hype := quickAnswer(t, client, reader, user.ID, story, "hype")
+	if hype.Body != "Dieser Artikel hat Hype 74. Diese Regeln würden ihn und ähnliche Artikel erfassen." {
+		t.Errorf("body %q", hype.Body)
+	}
+	i := proposalTitled(t, hype, "Hype über 70 von LifeLoop ausblenden")
+	if p := hype.Proposals[i]; p.Description != "Artikel mit Hype über 70 aus LifeLoop ausblenden." ||
+		!strings.HasPrefix(p.Effect, "Hätte ") {
+		t.Errorf("proposal %+v", p)
+	}
+	proposalTitled(t, hype, "Nur dieser")
+
+	reader.From("/agent").PostJSON("/agent/applications", map[string]any{"message": hype.ID, "proposal": i}).AssertRedirectBack()
+	client.AssertDatabaseHas("rules", db.Values{"user_id": user.ID, "name": "Hype über 70 von LifeLoop ausblenden"})
+	rows := reader.Get("/agent").AssertOK().Prop[[]struct {
+		Explanation string `json:"explanation"`
+	}]("rules")
+	if len(rows) != 1 || rows[0].Explanation != "Artikel mit Hype über 70 aus LifeLoop ausblenden." {
+		t.Errorf("rules %+v", rows)
+	}
+	english := client.ActingAs(&user).WithHeader("Accept-Language", "en").Get("/agent").AssertOK().Prop[[]struct {
+		Explanation string `json:"explanation"`
+	}]("rules")
+	if english[0].Explanation != "Hide stories with hype above 70, from LifeLoop." {
+		t.Errorf("English rules %+v", english)
+	}
+}

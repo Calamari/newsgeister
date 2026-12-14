@@ -139,15 +139,15 @@ func TestWhy(t *testing.T) {
 		opens    int
 		want     string
 	}{
-		{"topic", rank.Features{Topics: []string{"transit"}, Taste: 0.6, Freshness: 1}, 0, `Your topic "transit".`},
-		{"topics", rank.Features{Topics: []string{"transit", "rent", "bikes"}}, 0, `Your topics "transit", "rent" and "bikes".`},
+		{"topic", rank.Features{Topics: []string{"transit"}, Taste: 0.6, Freshness: 1}, 0, `Your topic “transit”.`},
+		{"topics", rank.Features{Topics: []string{"transit", "rent", "bikes"}}, 0, `Your topics “transit”, “rent” and “bikes”.`},
 		{"taste", rank.Features{Taste: 0.8, Affinity: 0.4}, 0, "Close to stories you liked."},
 		{"affinity", rank.Features{Affinity: 0.9}, 3, "You often read Stadtbote."},
 		{"affinity from a like", rank.Features{Affinity: 0.9, Freshness: 0.9}, 1, "New from Stadtbote."},
 		{"fresh", rank.Features{Freshness: 0.9}, 0, "New from Stadtbote."},
 		{"nothing", rank.Features{Freshness: 0.1}, 0, "From your source Stadtbote."},
-		{"hype", rank.Features{Topics: []string{"rent"}, HighHype: true, HypeLowered: true}, 0, `Your topic "rent". High hype, so ranked low.`},
-		{"hype that changed nothing", rank.Features{Topics: []string{"rent"}, HighHype: true}, 0, `Your topic "rent".`},
+		{"hype", rank.Features{Topics: []string{"rent"}, HighHype: true, HypeLowered: true}, 0, `Your topic “rent”. High hype, so ranked low.`},
+		{"hype that changed nothing", rank.Features{Topics: []string{"rent"}, HighHype: true}, 0, `Your topic “rent”.`},
 		{"disliked source", rank.Features{Affinity: -0.8}, 0, "From your source Stadtbote. You disliked stories from this source, so ranked low."},
 		{"unlike taste", rank.Features{Taste: -0.5, Freshness: 1}, 0, "New from Stadtbote. Unlike stories you liked, so ranked low."},
 	}
@@ -166,7 +166,7 @@ func TestWhy(t *testing.T) {
 func TestWhyInGerman(t *testing.T) {
 	w := rank.DefaultWeights
 	s := rank.Story{Candidate: ptr(candidate(1)), Features: rank.Features{Topics: []string{"rent", "bikes"}, HighHype: true, HypeLowered: true}}
-	if got := rank.WhyIn(s, w, "de"); got != `Deine Themen "rent" und "bikes". Viel Hype, daher weiter unten.` {
+	if got := rank.WhyIn(s, w, "de"); got != `Deine Themen „rent“ und „bikes“. Viel Hype, daher weiter unten.` {
 		t.Errorf("WhyIn de = %q", got)
 	}
 	if got := rank.WhyIn(s, w, "fr"); got != rank.Why(s, w) {

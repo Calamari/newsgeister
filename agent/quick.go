@@ -11,6 +11,8 @@ import (
 	llm "app/internal/ai/agent"
 	"app/internal/rules"
 	"app/internal/store"
+	"app/internal/text"
+	"app/legal"
 	"app/models"
 	"app/services"
 	"app/stream"
@@ -23,18 +25,25 @@ type QuickAnswer struct {
 	Label string `json:"label"`
 }
 
-// The quick answers about a story.
-var QuickAnswers = []QuickAnswer{
-	{Key: "hype", Label: "Too much hype"},
-	{Key: "machine", Label: "Looks machine-written"},
-	{Key: "topic", Label: "Not my topic"},
-	{Key: "score", Label: "The score seems wrong"},
-	{Key: "source", Label: "Bad source"},
+// quickKeys are the quick answers about a story, in their order.
+var quickKeys = []string{"hype", "machine", "topic", "score", "source"}
+
+// QuickAnswers are the quick answers about a story in the request's
+// language.
+func QuickAnswers(ctx context.Context) []QuickAnswer {
+	t := lang(ctx)
+	out := make([]QuickAnswer, len(quickKeys))
+	for i, key := range quickKeys {
+		out[i] = QuickAnswer{Key: key, Label: t.T("agent.quick."+key, nil)}
+	}
+
+	return out
 }
 
-// QuickAnswerLabel is the label of a quick answer, "" for an unknown key.
-func QuickAnswerLabel(key string) string {
-	for _, q := range QuickAnswers {
+// QuickAnswerLabel is the label of a quick answer in the request's
+// language, "" for an unknown key.
+func QuickAnswerLabel(ctx context.Context, key string) string {
+	for _, q := range QuickAnswers(ctx) {
 		if q.Key == key {
 			return q.Label
 		}
@@ -43,9 +52,23 @@ func QuickAnswerLabel(key string) string {
 	return ""
 }
 
-// FlagThanks answers "The score seems wrong"; the person's next message in
-// the conversation becomes the flag's note.
-const FlagThanks = "Thanks. The story goes to the score review, where an admin looks at its scores again. If you like, write what seems wrong and send it: it goes along with the flag."
+// isFlagThanks reports whether body is the answer to "The score seems
+// wrong", in any language: the person's next message in the conversation
+// becomes the flag's note.
+func isFlagThanks(body string) bool {
+	for _, code := range text.Languages() {
+		if body == text.In(code).T("agent.flagThanks", nil) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// lang is the request's language for the agent's sentences.
+func lang(ctx context.Context) text.Lang {
+	return text.In(legal.Lang(ctx))
+}
 
 // Quick works out the quick answer with key for the story: a short message
 // and proposals, each with its simulation.
@@ -54,7 +77,7 @@ func Quick(ctx context.Context, user *models.User, story Story, key string) (str
 	if err != nil {
 		return "", nil, err
 	}
-	q := quick{ctx: ctx, user: user, story: story, book: b, sim: &simulator{}}
+	q := quick{ctx: ctx, t: lang(ctx), user: user, story: story, book: b, sim: &simulator{}}
 	switch key {
 	case "hype":
 		return q.hype()
@@ -64,7 +87,7 @@ func Quick(ctx context.Context, user *models.User, story Story, key string) (str
 		return q.topic()
 	case "score":
 		_, err := services.From(ctx).Store.CreateEvalFlag(ctx, user.ID, story.ID, "")
-		return FlagThanks, nil, err
+		return lang(ctx).T("agent.flagThanks", nil), nil, err
 	case "source":
 		return q.source()
 	}
@@ -74,6 +97,7 @@ func Quick(ctx context.Context, user *models.User, story Story, key string) (str
 
 type quick struct {
 	ctx   context.Context
+	t     text.Lang
 	user  *models.User
 	story Story
 	book  book
@@ -100,16 +124,16 @@ func (q quick) proposals(rs ...rules.Rule) ([]llm.Proposal, error) {
 		out = append(out, p)
 	}
 
-	return append(out, JustThisOne(q.story)), nil
+	return append(out, JustThisOne(q.t, q.story)), nil
 }
 
 // JustThisOne dislikes the story, without a rule.
-func JustThisOne(story Story) llm.Proposal {
+func JustThisOne(t text.Lang, story Story) llm.Proposal {
 	return llm.Proposal{
 		Kind:        llm.KindJustThisOne,
-		Title:       "Just this one",
-		Description: "Dislike this story, without a rule. Your likes and dislikes teach the stream what you like.",
-		Effect:      "Changes no rule.",
+		Title:       t.T("agent.proposal.justThisOne", nil),
+		Description: t.T("agent.proposal.justThisOneText", nil),
+		Effect:      t.T("agent.proposal.noRule", nil),
 		ItemID:      story.ID,
 	}
 }
@@ -157,17 +181,17 @@ func (q quick) hype() (string, []llm.Proposal, error) {
 	h := q.story.Signals.Hype
 	if h == nil || *h <= 1 {
 		p, err := q.proposals()
-		return "This story has no hype value yet, so a hype rule can't catch it. You can dislike it instead.", p, err
+		return q.t.T("agent.hypeNone", nil), p, err
 	}
 	t := near(*h)
 	var rs []rules.Rule
 	if q.follows() {
-		rs = append(rs, signalRule(fmt.Sprintf("Hide hype above %d from %s", t, q.sourceInName()), rules.Hype, t, q.only(), rules.Action{Type: rules.Hide}))
+		rs = append(rs, signalRule(q.name("hideHypeFrom", t), rules.Hype, t, q.only(), rules.Action{Type: rules.Hide}))
 	}
-	rs = append(rs, signalRule(fmt.Sprintf("Turn down hype above %d", t), rules.Hype, t, rules.Scope{}, rules.Action{Type: rules.Downrank, Factor: 0.5}))
+	rs = append(rs, signalRule(q.name("turnDownHype", t), rules.Hype, t, rules.Scope{}, rules.Action{Type: rules.Downrank, Factor: 0.5}))
 	p, err := q.proposals(rs...)
 
-	return fmt.Sprintf("This story has hype %d. These rules would catch it and stories like it.", *h), p, err
+	return q.t.T("agent.hypeIs", map[string]any{"Hype": *h}), p, err
 }
 
 func (q quick) machine() (string, []llm.Proposal, error) {
@@ -177,20 +201,21 @@ func (q quick) machine() (string, []llm.Proposal, error) {
 	if trusted && *a > 1 {
 		t = max(min(near(*a), 70), minAIThreshold)
 	}
-	rs := []rules.Rule{signalRule(fmt.Sprintf("Hide AI above %d", t), rules.AI, t, rules.Scope{}, rules.Action{Type: rules.Hide})}
+	rs := []rules.Rule{signalRule(q.name("hideAI", t), rules.AI, t, rules.Scope{}, rules.Action{Type: rules.Hide})}
 	if q.follows() {
-		rs = append(rs, signalRule(fmt.Sprintf("Turn down AI above %d from %s", t, q.sourceInName()), rules.AI, t, q.only(), rules.Action{Type: rules.Downrank, Factor: 0.5}))
+		rs = append(rs, signalRule(q.name("turnDownAIFrom", t), rules.AI, t, q.only(), rules.Action{Type: rules.Downrank, Factor: 0.5}))
 	}
 	p, err := q.proposals(rs...)
+	note := q.t.T("rule.aiNote", nil)
 	if !trusted {
-		return "No language model has rated how likely this story was machine-written with enough confidence, so an AI rule won't catch it yet. " + rules.AINote, p, err
+		return q.t.T("agent.aiUnsure", map[string]any{"Note": note}), p, err
 	}
 
 	if *a <= t {
-		return fmt.Sprintf("A language model rated this story's AI likelihood %d, which is low: these rules catch stories above %d, so not this one. %s", *a, t, rules.AINote), p, err
+		return q.t.T("agent.aiLow", map[string]any{"AI": *a, "Threshold": t, "Note": note}), p, err
 	}
 
-	return fmt.Sprintf("A language model rated this story's AI likelihood %d. %s", *a, rules.AINote), p, err
+	return q.t.T("agent.aiIs", map[string]any{"AI": *a, "Note": note}), p, err
 }
 
 func (q quick) topic() (string, []llm.Proposal, error) {
@@ -200,16 +225,16 @@ func (q quick) topic() (string, []llm.Proposal, error) {
 			break
 		}
 		rs = append(rs, rules.Rule{
-			Version: rules.Version, Name: "Turn down " + lower(rules.LabelName(l)), Enabled: true,
+			Version: rules.Version, Name: q.t.T("agent.name.turnDownLabel", map[string]any{"Label": lower(rules.LabelName(l))}), Enabled: true,
 			When: rules.Condition{Label: l}, Action: rules.Action{Type: rules.Downrank, Factor: 0.3},
 		})
 	}
 	p, err := q.proposals(rs...)
 	if len(rs) == 0 {
-		return "This story has no labels from the language model labeller, so its topic can't be named in a rule. You can dislike it instead.", p, err
+		return q.t.T("agent.topicNone", nil), p, err
 	}
 
-	return "These rules turn down stories on this story's topics, from any source.", p, err
+	return q.t.T("agent.topicRules", nil), p, err
 }
 
 // lower lowercases the first letter, as a label's name reads mid-sentence.
@@ -224,49 +249,56 @@ func lower(s string) string {
 
 func (q quick) source() (string, []llm.Proposal, error) {
 	svc := services.From(q.ctx)
+	src := map[string]any{"Source": q.story.Source}
 	if !q.follows() {
-		return fmt.Sprintf("You don't follow %s, so there is nothing to change about it.", q.story.Source), nil, nil
+		return q.t.T("agent.notFollowing", src), nil, nil
 	}
 	weeks, err := svc.Store.SourceWeeks(q.ctx, q.user.ID, date.Now(q.ctx).Add(-stream.SimulationWindow))
 	if err != nil {
 		return "", nil, err
 	}
 	w := weeks[q.story.SourceID]
-	effect := SourceLine(q.story.Source, w)
+	effect := SourceLine(q.t, q.story.Source, w)
 
 	var out []llm.Proposal
 	if w.Mode != store.ModeStrongOnly {
 		out = append(out, llm.Proposal{
 			Kind:        llm.KindStrongOnly,
-			Title:       "Only strong matches from " + q.story.Source,
-			Description: fmt.Sprintf("Show only the stories from %s that are close to what you like.", q.story.Source),
+			Title:       q.t.T("agent.proposal.strongOnly", src),
+			Description: q.t.T("agent.proposal.strongOnlyText", src),
 			Effect:      effect,
 			SourceID:    q.story.SourceID,
 		})
 	}
 	r, _, err := check(q.ctx, q.user, q.book, rules.Rule{
-		Version: rules.Version, Name: "Turn down " + q.sourceInName(), Enabled: true,
+		Version: rules.Version, Name: q.t.T("agent.name.turnDownSource", map[string]any{"Source": q.sourceInName()}), Enabled: true,
 		Scope: q.only(), Action: rules.Action{Type: rules.Downrank, Factor: 0.3},
 	}, nil)
 	if err == nil {
 		out = append(out, llm.Proposal{
-			Kind: llm.KindRule, Title: r.Name, Description: rules.Explain(r, q.book.sources), Effect: effect, Rule: r.JSON(),
+			Kind: llm.KindRule, Title: r.Name, Description: rules.ExplainIn(r, q.book.sources, q.t), Effect: effect, Rule: r.JSON(),
 		})
 	}
 	out = append(out, llm.Proposal{
 		Kind:        llm.KindUnsubscribe,
-		Title:       "Unsubscribe from " + q.story.Source,
-		Description: fmt.Sprintf("Remove %s from your sources. You can subscribe again on the Sources page.", q.story.Source),
+		Title:       q.t.T("agent.proposal.unsubscribe", src),
+		Description: q.t.T("agent.proposal.unsubscribeText", src),
 		Effect:      effect,
 		SourceID:    q.story.SourceID,
-		Confirm:     fmt.Sprintf("Unsubscribe from %s?", q.story.Source),
+		Confirm:     q.t.T("agent.proposal.unsubscribeConfirm", src),
 	})
 
-	return "Here is what you can do about " + q.story.Source + ".", out, nil
+	return q.t.T("agent.sourceIntro", src), out, nil
+}
+
+// name is a quick answer's rule name with its threshold and the story's
+// source.
+func (q quick) name(id string, value int) string {
+	return q.t.T("agent.name."+id, map[string]any{"Value": value, "Source": q.sourceInName()})
 }
 
 // SourceLine says what a source sent last week and how much of it the
 // person read.
-func SourceLine(name string, w store.SourceWeek) string {
-	return fmt.Sprintf("%s sent %s last week. You read %d.", name, plural(w.Sent, "story", "stories"), w.Read)
+func SourceLine(t text.Lang, name string, w store.SourceWeek) string {
+	return t.T("agent.sourceLine", map[string]any{"Source": name, "Stories": t.N("agent.stories", w.Sent, nil), "Read": w.Read})
 }

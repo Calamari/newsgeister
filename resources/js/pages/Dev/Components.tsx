@@ -348,6 +348,7 @@ const sampleRules = [
         enabled: true,
         createdAt: '2026-12-02T09:00:00Z',
         status: 'checking the last 7 days: 120 of 900 stories',
+        labelOff: false,
     },
     {
         id: 2,
@@ -356,6 +357,7 @@ const sampleRules = [
         enabled: false,
         createdAt: '2026-11-28T09:00:00Z',
         status: '',
+        labelOff: false,
     },
     {
         id: 3,
@@ -364,6 +366,7 @@ const sampleRules = [
         enabled: true,
         createdAt: '2026-11-30T09:00:00Z',
         status: 'label “Coin hype” turned off: matches nothing until it is back on',
+        labelOff: true,
     },
 ];
 

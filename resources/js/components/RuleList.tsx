@@ -98,7 +98,7 @@ function RuleItem({ rule, count, loading }: { rule: RuleRow; count?: RuleCount; 
         done = ` · ${t.off}`;
     } else if (count) {
         done = ` · ${count.text}`;
-    } else if (loading && !rule.status.startsWith('label ')) {
+    } else if (loading && !rule.labelOff) {
         done = ` · ${t.counting}`;
     }
     if (rule.enabled && rule.status) {

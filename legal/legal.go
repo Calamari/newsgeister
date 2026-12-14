@@ -43,6 +43,16 @@ func (Locale) Handle(r *web.Request, next web.Next) *web.Response {
 	return res.WithHeader("Vary", "Accept-Language, Cookie").WithHeader("Content-Language", lang)
 }
 
+// WithLang is ctx in the language lang, for work outside a request such as
+// a queued job; an unsupported lang leaves ctx as it is.
+func WithLang(ctx context.Context, lang string) context.Context {
+	if !legal.Supported(lang) {
+		return ctx
+	}
+
+	return context.WithValue(ctx, localeKey{}, lang)
+}
+
 // Lang is the request's language: "en" or "de".
 func Lang(ctx context.Context) string {
 	if lang, ok := ctx.Value(localeKey{}).(string); ok {

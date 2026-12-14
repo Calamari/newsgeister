@@ -15,6 +15,7 @@ import (
 	"app/internal/rank"
 	"app/internal/rules"
 	"app/internal/store"
+	"app/internal/text"
 	"app/models"
 	"app/services"
 	"app/stream"
@@ -31,6 +32,9 @@ type RuleRow struct {
 	// turned off (the rule matches nothing), no labeller, or the labeller
 	// still checking the last 7 days for a new label.
 	Status string `json:"status"`
+	// LabelOff is set when the status is a label turned off: the rule has
+	// no count to wait for.
+	LabelOff bool `json:"labelOff"`
 }
 
 // RuleRows are the person's rules, oldest first.
@@ -44,11 +48,13 @@ func RuleRows(ctx context.Context, user *models.User) ([]RuleRow, error) {
 		return nil, err
 	}
 	labeller := services.From(ctx).Enricher.Labeller != nil
+	t := lang(ctx)
 	rows := make([]RuleRow, len(stored))
 	for i, r := range stored {
 		rows[i] = RuleRow{
-			ID: r.ID, Name: r.Rule.Name, Explanation: rules.Explain(r.Rule, b.sources),
-			Enabled: r.Rule.Enabled, CreatedAt: r.CreatedAt, Status: labelWork(r.Rule.Labels(), b.labels, labeller),
+			ID: r.ID, Name: r.Rule.Name, Explanation: rules.ExplainIn(r.Rule, b.sources, t),
+			Enabled: r.Rule.Enabled, CreatedAt: r.CreatedAt, Status: labelWork(t, r.Rule.Labels(), b.labels, labeller),
+			LabelOff: labelOff(r.Rule.Labels(), b.labels),
 		}
 	}
 
@@ -59,17 +65,17 @@ func RuleRows(ctx context.Context, user *models.User) ([]RuleRow, error) {
 // off (the stream then leaves the rule out, store.StoredRule.Applies), no
 // language model labeller, or the labeller still checking the stories of
 // the last 7 days for a label (its backfill).
-func labelWork(keys []string, labels map[string]store.LabelInfo, labeller bool) string {
+func labelWork(t text.Lang, keys []string, labels map[string]store.LabelInfo, labeller bool) string {
 	if len(keys) == 0 {
 		return ""
 	}
 	for _, key := range keys {
 		if l, ok := labels[key]; ok && !l.Active {
-			return fmt.Sprintf("label “%s” turned off: matches nothing until it is back on", rules.LabelName(key))
+			return t.T("agent.effect.labelOff", map[string]any{"Label": t.Quote(rules.LabelName(key))})
 		}
 	}
 	if !labeller {
-		return "waits for labelling: without a language model labeller no story has labels yet"
+		return t.T("agent.effect.noLabeller", nil)
 	}
 	done, total := 0, 0
 	for _, key := range keys {
@@ -78,10 +84,21 @@ func labelWork(keys []string, labels map[string]store.LabelInfo, labeller bool) 
 		}
 	}
 	if total > 0 {
-		return fmt.Sprintf("checking the last 7 days: %d of %s", done, plural(total, "story", "stories"))
+		return t.T("agent.effect.checking", map[string]any{"Done": done, "Stories": t.N("agent.stories", total, nil)})
 	}
 
 	return ""
+}
+
+// labelOff reports whether one of keys names a label turned off.
+func labelOff(keys []string, labels map[string]store.LabelInfo) bool {
+	for _, key := range keys {
+		if l, ok := labels[key]; ok && !l.Active {
+			return true
+		}
+	}
+
+	return false
 }
 
 // CountWindow is the longest time a rule's counts look back: the stories
@@ -144,7 +161,7 @@ func RuleCounts(ctx context.Context, user *models.User) (map[int64]RuleCount, er
 		}
 	}
 	if len(missing) == 0 {
-		return counts, nil
+		return withTexts(ctx, enabled, counts), nil
 	}
 
 	since := now
@@ -166,29 +183,41 @@ func RuleCounts(ctx context.Context, user *models.User) (map[int64]RuleCount, er
 	fresh := map[string]any{}
 	for i, r := range missing {
 		c := RuleCount{Hidden: reach[i].Hidden, Shown: reach[i].Shown, Lowered: reach[i].Lowered, Raised: reach[i].Raised,
-			Since: sinces[i], Text: countText(r.Rule, reach[i], r.CreatedAt.Equal(sinces[i]))}
+			Since: sinces[i]}
 		counts[r.ID] = c
 		fresh[keys[r.ID]] = c
 	}
+	if err := cache.PutMany(ctx, fresh, countTTL); err != nil {
+		return nil, err
+	}
 
-	return counts, cache.PutMany(ctx, fresh, countTTL)
+	return withTexts(ctx, enabled, counts), nil
 }
 
-func countText(r rules.Rule, e rank.RuleReach, sinceMade bool) string {
-	when := "since"
-	if !sinceMade {
-		when = "in the last 7 days"
-	}
-	switch r.Action.Type {
-	case rules.Hide:
-		return fmt.Sprintf("would hide %s %s", plural(e.Hidden, "story", "stories"), when)
-	case rules.AlwaysShow:
-		return fmt.Sprintf("would show %s %s that your settings hide", plural(e.Shown, "story", "stories"), when)
-	case rules.Downrank:
-		return fmt.Sprintf("would turn down %s %s", plural(e.Lowered, "story", "stories"), when)
-	case rules.Boost:
-		return fmt.Sprintf("would turn up %s %s", plural(e.Raised, "story", "stories"), when)
+// withTexts writes each count's text in the request's language; the cache
+// keeps the numbers only.
+func withTexts(ctx context.Context, enabled []store.StoredRule, counts map[int64]RuleCount) map[int64]RuleCount {
+	t := lang(ctx)
+	for _, r := range enabled {
+		if c, ok := counts[r.ID]; ok {
+			c.Text = countText(t, r.Rule, c, r.CreatedAt.Equal(c.Since))
+			counts[r.ID] = c
+		}
 	}
 
-	return ""
+	return counts
+}
+
+func countText(t text.Lang, r rules.Rule, c RuleCount, sinceMade bool) string {
+	count := map[string]int{rules.Hide: c.Hidden, rules.AlwaysShow: c.Shown, rules.Downrank: c.Lowered, rules.Boost: c.Raised}
+	n, ok := count[r.Action.Type]
+	if !ok {
+		return ""
+	}
+	when := t.T("agent.count.since", nil)
+	if !sinceMade {
+		when = t.T("agent.count.lastWeek", nil)
+	}
+
+	return t.T("agent.count."+r.Action.Type, map[string]any{"Stories": t.N("agent.stories", n, nil), "When": when})
 }

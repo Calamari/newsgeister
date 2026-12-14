@@ -18,6 +18,7 @@ import (
 	"app/internal/rank"
 	"app/internal/rules"
 	"app/internal/store"
+	"app/internal/text"
 	"app/jobs"
 	"app/models"
 	"app/services"
@@ -171,8 +172,8 @@ func ruleProposal(ctx context.Context, user *models.User, b book, sim *simulator
 	return llm.Proposal{
 		Kind:        llm.KindRule,
 		Title:       r.Name,
-		Description: rules.Explain(r, b.sources),
-		Effect:      EffectLine(r, effect, labels, labelWork(r.Labels(), b.labels, services.From(ctx).Enricher.Labeller != nil)),
+		Description: rules.ExplainIn(r, b.sources, lang(ctx)),
+		Effect:      EffectLine(lang(ctx), r, effect, labels, labelWork(lang(ctx), r.Labels(), b.labels, services.From(ctx).Enricher.Labeller != nil)),
 		Rule:        r.JSON(),
 		NewLabels:   labels,
 	}, nil
@@ -180,39 +181,25 @@ func ruleProposal(ctx context.Context, user *models.User, b book, sim *simulator
 
 // EffectLine says what a rule would have done over the last 7 days, and
 // what its labels wait for (labelWork).
-func EffectLine(r rules.Rule, e rank.Effect, newLabels []llm.NewLabel, work string) string {
-	var line string
-	stories := plural(e.Ranked, "story", "stories")
-	switch r.Action.Type {
-	case rules.Hide:
-		line = fmt.Sprintf("Would have hidden %d of the %s your stream showed in the last 7 days.", e.Hidden, stories)
-	case rules.AlwaysShow:
-		line = fmt.Sprintf("Would have shown %d more next to the %s your stream showed in the last 7 days.", e.Shown, stories)
-	case rules.Downrank:
-		line = fmt.Sprintf("Would have turned down %d of the %s your stream showed in the last 7 days.", e.Lowered, stories)
-	case rules.Boost:
-		line = fmt.Sprintf("Would have turned up %d of the %s your stream showed in the last 7 days.", e.Raised, stories)
+func EffectLine(t text.Lang, r rules.Rule, e rank.Effect, newLabels []llm.NewLabel, work string) string {
+	count := map[string]int{rules.Hide: e.Hidden, rules.AlwaysShow: e.Shown, rules.Downrank: e.Lowered, rules.Boost: e.Raised}
+	n, ok := count[r.Action.Type]
+	if !ok {
+		return ""
 	}
+	line := t.T("agent.effect."+r.Action.Type, map[string]any{"Count": n, "Stories": t.N("agent.stories", e.Ranked, nil)})
 	switch {
 	case work != "":
-		line += " " + strings.ToUpper(work[:1]) + work[1:] + "."
+		line += " " + text.SentenceCase(work) + "."
 	case len(newLabels) > 0:
 		names := make([]string, len(newLabels))
 		for i, l := range newLabels {
-			names[i] = "“" + rules.LabelName(l.Key) + "”"
+			names[i] = t.Quote(rules.LabelName(l.Key))
 		}
-		line += fmt.Sprintf(" %s is new: the stories of the last 7 days are checked for it once you apply the rule.", strings.Join(names, " and "))
+		line += " " + t.N("agent.effect.newLabels", len(names), map[string]any{"Labels": t.List(names)})
 	}
 
 	return line
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return "1 " + one
-	}
-
-	return fmt.Sprintf("%d %s", n, many)
 }
 
 // StartBackfill has the labeller ask about the label for the ready stories

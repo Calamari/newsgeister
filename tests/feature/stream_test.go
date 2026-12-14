@@ -242,7 +242,7 @@ func TestTheStreamShowsOneRankedStoryPerClusterWithinTheFilters(t *testing.T) {
 		t.Errorf("stream = %v, want %v", ids, want)
 	}
 
-	if got := byID[topic]; got.Why != `Your topic "night bus".` || got.What != "Six night lines start in spring." || got.WhatKind != "summary" {
+	if got := byID[topic]; got.Why != `Your topic “night bus”.` || got.What != "Six night lines start in spring." || got.WhatKind != "summary" {
 		t.Errorf("topic story = %+v", got)
 	}
 	if got := byID[hyped].Why; got != "New from Volt Weekly. High hype, so ranked low." {
