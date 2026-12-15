@@ -79,7 +79,11 @@ func TestAnInviteByEmailSendsOneEmailWithItsOptOut(t *testing.T) {
 	client.AssertDatabaseEmpty("email_suppressions")
 	client.NewBrowser().PostBody(optOut.Path, "application/x-www-form-urlencoded", []byte("List-Unsubscribe=One-Click")).AssertOK()
 	client.AssertDatabaseHas("email_suppressions", db.Values{"email_hmac": mac})
-	client.Get(optOut.Path[:len(optOut.Path)-2] + "xx").AssertNotFound()
+	// A changed signature: one of its characters swapped for another. Not
+	// the last, whose low bits base64 ignores, and never for itself.
+	i := len(optOut.Path) - 5
+	swap := map[bool]string{true: "B", false: "A"}[optOut.Path[i] == 'A']
+	client.Get(optOut.Path[:i] + swap + optOut.Path[i+1:]).AssertNotFound()
 
 	// Nobody can send to the address again.
 	lea := person(t, client, "lea")
