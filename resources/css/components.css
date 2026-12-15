@@ -77,6 +77,104 @@
     color: var(--ink-muted);
 }
 
+.app-emptystate {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: var(--space-28) var(--space-20) var(--space-40);
+    text-align: center;
+}
+.app-emptystate__title {
+    margin: var(--space-20) 0 0;
+    color: var(--ink);
+}
+.app-emptystate__text {
+    max-width: 34em;
+    margin: var(--space-8) 0 0;
+}
+.app-emptystate__actions {
+    justify-content: center;
+    margin-top: var(--space-20);
+}
+
+.app-emptystand {
+    max-width: 100%;
+    height: auto;
+    overflow: visible;
+}
+.app-emptystand__floor,
+.app-emptystand__shelf {
+    fill: none;
+    stroke: var(--line);
+}
+.app-emptystand__wall,
+.app-emptystand__counter {
+    fill: var(--surface);
+    stroke: var(--ink);
+}
+.app-emptystand__awning {
+    fill: var(--surface-sunken);
+    stroke: var(--ink);
+}
+.app-emptystand__web {
+    fill: none;
+    stroke: var(--chart-context);
+}
+.app-emptystand__shade {
+    fill: var(--surface-sunken);
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: app-ghost-shade 3.2s ease-in-out infinite;
+}
+.app-emptystand__ghost {
+    animation: app-ghost-float 3.2s ease-in-out infinite;
+}
+.app-emptystand__eyes {
+    animation: app-ghost-look 6.4s ease-in-out infinite;
+}
+@keyframes app-ghost-float {
+    0%,
+    100% {
+        transform: translateY(0);
+    }
+    50% {
+        transform: translateY(-8px);
+    }
+}
+@keyframes app-ghost-shade {
+    0%,
+    100% {
+        transform: scaleX(1);
+        opacity: 1;
+    }
+    50% {
+        transform: scaleX(0.75);
+        opacity: 0.6;
+    }
+}
+@keyframes app-ghost-look {
+    0%,
+    20%,
+    100% {
+        transform: translateX(0);
+    }
+    30%,
+    45% {
+        transform: translateX(-4px);
+    }
+    55%,
+    75% {
+        transform: translateX(5px);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .app-emptystand__ghost,
+    .app-emptystand__eyes,
+    .app-emptystand__shade {
+        animation: none;
+    }
+}
+
 .app-adminnav {
     display: flex;
     flex-wrap: wrap;

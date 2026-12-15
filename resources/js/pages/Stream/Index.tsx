@@ -1,9 +1,9 @@
-import { Button, Card, PageHeader } from '@ds';
+import { Button, PageHeader } from '@ds';
 import { router } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
 import { DigestOffer } from '../../components/Digest';
-import { CardHeading } from '../../components/Layout';
+import { EmptyState } from '../../components/EmptyState';
 import { RecommendDialog } from '../../components/RecommendDialog';
 import { StreamGrid, StreamList } from '../../components/StreamLayouts';
 import { StreamMosaic } from '../../components/StreamTile';
@@ -73,25 +73,22 @@ function Empty({ hasSources }: { hasSources: boolean }) {
     const t = useTexts(texts);
     if (!hasSources) {
         return (
-            <Card>
-                <CardHeading>{t.emptyTitle}</CardHeading>
-                <p className="body ng-soft">{t.emptyText}</p>
-                <div className="app-buttons">
-                    <Button variant="primary" icon="plus" href="/sources/add">
-                        {t.add}
-                    </Button>
-                    <Button href="/sources/catalogue">{t.browse}</Button>
-                </div>
-            </Card>
+            <EmptyState
+                title={t.emptyTitle}
+                text={t.emptyText}
+                actions={
+                    <>
+                        <Button variant="primary" icon="plus" href="/sources/add">
+                            {t.add}
+                        </Button>
+                        <Button href="/sources/catalogue">{t.browse}</Button>
+                    </>
+                }
+            />
         );
     }
 
-    return (
-        <Card>
-            <CardHeading>{t.nothingNew}</CardHeading>
-            <p className="body ng-soft">{t.nothingNewText}</p>
-        </Card>
-    );
+    return <EmptyState title={t.nothingNew} text={t.nothingNewText} />;
 }
 
 export default function Index({
