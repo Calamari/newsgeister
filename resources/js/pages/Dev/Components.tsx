@@ -45,6 +45,7 @@ import { BulkBar, RowCheck } from '../../components/BulkActions';
 import { UpgradeChoice } from '../../components/Billing';
 import { PlanBox } from '../../components/PlanBox';
 import { ArticleText } from '../../components/ArticleText';
+import { EmptyState } from '../../components/EmptyState';
 import { ErrorCard } from '../../components/ErrorCard';
 import { FactList } from '../../components/FactList';
 import { Footer, LanguageSwitch } from '../../components/Footer';
@@ -616,6 +617,21 @@ function LegalSamples() {
                 />
                 <AccountDeletion handle="mara" hasPassword />
                 <AccountDeletion handle="mara" hasPassword={false} />
+            </Sample>
+            <Sample name="EmptyState (an empty stream, Saved or recommendations)" column>
+                <EmptyState
+                    title="Your stream is empty"
+                    text="Add a few sources and their new stories show up here, best matches first."
+                    actions={
+                        <>
+                            <Button variant="primary" icon="plus">
+                                Add a source
+                            </Button>
+                            <Button>Browse the catalogue</Button>
+                        </>
+                    }
+                />
+                <EmptyState title="Nothing saved yet" text="Save a story with its bookmark button." />
             </Sample>
             <Sample name="ErrorCard (the error pages)" column>
                 {[404, 419, 429, 500, 503].map((status) => (

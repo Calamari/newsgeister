@@ -1,8 +1,8 @@
-import { Button, Card, PageHeader } from '@ds';
+import { Button, PageHeader } from '@ds';
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
 
-import { CardHeading } from '../../components/Layout';
+import { EmptyState } from '../../components/EmptyState';
 import { RecommendDialog } from '../../components/RecommendDialog';
 import { StreamMosaic } from '../../components/StreamTile';
 import { UserShell } from '../../components/UserShell';
@@ -67,10 +67,7 @@ export default function Saved({ blocks, page, hasMore, total }: Props) {
                 }
             />
             {blocks.length === 0 ? (
-                <Card>
-                    <CardHeading>{t.empty}</CardHeading>
-                    <p className="body ng-soft">{t.emptyText}</p>
-                </Card>
+                <EmptyState title={t.empty} text={t.emptyText} />
             ) : (
                 blocks.map((block, i) => (
                     <StreamMosaic
