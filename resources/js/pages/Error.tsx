@@ -1,4 +1,4 @@
-import { ErrorCard, useErrorText } from '../components/ErrorCard';
+import { ErrorState, useErrorText } from '../components/ErrorState';
 import { GuestShell } from '../components/GuestShell';
 
 interface Props {
@@ -8,13 +8,13 @@ interface Props {
     };
 }
 
-/** The error pages, in the guest pages' language and frame (ErrorCard). */
+/** The error pages, in the guest pages' language and frame (ErrorState). */
 export default function Error({ error }: Props) {
     const text = useErrorText(error.status);
 
     return (
         <GuestShell title={`${error.status} · ${text.title}`}>
-            <ErrorCard status={error.status} />
+            <ErrorState status={error.status} />
         </GuestShell>
     );
 }

@@ -2,7 +2,7 @@ import type * as React from 'react';
 
 export type IconName =
   | 'like' | 'dislike' | 'save' | 'agent' | 'plus' | 'check' | 'pause' | 'trash' | 'send' | 'back' | 'warn'
-  | 'search' | 'stream' | 'sources' | 'friends' | 'stats' | 'settings' | 'lock' | 'shuffle' | 'open';
+  | 'search' | 'stream' | 'sources' | 'friends' | 'stats' | 'settings' | 'lock' | 'shuffle' | 'open' | 'down';
 
 export interface IconProps { name: IconName; /** Box size in px. Default 18. */ size?: number }
 

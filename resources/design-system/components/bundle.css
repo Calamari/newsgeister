@@ -41,6 +41,15 @@ body { margin: 0; background: var(--ground); color: var(--ink); font-family: var
 .ng-btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .ng-btn:disabled { color: var(--ink-muted); cursor: default; }
 
+/* Raised buttons: Button and the outline IconButton stand on a hard `ink` ledge along their right and bottom sides.
+   Pressing, or a toggle that is on, sinks them onto it. */
+.ng-btn, .ng-iconbtn--outline { box-shadow: var(--raise); transition: transform 60ms ease-out, box-shadow 60ms ease-out; }
+.ng-btn:focus-visible, .ng-iconbtn--outline:focus-visible { box-shadow: var(--raise), var(--focus-ring); }
+.ng-btn:active, .ng-btn[aria-pressed="true"], .ng-iconbtn--outline:active, .ng-iconbtn--outline[aria-pressed="true"] { transform: translate(var(--raise-depth), var(--raise-depth)); box-shadow: none; }
+.ng-btn:active:focus-visible, .ng-btn[aria-pressed="true"]:focus-visible, .ng-iconbtn--outline:active:focus-visible, .ng-iconbtn--outline[aria-pressed="true"]:focus-visible { box-shadow: var(--focus-ring); }
+.ng-btn:disabled:not([aria-pressed="true"]) { transform: none; box-shadow: none; }
+@media (prefers-reduced-motion: reduce) { .ng-btn, .ng-iconbtn--outline { transition: none; } }
+
 /* IconButton */
 .ng-iconbtn { width: var(--control-md); height: var(--control-md); flex: none; padding: 0; border: none; border-radius: var(--radius-md); background: transparent; color: var(--ink-soft); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .ng-iconbtn:hover { background: var(--surface-sunken); }
@@ -51,6 +60,12 @@ body { margin: 0; background: var(--ground); color: var(--ink); font-family: var
 .ng-seg { display: inline-flex; padding: var(--space-4); gap: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
 .ng-seg__btn { height: var(--control-sm); padding: 0 var(--space-14); border: none; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font-family: var(--font-sans); font-weight: 300; cursor: pointer; }
 .ng-seg__btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+/* The sliding selection: once measured, a thumb behind the buttons carries the fill and glides to the pressed one. */
+.ng-seg { position: relative; }
+.ng-seg__thumb { position: absolute; top: var(--space-4); bottom: var(--space-4); left: 0; border-radius: var(--radius-sm); background: var(--accent); transition: transform 180ms ease-out, width 180ms ease-out; }
+.ng-seg--sliding .ng-seg__btn { position: relative; transition: color 180ms ease-out; }
+.ng-seg--sliding .ng-seg__btn[aria-pressed="true"] { background: transparent; }
+@media (prefers-reduced-motion: reduce) { .ng-seg__thumb, .ng-seg--sliding .ng-seg__btn { transition: none; } }
 
 /* Fields */
 .ng-field { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
@@ -58,12 +73,19 @@ body { margin: 0; background: var(--ground); color: var(--ink); font-family: var
 .ng-field__hint { color: var(--ink-muted); }
 .ng-input { width: 100%; min-width: 0; height: var(--field); box-sizing: border-box; padding: 0 var(--space-14); border: 1px solid var(--control-border); border-radius: var(--radius-lg); background: var(--surface); color: var(--ink); font-family: var(--font-sans); }
 .ng-input::placeholder { color: var(--ink-muted); opacity: 1; }
+/* SelectField draws its own caret, with `space-14` either side of it, in place of the browser's arrow. */
+.ng-select { position: relative; }
+.ng-select__input { padding-right: calc(var(--space-14) * 2 + var(--icon)); appearance: none; -webkit-appearance: none; cursor: pointer; }
+.ng-select__caret { position: absolute; top: 0; bottom: 0; right: var(--space-14); display: flex; align-items: center; color: var(--ink-soft); pointer-events: none; }
+.ng-select__input:disabled { cursor: default; }
+.ng-select__input:disabled + .ng-select__caret { color: var(--ink-muted); }
 .ng-check, .ng-option { display: flex; gap: var(--space-12); align-items: flex-start; color: var(--ink); line-height: 1.45; }
 .ng-check { min-height: var(--control-md); padding: var(--space-12) 0; box-sizing: border-box; }
 .ng-check input, .ng-option input { accent-color: var(--accent); width: var(--space-20); height: var(--space-20); margin: 0; flex: none; }
 .ng-check__desc { display: block; color: var(--ink-muted); }
 .ng-option { padding: var(--space-14); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
 .ng-option--on { border-color: var(--accent); }
+.ng-option { align-items: center; } /* The radio sits centred against the title and description. */
 .ng-slider { display: flex; flex-direction: column; gap: var(--space-6); }
 .ng-slider__label { display: flex; justify-content: space-between; gap: var(--space-12); color: var(--ink); }
 .ng-slider input { accent-color: var(--accent); width: 100%; height: var(--space-28); margin: 0; }
@@ -179,9 +201,13 @@ body { margin: 0; background: var(--ground); color: var(--ink); font-family: var
 .ng-table .ng-table__foot { border-top: 1px solid var(--line); border-bottom: none; font-weight: 500; }
 
 /* Conversation */
-.ng-bubble { max-width: 85%; padding: var(--space-12) var(--space-16); box-sizing: border-box; }
-.ng-bubble--agent { align-self: flex-start; background: var(--surface-sunken); color: var(--ink); border-radius: var(--radius-mark) var(--radius-xl) var(--radius-xl) var(--radius-xl); }
-.ng-bubble--user { align-self: flex-end; background: var(--accent); color: var(--on-accent); border-radius: var(--radius-xl) var(--radius-mark) var(--radius-xl) var(--radius-xl); }
+.ng-bubble { position: relative; max-width: 85%; padding: var(--space-12) var(--space-16); box-sizing: border-box; }
+/* The tail: a small triangle in the bubble's fill, out from its square bottom corner on the speaker's side. */
+.ng-bubble::after { content: ""; position: absolute; bottom: 0; width: var(--space-10); height: var(--space-12); background: inherit; }
+.ng-bubble--agent { align-self: flex-start; margin-left: var(--space-10); background: var(--surface-sunken); color: var(--ink); border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xl) 0; }
+.ng-bubble--agent::after { right: 100%; clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+.ng-bubble--user { align-self: flex-end; margin-right: var(--space-10); background: var(--accent); color: var(--on-accent); border-radius: var(--radius-xl) var(--radius-xl) 0 var(--radius-xl); }
+.ng-bubble--user::after { left: 100%; clip-path: polygon(0 0, 100% 100%, 0 100%); }
 .ng-proposal { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-10) var(--space-16); padding: var(--space-14) var(--space-16); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); color: var(--ink); }
 .ng-proposal--on { border-color: var(--accent); }
 .ng-proposal__text { flex: 999 1 260px; min-width: 0; }

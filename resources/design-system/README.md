@@ -5,7 +5,7 @@ NewsGeister is a personal news stream: it collects a person's feeds and news pag
 - Build screens only from the components in `components/` (`window.NewsGeister` from `components/bundle.js` with `components/bundle.css`; the React sources are in `components/src/`, the props in `components/index.d.ts`). Read a component's README before using it.
 - Take every colour, space, radius, control size and type style from `tokens.json`. Each token is the CSS variable `--<name>` (`var(--accent)`, `var(--space-20)`); each type style is a class of the same name (`class="body"`). Never write a hex value, a font size or a pixel radius in a screen.
 - When a screen needs something no component covers, compose it from existing components and tokens. If that is not enough, stop and ask before inventing a new component, colour or size.
-- Do not add a second accent colour, shadows, gradients, background decoration or a dark variant. There is one theme, `day`.
+- Do not add a second accent colour, soft or blurred shadows, gradients, background decoration or a dark variant. There is one theme, `day`.
 - Keep the component order, labels and behaviour described here even when it seems faster to simplify.
 
 ## Voice and wording
@@ -36,8 +36,8 @@ NewsGeister is a personal news stream: it collects a person's feeds and news pag
 ## Space, shape and depth
 
 - Spacing tokens are named by their pixel value (`space-4` to `space-40`). The default gap between cards and tiles is `space-20`; card padding is `space-20`; the page has `space-32` side padding.
-- Corners: `radius-xl` for cards and tiles, `radius-lg` for buttons, inputs and chips, `radius-md` for nav items and icon buttons, `radius-sm` inside segmented controls, `radius-bar` for signal bars. Avatars are circles.
-- There are no drop shadows. Depth comes from the `line` border on `surface` against `ground`. The only shadows are `focus-ring` and `mark-gap`.
+- Corners are nearly square: every radius token is 2px. Keep using the token that names the element (`radius-xl` for cards and tiles, `radius-lg` for buttons, inputs and chips, `radius-md` for nav items and icon buttons, `radius-sm` inside segmented controls, `radius-bar` for signal bars), so each can change on its own later. Avatars are circles.
+- There are no drop shadows. Depth comes from the `line` border on `surface` against `ground`. The one exception is buttons: Button and the outline IconButton stand on a hard 3px `ink` ledge along their right and bottom sides (`raise`) and move by `raise-depth` right and down onto it when pressed or toggled on. The only shadows are `focus-ring`, `mark-gap` and `raise`.
 - Interactive targets are at least `control-md` (44px) high.
 
 ## States

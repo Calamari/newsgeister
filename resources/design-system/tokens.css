@@ -44,8 +44,9 @@
   --cover-mist-sun: #ffffff; /* CoverArt palette `mist`: the sun disc. */
   --cover-mist-near: #c7cbdb; /* CoverArt palette `mist`: the nearer hill. */
   --cover-mist-far: #aeb3c8; /* CoverArt palette `mist`: the farther hill. */
-  --focus-ring: 0 0 0 2px #f3f5fa, 0 0 0 4px #141b3c; /* Keyboard focus on every interactive element: a 2px gap in the ground colour, then a 2px `focus` ring. The only shadow in the system. */
+  --focus-ring: 0 0 0 2px #f3f5fa, 0 0 0 4px #141b3c; /* Keyboard focus on every interactive element: a 2px gap in the ground colour, then a 2px `focus` ring. */
   --mark-gap: 0 0 0 2px #ffffff; /* A 2px surface gap around a chart mark that sits on another mark. */
+  --raise: 3px 3px 0 #141b3c; /* The ledge of every raised button (Button, outline IconButton): a hard 3px `ink` edge along the right and bottom sides, no blur. Pressing moves the button by `raise-depth` right and down onto it. The only other shadow besides `focus-ring` and `mark-gap`. */
 }
 :root {
   --space-4: 4px; /* Gap between nav items, inner gap of a segmented control. */
@@ -62,15 +63,16 @@
   --space-32: 32px; /* Page side padding, gap between sidebar and main. */
   --space-40: 40px; /* Bottom padding of the page. */
   --radius-bar: 2px; /* Signal bars and their tracks. */
-  --radius-mark: 4px; /* The data end of chart bars. The baseline end stays square. */
-  --radius-sm: 8px; /* Buttons inside a segmented control, the Public feed chip. */
-  --radius-md: 10px; /* Nav items and icon buttons. */
-  --radius-lg: 12px; /* Buttons, inputs, selects, chips, option cards, chat composer. */
-  --radius-xl: 16px; /* Cards and story tiles. Chat bubbles use it on three corners and `radius-mark` on the speaker's corner. */
-  --radius-pill: 20px; /* Quick-answer buttons only (half of their 40px height). */
+  --radius-mark: 2px; /* The data end of chart bars. The baseline end stays square. */
+  --radius-sm: 2px; /* Buttons inside a segmented control, the Public feed chip. */
+  --radius-md: 2px; /* Nav items and icon buttons. */
+  --radius-lg: 2px; /* Buttons, inputs, selects, chips, option cards, chat composer. */
+  --radius-xl: 2px; /* Cards and story tiles. Chat bubbles use it on three corners; the bottom corner on the speaker's side is square and carries the tail. */
+  --radius-pill: 2px; /* Quick-answer buttons only. As square as every other corner; the name stays so screens keep working. */
   --control-md: 44px; /* Height of buttons and icon buttons. The minimum touch target. */
   --control-sm: 40px; /* Height of buttons inside a segmented control and of quick answers. */
   --field: 46px; /* Height of inputs, selects and nav items. */
+  --raise-depth: 3px; /* How far a raised button sits off its ledge, and how far it moves right and down when pressed. Matches both offsets in `raise`. */
   --avatar-md: 40px; /* Default avatar. */
   --avatar-sm: 28px; /* Avatar in a comment. */
   --icon: 18px; /* Default icon box. Icons are drawn on a 16-unit grid with a 1.5 stroke. */

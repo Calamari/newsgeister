@@ -99,7 +99,8 @@
     settings: ["M10.5 8a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0z", "M8 1v2M8 13v2M1 8h2M13 8h2"],
     lock: ["M4 7h8v7H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2"],
     shuffle: ["M1 4h3l6 8h5M1 12h3l1.5-2M8.5 6L10 4h5M13 2l2 2-2 2M13 10l2 2-2 2"],
-    open: ["M6 3H3v10h10v-3M9 3h4v4M13 3L7 9"]
+    open: ["M6 3H3v10h10v-3M9 3h4v4M13 3L7 9"],
+    down: ["M4 6l4 4 4-4"]
   };
   function Icon({ name, size = 18 }) {
     return /* @__PURE__ */ React.createElement("svg", { className: "ng-icon", "aria-hidden": "true", width: size, height: size, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: "1.5", strokeLinecap: "round", strokeLinejoin: "round" }, (ICONS[name] || []).map((d, i) => /* @__PURE__ */ React.createElement("path", { key: i, d })));
@@ -119,7 +120,23 @@
     return /* @__PURE__ */ React.createElement("button", { type: "button", className: cls, "aria-label": label, "aria-pressed": pressed === void 0 ? void 0 : pressed, ...rest }, /* @__PURE__ */ React.createElement(Icon, { name: icon }));
   }
   function SegmentedControl({ label, options, value, onChange }) {
-    return /* @__PURE__ */ React.createElement("div", { className: "ng-seg", role: "group", "aria-label": label }, options.map((o) => /* @__PURE__ */ React.createElement("button", { key: o.value, type: "button", className: "ng-seg__btn button", "aria-pressed": o.value === value, onClick: () => onChange && onChange(o.value) }, o.label)));
+    const ref = React.useRef(null);
+    const [thumb, setThumb] = React.useState(null);
+    React.useLayoutEffect(() => {
+      const group = ref.current;
+      if (!group) return;
+      const place = () => {
+        const on = group.querySelector('.ng-seg__btn[aria-pressed="true"]');
+        const next = on ? { x: on.offsetLeft, w: on.offsetWidth } : null;
+        setThumb((prev) => prev && next && prev.x === next.x && prev.w === next.w || prev === next ? prev : next);
+      };
+      place();
+      if (typeof ResizeObserver === "undefined") return;
+      const ro = new ResizeObserver(place);
+      ro.observe(group);
+      return () => ro.disconnect();
+    }, [value, options]);
+    return /* @__PURE__ */ React.createElement("div", { ref, className: cx("ng-seg", thumb && "ng-seg--sliding"), role: "group", "aria-label": label }, thumb && /* @__PURE__ */ React.createElement("span", { className: "ng-seg__thumb", "aria-hidden": "true", style: { width: thumb.w, transform: `translateX(${thumb.x}px)` } }), options.map((o) => /* @__PURE__ */ React.createElement("button", { key: o.value, type: "button", className: "ng-seg__btn button", "aria-pressed": o.value === value, onClick: () => onChange && onChange(o.value) }, o.label)));
   }
   function TextField({ label, hideLabel, hint, id, className, ...rest }) {
     const fid = useId(id);
@@ -127,7 +144,7 @@
   }
   function SelectField({ label, options, id, className, ...rest }) {
     const fid = useId(id);
-    return /* @__PURE__ */ React.createElement("div", { className: cx("ng-field", className) }, /* @__PURE__ */ React.createElement("label", { htmlFor: fid, className: "ng-field__label label" }, label), /* @__PURE__ */ React.createElement("select", { id: fid, className: "ng-input body", ...rest }, options.map((o) => /* @__PURE__ */ React.createElement("option", { key: o.value, value: o.value }, o.label))));
+    return /* @__PURE__ */ React.createElement("div", { className: cx("ng-field", className) }, /* @__PURE__ */ React.createElement("label", { htmlFor: fid, className: "ng-field__label label" }, label), /* @__PURE__ */ React.createElement("div", { className: "ng-select" }, /* @__PURE__ */ React.createElement("select", { id: fid, className: "ng-input ng-select__input body", ...rest }, options.map((o) => /* @__PURE__ */ React.createElement("option", { key: o.value, value: o.value }, o.label))), /* @__PURE__ */ React.createElement("span", { className: "ng-select__caret", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement(Icon, { name: "down" }))));
   }
   function Checkbox({ label, description, className, ...rest }) {
     return /* @__PURE__ */ React.createElement("label", { className: cx("ng-check", "body", className) }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", ...rest }), /* @__PURE__ */ React.createElement("span", null, label, description && /* @__PURE__ */ React.createElement("span", { className: "ng-check__desc meta" }, description)));

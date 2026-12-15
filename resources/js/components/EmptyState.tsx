@@ -8,12 +8,23 @@ import type { ReactNode } from 'react';
  * The design system has no illustration for this, so it is drawn here in the
  * logo's colours and strokes. The ghost keeps the logo's shape and eyes but
  * has no newspaper: there is nothing to read yet. It floats and looks around;
- * with reduced motion it stands still.
+ * with reduced motion it stands still. Saved shows an empty bookcase instead
+ * of the stand, with one lone bookmark on a shelf.
  */
-export function EmptyState({ title, text, actions }: { title: string; text?: ReactNode; actions?: ReactNode }) {
+export function EmptyState({
+    title,
+    text,
+    actions,
+    scene = 'stand',
+}: {
+    title: string;
+    text?: ReactNode;
+    actions?: ReactNode;
+    scene?: 'stand' | 'bookcase';
+}) {
     return (
         <section className="app-emptystate">
-            <EmptyStand />
+            {scene === 'bookcase' ? <EmptyBookcase /> : <EmptyStand />}
             <h2 className="title-section app-emptystate__title">{title}</h2>
             {text && <p className="body ng-soft app-emptystate__text">{text}</p>}
             {actions && <div className="app-buttons app-emptystate__actions">{actions}</div>}
@@ -46,6 +57,40 @@ function EmptyStand() {
             />
             <path className="app-emptystand__counter" d="M66 136h168v26H66z" strokeWidth="3" strokeLinejoin="round" />
 
+            <Ghost />
+        </svg>
+    );
+}
+
+function EmptyBookcase() {
+    return (
+        <svg className="app-emptystand" aria-hidden="true" width={300} height={208} viewBox="0 0 260 180">
+            <path className="app-emptystand__floor" d="M16 168h228" strokeWidth="3" strokeLinecap="round" />
+
+            <path className="app-emptystand__wall" d="M84 24h136v138H84z" strokeWidth="3" strokeLinejoin="round" />
+            <path className="app-emptystand__back" d="M96 34h112v112H96z" />
+            <path
+                className="app-emptystand__web"
+                d="M208 56a22 22 0 0 1-22-22M208 48a14 14 0 0 1-14-14M208 34l-16 16"
+                strokeWidth="1.5"
+            />
+            <path
+                className="app-emptystand__board"
+                d="M96 34h112v112H96zM96 62h112M96 90h112M96 118h112"
+                strokeWidth="3"
+                strokeLinejoin="round"
+            />
+            <path className="app-emptystand__awning" d="M76 14h152v10H76z" strokeWidth="3" strokeLinejoin="round" />
+            <path className="app-emptystand__bookmark" d="M170 91h12v17l-6-5-6 5z" />
+
+            <Ghost />
+        </svg>
+    );
+}
+
+function Ghost() {
+    return (
+        <>
             <ellipse className="app-emptystand__shade" cx="78" cy="168" rx="34" ry="5" />
             <g className="app-emptystand__ghost">
                 <g transform="translate(18 34)">
@@ -61,6 +106,6 @@ function EmptyStand() {
                     <circle className="ng-logo__hand" cx="100" cy="88" r="6" strokeWidth="2" />
                 </g>
             </g>
-        </svg>
+        </>
     );
 }
