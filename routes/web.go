@@ -77,6 +77,7 @@ import (
 	"app/handlers/socialconfirmations"
 	"app/handlers/sociallogin"
 	"app/handlers/socialsignups"
+	"app/handlers/sourcecatalogue"
 	"app/handlers/sourcediscoveries"
 	"app/handlers/sources"
 	"app/handlers/stats"
@@ -226,6 +227,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 			route.Get("/sources", sources.Index).Name("sources.index")
 			route.Get("/sources/add", sourcediscoveries.Create).Name("sources.add")
+			route.Get("/sources/catalogue", sourcecatalogue.Index).Name("sources.catalogue")
 			route.Post("/sources/discoveries", sourcediscoveries.Store).Name("sources.discoveries.store")
 			route.Post("/subscriptions", subscriptions.Store).Name("subscriptions.store")
 			route.Patch("/subscriptions/{source}", subscriptions.Update).Name("subscriptions.update")

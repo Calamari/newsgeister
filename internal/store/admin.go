@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"time"
 
+	"app/internal/domain"
 	"app/internal/ingest"
 )
 
@@ -17,6 +18,7 @@ type SourceSummary struct {
 	URL                 string     `json:"url"`
 	SiteURL             string     `json:"siteUrl"`
 	Kind                string     `json:"kind"`
+	Category            string     `json:"category"`
 	Language            string     `json:"language"`
 	Health              string     `json:"health"`
 	LastFetchedAt       *time.Time `json:"lastFetchedAt"`
@@ -78,7 +80,7 @@ type ItemSummary struct {
 const runsAgain = `(failed_step is null or failed_step = 'enrichment')`
 
 const summaryQuery = `
-	select s.id, s.title, s.url, s.site_url, s.kind, s.language, s.health, s.last_fetched_at,
+	select s.id, s.title, s.url, s.site_url, s.kind, coalesce(s.category, ''), s.language, s.health, s.last_fetched_at,
 		s.last_error, s.next_fetch_at, s.fetch_interval_seconds, s.consecutive_failures,
 		count(i.id),
 		count(i.id) filter (where i.created_at >= $2),
@@ -141,6 +143,15 @@ const itemSummaryColumns = `id, title, url, state, published_at, created_at, upd
 // source.
 func (s *Store) SetShowImages(ctx context.Context, id int64, show bool) (bool, error) {
 	n, err := s.exec(ctx, `update sources set show_images = $2, updated_at = $3 where id = $1`, id, show, s.now(ctx))
+
+	return n == 1, err
+}
+
+// SetCategory sets a source's category, "" for none; false without such a
+// source.
+func (s *Store) SetCategory(ctx context.Context, id int64, category domain.SourceCategory) (bool, error) {
+	n, err := s.exec(ctx, `update sources set category = nullif($2, ''), updated_at = $3 where id = $1`,
+		id, string(category), s.now(ctx))
 
 	return n == 1, err
 }
@@ -303,7 +314,7 @@ func scanSummary(row scanner) (SourceSummary, error) {
 		lastFetchedAt, nextFetchAt, tdmAt   sql.NullTime
 		interval                            sql.NullInt64
 	)
-	err := row.Scan(&s.ID, &title, &s.URL, &siteURL, &s.Kind, &language, &s.Health, &lastFetchedAt,
+	err := row.Scan(&s.ID, &title, &s.URL, &siteURL, &s.Kind, &s.Category, &language, &s.Health, &lastFetchedAt,
 		&lastError, &nextFetchAt, &interval, &s.ConsecutiveFailures,
 		&s.ItemsInWindow, &s.ItemsLast24h, &s.ItemsReady, &s.ItemsFailed, &s.ItemsDuplicate, &s.ItemsSkipped, &s.ItemsPending,
 		&tdmAt, &s.TDMPolicy, &s.ItemsReserved, &s.ShowImages, &s.ImagesReady, &s.ImagesFailed,

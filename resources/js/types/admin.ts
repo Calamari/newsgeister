@@ -16,6 +16,7 @@ export interface SourceSummary {
     url: string;
     siteUrl: string;
     kind: string;
+    category: string;
     language: string;
     health: Health;
     lastFetchedAt: string | null;

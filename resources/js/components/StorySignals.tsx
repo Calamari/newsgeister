@@ -8,6 +8,17 @@ const texts = {
         hype: 'Hype',
         ai: 'AI',
         kinds: { rss: 'RSS', atom: 'Atom', page: 'Web page' } as Record<string, string>,
+        categories: {
+            news: 'News',
+            politics: 'Politics',
+            business: 'Business',
+            tech: 'Tech',
+            science: 'Science',
+            culture: 'Culture',
+            sports: 'Sports',
+            media: 'Media',
+        } as Record<string, string>,
+        noCategory: 'No category',
         fewReaders: 'A few readers',
         noReaders: 'No readers yet',
         readers: (n: number) => `${n} readers`,
@@ -18,6 +29,17 @@ const texts = {
         hype: 'Hype',
         ai: 'KI',
         kinds: { rss: 'RSS', atom: 'Atom', page: 'Webseite' } as Record<string, string>,
+        categories: {
+            news: 'Nachrichten',
+            politics: 'Politik',
+            business: 'Wirtschaft',
+            tech: 'Technik',
+            science: 'Wissenschaft',
+            culture: 'Kultur',
+            sports: 'Sport',
+            media: 'Medien',
+        } as Record<string, string>,
+        noCategory: 'Keine Kategorie',
         fewReaders: 'Ein paar Leser',
         noReaders: 'Noch keine Leser',
         readers: (n: number) => `${n} Leser`,
@@ -83,7 +105,7 @@ export function StorySignals({ signals }: { signals: Signals }) {
 /**
  * Source texts in the page's language: average signals as one line
  * ("Facts 84 · Hype 14 · AI 6"), the type of a source as its chip reads
- * (RSS, Atom or Web page) and anonymous reader counts (the server sends
+ * (RSS, Atom or Web page), its category and anonymous reader counts (the server sends
  * counts below five as fewReaders only).
  */
 export function useSourceTexts() {
@@ -100,6 +122,10 @@ export function useSourceTexts() {
         kindLabel: (kind: string): string => {
             return t.kinds[kind] ?? kind;
         },
+        categoryLabel: (category: string): string => {
+            return category === '' ? t.noCategory : (t.categories[category] ?? category);
+        },
+        categories: Object.entries(t.categories).map(([value, label]) => ({ value, label })),
         readersText: ({ readers, fewReaders }: { readers: number; fewReaders: boolean }): string => {
             if (fewReaders) {
                 return t.fewReaders;
