@@ -8,6 +8,7 @@ const texts = {
         hype: 'Hype',
         ai: 'AI',
         kinds: { rss: 'RSS', atom: 'Atom', page: 'Web page' } as Record<string, string>,
+        // The keys of domain.SourceCategories (internal/domain/source.go).
         categories: {
             news: 'News',
             politics: 'Politics',
