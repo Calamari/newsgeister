@@ -8,7 +8,8 @@ export type ItemState =
     | 'ready'
     | 'failed'
     | 'duplicate'
-    | 'skipped';
+    | 'skipped'
+    | 'expanded';
 
 export interface SourceSummary {
     id: number;
@@ -48,6 +49,9 @@ export interface SourceSummary {
     pausedReaders: number;
     /** All the source's failed items, also those older than the window: what Retry failed runs again. */
     failedItems: number;
+    /** The source's entries are newsletter issues that expanders turn into their linked articles. */
+    isDigest: boolean;
+    itemsExpanded: number;
 }
 
 export interface ItemSummary {
@@ -75,4 +79,130 @@ export interface Paginated<T> {
     last_page: number;
     prev_page_url: string | null;
     next_page_url: string | null;
+}
+
+export type ExpanderHealth = 'ok' | 'failing' | 'empty';
+
+export interface ExpanderSummary {
+    id: number;
+    name: string;
+    urlPattern: string;
+    sourceIds: number[];
+    sources: string[];
+    input: 'page' | 'entry';
+    allowSameSite: boolean;
+    activeVersionId: number | null;
+    health: ExpanderHealth;
+    consecutiveFailures: number;
+    lastError: string;
+    lastRunAt: string | null;
+    createdAt: string;
+    /** What the last runs kept, newest first. */
+    kept: number[];
+}
+
+export interface ExpanderVersion {
+    id: number;
+    expanderId: number;
+    script: string;
+    note: string;
+    origin: 'admin' | 'assistant';
+    keepsFewer: boolean;
+    triedAt: string | null;
+    createdBy: string;
+    createdAt: string;
+}
+
+export interface DroppedLink {
+    url: string;
+    title: string;
+    reason?: string;
+}
+
+export interface ExpansionRun {
+    id: number;
+    itemId: number;
+    itemTitle: string;
+    itemUrl: string;
+    itemState: ItemState;
+    sourceId: number;
+    sourceTitle: string;
+    expanderId: number | null;
+    expander: string;
+    versionId: number | null;
+    outcome: 'expanded' | 'failed' | 'empty';
+    kept: number;
+    newItems: number;
+    dropped: DroppedLink[];
+    error: string;
+    steps: number;
+    durationMs: number;
+    ranAt: string;
+}
+
+export interface ExpandedLink {
+    id: number;
+    title: string;
+    url: string;
+    state: ItemState;
+    section: string;
+    position: number;
+}
+
+export interface StoredPage {
+    itemId: number;
+    sourceId: number;
+    sourceTitle: string;
+    title: string;
+    url: string;
+    fetchedUrl: string;
+    state: ItemState;
+    fetchedAt: string | null;
+    createdAt: string;
+    error: string;
+    tdmReserved: boolean;
+}
+
+export interface DryLink {
+    url: string;
+    title: string;
+    teaser?: string;
+    section?: string;
+    reason?: string;
+    known?: boolean;
+}
+
+export interface DryRun {
+    versionId?: number;
+    itemId?: number;
+    url: string;
+    title: string;
+    kept: DryLink[];
+    dropped: DryLink[];
+    steps: number;
+    durationMs: number;
+    output: string[];
+    error?: string;
+}
+
+export interface ExpanderDraft {
+    id: number;
+    expanderId: number;
+    kind: 'write' | 'adapt';
+    instruction: string;
+    itemIds: number[];
+    baseVersionId: number | null;
+    status: 'pending' | 'done' | 'failed';
+    versionId: number | null;
+    rounds: number;
+    error: string;
+    requestedBy: string;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export interface SourceOption {
+    id: number;
+    title: string;
+    isDigest: boolean;
 }

@@ -72,7 +72,13 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	expansions, err := st.SourceExpansionRuns(r, id, 10)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("Admin/Sources/Show", inertia.Props{
+		"expansions": expansions,
 		"source":     source,
 		"items":      items,
 		"failed":     pagination.New(failed, total, page).WithQueryString(),
@@ -85,6 +91,9 @@ func Show(r *web.Request) *web.Response {
 // field the switch stays as it is.
 type Change struct {
 	ShowImages *bool `json:"show_images"`
+	// IsDigest marks the source's entries as newsletter issues that
+	// expanders turn into their linked articles (ADR 0012).
+	IsDigest *bool `json:"is_digest"`
 }
 
 // Update turns a source's pictures on or off. Off, its tiles draw their
@@ -100,6 +109,22 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	st := services.From(r).Store
+	if form.IsDigest != nil {
+		found, err := st.SetDigest(r, id, *form.IsDigest)
+		if err != nil || !found {
+			return failOrNotFound(err)
+		}
+		slog.InfoContext(r, "An admin changed whether a source is a digest.",
+			"admin", models.CurrentUser(r).Handle, "source", id, "is_digest", *form.IsDigest)
+		if *form.IsDigest {
+			inertia.Flash(r, "toast", legal.Pick(r, "Digest: new entries are expanded into their linked articles; an entry no expander matches fails.", "Digest: Neue Einträge werden in ihre verlinkten Artikel aufgeteilt; ein Eintrag, zu dem kein Expander passt, schlägt fehl."))
+		} else {
+			inertia.Flash(r, "toast", legal.Pick(r, "No longer a digest: entries no expander matches are read as articles again.", "Kein Digest mehr: Einträge, zu denen kein Expander passt, werden wieder als Artikel gelesen."))
+		}
+		if form.ShowImages == nil {
+			return web.Back()
+		}
+	}
 	if form.ShowImages == nil {
 		if _, found, err := st.ShowImages(r, id); err != nil || !found {
 			return failOrNotFound(err)

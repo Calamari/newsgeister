@@ -25,6 +25,7 @@ import (
 	"app/internal/domain"
 	"app/internal/images"
 	"app/internal/ingest"
+	"app/internal/ingest/expand"
 	"app/internal/mailhooks"
 	"app/internal/store"
 	"app/mailers"
@@ -37,6 +38,10 @@ type Services struct {
 	Store     *store.Store
 	RawHTML   *RawHTML
 	Processor *ingest.Processor
+	// ExpanderWriter is the assistant that writes expander scripts; nil
+	// while its provider is disabled. Expanders holds its limits.
+	ExpanderWriter expand.Writer
+	Expanders      Expanders
 	// Images fetches articles' pictures; Pictures is where they are kept.
 	Images   *images.Fetcher
 	Pictures Pictures
@@ -139,6 +144,15 @@ type Sweeper struct {
 	Limit int
 }
 
+// Expanders holds the assistant's limits (ADR 0012).
+type Expanders struct {
+	// DraftsPerDay is how many drafts one admin may ask the assistant for
+	// in 24 hours (EXPANDER_DRAFTS_PER_DAY).
+	DraftsPerDay int
+	// MaxPageChars is how much of each sample page the model reads.
+	MaxPageChars int
+}
+
 // Fetcher holds the settings of the fetcher loop (cmd/fetcher).
 type Fetcher struct {
 	// Concurrency is how many sources one fetcher fetches at a time.
@@ -220,7 +234,12 @@ func New(env *config.Env, app *laravel.App) Services {
 			PerPersonPerDay: env.Int("LABELS_PER_DAY", 3),
 			BackfillWindow:  7 * 24 * time.Hour,
 		},
-		Ingest: cfg,
+		Ingest:         cfg,
+		ExpanderWriter: models.ExpanderWriter(),
+		Expanders: Expanders{
+			DraftsPerDay: env.Int("EXPANDER_DRAFTS_PER_DAY", 20),
+			MaxPageChars: models.Config.Tasks[ai.TaskExpanderDraft].Int("max_page_chars", 40000),
+		},
 		Fetcher: Fetcher{
 			Concurrency: env.Int("FETCHER_CONCURRENCY", 4),
 			BatchSize:   env.Int("FETCHER_BATCH_SIZE", 10),
@@ -238,7 +257,13 @@ func New(env *config.Env, app *laravel.App) Services {
 			Store:       st,
 			Raw:         raw,
 			Transaction: db.Transaction,
-			Now:         date.Now,
+			ExpandLimits: expand.Limits{
+				MaxSteps:  uint64(env.Int("EXPANDER_MAX_STEPS", int(expand.DefaultLimits().MaxSteps))),
+				Timeout:   duration("EXPANDER_TIMEOUT", expand.DefaultLimits().Timeout),
+				MaxLinks:  expand.DefaultLimits().MaxLinks,
+				MaxOutput: expand.DefaultLimits().MaxOutput,
+			},
+			Now: date.Now,
 		},
 		Sweeper: Sweeper{
 			After:       duration("ITEM_SWEEP_AFTER", 15*time.Minute),

@@ -56,4 +56,5 @@ var All = []db.Migration{
 	{Name: "2026_12_31_000000_add_items_failed_index", Run: addItemsFailedIndex},
 	{Name: "2026_12_31_000001_add_trusted_labels_index", Run: addTrustedLabelsIndex},
 	{Name: "2027_01_01_000000_drop_summary_translations", Run: dropSummaryTranslations, NoTransaction: true},
+	{Name: "2027_01_02_000000_add_expanders", Run: addExpanders},
 }

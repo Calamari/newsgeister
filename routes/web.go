@@ -16,6 +16,12 @@ import (
 	"app/handlers/adminevalentries"
 	"app/handlers/adminevalitems"
 	"app/handlers/adminevalruns"
+	"app/handlers/adminexpanderactivations"
+	"app/handlers/adminexpanderdrafts"
+	"app/handlers/adminexpanderdryruns"
+	"app/handlers/adminexpanderruns"
+	"app/handlers/adminexpanders"
+	"app/handlers/adminexpanderversions"
 	"app/handlers/adminfailedjobs"
 	"app/handlers/adminitemruns"
 	"app/handlers/adminjobretries"
@@ -303,6 +309,20 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Patch("/sources/{source}", adminsources.Update).Name("sources.update").
 				Middleware(middleware.ThrottlePerMinute(30).WithBucket("admin-sources"))
 			route.Post("/sources/{source}/fetches", adminsourcefetches.Store).Name("sources.fetches.store")
+			// Expanders turn digest entries into their linked articles (ADR
+			// 0012); every change is logged with the admin's handle.
+			expanderActions := middleware.ThrottlePerMinute(30).WithBucket("admin-expanders")
+			route.Get("/expanders", adminexpanders.Index).Name("expanders.index")
+			route.Post("/expanders", adminexpanders.Store).Name("expanders.store").Middleware(expanderActions)
+			route.Get("/expanders/{expander}", adminexpanders.Show).Name("expanders.show")
+			route.Patch("/expanders/{expander}", adminexpanders.Update).Name("expanders.update").Middleware(expanderActions)
+			route.Delete("/expanders/{expander}", adminexpanders.Destroy).Name("expanders.destroy").Middleware(expanderActions)
+			route.Post("/expanders/{expander}/versions", adminexpanderversions.Store).Name("expanders.versions.store").Middleware(expanderActions)
+			route.Post("/expanders/{expander}/versions/{version}/activation", adminexpanderactivations.Store).
+				Name("expanders.versions.activation.store").Middleware(expanderActions)
+			route.Post("/expanders/{expander}/dry-runs", adminexpanderdryruns.Store).Name("expanders.dry-runs.store").Middleware(expanderActions)
+			route.Post("/expanders/{expander}/runs", adminexpanderruns.Store).Name("expanders.runs.store").Middleware(expanderActions)
+			route.Post("/expanders/{expander}/drafts", adminexpanderdrafts.Store).Name("expanders.drafts.store").Middleware(expanderActions)
 			// "Run again" on a failed item: throttled, and logged with the
 			// admin's handle.
 			route.Post("/items/{item}/runs", adminitemruns.Store).Name("items.runs.store").

@@ -18,6 +18,8 @@ const (
 	TaskEmbedding     = "embedding"
 	TaskLabels        = "labels"
 	TaskAgent         = "agent"
+	// TaskExpanderDraft writes and adapts expander scripts (ADR 0012).
+	TaskExpanderDraft = "expander_draft"
 )
 
 //go:embed defaults.json

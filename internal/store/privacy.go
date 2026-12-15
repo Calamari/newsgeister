@@ -331,6 +331,18 @@ func (s *Store) PruneScheduleRuns(ctx context.Context, before time.Time) (int64,
 	return s.exec(ctx, `delete from schedule_runs where finished_at < $1`, before.UTC())
 }
 
+// PruneExpansionRuns deletes expander runs and finished assistant drafts
+// from before before.
+func (s *Store) PruneExpansionRuns(ctx context.Context, before time.Time) (int64, error) {
+	runs, err := s.exec(ctx, `delete from item_expansions where ran_at < $1`, before.UTC())
+	if err != nil {
+		return 0, err
+	}
+	drafts, err := s.exec(ctx, `delete from expander_drafts where status <> 'pending' and updated_at < $1`, before.UTC())
+
+	return runs + drafts, err
+}
+
 // PruneFailedJobs deletes jobs that failed before before.
 func (s *Store) PruneFailedJobs(ctx context.Context, before time.Time) (int64, error) {
 	return s.exec(ctx, `delete from failed_jobs where failed_at < $1`, before.UTC())
