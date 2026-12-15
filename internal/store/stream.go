@@ -532,9 +532,12 @@ func (s *Store) ReadClusters(ctx context.Context, userID int64, since, before ti
 
 // StreamStory is a story as its tile shows it.
 type StreamStory struct {
-	ID             int64     `json:"id"`
-	SourceID       int64     `json:"sourceId"`
-	Source         string    `json:"source"`
+	ID       int64  `json:"id"`
+	SourceID int64  `json:"sourceId"`
+	Source   string `json:"source"`
+	// Via is the digest that linked the article (ADR 0012); Source is
+	// then the article's own site.
+	Via            string    `json:"via,omitempty"`
 	Title          string    `json:"title"`
 	PublishedAt    time.Time `json:"publishedAt"`
 	ReadingMinutes *int      `json:"readingMinutes"`
@@ -576,7 +579,8 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64) ([
 			coalesce(array_to_string(e.trusted_labels, chr(31)), ''),
 			`+signalColumns+`,
 			exists (select from saves sv where sv.user_id = $2 and sv.item_id = i.id),
-			coalesce((select v.value from votes v where v.user_id = $2 and v.item_id = i.id), 0)
+			coalesce((select v.value from votes v where v.user_id = $2 and v.item_id = i.id), 0),
+			i.parent_item_id is not null, i.url
 		from unnest($1::bigint[]) with ordinality as ids(id, n)
 		join items i on i.id = ids.id
 		join sources s on s.id = i.source_id
@@ -598,9 +602,15 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64) ([
 		var summary, excerpt, labels, imageKey, imageWidths string
 		var facts, hype, ai sql.NullInt64
 		var aiConfidence sql.NullFloat64
+		var linked bool
+		var address string
 		if err := rows.Scan(&st.ID, &st.SourceID, &st.Source, &st.Title, &st.PublishedAt, &reading, &imageKey, &imageWidths, &st.Language,
-			&summary, &excerpt, &st.Type, &labels, &facts, &hype, &ai, &aiConfidence, &st.Saved, &st.Vote); err != nil {
+			&summary, &excerpt, &st.Type, &labels, &facts, &hype, &ai, &aiConfidence, &st.Saved, &st.Vote,
+			&linked, &address); err != nil {
 			return nil, err
+		}
+		if site := siteName(address); linked && site != "" {
+			st.Source, st.Via = site, st.Source
 		}
 		if reading.Valid {
 			st.ReadingMinutes = nullInt32(reading)
@@ -626,6 +636,16 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64) ([
 	}
 
 	return stories, rows.Err()
+}
+
+// siteName is the host of an article's address without "www.".
+func siteName(address string) string {
+	u, err := url.Parse(address)
+	if err != nil {
+		return ""
+	}
+
+	return strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
 }
 
 // pictureURLs are the src (the widest variant) and srcset of a stored

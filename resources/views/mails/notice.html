@@ -8,3 +8,5 @@
 {{range .After}}<p style="white-space: pre-line">{{.}}</p>
 {{end}}
 {{end}}
+
+{{define "footer"}}{{template "mail::footer" .Lang}}{{end}}

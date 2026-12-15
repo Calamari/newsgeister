@@ -73,6 +73,11 @@ func Steps() []Step {
 			}
 			return st(ctx).Store.PruneCache(ctx, now)
 		}},
+		// Expander runs (RetainExpansionRuns) and the assistant's finished
+		// drafts as old; the versions they made stay.
+		{"expander runs", func(ctx context.Context, now time.Time) (int64, error) {
+			return st(ctx).Store.PruneExpansionRuns(ctx, now.Add(-domain.RetainExpansionRuns))
+		}},
 		{"schedule runs", func(ctx context.Context, now time.Time) (int64, error) {
 			return st(ctx).Store.PruneScheduleRuns(ctx, now.Add(-domain.RetainScheduleRuns))
 		}},

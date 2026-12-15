@@ -73,7 +73,13 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	expansions, err := st.SourceExpansionRuns(r, id, 10)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("Admin/Sources/Show", inertia.Props{
+		"expansions": expansions,
 		"source":     source,
 		"items":      items,
 		"failed":     pagination.New(failed, total, page).WithQueryString(),
@@ -82,11 +88,15 @@ func Show(r *web.Request) *web.Response {
 	})
 }
 
-// Change is the admin's switch for a source's pictures, or its catalogue
-// category (noCategory clears it). Without a field it stays as it is.
+// Change is the admin's switch for a source's pictures, whether it is a
+// digest, or its catalogue category (noCategory clears it). Without a
+// field it stays as it is.
 type Change struct {
-	ShowImages *bool   `json:"show_images"`
-	Category   *string `json:"category"`
+	ShowImages *bool `json:"show_images"`
+	// IsDigest marks the source's entries as newsletter issues that
+	// expanders turn into their linked articles (ADR 0012).
+	IsDigest *bool   `json:"is_digest"`
+	Category *string `json:"category"`
 }
 
 func (f *Change) Rules() validation.Rules {
@@ -131,6 +141,22 @@ func Update(r *web.Request) *web.Response {
 		slog.InfoContext(r, "An admin changed a source's category.",
 			"admin", models.CurrentUser(r).Handle, "source", id, "category", string(category))
 		inertia.Flash(r, "toast", legal.Pick(r, "Category saved.", "Kategorie gespeichert."))
+		if form.IsDigest == nil && form.ShowImages == nil {
+			return web.Back()
+		}
+	}
+	if form.IsDigest != nil {
+		found, err := st.SetDigest(r, id, *form.IsDigest)
+		if err != nil || !found {
+			return failOrNotFound(err)
+		}
+		slog.InfoContext(r, "An admin changed whether a source is a digest.",
+			"admin", models.CurrentUser(r).Handle, "source", id, "is_digest", *form.IsDigest)
+		if *form.IsDigest {
+			inertia.Flash(r, "toast", legal.Pick(r, "Digest: new entries are expanded into their linked articles; an entry no expander matches fails.", "Digest: Neue Einträge werden in ihre verlinkten Artikel aufgeteilt; ein Eintrag, zu dem kein Expander passt, schlägt fehl."))
+		} else {
+			inertia.Flash(r, "toast", legal.Pick(r, "No longer a digest: entries no expander matches are read as articles again.", "Kein Digest mehr: Einträge, zu denen kein Expander passt, werden wieder als Artikel gelesen."))
+		}
 		if form.ShowImages == nil {
 			return web.Back()
 		}

@@ -18,4 +18,5 @@ var All = []any{
 	RollUpStats{},
 	PruneConversations{},
 	FetchItemImage{},
+	WriteExpanderDraft{},
 }

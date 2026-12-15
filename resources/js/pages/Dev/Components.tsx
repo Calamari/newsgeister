@@ -33,7 +33,7 @@ import {
 } from '@ds';
 import type { IconName, SignalCompareRow, Story } from '@ds';
 import type { BillingView } from '../../types/billing';
-import { Head } from '@inertiajs/react';
+import { Head, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -77,7 +77,9 @@ import { COVER_SIZES, StoryCover } from '../../components/StoryCover';
 import { StorySignals } from '../../components/StorySignals';
 import { StreamGrid, StreamList } from '../../components/StreamLayouts';
 import { StreamMosaic, StreamTile } from '../../components/StreamTile';
-import { HealthStatus, ItemStatus } from '../../components/SourceStatus';
+import { ExpanderStatus, HealthStatus, ItemStatus } from '../../components/SourceStatus';
+import { CodeArea, CodeBlock, ScriptDiff } from '../../components/Code';
+import { ExpanderSettingsFields, emptySettings } from '../../components/ExpanderSettings';
 import { TermsConsent } from '../../components/TermsConsent';
 import { TextLink } from '../../components/TextLink';
 import { TermsBanner, UserShell } from '../../components/UserShell';
@@ -1245,6 +1247,33 @@ export default function Components() {
                         <ItemStatus value="failed" />
                         <ItemStatus value="duplicate" />
                         <ItemStatus value="skipped" />
+                        <ItemStatus value="expanded" />
+                        <ExpanderStatus value="ok" />
+                        <ExpanderStatus value="failing" />
+                        <ExpanderStatus value="empty" />
+                    </Sample>
+                    <Sample name="CodeArea, CodeBlock and ScriptDiff (Code)" column>
+                        <CodeArea
+                            label="Script"
+                            hint="Starlark, a small dialect of Python."
+                            rows={5}
+                            defaultValue={sampleScript}
+                        />
+                        <CodeArea
+                            label="Script"
+                            error="expander script: line 2: undefined: kep"
+                            rows={3}
+                            defaultValue="def expand(page):\n    return [kep(page.url)]"
+                        />
+                        <CodeBlock label="Printed">{'3 sections\n12 links'}</CodeBlock>
+                        <ScriptDiff
+                            label="Changes"
+                            before={sampleScript}
+                            after={sampleScript.replace('article a', 'li.story a')}
+                        />
+                    </Sample>
+                    <Sample name="ExpanderSettingsFields (ExpanderSettings)" column>
+                        <ExpanderSettingsSample />
                     </Sample>
                     <Sample name="BulkBar and RowCheck (BulkActions), ReloadButton" column>
                         <BulkActionsSample />
@@ -1507,5 +1536,25 @@ export default function Components() {
                 </Group>
             </div>
         </div>
+    );
+}
+
+const sampleScript = `def expand(page):
+    links = []
+    for a in page.select("article a"):
+        links.append(keep(a.attr("href"), title=a.text))
+    return links`;
+
+function ExpanderSettingsSample() {
+    const form = useForm(emptySettings());
+
+    return (
+        <ExpanderSettingsFields
+            form={form}
+            sources={[
+                { id: 1, title: 'TLDR Tech', isDigest: true },
+                { id: 2, title: 'Heise online', isDigest: false },
+            ]}
+        />
     );
 }

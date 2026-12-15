@@ -94,6 +94,7 @@ cmd/
 internal/       ── no Laravel Go imports below this line ──
   domain/       Source, Item, Signals, Label, Rule, User, Connection, Recommendation, Plan …
   ingest/       discovery, fetching, extraction, dedup
+    expand/     the Starlark sandbox for expander scripts (ADR 0012)
   ai/           gateway: model registry from config, prompt/rubric versions, cost logging, retries
     decide/     Decider interface + laya and llm implementations
   rank/         features, scoring, "why" reasons
@@ -120,8 +121,9 @@ source due ─▶ fetch ─▶ new entries ─▶ fetch article ─▶ extract m
                                                                                                   embedding
 ```
 
-- **Item state machine** on `items.state`: `discovered → fetched → extracted → enriched → ready` (plus `failed`, `duplicate`, and `skipped` for pages without article text and without usable feed content). An `extracted` item with a `cluster_id` has passed dedup; `enriched` has signals, `ready` also an embedding and cluster. Each step is an idempotent job keyed by item id; a crash re-runs the step. When the page can't be fetched for good or has no article text, the feed entry's own content stands in if it has enough words (`content_origin = feed`).
+- **Item state machine** on `items.state`: `discovered → fetched → extracted → enriched → ready` (plus `failed`, `duplicate`, `skipped` for pages without article text and without usable feed content, and `expanded` for a digest issue that became its linked articles). An `extracted` item with a `cluster_id` has passed dedup; `enriched` has signals, `ready` also an embedding and cluster. Each step is an idempotent job keyed by item id; a crash re-runs the step. When the page can't be fetched for good or has no article text, the feed entry's own content stands in if it has enough words (`content_origin = feed`).
 - **Feeds**: `gofeed`; respect ETag/Last-Modified and robots.txt (RFC 9309, `grobotstxt`); interval adapts to how often a source publishes (half the mean gap of the latest ten entries, bounded 10 min – 6 h); failures back off exponentially from 10 min and turn a source `failing` after 5 in a row. Per host: one request at a time and at least 2 s between requests, across all fetcher and worker processes (a turn per host in `host_turns`, claimed with one conditional upsert; a dead process's turn runs out after 3× the request timeout). Redirects are followed one hop at a time, each with its robots.txt check, SSRF check and its host's turn. The fetcher claims due sources by setting a lease on `next_fetch_at` (`FOR UPDATE SKIP LOCKED`), so several fetchers can run side by side. How-to: `docs/how-to/ingest.md`.
+- **Digest feeds** (ADR 0012, how-to: `docs/how-to/expanders.md`): an entry of a newsletter such as TLDR is an issue that links to many articles. An *expander*, a Starlark script matched to the issue's address, runs after the fetch (or on the feed entry) and before extraction. The links it keeps, after the pipeline's own checks (http(s), not the issue itself, no repeats, not the digest's own site, at most 200), become `discovered` items of the same source with `parent_item_id`, section and position. The issue becomes `expanded` (terminal, never shown). An issue of a source marked as a digest that no expander can expand is `failed`, never shown as one article. Admins write, try and switch on versions under `/admin/expanders`; an assistant (model task `expander_draft`) drafts and adapts scripts, never switching them on.
 - **Web pages without a feed** (after launch; feeds only until then): a per-source *extraction config* (list selector, link pattern). When list extraction breaks, the source goes to `layout_changed`; a repair workflow asks an LLM to propose a new config from the current HTML, validates it against recently known items, and applies it or flags it for review.
 - **Main content**: readability-style extraction (`codeberg.org/readeck/go-readability`, the maintained successor of `go-shiori/go-readability`), stored as clean text + minimal HTML sanitised with `bluemonday` (ADR 0005). Raw HTML goes to object storage under `raw/YYYY/MM/DD/<item_id>.html` for 30 days (configurable) for re-extraction.
 - **Dedup**: canonical URL (tracking parameters stripped, `rel=canonical` honoured) per source, then a 64-bit simhash over the article's words: an item within 3 bits of an item from the last 7 days that passed dedup becomes `duplicate` with `duplicate_of` set to the original and `cluster_id` to the original's cluster (texts under 50 words are not compared). Candidates come from four indexed 16-bit simhash bands (within 3 bits, two hashes share one); dedup holds advisory locks on the item's bands, so near-copies processed at once are deduplicated one after the other. "Same story, other outlet": after scoring, an item joins the cluster of the most similar item from another source within 48 h at cosine similarity ≥ 0.85 (Voyage embeddings, `CLUSTER_THRESHOLD`). The lookup compares the item exactly with every embedded item of other sources in the window (pgvector distance over a partial index on the publication time; about 70 ms for 6,000 items in the window at 50,000 items in all); an approximate HNSW index would return its nearest candidates before the window and source filters and miss matches. The stream shows one item per cluster, preferring a source the user follows.
@@ -302,19 +304,27 @@ email_suppressions(email_hmac, created_at)
 
 sources(id, kind[rss|atom|page], url, site_url, title, language, extraction_config jsonb,
         health, next_fetch_at, fetch_interval, etag, last_modified, last_fetched_at,
-        consecutive_failures, last_error, avg_signals jsonb, …)
+        consecutive_failures, last_error, avg_signals jsonb, is_digest, …)
 subscriptions(user_id, source_id, mode[filter|strong_only], topics text[], paused bool, activated_at)
 source_discoveries(id, user_id, url, status[pending|done|failed], error, options jsonb)  -- Add a source
 items(id, source_id, url, canonical_url, guid, title, author, published_at, image_url, language,
       state, simhash, simhash_band0..3, cluster_id, duplicate_of, reading_minutes, fetched_at,
       fetched_url, content_type, feed_content, content_origin[page|feed], error,
-      failed_step[enrichment], …)
+      failed_step[enrichment], parent_item_id, digest_section, digest_position, …)
+      -- parent_item_id: the digest issue an expander made the item from (ADR 0012)
       -- unique (source_id, canonical_url); simhash_band0..3 are generated 16-bit slices of
       -- simhash, each indexed, for the near-duplicate lookup; partial indexes on
       -- coalesce(published_at, created_at) (and source_id) for enriched/ready items serve the
       -- cluster window and the source averages
 host_turns(host, token, held_until, free_at)                                     -- politeness across processes
 item_contents(item_id, text, html, extracted_at, extractor_version)            -- large, separate table
+expanders(id, name, url_pattern, source_ids bigint[], input[page|entry], allow_same_site,
+          active_version_id, health[ok|failing|empty], consecutive_failures, last_error, last_run_at, created_by)
+expander_versions(id, expander_id, script, note, origin[admin|assistant], keeps_fewer, tried_at, created_by)
+item_expansions(item_id, expander_id, expander_version_id, outcome[expanded|failed|empty], kept, new_items,
+                dropped jsonb, error, steps, duration_ms, ran_at)                -- each run, 30 days
+expander_drafts(id, expander_id, kind[write|adapt], instruction, item_ids, base_version_id,
+                status[pending|done|failed], version_id, rounds, error, requested_by)  -- the assistant's
 item_enrichments(item_id, scorer, facts_density, facts_sourcing, hype, ai_likelihood, ai_disclosed,
                  confidences jsonb, type, labels text[], model, rubric_version,
                  embedding vector(1024), embedding_model, created_at, updated_at,

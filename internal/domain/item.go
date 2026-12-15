@@ -4,7 +4,7 @@ import "time"
 
 // ItemState is a step of the ingest state machine (architecture §5):
 // discovered → fetched → extracted → enriched → ready, or failed /
-// duplicate / skipped.
+// duplicate / skipped / expanded.
 type ItemState string
 
 const (
@@ -19,6 +19,9 @@ const (
 	// in its feed entry: a video, a live page, a section page. It isn't a
 	// failure.
 	StateSkipped ItemState = "skipped"
+	// StateExpanded is a digest entry (a newsletter issue) that became one
+	// item per linked article; it is never scored or shown itself.
+	StateExpanded ItemState = "expanded"
 )
 
 // Finished reports whether ingest is done with an item in this state.
@@ -59,6 +62,9 @@ type Item struct {
 	ContentOrigin string
 	Error         string
 	CreatedAt     time.Time
+	// ParentItemID is the digest item (a newsletter issue) this article was
+	// linked from (ADR 0012); such an item is never expanded itself.
+	ParentItemID *int64
 }
 
 // Content is an item's extracted main content (ADR 0005).

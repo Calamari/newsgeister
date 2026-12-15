@@ -28,6 +28,11 @@ type Entry struct {
 	// Content is the entry's own text (content:encoded, else the
 	// description), the fallback when the article page has none for us.
 	Content string
+	// Parent is the digest item a link of an expanded digest came from,
+	// Section and Position where in the digest it stood (ADR 0012).
+	Parent   int64
+	Section  string
+	Position int
 }
 
 // Feed is the result of fetching a source's feed.

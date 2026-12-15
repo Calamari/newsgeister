@@ -11,7 +11,7 @@ import { useSourceTexts } from '../../../components/StorySignals';
 import { TextLink } from '../../../components/TextLink';
 import { useFormat } from '../../../lib/format';
 import { useTexts } from '../../../lib/i18n';
-import type { ItemSummary, Paginated, SourceSummary } from '../../../types/admin';
+import type { ExpansionRun, ItemSummary, Paginated, SourceSummary } from '../../../types/admin';
 
 const texts = {
     en: {
@@ -69,6 +69,17 @@ const texts = {
         runNote: 'Run again queues the step it failed at: its enrichment, or its fetch and extraction.',
         latest: 'Latest items',
         none: 'No items yet.',
+        digest: 'Digest',
+        digestOn: (n: number) =>
+            `A digest: each entry is a newsletter issue, which an expander turns into the articles it links to. ${n === 1 ? '1 issue' : `${n} issues`} expanded so far. An issue no expander can expand is held back.`,
+        digestOff:
+            'Not a digest: each entry is one article. Mark it as a digest if its entries are issues that link to many articles (such as TLDR).',
+        markDigest: 'Mark as digest',
+        unmarkDigest: 'Not a digest',
+        expanders: 'Expanders',
+        expansions: 'Recent expansions',
+        expansion: (run: ExpansionRun) => `${run.expander || '–'} · ${run.kept} kept · ${run.dropped.length} dropped`,
+        expansionFailed: (run: ExpansionRun) => `${run.expander || '–'} · ${run.error || 'kept nothing'}`,
     },
     de: {
         item: 'Eintrag',
@@ -126,6 +137,18 @@ const texts = {
             '„Erneut ausführen“ stellt den Schritt, an dem er gescheitert ist, wieder in die Warteschlange: die Anreicherung oder Abruf und Extraktion.',
         latest: 'Neueste Einträge',
         none: 'Noch keine Einträge.',
+        digest: 'Digest',
+        digestOn: (n: number) =>
+            `Ein Digest: Jeder Eintrag ist eine Newsletter-Ausgabe, die ein Expander in die verlinkten Artikel aufteilt. Bisher ${n === 1 ? '1 Ausgabe' : `${n} Ausgaben`} aufgeteilt. Eine Ausgabe, die kein Expander aufteilen kann, wird zurückgehalten.`,
+        digestOff:
+            'Kein Digest: Jeder Eintrag ist ein Artikel. Markier die Quelle als Digest, wenn ihre Einträge Ausgaben sind, die auf viele Artikel verlinken (wie TLDR).',
+        markDigest: 'Als Digest markieren',
+        unmarkDigest: 'Kein Digest',
+        expanders: 'Expander',
+        expansions: 'Letzte Aufteilungen',
+        expansion: (run: ExpansionRun) =>
+            `${run.expander || '–'} · ${run.kept} behalten · ${run.dropped.length} weggelassen`,
+        expansionFailed: (run: ExpansionRun) => `${run.expander || '–'} · ${run.error || 'nichts behalten'}`,
     },
 };
 
@@ -136,6 +159,8 @@ interface Props {
     items: ItemSummary[];
     /** The source's failed items, most recently failed first, a page at a time (?failed=2). */
     failed: Paginated<ItemSummary>;
+    /** The source's latest expander runs, when it is a digest. */
+    expansions: ExpansionRun[];
     windowDays: number;
     now: string;
 }
@@ -160,7 +185,7 @@ function RunAgain({ item }: { item: ItemSummary }) {
     );
 }
 
-export default function Show({ source, items, failed, windowDays, now }: Props) {
+export default function Show({ source, items, failed, expansions, windowDays, now }: Props) {
     const t = useTexts(texts);
     const { fromNow, duration } = useFormat();
     const { categoryLabel, categories } = useSourceTexts();
@@ -331,6 +356,49 @@ export default function Show({ source, items, failed, windowDays, now }: Props) 
                         {source.showImages ? t.turnOff : t.turnOn}
                     </Button>
                 </div>
+            </Card>
+
+            <Card>
+                <CardHeading>{t.digest}</CardHeading>
+                <p className="body ng-soft">{source.isDigest ? t.digestOn(source.itemsExpanded) : t.digestOff}</p>
+                <div className="app-buttons">
+                    <Button
+                        onClick={() =>
+                            router.patch(
+                                `/admin/sources/${source.id}`,
+                                { is_digest: !source.isDigest },
+                                { preserveScroll: true },
+                            )
+                        }
+                    >
+                        {source.isDigest ? t.unmarkDigest : t.markDigest}
+                    </Button>
+                    <TextLink href="/admin/expanders">{t.expanders}</TextLink>
+                </div>
+                {expansions.length > 0 && (
+                    <>
+                        <CardHeading as="h3">{t.expansions}</CardHeading>
+                        <ul className="app-stack app-stack--tight">
+                            {expansions.map((run) => (
+                                <li key={run.id}>
+                                    <Lines>
+                                        <span className="app-inline">
+                                            <ItemStatus value={run.itemState} />
+                                            <TextLink href={run.itemUrl} external>
+                                                {run.itemTitle || run.itemUrl}
+                                            </TextLink>
+                                        </span>
+                                        <span className="meta ng-muted app-break">
+                                            {run.outcome === 'expanded' ? t.expansion(run) : t.expansionFailed(run)}
+                                            {' · '}
+                                            {fromNow(run.ranAt, now)}
+                                        </span>
+                                    </Lines>
+                                </li>
+                            ))}
+                        </ul>
+                    </>
+                )}
             </Card>
 
             {failed.total > 0 && (

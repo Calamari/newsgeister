@@ -1,7 +1,7 @@
 import { Chip, StatusBadge } from '@ds';
 
 import { useTexts } from '../lib/i18n';
-import type { Health, ItemState } from '../types/admin';
+import type { ExpanderHealth, Health, ItemState } from '../types/admin';
 
 const texts = {
     en: {
@@ -16,6 +16,7 @@ const texts = {
             enriched: 'Enriched',
             duplicate: 'Duplicate',
             skipped: 'No text',
+            expanded: 'Expanded',
         } as Partial<Record<ItemState, string>>,
         ready: 'Ready',
         failed: 'Failed',
@@ -32,6 +33,7 @@ const texts = {
             enriched: 'Angereichert',
             duplicate: 'Duplikat',
             skipped: 'Kein Text',
+            expanded: 'Aufgeteilt',
         } as Partial<Record<ItemState, string>>,
         ready: 'Fertig',
         failed: 'Fehlgeschlagen',
@@ -56,4 +58,16 @@ export function ItemStatus({ value }: { value: ItemState }) {
     }
 
     return <Chip>{t.pending[value]}</Chip>;
+}
+
+const expanderTexts = {
+    en: { ok: 'Healthy', failing: 'Failing', empty: 'Keeps nothing' } as Record<ExpanderHealth, string>,
+    de: { ok: 'Läuft', failing: 'Fehler', empty: 'Behält nichts' } as Record<ExpanderHealth, string>,
+};
+
+/** An expander's health as a `StatusBadge`: Healthy, or a warning (failing, or keeping no link: the layout probably changed). */
+export function ExpanderStatus({ value }: { value: ExpanderHealth }) {
+    const t = useTexts(expanderTexts);
+
+    return <StatusBadge status={value === 'ok' ? 'ok' : 'warn'}>{t[value]}</StatusBadge>;
 }
