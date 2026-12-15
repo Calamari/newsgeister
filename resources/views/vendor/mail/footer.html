@@ -1,4 +1,7 @@
+{{/* Mails pass their language ("de" or "en"); anything else, like the framework layout's default copyright line, gets English. */}}
 <div class="footer" style="color: #9f9fa9; font-size: 13px; line-height: 1.6;">
-{{.}}<br>
-<a href="{{config.App.URL}}/impressum" style="color: #71717b;">Impressum</a> · <a href="{{config.App.URL}}/privacy" style="color: #71717b;">Privacy / Datenschutz</a> · <a href="{{config.App.URL}}/terms" style="color: #71717b;">Terms / Nutzungsbedingungen</a>
-</div>
+{{if eq . "de"}}© {{config.App.Name}}. Alle Rechte vorbehalten.<br>
+<a href="{{config.App.URL}}/impressum" style="color: #71717b;">Impressum</a> · <a href="{{config.App.URL}}/privacy" style="color: #71717b;">Datenschutz</a> · <a href="{{config.App.URL}}/terms" style="color: #71717b;">Nutzungsbedingungen</a>
+{{else}}© {{config.App.Name}}. All rights reserved.<br>
+<a href="{{config.App.URL}}/impressum" style="color: #71717b;">Legal notice</a> · <a href="{{config.App.URL}}/privacy" style="color: #71717b;">Privacy</a> · <a href="{{config.App.URL}}/terms" style="color: #71717b;">Terms</a>
+{{end}}</div>

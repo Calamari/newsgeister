@@ -19,3 +19,5 @@
 <p>{{.OptOutTxt}}</p>
 {{template "mail::button" (dict "Label" .OptOut "URL" .OptOutURL "Secondary" true)}}
 {{end}}
+
+{{define "footer"}}{{template "mail::footer" .Lang}}{{end}}

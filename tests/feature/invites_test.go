@@ -66,6 +66,7 @@ func TestAnInviteByEmailSendsOneEmailWithItsOptOut(t *testing.T) {
 	if !strings.Contains(email.Subject, "empfiehlt") {
 		t.Errorf("subject %q is not German", email.Subject)
 	}
+	assertFooterIn(t, email.HTML, "Datenschutz", "Privacy")
 
 	mac := emailHMAC(t, client, "new.person@example.org")
 	client.AssertDatabaseHas("invites", db.Values{"inviter_id": mara.ID, "email_hmac": mac, "recommendation_id": rec.ID})
@@ -101,6 +102,15 @@ func TestAnInviteEmailIsInEnglishByDefault(t *testing.T) {
 	}
 	if !strings.Contains(sent[0].Text, "Stop emails to this address") {
 		t.Error("no opt-out in the email")
+	}
+	assertFooterIn(t, sent[0].HTML, "Privacy", "Datenschutz")
+}
+
+// The footer's legal links are in the email's language only.
+func assertFooterIn(t *testing.T, html, want, other string) {
+	t.Helper()
+	if !strings.Contains(html, ">"+want+"</a>") || strings.Contains(html, other) {
+		t.Errorf("the footer doesn't link %q alone:\n%s", want, html)
 	}
 }
 
