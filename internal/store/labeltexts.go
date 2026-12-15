@@ -72,16 +72,19 @@ func (s *Store) LabelTranslations(ctx context.Context, id int64) (map[string]Lab
 
 // SaveLabelTranslation stores the label's title and description in the
 // language. A translation by a model (writtenBy not WrittenByAdmin) leaves
-// an admin's alone; saved says whether it was stored.
-func (s *Store) SaveLabelTranslation(ctx context.Context, id int64, t LabelText) (saved bool, err error) {
+// an admin's alone; saved says whether it was stored. A non-empty of is
+// the English title the text translates: when the label's title has
+// changed since, nothing is stored, and the job queued by the change
+// translates the new one.
+func (s *Store) SaveLabelTranslation(ctx context.Context, id int64, t LabelText, of string) (saved bool, err error) {
 	n, err := s.exec(ctx, `
 		insert into label_translations as lt (label_id, language, title, description, written_by, created_at, updated_at)
-		select id, $2, $3, $4, $5, $6, $6 from labels where id = $1
+		select id, $2, $3, $4, $5, $6, $6 from labels where id = $1 and ($8 = '' or title = $8)
 		on conflict (label_id, language) do update set
 			title = excluded.title, description = excluded.description,
 			written_by = excluded.written_by, updated_at = excluded.updated_at
 		where excluded.written_by = $7 or lt.written_by <> $7`,
-		id, t.Language, t.Title, t.Description, t.WrittenBy, s.now(ctx), WrittenByAdmin)
+		id, t.Language, t.Title, t.Description, t.WrittenBy, s.now(ctx), WrittenByAdmin, of)
 
 	return n > 0, err
 }

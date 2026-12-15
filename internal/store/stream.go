@@ -582,7 +582,7 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, la
 			case when `+sure("'type'")+` then coalesce(e.type, '') else '' end,
 			coalesce(array_to_string(e.trusted_labels, chr(31)), ''),
 			coalesce(array_to_string(array(
-				select coalesce(nullif(lt.title, ''), nullif(l.title, ''), k.key)
+				select coalesce(nullif(lt.title, ''), nullif(l.title, ''), upper(left(replace(k.key, '_', ' '), 1)) || substr(replace(k.key, '_', ' '), 2))
 				from unnest(e.trusted_labels) with ordinality k(key, n)
 					left join labels l on l.key = k.key
 					left join label_translations lt on lt.label_id = l.id and lt.language = $4

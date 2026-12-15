@@ -66,7 +66,7 @@ func Update(r *web.Request) *web.Response {
 		}
 		_, err := st.SaveLabelTranslation(r, label.ID, store.LabelText{
 			Language: language, Title: title, Description: description, WrittenBy: store.WrittenByAdmin,
-		})
+		}, "")
 		if err != nil {
 			return web.Fail(err)
 		}

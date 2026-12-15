@@ -212,7 +212,7 @@ func (j TranslateLabel) Handle(ctx context.Context) error {
 	for code, t := range texts {
 		_, err := svc.Store.SaveLabelTranslation(ctx, label.ID, store.LabelText{
 			Language: code, Title: t.Title, Description: t.Description, WrittenBy: translator.Model(),
-		})
+		}, label.Title)
 		if err != nil {
 			return err
 		}

@@ -67,14 +67,20 @@ func TestTheDailyRunTranslatesLabelsAndLeavesAnAdminsTranslationAlone(t *testing
 
 	st := services.From(ctx).Store
 	admin := store.LabelText{Language: "de", Title: "Nachtbus", Description: "Der Artikel handelt von Nachtbussen.", WrittenBy: store.WrittenByAdmin}
-	if saved, err := st.SaveLabelTranslation(ctx, id, admin); !saved || err != nil {
+	if saved, err := st.SaveLabelTranslation(ctx, id, admin, ""); !saved || err != nil {
 		t.Fatalf("admin's translation: %v %v", saved, err)
 	}
 	model := store.LabelText{Language: "de", Title: "Nachtbusse", Description: "…", WrittenBy: "fake"}
-	if saved, err := st.SaveLabelTranslation(ctx, id, model); saved || err != nil {
+	if saved, err := st.SaveLabelTranslation(ctx, id, model, ""); saved || err != nil {
 		t.Errorf("the model overwrote the admin's translation: %v %v", saved, err)
 	}
 	client.AssertDatabaseHas("label_translations", db.Values{"label_id": id, "language": "de", "title": "Nachtbus", "written_by": "admin"})
+
+	// A translation of a title that has changed meanwhile is dropped.
+	stale := store.LabelText{Language: "fr", Title: "Bus de nuit", Description: "…", WrittenBy: "fake"}
+	if saved, err := st.SaveLabelTranslation(ctx, id, stale, "Old title"); saved || err != nil {
+		t.Errorf("a translation of an old title was saved: %v %v", saved, err)
+	}
 }
 
 func TestAdminsCorrectLabelTextsInEachLanguage(t *testing.T) {
