@@ -58,4 +58,5 @@ var All = []db.Migration{
 	{Name: "2027_01_01_000000_drop_summary_translations", Run: dropSummaryTranslations, NoTransaction: true},
 	{Name: "2027_01_02_000000_add_expanders", Run: addExpanders},
 	{Name: "2027_01_03_000000_add_source_categories", Run: addSourceCategories},
+	{Name: "2027_01_04_000000_add_label_translations", Run: addLabelTranslations},
 }

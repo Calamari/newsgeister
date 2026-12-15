@@ -278,7 +278,7 @@ func Stories(ctx context.Context, user *models.User, entries []Entry) ([]Story, 
 	for i, e := range entries {
 		ids[i], byID[e.ID] = e.ID, e
 	}
-	tiles, err := svc.Store.StreamStories(ctx, user.ID, ids)
+	tiles, err := svc.Store.StreamStories(ctx, user.ID, ids, legal.Lang(ctx))
 	if err != nil {
 		return nil, err
 	}

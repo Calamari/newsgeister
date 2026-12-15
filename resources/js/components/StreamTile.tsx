@@ -115,7 +115,10 @@ export function StreamTile({
 }: TileProps) {
     const t = useTexts(texts);
     const v = TILE[variant];
-    const tags = [story.type, ...story.labels].filter(Boolean).slice(0, 3);
+    const tags = [
+        ...(story.type ? [{ key: `type:${story.type}`, text: t.types[story.type] ?? labelText(story.type) }] : []),
+        ...story.labels.map((label, i) => ({ key: label, text: story.labelTitles[i] || labelText(label) })),
+    ].slice(0, 3);
     const showWhy = story.why !== '' && (v.why || showWhyEverywhere);
 
     return (
@@ -149,7 +152,7 @@ export function StreamTile({
                     {v.tags && tags.length > 0 && (
                         <div className="ng-tile__tags">
                             {tags.map((tag) => (
-                                <Chip key={tag}>{t.types[tag] ?? labelText(tag)}</Chip>
+                                <Chip key={tag.key}>{tag.text}</Chip>
                             ))}
                         </div>
                     )}

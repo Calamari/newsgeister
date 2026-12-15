@@ -544,12 +544,15 @@ type StreamStory struct {
 	// Image is our copy of the article's picture (/img/…, the widest
 	// stored), ImageSrcset all its widths; both empty without one, and
 	// the tile draws its generated cover.
-	Image       string         `json:"image"`
-	ImageSrcset string         `json:"imageSrcset"`
-	What        string         `json:"what"`
-	WhatKind    string         `json:"whatKind"`
-	Type        string         `json:"type"`
-	Labels      []string       `json:"labels"`
+	Image       string   `json:"image"`
+	ImageSrcset string   `json:"imageSrcset"`
+	What        string   `json:"what"`
+	WhatKind    string   `json:"whatKind"`
+	Type        string   `json:"type"`
+	Labels      []string `json:"labels"`
+	// LabelTitles are the Labels' titles in the reader's language, in the
+	// same order.
+	LabelTitles []string       `json:"labelTitles"`
 	Signals     domain.Signals `json:"signals"`
 	Saved       bool           `json:"saved"`
 	Vote        int            `json:"vote"`
@@ -569,14 +572,21 @@ const (
 
 // StreamStories returns the tiles of the items, in the order given.
 // Missing items are left out. The summary is the one in the article's
-// language, whoever reads it.
-func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64) ([]StreamStory, error) {
+// language, whoever reads it; the labels' titles are in the reader's
+// language.
+func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64, language string) ([]StreamStory, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		select i.id, i.source_id, coalesce(nullif(s.title, ''), s.url), coalesce(i.title, ''), coalesce(i.published_at, i.created_at),
 			i.reading_minutes, coalesce(im.key, ''), coalesce(array_to_string(im.widths, ','), ''), coalesce(i.language, ''),
 			coalesce(su.what, ''), coalesce(left(c.text, 600), i.feed_content, ''),
 			case when `+sure("'type'")+` then coalesce(e.type, '') else '' end,
 			coalesce(array_to_string(e.trusted_labels, chr(31)), ''),
+			coalesce(array_to_string(array(
+				select coalesce(nullif(lt.title, ''), nullif(l.title, ''), k.key)
+				from unnest(e.trusted_labels) with ordinality k(key, n)
+					left join labels l on l.key = k.key
+					left join label_translations lt on lt.label_id = l.id and lt.language = $4
+				order by k.n), chr(31)), ''),
 			`+signalColumns+`,
 			exists (select from saves sv where sv.user_id = $2 and sv.item_id = i.id),
 			coalesce((select v.value from votes v where v.user_id = $2 and v.item_id = i.id), 0),
@@ -589,7 +599,7 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64) ([
 		left join item_images im on im.item_id = i.id and im.status = 'ready' and s.show_images
 		left join item_summaries su on su.item_id = i.id and su.language = coalesce(nullif(i.language, ''), 'en')
 		order by ids.n`,
-		ids, userID, domain.LabelConfidenceMin)
+		ids, userID, domain.LabelConfidenceMin, language)
 	if err != nil {
 		return nil, err
 	}
@@ -599,13 +609,13 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64) ([
 	for rows.Next() {
 		var st StreamStory
 		var reading sql.NullInt64
-		var summary, excerpt, labels, imageKey, imageWidths string
+		var summary, excerpt, labels, titles, imageKey, imageWidths string
 		var facts, hype, ai sql.NullInt64
 		var aiConfidence sql.NullFloat64
 		var linked bool
 		var address string
 		if err := rows.Scan(&st.ID, &st.SourceID, &st.Source, &st.Title, &st.PublishedAt, &reading, &imageKey, &imageWidths, &st.Language,
-			&summary, &excerpt, &st.Type, &labels, &facts, &hype, &ai, &aiConfidence, &st.Saved, &st.Vote,
+			&summary, &excerpt, &st.Type, &labels, &titles, &facts, &hype, &ai, &aiConfidence, &st.Saved, &st.Vote,
 			&linked, &address); err != nil {
 			return nil, err
 		}
@@ -615,9 +625,9 @@ func (s *Store) StreamStories(ctx context.Context, userID int64, ids []int64) ([
 		if reading.Valid {
 			st.ReadingMinutes = nullInt32(reading)
 		}
-		st.Labels = splitList(labels)
+		st.Labels, st.LabelTitles = splitList(labels), splitList(titles)
 		if st.Labels == nil {
-			st.Labels = []string{}
+			st.Labels, st.LabelTitles = []string{}, []string{}
 		}
 		st.Signals = scanSignals(facts, hype, ai, aiConfidence)
 		// Only our own copy of the picture: loading the publisher's would

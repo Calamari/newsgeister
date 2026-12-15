@@ -289,6 +289,7 @@ const streamStory = (id: number, title: string, more: Partial<StreamStory> = {})
     whatKind: 'summary',
     type: 'news',
     labels: ['transit'],
+    labelTitles: ['Transit'],
     signals: { facts: 82, hype: 14, ai: 6, aiUnsure: false },
     saved: false,
     vote: 0,

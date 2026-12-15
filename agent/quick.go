@@ -224,7 +224,7 @@ func (q quick) topic() (string, []llm.Proposal, error) {
 			break
 		}
 		rs = append(rs, rules.Rule{
-			Version: rules.Version, Name: q.t.T("agent.name.turnDownLabel", map[string]any{"Label": rules.LabelName(l)}), Enabled: true,
+			Version: rules.Version, Name: q.t.T("agent.name.turnDownLabel", map[string]any{"Label": q.book.names().Label(l)}), Enabled: true,
 			When: rules.Condition{Label: l}, Action: rules.Action{Type: rules.Downrank, Factor: 0.3},
 		})
 	}
@@ -265,7 +265,7 @@ func (q quick) source() (string, []llm.Proposal, error) {
 	}, nil)
 	if err == nil {
 		out = append(out, llm.Proposal{
-			Kind: llm.KindRule, Title: r.Name, Description: rules.ExplainIn(r, q.book.sources, q.t), Effect: effect, Rule: r.JSON(),
+			Kind: llm.KindRule, Title: r.Name, Description: rules.ExplainIn(r, q.book.names(), q.t), Effect: effect, Rule: r.JSON(),
 		})
 	}
 	out = append(out, llm.Proposal{

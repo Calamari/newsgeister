@@ -30,6 +30,14 @@ type book struct {
 	rules   rules.Context
 	sources map[int64]string
 	labels  map[string]store.LabelInfo
+	// titles are the labels' titles in the request's language.
+	titles map[string]string
+}
+
+// names name the person's sources and the labels for their rules'
+// explanations.
+func (b book) names() rules.Names {
+	return rules.Names{Sources: b.sources, Labels: b.titles}
 }
 
 func load(ctx context.Context, user *models.User) (book, error) {
@@ -42,7 +50,12 @@ func load(ctx context.Context, user *models.User) (book, error) {
 	if err != nil {
 		return book{}, err
 	}
+	titles, err := svc.Store.LabelTitles(ctx, lang(ctx).Code())
+	if err != nil {
+		return book{}, err
+	}
 	b := book{
+		titles:  titles,
 		rules:   rules.Context{Sources: map[int64]string{}, Labels: map[string]bool{}, Types: map[string]bool{}},
 		sources: map[int64]string{},
 		labels:  map[string]store.LabelInfo{},
@@ -113,6 +126,9 @@ func definition(defs []llm.NewLabel, key string) (llm.NewLabel, bool) {
 	for _, d := range defs {
 		d.Description = strings.TrimSpace(d.Description)
 		if d.Key == key && d.Description != "" && utf8.RuneCountInString(d.Description) <= 300 {
+			if d.Title = strings.TrimSpace(d.Title); d.Title == "" || utf8.RuneCountInString(d.Title) > 60 {
+				d.Title = rules.LabelName(key)
+			}
 			return d, true
 		}
 	}
@@ -172,8 +188,8 @@ func ruleProposal(ctx context.Context, user *models.User, b book, sim *simulator
 	return llm.Proposal{
 		Kind:        llm.KindRule,
 		Title:       r.Name,
-		Description: rules.ExplainIn(r, b.sources, lang(ctx)),
-		Effect:      EffectLine(lang(ctx), r, effect, labels, labelWork(lang(ctx), r.Labels(), b.labels, services.From(ctx).Enricher.Labeller != nil)),
+		Description: rules.ExplainIn(r, b.names(), lang(ctx)),
+		Effect:      EffectLine(lang(ctx), r, effect, labels, labelWork(lang(ctx), r.Labels(), b, services.From(ctx).Enricher.Labeller != nil)),
 		Rule:        r.JSON(),
 		NewLabels:   labels,
 	}, nil
@@ -196,7 +212,11 @@ func EffectLine(t text.Lang, r rules.Rule, e rank.Effect, newLabels []llm.NewLab
 	case len(newLabels) > 0:
 		names := make([]string, len(newLabels))
 		for i, l := range newLabels {
-			names[i] = t.Quote(rules.LabelName(l.Key))
+			title := l.Title
+			if title == "" {
+				title = rules.LabelName(l.Key)
+			}
+			names[i] = t.Quote(title)
 		}
 		line += " " + t.N("agent.effect.newLabels", len(names), map[string]any{"Labels": t.List(names)})
 	}
@@ -241,12 +261,19 @@ func createRule(ctx context.Context, user *models.User, r rules.Rule, labels []l
 		}
 	}
 	for _, l := range labels {
-		id, created, err := svc.Store.CreateLabel(ctx, user.ID, l.Key, l.Description)
+		title := l.Title
+		if title == "" {
+			title = rules.LabelName(l.Key)
+		}
+		id, created, err := svc.Store.CreateLabel(ctx, user.ID, l.Key, title, l.Description)
 		if err != nil {
 			return 0, err
 		}
 		if created {
 			if err := StartBackfill(ctx, id); err != nil {
+				return 0, err
+			}
+			if _, err := queue.Dispatch(ctx, jobs.TranslateLabel{LabelID: id}); err != nil {
 				return 0, err
 			}
 		}

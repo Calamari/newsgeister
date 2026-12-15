@@ -65,6 +65,10 @@ func TestARuleWithANewLabelCreatesItAndChecksTheLastWeek(t *testing.T) {
 	client.AssertDatabaseHas("labels", db.Values{"key": "crypto_hype", "created_by": user.ID, "active": true, "rubric": false,
 		"backfill_total": 2, "backfill_done": 2})
 	client.AssertDatabaseCount("label_requests", 1)
+	// Without a title from the agent, the key gives one; the translation
+	// job writes the other languages.
+	client.AssertDatabaseHas("labels", db.Values{"key": "crypto_hype", "title": "Crypto hype"})
+	client.AssertDatabaseHas("label_translations", db.Values{"language": "de", "title": "[de] Crypto hype", "written_by": "fake"})
 	ctx := client.Context()
 	labelled := func(id int64) bool {
 		var has bool

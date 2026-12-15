@@ -12,6 +12,10 @@ import (
 
 	"app/internal/ai"
 	"app/internal/ai/enrich"
+	"app/internal/legal"
+	"app/internal/rules"
+	"app/internal/store"
+	"app/internal/text"
 	"app/services"
 )
 
@@ -150,6 +154,98 @@ func LabelsChanged(ctx context.Context, now bool) error {
 	_, err := cache.IncrementOrAdd(ctx, labelsGenerationKey, 1, 30*24*time.Hour)
 
 	return err
+}
+
+// TranslateLabel writes the label's title and description in each of the
+// app's languages that has no translation yet (legal.Languages), with one
+// model call. Until then, and while the translator is disabled or over
+// budget, people see the English title; TranslateLabels queues every
+// label still missing a language again each day.
+type TranslateLabel struct {
+	LabelID int64 `json:"label_id"`
+}
+
+func (TranslateLabel) JobName() string { return "labels.translate" }
+
+func (TranslateLabel) JobOptions() queue.Options {
+	return queue.Options{
+		Queue:     QueueLabels,
+		RetryFor:  6 * time.Hour,
+		MaxErrors: 10,
+		Backoff:   []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour},
+		Timeout:   5 * time.Minute,
+	}
+}
+
+func (j TranslateLabel) Handle(ctx context.Context) error {
+	svc := services.From(ctx)
+	translator := svc.Labels.Translator
+	label, found, err := svc.Store.LabelByID(ctx, j.LabelID)
+	if err != nil || !found || label.MergedInto != "" || translator == nil {
+		return err
+	}
+	have, err := svc.Store.LabelTranslations(ctx, label.ID)
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, code := range legal.Languages {
+		if _, ok := have[code]; !ok && code != text.Source {
+			missing = append(missing, code)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	title := label.Title
+	if title == "" {
+		title = rules.LabelName(label.Key)
+	}
+	texts, err := translator.TranslateLabel(ctx, ai.LabelText{Title: title, Description: label.Description}, missing)
+	if errors.Is(err, ai.ErrDisabled) {
+		slog.WarnContext(ctx, "The label translation waits for a disabled translator.", "label", label.Key, "error", err)
+		return nil
+	}
+	if err != nil {
+		return failIfPermanent(err)
+	}
+	for code, t := range texts {
+		_, err := svc.Store.SaveLabelTranslation(ctx, label.ID, store.LabelText{
+			Language: code, Title: t.Title, Description: t.Description, WrittenBy: translator.Model(),
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if len(texts) < len(missing) {
+		slog.WarnContext(ctx, "The translator left out languages; the daily run asks again.", "label", label.Key,
+			"asked", missing, "answered", len(texts))
+	}
+
+	return nil
+}
+
+// TranslateLabels queues the translation of every label that lacks one
+// of the app's languages: labels whose translation failed, and every
+// label once a language is added.
+func TranslateLabels(ctx context.Context) (int, error) {
+	var languages []string
+	for _, code := range legal.Languages {
+		if code != text.Source {
+			languages = append(languages, code)
+		}
+	}
+	ids, err := services.From(ctx).Store.UntranslatedLabels(ctx, languages)
+	if err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		if _, err := queue.Dispatch(ctx, TranslateLabel{LabelID: id}); err != nil {
+			return 0, err
+		}
+	}
+
+	return len(ids), nil
 }
 
 // QueueAgent takes the agent's replies, which a person is waiting for
