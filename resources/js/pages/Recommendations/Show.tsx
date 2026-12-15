@@ -1,10 +1,10 @@
-import { Button, Card, PageHeader } from '@ds';
+import { Button, PageHeader } from '@ds';
 import { Head, router } from '@inertiajs/react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { GuestShell } from '../../components/GuestShell';
-import { CardHeading } from '../../components/Layout';
+import { EmptyState } from '../../components/EmptyState';
 import { RecommendationCard } from '../../components/RecommendationCard';
 import { RecommendDialog } from '../../components/RecommendDialog';
 import { ReportDialog } from '../../components/ReportDialog';
@@ -142,10 +142,7 @@ export default function Show({
                 }
             />
             {cards.length === 0 ? (
-                <Card>
-                    <CardHeading>{t.empty}</CardHeading>
-                    <p className="body ng-soft">{self ? t.emptySelf : t.emptyOther(handle)}</p>
-                </Card>
+                <EmptyState title={t.empty} text={self ? t.emptySelf : t.emptyOther(handle)} />
             ) : (
                 cards.map((rec) => (
                     <RecommendationCard
