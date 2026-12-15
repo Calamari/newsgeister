@@ -804,3 +804,13 @@
 .app-diff__del {
     color: var(--status-warn);
 }
+/* A disabled button: the design system only mutes its text, which on the
+   primary's accent fill reads as broken. Both kinds go flat and sunken,
+   and keep their border on hover. */
+.ng-btn:disabled,
+.ng-btn--primary:disabled,
+.ng-btn:disabled:hover {
+    border-color: var(--line);
+    background: var(--surface-sunken);
+    color: var(--ink-muted);
+}
