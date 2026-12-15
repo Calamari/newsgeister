@@ -4,6 +4,7 @@
 package adminexpanders
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -152,58 +153,67 @@ func Show(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	versions, err := st.ExpanderVersions(r, expander.ID, 20)
+	limits := services.From(r).Processor.ExpandLimits
+
+	// Each prop is computed only when asked for: the page polls drafts and
+	// versions while the assistant writes.
+	return inertia.Render("Admin/Expanders/Show", inertia.Props{
+		"expander": expander,
+		"versions": inertia.Lazy(func(ctx context.Context) ([]store.ExpanderVersion, error) {
+			return st.ExpanderVersions(ctx, expander.ID, expander.ActiveVersionID, 20)
+		}),
+		"pages": inertia.Lazy(func(ctx context.Context) ([]store.StoredPage, error) {
+			return expanders.Pages(ctx, expander, false, pagesShown)
+		}),
+		"failedPages": inertia.Lazy(func(ctx context.Context) (int, error) {
+			failed, err := expanders.Pages(ctx, expander, true, 500)
+			return len(failed), err
+		}),
+		"runs": inertia.Lazy(func(ctx context.Context) (any, error) {
+			page := r.PageNamed("runs", runsPerPage)
+			runs, total, err := st.ExpansionRuns(ctx, expander.ID, page.Size, page.Offset())
+			if err != nil {
+				return nil, err
+			}
+			return pagination.New(runs, total, page).WithQueryString(), nil
+		}),
+		"links": inertia.Lazy(func(ctx context.Context) (map[int64][]store.ExpandedLink, error) {
+			return runLinks(ctx, st, expander.ID, r.PageNamed("runs", runsPerPage))
+		}),
+		"drafts": inertia.Lazy(func(ctx context.Context) ([]store.ExpanderDraft, error) {
+			return st.ExpanderDrafts(ctx, expander.ID, 5)
+		}),
+		"sources": inertia.Lazy(func(ctx context.Context) ([]SourceOption, error) {
+			sources, err := st.SourceSummaries(ctx, date.Now(ctx), date.Now(ctx))
+			return options(sources), err
+		}),
+		"example":   expand.Example,
+		"reference": expand.APIReference,
+		"assistant": services.From(r).ExpanderWriter != nil,
+		"maxSteps":  limits.MaxSteps,
+		"timeoutMs": limits.Timeout.Milliseconds(),
+		"now":       date.Now(r),
+	})
+}
+
+// runLinks are the articles of the expanded runs on a page of runs, by the
+// digest item.
+func runLinks(ctx context.Context, st *store.Store, expanderID int64, page pagination.Page) (map[int64][]store.ExpandedLink, error) {
+	runs, _, err := st.ExpansionRuns(ctx, expanderID, page.Size, page.Offset())
 	if err != nil {
-		return web.Fail(err)
-	}
-	pages, err := expanders.Pages(r, expander, false, pagesShown)
-	if err != nil {
-		return web.Fail(err)
-	}
-	failed, err := expanders.Pages(r, expander, true, 500)
-	if err != nil {
-		return web.Fail(err)
-	}
-	page := r.PageNamed("runs", runsPerPage)
-	runs, total, err := st.ExpansionRuns(r, expander.ID, page.Size, page.Offset())
-	if err != nil {
-		return web.Fail(err)
+		return nil, err
 	}
 	links := map[int64][]store.ExpandedLink{}
 	for _, run := range runs {
 		if _, ok := links[run.ItemID]; ok || run.Outcome != string(domain.ExpansionExpanded) {
 			continue
 		}
-		if links[run.ItemID], err = st.ExpandedLinks(r, run.ItemID); err != nil {
-			return web.Fail(err)
+		if links[run.ItemID], err = st.ExpandedLinks(ctx, run.ItemID); err != nil {
+			return nil, err
 		}
 	}
-	drafts, err := st.ExpanderDrafts(r, expander.ID, 5)
-	if err != nil {
-		return web.Fail(err)
-	}
-	sources, err := st.SourceSummaries(r, date.Now(r), date.Now(r))
-	if err != nil {
-		return web.Fail(err)
-	}
-	limits := services.From(r).Processor.ExpandLimits
 
-	return inertia.Render("Admin/Expanders/Show", inertia.Props{
-		"expander":    expander,
-		"versions":    versions,
-		"pages":       pages,
-		"failedPages": len(failed),
-		"runs":        pagination.New(runs, total, page).WithQueryString(),
-		"links":       links,
-		"drafts":      drafts,
-		"sources":     options(sources),
-		"example":     expand.Example,
-		"reference":   expand.APIReference,
-		"assistant":   services.From(r).ExpanderWriter != nil,
-		"maxSteps":    limits.MaxSteps,
-		"timeoutMs":   limits.Timeout.Milliseconds(),
-		"now":         date.Now(r),
-	})
+	return links, nil
 }
 
 func Update(r *web.Request) *web.Response {

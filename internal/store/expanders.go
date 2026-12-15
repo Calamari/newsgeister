@@ -314,15 +314,17 @@ func (s *Store) AddExpanderVersion(ctx context.Context, v NewExpanderVersion) (i
 	return id, err
 }
 
-func (s *Store) ExpanderVersions(ctx context.Context, expanderID int64, limit int) ([]ExpanderVersion, error) {
+// ExpanderVersions returns the newest limit versions, and the active one
+// when it is older.
+func (s *Store) ExpanderVersions(ctx context.Context, expanderID int64, active *int64, limit int) ([]ExpanderVersion, error) {
 	rows, err := s.db(ctx).QueryContext(ctx, `
 		select v.id, v.expander_id, v.script, coalesce(v.note, ''), v.origin, v.keeps_fewer, v.tried_at,
 			coalesce(u.handle, ''), v.created_at
 		from expander_versions v
 		left join users u on u.id = v.created_by
-		where v.expander_id = $1
-		order by v.id desc
-		limit $2`, expanderID, limit)
+		where v.expander_id = $1 and (v.id = $3 or v.id in (
+			select id from expander_versions where expander_id = $1 order by id desc limit $2))
+		order by v.id desc`, expanderID, limit, active)
 	if err != nil {
 		return nil, err
 	}

@@ -12,7 +12,7 @@ Design: ADR 0012. How-to: `docs/how-to/expanders.md`. Updated: `architecture.md`
   - `CheckLinks` checks what a script returned.
   - Kept links become child items in one transaction with the run record and the issue's `expanded` state.
   - A digest issue never falls back to its feed entry.
-  - Three failed or empty runs in a row turn an expander `failing`.
+  - Three failed or empty runs in a row turn an expander `failing`, or `empty` when the last kept nothing.
 - **Admin**:
   - `/admin/expanders` lists the expanders and creates new ones.
   - `/admin/expanders/{id}` has four tabs:

@@ -1,6 +1,6 @@
 // Package adminexpanderruns runs an expander again on the digest pages
 // that failed within the raw HTML's retention: after a script was fixed,
-// they are expanded from their stored page, without a new request.
+// they are expanded from their stored page (fetched again if it was pruned).
 package adminexpanderruns
 
 import (
@@ -56,8 +56,16 @@ func Store(r *web.Request) *web.Response {
 	}
 	slog.InfoContext(r, "An admin ran an expander's failed pages again.", "admin", models.CurrentUser(r).Handle, "expander", id, "pages", queued)
 	inertia.Flash(r, "toast", legal.Pick(r,
-		fmt.Sprintf("Queued %d failed pages to be expanded again.", queued),
-		fmt.Sprintf("%d fehlgeschlagene Seiten werden erneut aufgeteilt.", queued)))
+		pluralPages(queued, "Queued 1 failed page to be expanded again.", "Queued %d failed pages to be expanded again."),
+		pluralPages(queued, "1 fehlgeschlagene Seite wird erneut aufgeteilt.", "%d fehlgeschlagene Seiten werden erneut aufgeteilt.")))
 
 	return web.Back()
+}
+
+func pluralPages(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+
+	return fmt.Sprintf(many, n)
 }

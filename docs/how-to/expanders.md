@@ -57,7 +57,7 @@ Each kept link is an item of the newsletter's source with the issue's publicatio
 ## When it breaks
 
 - **An issue failed with "no expander matches this digest page"**: the pattern doesn't match its address. Compare it with the address under Runs or on the source page.
-- **The expander is `failing`**: three runs in a row failed or kept nothing. The layout probably changed. Ask the assistant ("The layout changed"), try the draft, switch it on, then **Run failed pages again**.
+- **The expander is `failing` or `empty`**: three runs in a row failed or kept nothing (`empty` when the last one kept nothing). The layout probably changed. Ask the assistant ("The layout changed"), try the draft, switch it on, then **Run failed pages again**.
 - **An issue failed with "reserves text and data mining"**: the newsletter reserves TDM for the page, so no script may read it. Nothing to fix on our side.
 - **Build no huge values in a script**: steps and time are limited, memory isn't, and `'a' * 1000000000` takes one step.
 - **A script is too slow**: each run may take `EXPANDER_MAX_STEPS` steps and `EXPANDER_TIMEOUT`. Select narrower elements instead of walking the whole page.

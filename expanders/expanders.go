@@ -45,7 +45,7 @@ func Pages(ctx context.Context, e store.ExpanderSummary, failedOnly bool, limit 
 		if e.Input == string(domain.InputEntry) && page.FeedContent == "" {
 			continue
 		}
-		u, err := url.Parse(pageAddress(page))
+		u, err := url.Parse(pageAddress(page, e.Input))
 		if err != nil || !pattern.MatchString(ingest.PatternTarget(u)) {
 			continue
 		}
@@ -58,8 +58,11 @@ func Pages(ctx context.Context, e store.ExpanderSummary, failedOnly bool, limit 
 	return pages, nil
 }
 
-func pageAddress(page store.StoredPage) string {
-	if page.FetchedURL != "" {
+// pageAddress is the address the pipeline gives a script: the fetched
+// page's own after redirects, or the feed entry's link for an expander that
+// reads the entry.
+func pageAddress(page store.StoredPage, input string) string {
+	if page.FetchedURL != "" && input != string(domain.InputEntry) {
 		return page.FetchedURL
 	}
 
@@ -116,7 +119,7 @@ func Load(ctx context.Context, page store.StoredPage, input string) (Page, error
 	if page.TDMReserved {
 		return Page{}, ErrReserved
 	}
-	address, err := url.Parse(pageAddress(page))
+	address, err := url.Parse(pageAddress(page, input))
 	if err != nil {
 		return Page{}, err
 	}

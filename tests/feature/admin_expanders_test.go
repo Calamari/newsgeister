@@ -9,6 +9,7 @@ import (
 	"go.laravel.com/webtest"
 
 	"app/expanders"
+	"app/internal/domain"
 	"app/internal/ingest/expand"
 	"app/internal/store"
 	"app/services"
@@ -164,4 +165,27 @@ func TestThePurgeDeletesOldExpanderRunsButKeepsVersions(t *testing.T) {
 	client.AssertDatabaseCount("item_expansions", 1)
 	client.AssertDatabaseHas("item_expansions", db.Values{"item_id": digestID, "outcome": "expanded"})
 	client.AssertDatabaseCount("expander_versions", 1)
+}
+
+func TestFailedIssuesRunAgainWithAnExpanderForTheFeedEntry(t *testing.T) {
+	client := tests.New(t, laraveltest.Queue("database"))
+	content := `<content:encoded><![CDATA[<ul><li><a href="/articles/one">Night buses</a></li><li><a href="/articles/two">Spring</a></li></ul>]]></content:encoded>`
+	site := digestSite(t, content)
+	sourceID := addSource(t, client, site.URL+"/feed.xml")
+	ctx := client.Context()
+	setDigest(t, ctx, sourceID)
+	client.Command("fetcher:run --once").AssertSuccessful()
+	client.Command("queue:work --queue=default --stop-when-empty").AssertSuccessful()
+	client.AssertDatabaseHas("items", db.Values{"url": site.URL + "/tech/2026-12-11", "state": "failed"})
+
+	expanderID := addExpander(t, ctx, store.ExpanderSettings{
+		Name: "Feed links", URLPattern: hostPattern(site), Input: domain.InputEntry, AllowSameSite: true,
+	}, "def expand(page):\n    return [keep(a.attr(\"href\"), title = a.text) for a in page.select(\"li a\")]\n")
+	base := fmt.Sprintf("/admin/expanders/%d", expanderID)
+	asAdmin(client).From(base).PostJSON(base+"/runs", nil).
+		AssertFlash("toast", "Queued 1 failed page to be expanded again.")
+	client.Command("queue:work --queue=default --stop-when-empty").AssertSuccessful()
+
+	client.AssertDatabaseHas("items", db.Values{"url": site.URL + "/tech/2026-12-11", "state": "expanded"})
+	client.AssertDatabaseHas("items", db.Values{"canonical_url": site.URL + "/articles/one", "title": "Night buses"})
 }

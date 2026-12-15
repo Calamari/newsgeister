@@ -87,6 +87,10 @@ func (p *Processor) advance(ctx context.Context, item domain.Item) error {
 		} else if tdm := TDMFromHTML(page.Body, page.Header.Get("Content-Type")); tdm.Reserved {
 			// Fetched before reservations were looked for.
 			return p.reserve(ctx, item, tdm)
+		} else if handled, err := p.expandEntry(ctx, item); handled || err != nil {
+			// A digest run again after an expander for its feed entry was
+			// added: it was fetched before that one existed.
+			return err
 		}
 	case domain.StateExtracted:
 		return p.dedup(ctx, item)

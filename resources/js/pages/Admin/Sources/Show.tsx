@@ -76,7 +76,7 @@ const texts = {
         expanders: 'Expanders',
         expansions: 'Recent expansions',
         expansion: (run: ExpansionRun) => `${run.expander || '–'} · ${run.kept} kept · ${run.dropped.length} dropped`,
-        expansionFailed: (run: ExpansionRun) => `${run.expander || '–'} · ${run.error}`,
+        expansionFailed: (run: ExpansionRun) => `${run.expander || '–'} · ${run.error || 'kept nothing'}`,
     },
     de: {
         item: 'Eintrag',
@@ -143,7 +143,7 @@ const texts = {
         expansions: 'Letzte Aufteilungen',
         expansion: (run: ExpansionRun) =>
             `${run.expander || '–'} · ${run.kept} behalten · ${run.dropped.length} weggelassen`,
-        expansionFailed: (run: ExpansionRun) => `${run.expander || '–'} · ${run.error}`,
+        expansionFailed: (run: ExpansionRun) => `${run.expander || '–'} · ${run.error || 'nichts behalten'}`,
     },
 };
 
