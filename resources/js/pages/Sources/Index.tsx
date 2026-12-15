@@ -14,7 +14,7 @@ const texts = {
     en: {
         pausedByYou: 'Paused by you',
         source: 'Source',
-        type: 'Type',
+        category: 'Category',
         week: 'Stories a week',
         signals: 'Average signals',
         status: 'Status',
@@ -41,7 +41,7 @@ const texts = {
     de: {
         pausedByYou: 'Von dir pausiert',
         source: 'Quelle',
-        type: 'Typ',
+        category: 'Kategorie',
         week: 'Artikel pro Woche',
         signals: 'Durchschnittliche Signale',
         status: 'Status',
@@ -99,14 +99,14 @@ function Status({ source }: { source: SourceRow }) {
 
 function MySources({ sources }: { sources: SourceRow[] }) {
     const t = useTexts(texts);
-    const { kindLabel, signalText } = useSourceTexts();
+    const { categoryLabel, signalText } = useSourceTexts();
 
     return (
         <DataTable
             minWidth={760}
             columns={[
                 { key: 'source', label: t.source, width: 30 },
-                { key: 'type', label: t.type },
+                { key: 'category', label: t.category },
                 { key: 'week', label: t.week, align: 'right' },
                 { key: 'signals', label: t.signals },
                 { key: 'status', label: t.status },
@@ -114,7 +114,11 @@ function MySources({ sources }: { sources: SourceRow[] }) {
             ]}
             rows={sources.map((source) => ({
                 source: <SourceName source={source} />,
-                type: <Chip>{kindLabel(source.kind)}</Chip>,
+                category: source.category ? (
+                    <Chip>{categoryLabel(source.category)}</Chip>
+                ) : (
+                    <span className="meta ng-muted">–</span>
+                ),
                 week: source.storiesPerWeek,
                 signals: signalText(source.signals),
                 status: <Status source={source} />,
@@ -145,7 +149,7 @@ function MySources({ sources }: { sources: SourceRow[] }) {
 
 export default function Index({ q, count, storiesThisWeek, sources, popular }: Props) {
     const t = useTexts(texts);
-    const { kindLabel, readersText } = useSourceTexts();
+    const { categoryLabel, readersText } = useSourceTexts();
     const [search, setSearch] = useState(q);
 
     function submitSearch(event: FormEvent) {
@@ -192,7 +196,7 @@ export default function Index({ q, count, storiesThisWeek, sources, popular }: P
                         <div className="app-stack app-stack--tight">
                             <div className="app-cardtop">
                                 <CardHeading as="h3">{source.title}</CardHeading>
-                                <Chip>{kindLabel(source.kind)}</Chip>
+                                {source.category && <Chip>{categoryLabel(source.category)}</Chip>}
                             </div>
                             <p className="meta ng-muted">
                                 {readersText(source)} · {t.perWeek(source.storiesPerWeek)}
