@@ -10,8 +10,8 @@ import (
 func TestALabelTitleIsPlainWords(t *testing.T) {
 	for in, want := range map[string]string{
 		"  Funding \n announcement ": "Funding announcement",
-		"Night\x1fbus":                "Nightbus",
-		"Finanzierungsrunde":          "Finanzierungsrunde",
+		"Night\x1fbus":               "Nightbus",
+		"Finanzierungsrunde":         "Finanzierungsrunde",
 	} {
 		if got, ok := rules.LabelTitle(in); !ok || got != want {
 			t.Errorf("LabelTitle(%q) = %q, %v; want %q", in, got, ok, want)
