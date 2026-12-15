@@ -74,6 +74,7 @@ function story(n: number): StreamStory {
         saved: false,
         vote: 0,
         language: 'en',
+        whatLanguage: 'en',
         why: whys[n % whys.length],
         read: false,
     };

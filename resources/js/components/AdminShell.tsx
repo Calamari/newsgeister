@@ -18,6 +18,7 @@ const texts = {
         areas: {
             '/admin': 'Overview',
             '/admin/sources': 'Sources',
+            '/admin/expanders': 'Expanders',
             '/admin/eval': 'Eval',
             '/admin/eval/runs': 'Runs',
             '/admin/labels': 'Labels',
@@ -34,6 +35,7 @@ const texts = {
         areas: {
             '/admin': 'Übersicht',
             '/admin/sources': 'Quellen',
+            '/admin/expanders': 'Expander',
             '/admin/eval': 'Eval',
             '/admin/eval/runs': 'Läufe',
             '/admin/labels': 'Labels',
@@ -51,6 +53,7 @@ const texts = {
 const areas = [
     '/admin',
     '/admin/sources',
+    '/admin/expanders',
     '/admin/eval',
     '/admin/eval/runs',
     '/admin/labels',

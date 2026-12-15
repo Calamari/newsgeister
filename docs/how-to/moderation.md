@@ -26,7 +26,7 @@ Code: `handlers/reports` (taking a notice), `handlers/notices` (the full form), 
 
 ## Emails (`moderation/`)
 
-All go out on the `mail` queue, in German or English: the reporter's in the language of the page they reported from (the switch or `Accept-Language`), the author's in their summary language.
+All go out on the `mail` queue, in German or English: the reporter's in the language of the page they reported from (the switch or `Accept-Language`), the author's in their email language.
 
 1. **Receipt**: to the reporter, if they gave an address (or have an account).
 2. **Decision**: to the reporter: what we decided and why, with a link to object.

@@ -16,6 +16,7 @@ import (
 	"app/internal/ai/agent"
 	"app/internal/ai/decide"
 	"app/internal/ai/enrich"
+	"app/internal/ingest/expand"
 	"app/internal/store"
 )
 
@@ -263,18 +264,18 @@ func (a *AI) Summarizer() ai.Summarizer {
 	return &ai.ClaudeSummarizer{Gateway: a.Gateway, Client: a.Anthropic, Route: route}
 }
 
-// Translator returns the translation task's translator, or nil when its
-// provider is disabled.
-func (a *AI) Translator() ai.Translator {
+// ExpanderWriter returns the model that writes expander scripts, or nil
+// when its provider is disabled.
+func (a *AI) ExpanderWriter() expand.Writer {
 	if a.Fake {
-		return ai.FakeTranslator{}
+		return ai.FakeExpanderWriter{}
 	}
-	route := a.Config.Tasks[ai.TaskTranslation]
+	route := a.Config.Tasks[ai.TaskExpanderDraft]
 	if a.Anthropic == nil || route.Provider != "anthropic" {
 		return nil
 	}
 
-	return &ai.ClaudeTranslator{Gateway: a.Gateway, Client: a.Anthropic, Route: route}
+	return &ai.ClaudeExpanderWriter{Gateway: a.Gateway, Client: a.Anthropic, Route: route}
 }
 
 // Pipeline builds the enrichment pipeline from the configured scorers
@@ -296,7 +297,6 @@ func (a *AI) Pipeline(st *store.Store, threshold float64, window time.Duration) 
 		Scorer:           scorer,
 		Embedder:         a.Embedder(),
 		Summarizer:       a.Summarizer(),
-		Translator:       a.Translator(),
 		Labeller:         a.Labeller(),
 		ClusterThreshold: threshold,
 		ClusterWindow:    window,

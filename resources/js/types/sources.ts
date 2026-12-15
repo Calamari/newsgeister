@@ -22,6 +22,8 @@ export interface SourceRow {
     url: string;
     siteUrl: string;
     kind: 'rss' | 'atom' | 'page';
+    /** What the source is about (news, tech, …); '' without one. */
+    category: string;
     health: Health;
     storiesPerWeek: number;
     signals: AvgSignals;

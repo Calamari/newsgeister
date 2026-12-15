@@ -11,7 +11,10 @@ import (
 	"go.laravel.com/webtest"
 
 	"app/database/factories"
+	"app/internal/domain"
+	"app/internal/store"
 	"app/models"
+	"app/services"
 	"app/tests"
 )
 
@@ -50,7 +53,7 @@ func TestAddingASourceFindsTheFeedOfAPage(t *testing.T) {
 	// A preview source is neither fetched nor in the catalogue.
 	client.Command("fetcher:run --once").AssertSuccessful()
 	client.AssertDatabaseHas("sources", db.Values{"id": sourceID, "last_fetched_at": nil})
-	reader.Get("/sources?tab=catalogue").AssertInertiaMatches(func(props *webtest.JSON) {
+	reader.Get("/sources/catalogue").AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Count("sources", 0).Etc()
 	})
 
@@ -189,7 +192,7 @@ func TestTheCatalogueCountsReadersAnonymously(t *testing.T) {
 	}
 	newcomer := client.Create(factories.User)
 
-	client.ActingAs(&newcomer).Get("/sources?tab=catalogue").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+	client.ActingAs(&newcomer).Get("/sources/catalogue").AssertOK().AssertInertia("Sources/Catalogue").AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Count("sources", 3).
 			First("sources", func(s *webtest.JSON) {
 				s.Equals("id", busy).Equals("readers", 6).Equals("fewReaders", false).Etc()
@@ -199,13 +202,52 @@ func TestTheCatalogueCountsReadersAnonymously(t *testing.T) {
 			Where("sources.2.id", func(id float64) bool { return int64(id) == quiet }).
 			Where("sources.1.readers", func(n float64) bool { return n == 0 }).
 			Where("sources.1.fewReaders", func(few bool) bool { return few }).
-			// Only busy has three readers, so nothing is suggested yet.
-			Count("popular", 0).
 			Etc()
 	})
-	client.ActingAs(&newcomer).Get("/sources?tab=catalogue&q=quiet").AssertInertiaMatches(func(props *webtest.JSON) {
+	client.ActingAs(&newcomer).Get("/sources/catalogue?q=quiet").AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Count("sources", 1).Etc()
 	})
+	// Only busy has three readers, so nothing is suggested yet.
+	client.ActingAs(&newcomer).Get("/sources").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("popular", 0).Etc()
+	})
+	// The catalogue's old address, from before it had a page of its own.
+	client.ActingAs(&newcomer).WithoutRedirects().Get("/sources?tab=catalogue").AssertRedirect("/sources/catalogue")
+}
+
+// Seeded sources bring their category; an admin sets or clears others'.
+func TestTheCatalogueShowsEachSourcesCategory(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	err := services.From(ctx).Store.UpsertSource(ctx, store.SeedSource{
+		URL: "https://science.example/feed.xml", Title: "Science Daily", Kind: domain.KindRSS, Category: "science",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := addSource(t, client, "https://other.example/feed.xml")
+	reader := client.Create(factories.User)
+
+	client.ActingAs(&reader).Get("/sources/catalogue").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Where("sources", func(list []any) bool {
+			categories := map[string]string{}
+			for _, s := range list {
+				row := s.(map[string]any)
+				categories[row["url"].(string)] = row["category"].(string)
+			}
+			return categories["https://science.example/feed.xml"] == "science" && categories["https://other.example/feed.xml"] == ""
+		}).Etc()
+	})
+
+	page := fmt.Sprintf("/admin/sources/%d", other)
+	admin := asAdmin(client).From(page)
+	admin.PatchJSON(page, map[string]any{"category": "tech"}).AssertRedirect(page)
+	client.AssertDatabaseHas("sources", db.Values{"id": other, "category": "tech", "show_images": true})
+	admin.PatchJSON(page, map[string]any{"category": "gossip"}).AssertInvalid("category")
+	client.AssertDatabaseHas("sources", db.Values{"id": other, "category": "tech"})
+	admin.PatchJSON(page, map[string]any{"category": "none"}).AssertRedirect(page)
+	client.AssertDatabaseHas("sources", db.Values{"id": other, "category": nil})
+	client.ActingAs(&reader).PatchJSON(page, map[string]any{"category": "tech"}).AssertNotFound()
 }
 
 func TestTheCatalogueSuggestsSourcesOnceTwoHaveThreeReaders(t *testing.T) {

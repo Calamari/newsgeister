@@ -178,7 +178,6 @@ var modelTasks = map[string][2]string{
 		"Fix the scorer’s model in the AI config, then run scoring:backfill (docs/how-to/scoring.md)."},
 	"summary": {"summary", "New items get no summary meanwhile. " +
 		"Fix SUMMARY_MODEL or the AI config, then retry the failed summary jobs."},
-	"translation": {"translation", "Summaries stay in the article’s language meanwhile. Fix the model in the AI config."},
 	"agent": {"agent", "People who write to the agent are told it is unavailable. " +
 		"Fix AGENT_MODEL or the AI config (docs/how-to/agent.md)."},
 	"labels": {"labeller", "Labelling waits meanwhile. Fix the model in the AI config."},

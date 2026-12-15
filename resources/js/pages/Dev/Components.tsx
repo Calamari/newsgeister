@@ -33,7 +33,7 @@ import {
 } from '@ds';
 import type { IconName, SignalCompareRow, Story } from '@ds';
 import type { BillingView } from '../../types/billing';
-import { Head } from '@inertiajs/react';
+import { Head, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -45,6 +45,7 @@ import { BulkBar, RowCheck } from '../../components/BulkActions';
 import { UpgradeChoice } from '../../components/Billing';
 import { PlanBox } from '../../components/PlanBox';
 import { ArticleText } from '../../components/ArticleText';
+import { EmptyState } from '../../components/EmptyState';
 import { ErrorCard } from '../../components/ErrorCard';
 import { FactList } from '../../components/FactList';
 import { Footer, LanguageSwitch } from '../../components/Footer';
@@ -77,7 +78,9 @@ import { COVER_SIZES, StoryCover } from '../../components/StoryCover';
 import { StorySignals } from '../../components/StorySignals';
 import { StreamGrid, StreamList } from '../../components/StreamLayouts';
 import { StreamMosaic, StreamTile } from '../../components/StreamTile';
-import { HealthStatus, ItemStatus } from '../../components/SourceStatus';
+import { ExpanderStatus, HealthStatus, ItemStatus } from '../../components/SourceStatus';
+import { CodeArea, CodeBlock, ScriptDiff } from '../../components/Code';
+import { ExpanderSettingsFields, emptySettings } from '../../components/ExpanderSettings';
 import { TermsConsent } from '../../components/TermsConsent';
 import { TextLink } from '../../components/TextLink';
 import { TermsBanner, UserShell } from '../../components/UserShell';
@@ -290,6 +293,7 @@ const streamStory = (id: number, title: string, more: Partial<StreamStory> = {})
     saved: false,
     vote: 0,
     language: 'en',
+    whatLanguage: 'en',
     why: 'Your topic "transit".',
     read: false,
     ...more,
@@ -613,6 +617,21 @@ function LegalSamples() {
                 />
                 <AccountDeletion handle="mara" hasPassword />
                 <AccountDeletion handle="mara" hasPassword={false} />
+            </Sample>
+            <Sample name="EmptyState (an empty stream, Saved or recommendations)" column>
+                <EmptyState
+                    title="Your stream is empty"
+                    text="Add a few sources and their new stories show up here, best matches first."
+                    actions={
+                        <>
+                            <Button variant="primary" icon="plus">
+                                Add a source
+                            </Button>
+                            <Button>Browse the catalogue</Button>
+                        </>
+                    }
+                />
+                <EmptyState title="Nothing saved yet" text="Save a story with its bookmark button." />
             </Sample>
             <Sample name="ErrorCard (the error pages)" column>
                 {[404, 419, 429, 500, 503].map((status) => (
@@ -1244,6 +1263,33 @@ export default function Components() {
                         <ItemStatus value="failed" />
                         <ItemStatus value="duplicate" />
                         <ItemStatus value="skipped" />
+                        <ItemStatus value="expanded" />
+                        <ExpanderStatus value="ok" />
+                        <ExpanderStatus value="failing" />
+                        <ExpanderStatus value="empty" />
+                    </Sample>
+                    <Sample name="CodeArea, CodeBlock and ScriptDiff (Code)" column>
+                        <CodeArea
+                            label="Script"
+                            hint="Starlark, a small dialect of Python."
+                            rows={5}
+                            defaultValue={sampleScript}
+                        />
+                        <CodeArea
+                            label="Script"
+                            error="expander script: line 2: undefined: kep"
+                            rows={3}
+                            defaultValue="def expand(page):\n    return [kep(page.url)]"
+                        />
+                        <CodeBlock label="Printed">{'3 sections\n12 links'}</CodeBlock>
+                        <ScriptDiff
+                            label="Changes"
+                            before={sampleScript}
+                            after={sampleScript.replace('article a', 'li.story a')}
+                        />
+                    </Sample>
+                    <Sample name="ExpanderSettingsFields (ExpanderSettings)" column>
+                        <ExpanderSettingsSample />
                     </Sample>
                     <Sample name="BulkBar and RowCheck (BulkActions), ReloadButton" column>
                         <BulkActionsSample />
@@ -1506,5 +1552,25 @@ export default function Components() {
                 </Group>
             </div>
         </div>
+    );
+}
+
+const sampleScript = `def expand(page):
+    links = []
+    for a in page.select("article a"):
+        links.append(keep(a.attr("href"), title=a.text))
+    return links`;
+
+function ExpanderSettingsSample() {
+    const form = useForm(emptySettings());
+
+    return (
+        <ExpanderSettingsFields
+            form={form}
+            sources={[
+                { id: 1, title: 'TLDR Tech', isDigest: true },
+                { id: 2, title: 'Heise online', isDigest: false },
+            ]}
+        />
     );
 }

@@ -55,6 +55,9 @@ func (j ProcessItem) Handle(ctx context.Context) error {
 		}
 		return EnqueueImage(ctx, id)
 	}
+	// The articles an expanded digest links to start at once: they are on
+	// other hosts than each other, so they don't queue up on one.
+	processor.Enqueue = func(ctx context.Context, ids []int64) error { return EnqueueItems(ctx, ids, 0) }
 	err := processor.Process(ctx, j.ItemID)
 
 	// The database queue hands out the oldest job first, so a backlog of one

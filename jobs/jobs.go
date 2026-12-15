@@ -7,7 +7,6 @@ var All = []any{
 	SweepItems{},
 	EnrichItem{},
 	SummarizeItem{},
-	TranslateSummary{},
 	UpdateTaste{},
 	CreateEventPartitions{},
 	RescoreItem{},
@@ -19,4 +18,5 @@ var All = []any{
 	RollUpStats{},
 	PruneConversations{},
 	FetchItemImage{},
+	WriteExpanderDraft{},
 }

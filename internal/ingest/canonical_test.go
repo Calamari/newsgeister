@@ -4,19 +4,20 @@ import "testing"
 
 func TestCanonicalize(t *testing.T) {
 	tests := map[string]string{
-		"HTTPS://Example.COM:443/a/b?utm_source=x&b=2&a=1#top": "https://example.com/a/b?a=1&b=2",
-		"http://example.com:80":                                "http://example.com/",
-		"https://user:pw@example.com/a?fbclid=1&gclid=2":       "https://example.com/a",
-		"https://example.com/a?wt_mc=rss&at_medium=feed&id=4":  "https://example.com/a?id=4",
-		"https://example.com:8443/a":                           "https://example.com:8443/a",
-		"https://example.com/a?mc_cid=1&ref=rss&page=2":        "https://example.com/a?page=2&ref=rss",
-		"https://example.com/view?id=7;foo":                    "https://example.com/view?id=7;foo",
-		"https://example.com/view?utm_source=rss&id=7;page=2":  "https://example.com/view?id=7;page=2",
-		"http://[2001:DB8::1]:80/a":                            "http://[2001:db8::1]/a",
-		"https://[2001:db8::1]:8443/a":                         "https://[2001:db8::1]:8443/a",
-		"ftp://example.com/file":                               "",
-		"/relative/path":                                       "",
-		"":                                                     "",
+		"HTTPS://Example.COM:443/a/b?utm_source=x&b=2&a=1#top":             "https://example.com/a/b?a=1&b=2",
+		"http://example.com:80":                                            "http://example.com/",
+		"https://user:pw@example.com/a?fbclid=1&gclid=2":                   "https://example.com/a",
+		"https://example.com/a?wt_mc=rss&at_medium=feed&id=4":              "https://example.com/a?id=4",
+		"https://example.com:8443/a":                                       "https://example.com:8443/a",
+		"https://example.com/a?mc_cid=1&ref=rss&page=2":                    "https://example.com/a?page=2&ref=rss",
+		"https://example.com/view?id=7;foo":                                "https://example.com/view?id=7;foo",
+		"https://example.com/view?utm_source=rss&id=7;page=2":              "https://example.com/view?id=7;page=2",
+		"http://[2001:DB8::1]:80/a":                                        "http://[2001:db8::1]/a",
+		"https://[2001:db8::1]:8443/a":                                     "https://[2001:db8::1]:8443/a",
+		"https://www.bloomberg.com/news/a?accessToken=eyJ&utm_source=tldr": "https://www.bloomberg.com/news/a",
+		"ftp://example.com/file":                                           "",
+		"/relative/path":                                                   "",
+		"":                                                                 "",
 	}
 
 	for in, want := range tests {

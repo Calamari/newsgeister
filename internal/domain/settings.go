@@ -12,7 +12,9 @@ type Settings struct {
 	// HideWhyOnSmallTiles leaves the "Why?" line off the tiles that have no
 	// room for it by default; the setting reads "Show Why? on every tile".
 	HideWhyOnSmallTiles bool `json:"hide_why_on_small_tiles,omitzero"`
-	// SummaryLanguage is the language of the "what" lines.
+	// SummaryLanguage is the language of the person's emails (Settings →
+	// Profile → Email language). It is named after its first use: the
+	// "what" lines are now always in the article's language.
 	SummaryLanguage string `json:"summary_language,omitzero"`
 	// SummaryLength is SummaryWhatOnly; SummaryWhatAndWhy comes once there
 	// are "why" summaries (phase 3 review, D7).
@@ -32,8 +34,8 @@ const (
 	SummaryWhatAndWhy = "what_and_why"
 )
 
-// SummaryLanguages are the languages summaries can be shown in, in the order
-// Settings offers them.
+// SummaryLanguages are the languages a person's emails can be in, in the
+// order Settings offers them.
 var SummaryLanguages = []Language{{Code: "en", Name: "English"}, {Code: "de", Name: "Deutsch"}}
 
 // Language is a language code and its name in that language.

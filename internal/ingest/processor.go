@@ -14,6 +14,7 @@ import (
 	"code.dny.dev/ssrf"
 
 	"app/internal/domain"
+	"app/internal/ingest/expand"
 )
 
 // Processor takes an item from discovered to extracted: fetch the article,
@@ -31,7 +32,12 @@ type Processor struct {
 	// dedup's transaction, so the job is pushed after the commit. Nil leaves
 	// the item extracted.
 	Enrich func(ctx context.Context, id int64) error
-	Now    func(ctx context.Context) time.Time
+	// Enqueue queues the processing of the items an expanded digest
+	// became; it runs in the expansion's transaction.
+	Enqueue func(ctx context.Context, ids []int64) error
+	// ExpandLimits bound each run of an expander script.
+	ExpandLimits expand.Limits
+	Now          func(ctx context.Context) time.Time
 }
 
 // Process moves item id forward as far as it can. Failures that a retry can't
@@ -81,6 +87,10 @@ func (p *Processor) advance(ctx context.Context, item domain.Item) error {
 		} else if tdm := TDMFromHTML(page.Body, page.Header.Get("Content-Type")); tdm.Reserved {
 			// Fetched before reservations were looked for.
 			return p.reserve(ctx, item, tdm)
+		} else if handled, err := p.expandEntry(ctx, item); handled || err != nil {
+			// A digest run again after an expander for its feed entry was
+			// added: it was fetched before that one existed.
+			return err
 		}
 	case domain.StateExtracted:
 		return p.dedup(ctx, item)
@@ -91,6 +101,9 @@ func (p *Processor) advance(ctx context.Context, item domain.Item) error {
 	}
 
 	if item.State == domain.StateDiscovered {
+		if handled, err := p.expandEntry(ctx, item); handled || err != nil {
+			return err
+		}
 		var err error
 		var tdm TDM
 		page, tdm, err = p.fetch(ctx, item)
@@ -98,11 +111,20 @@ func (p *Processor) advance(ctx context.Context, item domain.Item) error {
 			return p.reserve(ctx, item, tdm)
 		}
 		if IsPermanent(err) {
+			// A digest's entry is a list of links, never an article of its
+			// own, so its feed content doesn't stand in for its page.
+			if digest, digestErr := p.digestEntry(ctx, item); digestErr != nil || digest {
+				return cmp.Or(digestErr, err)
+			}
 			return p.fromFeed(ctx, item, err)
 		}
 		if err != nil {
 			return err
 		}
+	}
+
+	if handled, err := p.expandPage(ctx, item, page); handled || err != nil {
+		return err
 	}
 
 	item, err := p.extract(ctx, item, page)
@@ -170,7 +192,7 @@ func (p *Processor) fetch(ctx context.Context, item domain.Item) (*Response, TDM
 		}
 	}
 	tdm = tdm.Override(TDMFromHeader(res.Header))
-	if !isHTML(res.Header.Get("Content-Type")) {
+	if !IsHTML(res.Header.Get("Content-Type")) {
 		if tdm.Reserved {
 			return nil, tdm, nil
 		}
@@ -198,6 +220,13 @@ func (p *Processor) reserve(ctx context.Context, item domain.Item, tdm TDM) erro
 		if err := p.Raw.Delete(ctx, RawKey(item.ID, *item.FetchedAt)); err != nil {
 			return fmt.Errorf("delete raw HTML: %w", err)
 		}
+	}
+	// A digest issue isn't an article, and no script may read a reserved
+	// page to find the articles in it: the issue fails (ADR 0012).
+	if digest, err := p.digestEntry(ctx, item); err != nil {
+		return err
+	} else if digest {
+		return Permanent(ErrDigestReserved)
 	}
 	excerpt := Excerpt(item.FeedContent, domain.ExcerptLength)
 	if err := p.Store.MarkReserved(ctx, item.ID, excerpt, tdm.Policy, p.Now(ctx)); err != nil {
@@ -356,7 +385,9 @@ func fillMissing(item *domain.Item, extraction Extraction) {
 	}
 }
 
-func isHTML(contentType string) bool {
+// IsHTML reports whether a response of contentType is an HTML page; no
+// type counts as one.
+func IsHTML(contentType string) bool {
 	if contentType == "" {
 		return true
 	}

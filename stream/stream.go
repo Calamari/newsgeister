@@ -270,17 +270,15 @@ type Story struct {
 	Read bool   `json:"read"`
 }
 
-// Stories turns entries into tiles, and queues the translation of summaries
-// that aren't in the person's language yet.
+// Stories turns entries into tiles.
 func Stories(ctx context.Context, user *models.User, entries []Entry) ([]Story, error) {
 	svc := services.From(ctx)
-	language := user.StreamSettings().SummaryLanguage
 	ids := make([]int64, len(entries))
 	byID := make(map[int64]Entry, len(entries))
 	for i, e := range entries {
 		ids[i], byID[e.ID] = e.ID, e
 	}
-	tiles, err := svc.Store.StreamStories(ctx, user.ID, ids, language)
+	tiles, err := svc.Store.StreamStories(ctx, user.ID, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -288,11 +286,6 @@ func Stories(ctx context.Context, user *models.User, entries []Entry) ([]Story, 
 	stories := make([]Story, len(tiles))
 	for i, t := range tiles {
 		stories[i] = Story{StreamStory: t, Why: byID[t.ID].Why, Read: byID[t.ID].Read}
-		if t.WhatKind == store.WhatOriginal && svc.Enricher.Translator != nil {
-			if err := jobs.QueueTranslation(ctx, t.ID, language); err != nil {
-				return nil, err
-			}
-		}
 	}
 
 	return stories, nil

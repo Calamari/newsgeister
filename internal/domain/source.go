@@ -11,6 +11,14 @@ const (
 	KindPage SourceKind = "page"
 )
 
+// SourceCategory is what a source is about, as the catalogue groups it.
+// Admins set it; a source without one has none ("").
+type SourceCategory string
+
+// SourceCategories are the categories a source can have. Their labels live
+// in resources/js/components/StorySignals.tsx: add one there too.
+var SourceCategories = []SourceCategory{"news", "politics", "business", "tech", "science", "culture", "sports", "media"}
+
 // Health is a source's fetch status, shown on the admin page.
 type Health string
 

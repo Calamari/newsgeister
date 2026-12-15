@@ -12,6 +12,10 @@ var trackingParams = []string{
 	"fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "yclid", "igshid",
 	"mc_cid", "mc_eid", "_ga", "_gl", "xtor", "ito", "cmpid", "s_cid", "smid", "emc",
 	"ocid", "ftag", "spm", "guccounter", "guce_referrer", "guce_referrer_sig",
+	// Gift links: a newsletter that shares a paywalled story adds a token
+	// per issue (Bloomberg, The New York Times, The Washington Post), so
+	// the same story would get a new address every time.
+	"accesstoken", "unlocked_article_code", "pwapi_token",
 }
 
 // trackingPrefixes cover families such as utm_source, wt_mc (Webtrekk),

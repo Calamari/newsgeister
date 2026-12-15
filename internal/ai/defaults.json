@@ -20,10 +20,10 @@
             "model": "claude-haiku-5-5",
             "params": { "max_tokens": 1500, "effort": "low" }
         },
-        "translation": {
+        "expander_draft": {
             "provider": "anthropic",
-            "model": "claude-haiku-5-5",
-            "params": { "max_tokens": 1000, "effort": "low" }
+            "model": "claude-sonnet-5-5",
+            "params": { "max_tokens": 16000, "effort": "medium", "max_page_chars": 40000 }
         },
         "embedding": {
             "provider": "voyage",

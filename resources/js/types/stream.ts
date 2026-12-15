@@ -3,7 +3,10 @@ import type { Signals } from './sources';
 /** A story as its stream tile shows it. */
 export interface StreamStory {
     id: number;
+    /** The source's name; for an article a digest linked, the article's own site. */
     source: string;
+    /** The digest that linked the article (“via TLDR Tech”). */
+    via?: string;
     title: string;
     publishedAt: string;
     readingMinutes: number | null;
@@ -13,14 +16,17 @@ export interface StreamStory {
     imageSrcset: string;
     /** The "what" line: a summary, or an excerpt while there is none. */
     what: string;
-    /** summary: in the reader's language; original: in the article's language while a translation is on its way; excerpt: the article's opening. */
-    whatKind: 'summary' | 'original' | 'excerpt';
+    /** summary: our summary; excerpt: the article's opening while there is none. Both are in the article's language. */
+    whatKind: 'summary' | 'excerpt';
+    /** The language of `what`: the article's, or "en" for the summary of an article whose language is unknown. */
+    whatLanguage: string;
     type: string;
     labels: string[];
     signals: Signals;
     saved: boolean;
     /** 1 liked, -1 disliked, 0 neither. */
     vote: number;
+    /** The article's language, and so its title's, summary's and excerpt's; empty when unknown. */
     language: string;
     /** Why the story has its place; empty in the Saved view. */
     why: string;

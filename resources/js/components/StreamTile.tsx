@@ -15,6 +15,7 @@ const texts = {
     en: {
         why: 'Why?',
         minutes: (n: number) => `${n} min read`,
+        via: (site: string, digest: string) => `${site} via ${digest}`,
         saved: 'Saved: take out of Saved',
         save: 'Save for later',
         like: 'Like: more like this',
@@ -26,6 +27,7 @@ const texts = {
     de: {
         why: 'Warum?',
         minutes: (n: number) => `${n} Min. Lesezeit`,
+        via: (site: string, digest: string) => `${site} via ${digest}`,
         saved: 'Gemerkt: aus Gemerkt nehmen',
         save: 'Für später merken',
         like: 'Gefällt mir: mehr davon',
@@ -136,14 +138,11 @@ export function StreamTile({
             <div className="ng-tile__main">
                 <div className="ng-tile__body">
                     <StoryMeta story={story} />
-                    <h2 className={`ng-tile__title ${v.title}`}>
+                    <h2 className={`ng-tile__title ${v.title}`} lang={story.language || undefined}>
                         <a href={`/items/${story.id}/open`}>{story.title}</a>
                     </h2>
                     {v.what && story.what && (
-                        <p
-                            className="body ng-soft"
-                            lang={story.whatKind === 'summary' ? undefined : story.language || undefined}
-                        >
+                        <p className="body ng-soft" lang={story.whatLanguage || undefined}>
                             {story.what}
                         </p>
                     )}
@@ -175,7 +174,7 @@ export function StoryMeta({ story }: { story: StreamStory }) {
     const t = useTexts(texts);
     const locale = useLocale();
     const meta = [
-        story.source,
+        story.via ? t.via(story.source, story.via) : story.source,
         storyTime(story.publishedAt, locale),
         story.readingMinutes ? t.minutes(story.readingMinutes) : null,
     ].filter(Boolean);

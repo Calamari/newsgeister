@@ -1,4 +1,4 @@
-// Package sources lists a person's sources and the catalogue.
+// Package sources lists a person's sources.
 package sources
 
 import (
@@ -12,19 +12,15 @@ import (
 	"app/services"
 )
 
-// catalogueSize caps the catalogue tab; search narrows it.
-const catalogueSize = 100
-
 type Filter struct {
+	// Tab is the catalogue's old address (?tab=catalogue), now a page of
+	// its own.
 	Tab string `json:"tab"`
 	Q   string `json:"q"`
 }
 
 func (f *Filter) Rules() validation.Rules {
-	return validation.For(f,
-		rule.Field(&f.Tab, rule.In("", "mine", "catalogue")),
-		rule.Field(&f.Q, rule.Max(200)),
-	)
+	return validation.For(f, rule.Field(&f.Q, rule.Max(200)))
 }
 
 func Index(r *web.Request) *web.Response {
@@ -32,8 +28,8 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	if filter.Tab == "" {
-		filter.Tab = "mine"
+	if filter.Tab == "catalogue" {
+		return web.RedirectRoute("sources.catalogue")
 	}
 
 	st := services.From(r).Store
@@ -44,19 +40,16 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-
-	props := inertia.Props{"tab": filter.Tab, "q": filter.Q, "count": count, "storiesThisWeek": stories}
-	if filter.Tab == "catalogue" {
-		props["sources"], err = st.Catalogue(r, user.ID, filter.Q, now, catalogueSize)
-	} else {
-		props["sources"], err = st.MySources(r, user.ID, filter.Q, now)
-	}
+	sources, err := st.MySources(r, user.ID, filter.Q, now)
 	if err != nil {
 		return web.Fail(err)
 	}
-	if props["popular"], err = st.SuggestedSources(r, user.ID, now, 2); err != nil {
+	popular, err := st.SuggestedSources(r, user.ID, now, 2)
+	if err != nil {
 		return web.Fail(err)
 	}
 
-	return inertia.Render("Sources/Index", props)
+	return inertia.Render("Sources/Index", inertia.Props{
+		"q": filter.Q, "count": count, "storiesThisWeek": stories, "sources": sources, "popular": popular,
+	})
 }

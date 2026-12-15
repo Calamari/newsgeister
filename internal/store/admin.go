@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"time"
 
+	"app/internal/domain"
 	"app/internal/ingest"
 )
 
@@ -17,6 +18,7 @@ type SourceSummary struct {
 	URL                 string     `json:"url"`
 	SiteURL             string     `json:"siteUrl"`
 	Kind                string     `json:"kind"`
+	Category            string     `json:"category"`
 	Language            string     `json:"language"`
 	Health              string     `json:"health"`
 	LastFetchedAt       *time.Time `json:"lastFetchedAt"`
@@ -51,6 +53,11 @@ type SourceSummary struct {
 	// FailedItems counts all the source's failed items that can run
 	// again, also those older than the window: what "Retry failed" runs.
 	FailedItems int64 `json:"failedItems"`
+	// IsDigest marks a source whose entries are newsletter issues that
+	// expanders turn into their linked articles (ADR 0012); ItemsExpanded
+	// counts the window's issues that were.
+	IsDigest      bool  `json:"isDigest"`
+	ItemsExpanded int64 `json:"itemsExpanded"`
 }
 
 // ItemSummary is one item in a source's list on the admin page.
@@ -78,7 +85,7 @@ type ItemSummary struct {
 const runsAgain = `(failed_step is null or failed_step = 'enrichment')`
 
 const summaryQuery = `
-	select s.id, s.title, s.url, s.site_url, s.kind, s.language, s.health, s.last_fetched_at,
+	select s.id, s.title, s.url, s.site_url, s.kind, coalesce(s.category, ''), s.language, s.health, s.last_fetched_at,
 		s.last_error, s.next_fetch_at, s.fetch_interval_seconds, s.consecutive_failures,
 		count(i.id),
 		count(i.id) filter (where i.created_at >= $2),
@@ -90,7 +97,8 @@ const summaryQuery = `
 		s.tdm_reserved_at, coalesce(s.tdm_policy, ''), count(i.id) filter (where i.tdm_reserved),
 		s.show_images, count(im.item_id) filter (where im.status = 'ready'), count(im.item_id) filter (where im.status = 'failed'),
 		r.active, r.paused,
-		(select count(*) from items f where f.source_id = s.id and f.state = 'failed' and ` + runsAgain + `)
+		(select count(*) from items f where f.source_id = s.id and f.state = 'failed' and ` + runsAgain + `),
+		s.is_digest, count(i.id) filter (where i.state = 'expanded')
 	from sources s
 	cross join lateral (select count(*) filter (where not paused) as active, count(*) filter (where paused) as paused
 		from subscriptions where source_id = s.id) r
@@ -141,6 +149,23 @@ const itemSummaryColumns = `id, title, url, state, published_at, created_at, upd
 // source.
 func (s *Store) SetShowImages(ctx context.Context, id int64, show bool) (bool, error) {
 	n, err := s.exec(ctx, `update sources set show_images = $2, updated_at = $3 where id = $1`, id, show, s.now(ctx))
+
+	return n == 1, err
+}
+
+// SetCategory sets a source's category, "" for none; false without such a
+// source.
+func (s *Store) SetCategory(ctx context.Context, id int64, category domain.SourceCategory) (bool, error) {
+	n, err := s.exec(ctx, `update sources set category = nullif($2, ''), updated_at = $3 where id = $1`,
+		id, string(category), s.now(ctx))
+
+	return n == 1, err
+}
+
+// SetDigest marks a source as a digest or not; false without such a
+// source.
+func (s *Store) SetDigest(ctx context.Context, id int64, digest bool) (bool, error) {
+	n, err := s.exec(ctx, `update sources set is_digest = $2, updated_at = $3 where id = $1`, id, digest, s.now(ctx))
 
 	return n == 1, err
 }
@@ -303,11 +328,11 @@ func scanSummary(row scanner) (SourceSummary, error) {
 		lastFetchedAt, nextFetchAt, tdmAt   sql.NullTime
 		interval                            sql.NullInt64
 	)
-	err := row.Scan(&s.ID, &title, &s.URL, &siteURL, &s.Kind, &language, &s.Health, &lastFetchedAt,
+	err := row.Scan(&s.ID, &title, &s.URL, &siteURL, &s.Kind, &s.Category, &language, &s.Health, &lastFetchedAt,
 		&lastError, &nextFetchAt, &interval, &s.ConsecutiveFailures,
 		&s.ItemsInWindow, &s.ItemsLast24h, &s.ItemsReady, &s.ItemsFailed, &s.ItemsDuplicate, &s.ItemsSkipped, &s.ItemsPending,
 		&tdmAt, &s.TDMPolicy, &s.ItemsReserved, &s.ShowImages, &s.ImagesReady, &s.ImagesFailed,
-		&s.Readers, &s.PausedReaders, &s.FailedItems)
+		&s.Readers, &s.PausedReaders, &s.FailedItems, &s.IsDigest, &s.ItemsExpanded)
 	if err != nil {
 		return s, err
 	}

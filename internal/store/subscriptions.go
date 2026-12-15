@@ -40,6 +40,7 @@ type SourceRow struct {
 	URL            string     `json:"url"`
 	SiteURL        string     `json:"siteUrl"`
 	Kind           string     `json:"kind"`
+	Category       string     `json:"category"`
 	Health         string     `json:"health"`
 	StoriesPerWeek int        `json:"storiesPerWeek"`
 	Signals        AvgSignals `json:"signals"`
@@ -55,7 +56,7 @@ type SourceRow struct {
 }
 
 const sourceRowSelect = `
-	select s.id, coalesce(nullif(s.title, ''), s.url), s.url, coalesce(s.site_url, ''), s.kind, s.health,
+	select s.id, coalesce(nullif(s.title, ''), s.url), s.url, coalesce(s.site_url, ''), s.kind, coalesce(s.category, ''), s.health,
 		(select count(*) from items i
 			where i.source_id = s.id and i.state in ('enriched', 'ready')
 				and coalesce(i.published_at, i.created_at) > $2),
@@ -82,7 +83,7 @@ func (s *Store) scanSourceRows(ctx context.Context, query string, args ...any) (
 		var r SourceRow
 		var signals []byte
 		var topics []byte
-		if err := rows.Scan(&r.ID, &r.Title, &r.URL, &r.SiteURL, &r.Kind, &r.Health, &r.StoriesPerWeek, &signals,
+		if err := rows.Scan(&r.ID, &r.Title, &r.URL, &r.SiteURL, &r.Kind, &r.Category, &r.Health, &r.StoriesPerWeek, &signals,
 			&r.Readers, &r.Subscribed, &r.Paused, &r.Mode, &topics); err != nil {
 			return nil, err
 		}
