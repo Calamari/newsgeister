@@ -202,6 +202,7 @@ func (j TranslateLabel) Handle(ctx context.Context) error {
 		title = rules.LabelName(label.Key)
 	}
 	texts, err := translator.TranslateLabel(ctx, ai.LabelText{Title: title, Description: label.Description}, missing)
+	var ok bool
 	if errors.Is(err, ai.ErrDisabled) {
 		slog.WarnContext(ctx, "The label translation waits for a disabled translator.", "label", label.Key, "error", err)
 		return nil
@@ -210,6 +211,9 @@ func (j TranslateLabel) Handle(ctx context.Context) error {
 		return failIfPermanent(err)
 	}
 	for code, t := range texts {
+		if t.Title, ok = rules.LabelTitle(t.Title); !ok {
+			continue
+		}
 		_, err := svc.Store.SaveLabelTranslation(ctx, label.ID, store.LabelText{
 			Language: code, Title: t.Title, Description: t.Description, WrittenBy: translator.Model(),
 		}, label.Title)

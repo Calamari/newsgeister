@@ -104,6 +104,7 @@ func TestAdminsCorrectLabelTextsInEachLanguage(t *testing.T) {
 	operator := client.ActingAs(&admin).From(fmt.Sprintf("/admin/labels/%d", id))
 	operator.PutJSON(texts("fr"), map[string]any{"title": "Bus de nuit", "description": "x"}).AssertNotFound()
 	operator.PutJSON(texts("de"), map[string]any{"title": "Nachtbus", "description": ""}).AssertInvalid("description")
+	operator.PutJSON(texts("de"), map[string]any{"title": "Mehr auf https://spam.example", "description": "x"}).AssertInvalid("title")
 	operator.PutJSON(texts("de"), map[string]any{"title": "Nachtbus", "description": "Der Artikel handelt von Nachtbussen."}).AssertRedirectBack()
 	client.AssertDatabaseHas("label_translations", db.Values{"label_id": id, "language": "de", "title": "Nachtbus", "written_by": "admin"})
 

@@ -117,7 +117,7 @@ export function StreamTile({
     const v = TILE[variant];
     const tags = [
         ...(story.type ? [{ key: `type:${story.type}`, text: t.types[story.type] ?? labelText(story.type) }] : []),
-        ...story.labels.map((label, i) => ({ key: label, text: story.labelTitles[i] || labelText(label) })),
+        ...story.labels.map((label, i) => ({ key: label, text: story.labelTitles?.[i] || labelText(label) })),
     ].slice(0, 3);
     const showWhy = story.why !== '' && (v.why || showWhyEverywhere);
 

@@ -126,7 +126,11 @@ func definition(defs []llm.NewLabel, key string) (llm.NewLabel, bool) {
 	for _, d := range defs {
 		d.Description = strings.TrimSpace(d.Description)
 		if d.Key == key && d.Description != "" && utf8.RuneCountInString(d.Description) <= 300 {
-			if d.Title = strings.TrimSpace(d.Title); d.Title == "" || utf8.RuneCountInString(d.Title) > 60 {
+			// The title shows to every reader: one that isn't plain words
+			// gives way to the key's.
+			if title, ok := rules.LabelTitle(d.Title); ok {
+				d.Title = title
+			} else {
 				d.Title = rules.LabelName(key)
 			}
 			return d, true

@@ -151,8 +151,9 @@ function Actions({ label, others }: { label: Label; others: Label[] }) {
         return null;
     }
     const toggle = () => router.patch(`/admin/labels/${label.id}`, { active: !label.active }, { preserveScroll: true });
+    const titleOf = (key: string) => others.find((o) => o.key === key)?.title || labelText(key);
     const merge = () => {
-        if (into && window.confirm(t.confirmMerge(label.title || labelText(label.key), labelText(into)))) {
+        if (into && window.confirm(t.confirmMerge(label.title || labelText(label.key), titleOf(into)))) {
             router.post(`/admin/labels/${label.id}/merges`, { into }, { preserveScroll: true });
         }
     };

@@ -2,7 +2,9 @@ package rules
 
 import (
 	"strings"
+	"unicode/utf8"
 
+	"app/internal/domain"
 	"app/internal/text"
 )
 
@@ -267,6 +269,21 @@ func signalName(signal string) string {
 // is "Funding announcement".
 func LabelName(key string) string {
 	return text.SentenceCase(strings.ReplaceAll(key, "_", " "))
+}
+
+// MaxLabelTitle is the longest label title, in characters.
+const MaxLabelTitle = 60
+
+// LabelTitle cleans a label's title, which every reader sees: control
+// characters go and spaces collapse. ok is false for an empty or long
+// title, or one that looks like a link or markup.
+func LabelTitle(s string) (title string, ok bool) {
+	title = strings.Join(strings.Fields(domain.CleanText(s)), " ")
+	lower := strings.ToLower(title)
+	ok = title != "" && utf8.RuneCountInString(title) <= MaxLabelTitle &&
+		!strings.Contains(lower, "://") && !strings.Contains(lower, "www.") && !strings.ContainsAny(title, "<>")
+
+	return title, ok
 }
 
 // actionWord is an action's verb in English, for the rule checks.

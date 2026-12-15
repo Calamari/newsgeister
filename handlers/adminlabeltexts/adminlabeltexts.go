@@ -6,17 +6,21 @@
 package adminlabeltexts
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
 
+	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/queue"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/internal/domain"
 	"app/internal/legal"
+	"app/internal/rules"
 	"app/internal/store"
 	"app/internal/text"
 	"app/jobs"
@@ -31,7 +35,7 @@ type Text struct {
 
 func (f *Text) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Title, rule.Required, rule.Max(60)),
+		rule.Field(&f.Title, rule.Required, rule.Max(rules.MaxLabelTitle)),
 		rule.Field(&f.Description, rule.Max(400)),
 	)
 }
@@ -48,17 +52,25 @@ func Update(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	title, description := strings.TrimSpace(form.Title), strings.TrimSpace(form.Description)
+	title, ok := rules.LabelTitle(form.Title)
+	if !ok {
+		return web.Invalid("title", "A title is plain words, without links.")
+	}
+	description := strings.TrimSpace(domain.CleanText(form.Description))
 	st := services.From(r).Store
 	if language == text.Source {
-		changed, err := st.SetLabelTitle(r, label.ID, title)
+		// The new title and the removal of the old one's translations go
+		// together, with the job that writes them again.
+		err := db.Transaction(r, func(ctx context.Context) error {
+			changed, err := st.SetLabelTitle(ctx, label.ID, title)
+			if err != nil || !changed {
+				return err
+			}
+			_, err = queue.Dispatch(ctx, jobs.TranslateLabel{LabelID: label.ID})
+			return err
+		})
 		if err != nil {
 			return web.Fail(err)
-		}
-		if changed {
-			if _, err := queue.Dispatch(r, jobs.TranslateLabel{LabelID: label.ID}); err != nil {
-				return web.Fail(err)
-			}
 		}
 	} else {
 		if description == "" {

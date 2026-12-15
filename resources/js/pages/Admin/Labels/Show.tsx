@@ -104,7 +104,7 @@ const texts = {
         textsHeading: 'Titel und Beschreibungen',
         title: 'Titel',
         description: 'Beschreibung',
-        sourceNote: 'Das Labeln liest die englische Beschreibung; sie lässt sich hier nicht ändern.',
+        sourceNote: 'Das Sprachmodell, das labelt, liest die englische Beschreibung; sie lässt sich hier nicht ändern.',
         byAdmin: 'Von einem Admin geschrieben',
         byModel: (model: string, when: string) => `Übersetzt von ${model}, ${when}`,
         missing: 'Noch nicht übersetzt: Alle sehen den englischen Titel.',
@@ -255,10 +255,11 @@ function TextForm({
               : t.noTranslator;
 
     return (
-        <form className="app-stack app-stack--tight" onSubmit={submit} lang={text.language}>
+        <form className="app-stack app-stack--tight" onSubmit={submit}>
             <h3 className="label">{language}</h3>
             <TextInput
                 label={t.title}
+                lang={text.language}
                 value={form.data.title}
                 onChange={(e) => form.setData('title', e.target.value)}
                 error={form.errors.title}
@@ -266,10 +267,13 @@ function TextForm({
                 required
             />
             {source ? (
-                <p className="body ng-soft">{text.description}</p>
+                <p className="body ng-soft" lang={text.language}>
+                    {text.description}
+                </p>
             ) : (
                 <TextArea
                     label={t.description}
+                    lang={text.language}
                     value={form.data.description}
                     onChange={(e) => form.setData('description', e.target.value)}
                     error={form.errors.description}
