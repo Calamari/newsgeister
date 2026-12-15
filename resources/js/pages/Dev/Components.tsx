@@ -46,7 +46,7 @@ import { UpgradeChoice } from '../../components/Billing';
 import { PlanBox } from '../../components/PlanBox';
 import { ArticleText } from '../../components/ArticleText';
 import { EmptyState } from '../../components/EmptyState';
-import { ErrorCard } from '../../components/ErrorCard';
+import { ErrorState } from '../../components/ErrorState';
 import { FactList } from '../../components/FactList';
 import { Footer, LanguageSwitch } from '../../components/Footer';
 import { GuestShell } from '../../components/GuestShell';
@@ -165,6 +165,7 @@ const icons: IconName[] = [
     'lock',
     'shuffle',
     'open',
+    'down',
 ];
 
 const stories: Story[] = [
@@ -632,11 +633,11 @@ function LegalSamples() {
                         </>
                     }
                 />
-                <EmptyState title="Nothing saved yet" text="Save a story with its bookmark button." />
+                <EmptyState title="Nothing saved yet" text="Save a story with its bookmark button." scene="bookcase" />
             </Sample>
-            <Sample name="ErrorCard (the error pages)" column>
-                {[404, 419, 429, 500, 503].map((status) => (
-                    <ErrorCard key={status} status={status} />
+            <Sample name="ErrorState (the error pages)" column>
+                {[403, 404, 419, 429, 500, 503, 418].map((status) => (
+                    <ErrorState key={status} status={status} />
                 ))}
             </Sample>
         </>

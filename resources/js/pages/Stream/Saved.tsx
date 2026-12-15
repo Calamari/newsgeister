@@ -67,7 +67,7 @@ export default function Saved({ blocks, page, hasMore, total }: Props) {
                 }
             />
             {blocks.length === 0 ? (
-                <EmptyState title={t.empty} text={t.emptyText} />
+                <EmptyState title={t.empty} text={t.emptyText} scene="bookcase" />
             ) : (
                 blocks.map((block, i) => (
                     <StreamMosaic

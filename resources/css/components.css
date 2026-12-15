@@ -1,6 +1,6 @@
 /* Our own components (resources/js/components). Same rules as bundle.css: every
    colour, space and radius is a token from tokens.css, type comes from the
-   type-style classes, no shadows except the focus ring. */
+   type-style classes, no shadows except the focus ring and the button ledge (`raise`). */
 
 .app-stack {
     display: flex;
@@ -116,6 +116,16 @@
     fill: var(--surface-sunken);
     stroke: var(--ink);
 }
+.app-emptystand__back {
+    fill: var(--surface-sunken);
+}
+.app-emptystand__board {
+    fill: none;
+    stroke: var(--ink);
+}
+.app-emptystand__bookmark {
+    fill: var(--accent);
+}
 .app-emptystand__web {
     fill: none;
     stroke: var(--chart-context);
@@ -175,6 +185,175 @@
     }
 }
 
+/* The error pages' scene (ErrorState): digits in `ink`, the ghost and the
+   thing that went wrong standing in for some of them. */
+.app-errorart {
+    max-width: 100%;
+    height: auto;
+    overflow: visible;
+}
+.app-errorart__digit,
+.app-errorart__solid {
+    fill: var(--ink);
+}
+.app-errorart__aside,
+.app-errorart__zz {
+    fill: var(--ink-muted);
+}
+.app-errorart__hole {
+    fill: var(--ground);
+}
+.app-errorart__shackle,
+.app-errorart__frame,
+.app-errorart__speed {
+    fill: none;
+    stroke: var(--ink);
+}
+.app-errorart__speed {
+    stroke: var(--chart-context);
+}
+.app-errorart__glass {
+    fill: var(--surface);
+    stroke: var(--ink);
+}
+.app-errorart__sand {
+    fill: var(--accent);
+}
+.app-errorart__teeth {
+    fill: none;
+    stroke: var(--ink);
+}
+.app-errorart__sleep {
+    fill: none;
+    stroke: var(--on-accent);
+}
+.app-errorart__stripe-light {
+    fill: var(--sun);
+}
+.app-errorart__barrier {
+    stroke: var(--ink);
+}
+.app-errorart__lamp {
+    fill: var(--sun);
+    stroke: var(--ink);
+    animation: app-err-blink 1.2s steps(1) infinite;
+}
+.app-errorart__bob {
+    animation: app-ghost-float 2.4s ease-in-out infinite;
+}
+.app-errorart__peek {
+    animation: app-err-peek 4s ease-in-out infinite;
+}
+.app-errorart__flip {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: app-err-flip 4s ease-in-out infinite;
+}
+.app-errorart__zz {
+    animation: app-err-zz 3s ease-out infinite;
+}
+.app-errorart__zz--late {
+    animation-delay: 1.5s;
+}
+.app-errorart__dash {
+    animation: app-err-dash 2.4s linear infinite;
+}
+/* Turns around the ghost's own centre (x 150 in the scene), not the
+   centre of ghost and speed lines together. */
+.app-errorart__dasher {
+    transform-box: view-box;
+    transform-origin: 150px 44px;
+    animation: app-err-turn 2.4s steps(1) infinite;
+}
+.app-errorart__gear {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: app-err-jam 3s ease-in-out infinite;
+}
+@keyframes app-err-blink {
+    50% {
+        fill: var(--surface);
+    }
+}
+@keyframes app-err-peek {
+    0%,
+    30%,
+    100% {
+        transform: translateX(0);
+    }
+    45%,
+    80% {
+        transform: translate(var(--space-10), calc(var(--space-6) * -1));
+    }
+}
+@keyframes app-err-flip {
+    0%,
+    70% {
+        transform: rotate(0);
+    }
+    85%,
+    100% {
+        transform: rotate(180deg);
+    }
+}
+@keyframes app-err-zz {
+    0% {
+        transform: translate(0, 0);
+        opacity: 0;
+    }
+    30% {
+        opacity: 1;
+    }
+    100% {
+        transform: translate(var(--space-10), calc(var(--space-20) * -1));
+        opacity: 0;
+    }
+}
+@keyframes app-err-dash {
+    0%,
+    100% {
+        transform: translateX(calc((var(--space-40) * 2 + var(--space-10)) * -1));
+    }
+    50% {
+        transform: translateX(calc(var(--space-40) * 2 + var(--space-10)));
+    }
+}
+@keyframes app-err-turn {
+    0% {
+        transform: scaleX(1);
+    }
+    50% {
+        transform: scaleX(-1);
+    }
+}
+@keyframes app-err-jam {
+    0% {
+        transform: rotate(0);
+    }
+    25%,
+    40% {
+        transform: rotate(40deg);
+    }
+    45% {
+        transform: rotate(32deg);
+    }
+    70%,
+    85% {
+        transform: rotate(85deg);
+    }
+    /* Three teeth (14 in all) on: the loop restarts without a jump. */
+    90%,
+    100% {
+        transform: rotate(77.143deg);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .app-errorart *,
+    .app-errorart__lamp {
+        animation: none;
+    }
+}
+
 .app-adminnav {
     display: flex;
     flex-wrap: wrap;
@@ -213,14 +392,49 @@
     gap: var(--space-12) var(--space-20);
 }
 
+/* A field (or several) and its buttons in one row. Three tracks — label,
+   control, hint — that every field spans, so the buttons line up with the
+   input itself, whether the label is shown or hidden and whether a hint or
+   error sits below. On narrow screens the row wraps instead. */
 .app-searchrow {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: end;
-    gap: var(--space-12);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    grid-auto-flow: column;
+    grid-auto-columns: auto;
+    column-gap: var(--space-12);
 }
-.app-searchrow > :first-child {
-    flex: 1 1 260px;
+.app-searchrow > .ng-field {
+    grid-row: 1 / span 3;
+    display: grid;
+    grid-template-rows: subgrid;
+    gap: 0;
+}
+.app-searchrow > .ng-field > .ng-field__label {
+    grid-row: 1;
+    margin-bottom: var(--space-6);
+}
+.app-searchrow > .ng-field > :not(.ng-field__label, .ng-field__hint) {
+    grid-row: 2;
+}
+.app-searchrow > .ng-field > .ng-field__hint {
+    grid-row: 3;
+    margin-top: var(--space-6);
+}
+.app-searchrow > :not(.ng-field) {
+    grid-row: 2;
+    align-self: center;
+}
+@media (max-width: 40em) {
+    .app-searchrow {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: end;
+        gap: var(--space-12);
+    }
+    .app-searchrow > :first-child {
+        flex: 1 1 100%;
+    }
 }
 .app-row > .app-stack {
     flex: 1 1 320px;
@@ -547,7 +761,8 @@
     color: var(--ink-muted);
     cursor: default;
 }
-.app-switchable:disabled .ng-seg__btn[aria-pressed='true'] {
+.app-switchable:disabled .ng-seg__btn[aria-pressed='true'],
+.app-switchable:disabled .ng-seg__thumb {
     background: var(--surface-sunken);
 }
 .app-picklist {

@@ -28,6 +28,7 @@ const ICONS: Record<T.IconName, string[]> = {
   lock: ['M4 7h8v7H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2'],
   shuffle: ['M1 4h3l6 8h5M1 12h3l1.5-2M8.5 6L10 4h5M13 2l2 2-2 2M13 10l2 2-2 2'],
   open: ['M6 3H3v10h10v-3M9 3h4v4M13 3L7 9'],
+  down: ['M4 6l4 4 4-4'],
 };
 
 export function Icon({ name, size = 18 }: T.IconProps) {
@@ -72,9 +73,28 @@ export function IconButton({ icon, label, pressed, variant = 'ghost', href, clas
   return <button type="button" className={cls} aria-label={label} aria-pressed={pressed === undefined ? undefined : pressed} {...rest}><Icon name={icon} /></button>;
 }
 
+/* The selection is a thumb that slides to the pressed option. Until it is measured
+   (server render, first paint) the pressed option carries the fill itself. */
 export function SegmentedControl({ label, options, value, onChange }: T.SegmentedControlProps) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const [thumb, setThumb] = React.useState<{ x: number; w: number } | null>(null);
+  React.useLayoutEffect(() => {
+    const group = ref.current;
+    if (!group) return;
+    const place = () => {
+      const on = group.querySelector<HTMLElement>('.ng-seg__btn[aria-pressed="true"]');
+      const next = on ? { x: on.offsetLeft, w: on.offsetWidth } : null;
+      setThumb((prev) => (prev && next && prev.x === next.x && prev.w === next.w) || prev === next ? prev : next);
+    };
+    place();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(place);
+    ro.observe(group);
+    return () => ro.disconnect();
+  }, [value, options]);
   return (
-    <div className="ng-seg" role="group" aria-label={label}>
+    <div ref={ref} className={cx('ng-seg', thumb && 'ng-seg--sliding')} role="group" aria-label={label}>
+      {thumb && <span className="ng-seg__thumb" aria-hidden="true" style={{ width: thumb.w, transform: `translateX(${thumb.x}px)` }} />}
       {options.map((o) => (
         <button key={o.value} type="button" className="ng-seg__btn button" aria-pressed={o.value === value} onClick={() => onChange && onChange(o.value)}>{o.label}</button>
       ))}
@@ -98,9 +118,12 @@ export function SelectField({ label, options, id, className, ...rest }: T.Select
   return (
     <div className={cx('ng-field', className)}>
       <label htmlFor={fid} className="ng-field__label label">{label}</label>
-      <select id={fid} className="ng-input body" {...rest}>
-        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-      </select>
+      <div className="ng-select">
+        <select id={fid} className="ng-input ng-select__input body" {...rest}>
+          {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+        <span className="ng-select__caret" aria-hidden="true"><Icon name="down" /></span>
+      </div>
     </div>
   );
 }
