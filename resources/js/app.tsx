@@ -1,6 +1,7 @@
 import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/react';
 
+import { isConnectionError, startServiceWorker, tellServiceWorker } from './lib/connection';
 import { startErrorTracking } from './lib/errorTracking';
 import { pageLang } from './lib/i18n';
 import type { SharedProps } from './types/app';
@@ -19,6 +20,19 @@ router.on('navigate', (event) => {
     // server sets SENTRY_BROWSER_DSN (docs/how-to/monitoring.md).
     if (event.detail.type === 'initial') {
         void startErrorTracking((page.props as SharedProps).errorTracking);
+        startServiceWorker(page.props.locale === 'de' ? 'de' : 'en');
+    } else {
+        tellServiceWorker(page.props.locale === 'de' ? 'de' : 'en');
     }
     document.documentElement.lang = pageLang(page.component, page.props.locale);
+});
+
+// A visit that fails for lack of a connection shows a notice in the page
+// (ConnectionNotice) instead of an unhandled error. Other errors that come
+// through this event (a page that fails to render) still reach error
+// tracking.
+router.on('networkError', (event) => {
+    if (isConnectionError(event.detail.error)) {
+        event.preventDefault();
+    }
 });

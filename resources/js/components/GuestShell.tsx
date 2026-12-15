@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { useLocale, useTexts } from '../lib/i18n';
 import type { SharedProps } from '../types/app';
 import { Footer } from './Footer';
+import { ConnectionNotice } from './ConnectionNotice';
 import { Notice } from './Notice';
 
 interface Props {
@@ -12,6 +13,8 @@ interface Props {
     title: string;
     /** A wider column, for the landing page and the legal pages. */
     wide?: boolean;
+    /** The Offline page: only the logo, without links that need the server. */
+    offline?: boolean;
     children?: ReactNode;
 }
 
@@ -27,7 +30,7 @@ const texts = {
  * switch. It reuses the AppShell classes without the SideNav and handle,
  * which a guest doesn't have.
  */
-export function GuestShell({ title, wide, children }: Props) {
+export function GuestShell({ title, wide, offline, children }: Props) {
     const { url, flash, props } = usePage();
     const path = url.split('?')[0];
     const t = useTexts(texts);
@@ -40,32 +43,41 @@ export function GuestShell({ title, wide, children }: Props) {
             <Head title={title} />
             <div className="ng-shell__inner">
                 <header className="ng-shell__header">
-                    <Link className="ng-shell__home" href={signedIn ? '/stream' : '/'}>
-                        <Logo />
-                    </Link>
-                    <nav className="app-guestnav nav" aria-label={t.account} lang={locale}>
-                        {signedIn && (
-                            <Link className="app-link" href="/stream">
-                                {t.stream}
-                            </Link>
-                        )}
-                        {!signedIn && path !== '/login' && (
-                            <Link className="app-link" href="/login">
-                                {t.signIn}
-                            </Link>
-                        )}
-                        {!signedIn && path !== '/register' && (
-                            <Link className="app-link" href="/register">
-                                {t.signUp}
-                            </Link>
-                        )}
-                    </nav>
+                    {offline ? (
+                        <span className="ng-shell__home">
+                            <Logo />
+                        </span>
+                    ) : (
+                        <Link className="ng-shell__home" href={signedIn ? '/stream' : '/'}>
+                            <Logo />
+                        </Link>
+                    )}
+                    {!offline && (
+                        <nav className="app-guestnav nav" aria-label={t.account} lang={locale}>
+                            {signedIn && (
+                                <Link className="app-link" href="/stream">
+                                    {t.stream}
+                                </Link>
+                            )}
+                            {!signedIn && path !== '/login' && (
+                                <Link className="app-link" href="/login">
+                                    {t.signIn}
+                                </Link>
+                            )}
+                            {!signedIn && path !== '/register' && (
+                                <Link className="app-link" href="/register">
+                                    {t.signUp}
+                                </Link>
+                            )}
+                        </nav>
+                    )}
                 </header>
                 <main className={wide ? 'app-guest app-guest--wide' : 'app-guest'}>
+                    {!offline && <ConnectionNotice />}
                     {typeof flash.toast === 'string' && <Notice>{flash.toast}</Notice>}
                     {children}
                 </main>
-                <Footer />
+                {!offline && <Footer />}
             </div>
         </div>
     );

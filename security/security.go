@@ -66,6 +66,8 @@ func (h Headers) policy(nonce, reportTo string) string {
 		"base-uri 'none'",
 		"object-src 'none'",
 		"manifest-src 'self'",
+		// The service worker at /sw.js (ADR 0014).
+		"worker-src 'self'",
 	}
 
 	return strings.Join(directives, "; ")

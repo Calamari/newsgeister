@@ -67,6 +67,7 @@ import (
 	"app/handlers/locales"
 	"app/handlers/notices"
 	"app/handlers/objections"
+	"app/handlers/offline"
 	"app/handlers/optouts"
 	"app/handlers/passwordlinks"
 	"app/handlers/passwordresets"
@@ -78,6 +79,7 @@ import (
 	"app/handlers/rules"
 	"app/handlers/saved"
 	"app/handlers/saves"
+	"app/handlers/serviceworker"
 	"app/handlers/sessions"
 	"app/handlers/settings"
 	"app/handlers/socialconfirmations"
@@ -92,6 +94,7 @@ import (
 	"app/handlers/termsacceptances"
 	"app/handlers/verifiedemails"
 	"app/handlers/votes"
+	"app/handlers/webmanifest"
 	"app/handlers/welcome"
 	"app/internal/legal"
 	"app/limits"
@@ -100,6 +103,11 @@ import (
 
 func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/", welcome.Show).Name("welcome")
+	// The installable app (docs/how-to/pwa.md): its manifest, its service
+	// worker and the Offline page that worker shows.
+	route.Get("/manifest.webmanifest", webmanifest.Show).Name("webmanifest")
+	route.Get("/sw.js", serviceworker.Show).Name("serviceworker")
+	route.Get("/offline", offline.Show).Name("offline")
 	// The legal pages and the language switch, signed in or out.
 	for _, page := range legal.Pages {
 		route.Get("/"+page, legalpages.Show).Name("legal." + page)

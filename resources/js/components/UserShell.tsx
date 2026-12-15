@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { useLocale, useTexts } from '../lib/i18n';
 import type { TermsUpdate } from '../types/app';
 import { Footer } from './Footer';
+import { ConnectionNotice } from './ConnectionNotice';
 import { Notice, NoticeBox, toastLink } from './Notice';
 import { usePhoneNav } from './PhoneNav';
 
@@ -175,6 +176,7 @@ export function UserShell({ title, area, children }: Props) {
                     })}
                     <main className="ng-shell__main app-stack">
                         <TermsBanner />
+                        <ConnectionNotice />
                         {typeof flash.toast === 'string' && (
                             <Notice link={toastLink(flash.toastLink)}>{flash.toast}</Notice>
                         )}

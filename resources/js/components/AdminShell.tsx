@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 
 import { useTexts } from '../lib/i18n';
 import { Footer } from './Footer';
+import { ConnectionNotice } from './ConnectionNotice';
 import { Notice } from './Notice';
 import { usePhoneNav } from './PhoneNav';
 
@@ -116,6 +117,7 @@ export function AdminShell({ title, children }: Props) {
                 </header>
                 <div className="ng-shell__body">
                     <main className="ng-shell__main app-stack">
+                        <ConnectionNotice />
                         {typeof flash.toast === 'string' && <Notice>{flash.toast}</Notice>}
                         {children}
                     </main>

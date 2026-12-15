@@ -75,7 +75,7 @@ func Options() laravel.Options {
 		// <html lang> is the language the page is written in: the guest
 		// pages follow the request's language, the others are English.
 		ViewFuncs: func(context.Context) template.FuncMap {
-			return template.FuncMap{"pageLang": legal.PageLang}
+			return template.FuncMap{"pageLang": legal.PageLang, "themeColor": func() string { return resources.ThemeColor }}
 		},
 		// Invite addresses are other people's: an invalid recommend form
 		// must not keep them in the session as old input.
