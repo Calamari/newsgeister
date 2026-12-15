@@ -14,9 +14,9 @@ import (
 //go:embed data/sources.json
 var sourcesJSON []byte
 
-// seedSource is an entry of data/sources.json. Category, Origin ("owner" for
-// feeds the product owner picked, "suggested" for the phase 1 list) and
-// HypeHeavy document the list; they aren't stored yet.
+// seedSource is an entry of data/sources.json. Origin ("owner" for feeds the
+// product owner picked, "suggested" for the phase 1 list) and HypeHeavy
+// document the list; they aren't stored.
 type seedSource struct {
 	Title     string `json:"title"`
 	URL       string `json:"url"`
@@ -43,6 +43,7 @@ func sources(ctx context.Context) error {
 			Kind:     domain.SourceKind(seed.Kind),
 			Language: seed.Language,
 			SiteURL:  seed.SiteURL,
+			Category: domain.SourceCategory(seed.Category),
 		})
 		if err != nil {
 			return fmt.Errorf("seed %s: %w", seed.URL, err)

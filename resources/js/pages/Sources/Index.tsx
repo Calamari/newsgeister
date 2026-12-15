@@ -1,4 +1,4 @@
-import { Button, Card, Chip, DataTable, IconButton, PageHeader, SegmentedControl, TextField } from '@ds';
+import { Button, Card, Chip, DataTable, IconButton, PageHeader, TextField } from '@ds';
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
@@ -14,29 +14,23 @@ const texts = {
     en: {
         pausedByYou: 'Paused by you',
         source: 'Source',
-        type: 'Type',
+        category: 'Category',
         week: 'Stories a week',
         signals: 'Average signals',
         status: 'Status',
         actions: 'Actions',
-        readers: 'Readers',
         resume: (title: string) => `Resume ${title}`,
         pause: (title: string) => `Pause ${title}`,
         remove: (title: string) => `Remove ${title}`,
-        inYours: 'In your sources',
         add: 'Add',
         noMatchMine: 'None of your sources matches the search.',
         noneYet: 'You have no sources yet. Add one, or pick from the catalogue.',
-        noMatch: 'No source in the catalogue matches the search.',
         title: 'Sources',
         subtitle: (count: number, stories: number) =>
             `${count} ${count === 1 ? 'source' : 'sources'} · ${stories} stories in the last 7 days`,
         searchMine: 'Search your sources',
-        searchCatalogue: 'Search the catalogue',
         addSource: 'Add a source',
-        which: 'Which sources',
-        mine: (count: number) => `My sources · ${count}`,
-        catalogue: 'Catalogue',
+        catalogue: 'Browse the catalogue',
         popular: 'Popular in the catalogue',
         averages: 'Signals are averages over each source’s last 20 stories.',
         perWeek: (n: number) => `${n} stories a week`,
@@ -47,29 +41,23 @@ const texts = {
     de: {
         pausedByYou: 'Von dir pausiert',
         source: 'Quelle',
-        type: 'Typ',
+        category: 'Kategorie',
         week: 'Artikel pro Woche',
         signals: 'Durchschnittliche Signale',
         status: 'Status',
         actions: 'Aktionen',
-        readers: 'Leser',
         resume: (title: string) => `${title} fortsetzen`,
         pause: (title: string) => `${title} pausieren`,
         remove: (title: string) => `${title} entfernen`,
-        inYours: 'In deinen Quellen',
         add: 'Hinzufügen',
         noMatchMine: 'Keine deiner Quellen passt zur Suche.',
         noneYet: 'Du hast noch keine Quellen. Füge eine hinzu oder such dir eine im Katalog aus.',
-        noMatch: 'Keine Quelle im Katalog passt zur Suche.',
         title: 'Quellen',
         subtitle: (count: number, stories: number) =>
             `${count} ${count === 1 ? 'Quelle' : 'Quellen'} · ${stories} Artikel in den letzten 7 Tagen`,
         searchMine: 'Deine Quellen durchsuchen',
-        searchCatalogue: 'Katalog durchsuchen',
         addSource: 'Quelle hinzufügen',
-        which: 'Welche Quellen',
-        mine: (count: number) => `Meine Quellen · ${count}`,
-        catalogue: 'Katalog',
+        catalogue: 'Katalog ansehen',
         popular: 'Beliebt im Katalog',
         averages: 'Die Signale sind Durchschnitte über die letzten 20 Artikel jeder Quelle.',
         perWeek: (n: number) => `${n} Artikel pro Woche`,
@@ -80,7 +68,6 @@ const texts = {
 };
 
 interface Props {
-    tab: 'mine' | 'catalogue';
     q: string;
     count: number;
     storiesThisWeek: number;
@@ -112,14 +99,14 @@ function Status({ source }: { source: SourceRow }) {
 
 function MySources({ sources }: { sources: SourceRow[] }) {
     const t = useTexts(texts);
-    const { kindLabel, signalText } = useSourceTexts();
+    const { categoryLabel, signalText } = useSourceTexts();
 
     return (
         <DataTable
             minWidth={760}
             columns={[
                 { key: 'source', label: t.source, width: 30 },
-                { key: 'type', label: t.type },
+                { key: 'category', label: t.category },
                 { key: 'week', label: t.week, align: 'right' },
                 { key: 'signals', label: t.signals },
                 { key: 'status', label: t.status },
@@ -127,7 +114,11 @@ function MySources({ sources }: { sources: SourceRow[] }) {
             ]}
             rows={sources.map((source) => ({
                 source: <SourceName source={source} />,
-                type: <Chip>{kindLabel(source.kind)}</Chip>,
+                category: source.category ? (
+                    <Chip>{categoryLabel(source.category)}</Chip>
+                ) : (
+                    <span className="meta ng-muted">–</span>
+                ),
                 week: source.storiesPerWeek,
                 signals: signalText(source.signals),
                 status: <Status source={source} />,
@@ -156,55 +147,17 @@ function MySources({ sources }: { sources: SourceRow[] }) {
     );
 }
 
-function Catalogue({ sources }: { sources: SourceRow[] }) {
+export default function Index({ q, count, storiesThisWeek, sources, popular }: Props) {
     const t = useTexts(texts);
-    const { kindLabel, readersText, signalText } = useSourceTexts();
-
-    return (
-        <DataTable
-            minWidth={760}
-            columns={[
-                { key: 'source', label: t.source, width: 30 },
-                { key: 'type', label: t.type },
-                { key: 'week', label: t.week, align: 'right' },
-                { key: 'signals', label: t.signals },
-                { key: 'readers', label: t.readers },
-                { key: 'actions', label: t.actions, align: 'right' },
-            ]}
-            rows={sources.map((source) => ({
-                source: <SourceName source={source} />,
-                type: <Chip>{kindLabel(source.kind)}</Chip>,
-                week: source.storiesPerWeek,
-                signals: signalText(source.signals),
-                readers: readersText(source),
-                actions: source.subscribed ? (
-                    <span className="meta ng-muted">{t.inYours}</span>
-                ) : (
-                    <Button size="sm" icon="plus" onClick={() => subscribe(source)}>
-                        {t.add}
-                    </Button>
-                ),
-            }))}
-        />
-    );
-}
-
-export default function Index({ tab, q, count, storiesThisWeek, sources, popular }: Props) {
-    const t = useTexts(texts);
-    const { kindLabel, readersText } = useSourceTexts();
+    const { categoryLabel, readersText } = useSourceTexts();
     const [search, setSearch] = useState(q);
 
     function submitSearch(event: FormEvent) {
         event.preventDefault();
-        router.get('/sources', { tab, q: search || undefined }, { preserveState: true, replace: true });
+        router.get('/sources', { q: search || undefined }, { preserveState: true, replace: true });
     }
 
-    function switchTab(next: string) {
-        setSearch('');
-        router.get('/sources', next === 'mine' ? {} : { tab: next });
-    }
-
-    const empty = tab === 'mine' ? (q ? t.noMatchMine : t.noneYet) : t.noMatch;
+    const empty = q ? t.noMatchMine : t.noneYet;
 
     return (
         <UserShell title={t.title} area="sources">
@@ -215,39 +168,23 @@ export default function Index({ tab, q, count, storiesThisWeek, sources, popular
                     <>
                         <form onSubmit={submitSearch} role="search">
                             <TextField
-                                label={tab === 'mine' ? t.searchMine : t.searchCatalogue}
+                                label={t.searchMine}
                                 hideLabel
                                 type="search"
-                                placeholder={tab === 'mine' ? t.searchMine : t.searchCatalogue}
+                                placeholder={t.searchMine}
                                 value={search}
                                 onChange={(event) => setSearch(event.target.value)}
                             />
                         </form>
+                        <Button href="/sources/catalogue">{t.catalogue}</Button>
                         <Button variant="primary" icon="plus" href="/sources/add">
                             {t.addSource}
                         </Button>
                     </>
                 }
             />
-            <div>
-                <SegmentedControl
-                    label={t.which}
-                    value={tab}
-                    onChange={switchTab}
-                    options={[
-                        { value: 'mine', label: t.mine(count) },
-                        { value: 'catalogue', label: t.catalogue },
-                    ]}
-                />
-            </div>
             <Card padding="none">
-                {sources.length === 0 ? (
-                    <p className="body app-empty">{empty}</p>
-                ) : tab === 'mine' ? (
-                    <MySources sources={sources} />
-                ) : (
-                    <Catalogue sources={sources} />
-                )}
+                {sources.length === 0 ? <p className="body app-empty">{empty}</p> : <MySources sources={sources} />}
             </Card>
             <div>
                 <h2 className="title-section app-cardhead app-flush">{t.popular}</h2>
@@ -259,7 +196,7 @@ export default function Index({ tab, q, count, storiesThisWeek, sources, popular
                         <div className="app-stack app-stack--tight">
                             <div className="app-cardtop">
                                 <CardHeading as="h3">{source.title}</CardHeading>
-                                <Chip>{kindLabel(source.kind)}</Chip>
+                                {source.category && <Chip>{categoryLabel(source.category)}</Chip>}
                             </div>
                             <p className="meta ng-muted">
                                 {readersText(source)} · {t.perWeek(source.storiesPerWeek)}

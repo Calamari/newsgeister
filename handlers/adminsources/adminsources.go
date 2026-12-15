@@ -17,6 +17,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/internal/domain"
 	"app/internal/ingest"
 	"app/legal"
 	"app/models"
@@ -87,18 +88,37 @@ func Show(r *web.Request) *web.Response {
 	})
 }
 
-// Change is the admin's switch for a source's pictures. Without the
-// field the switch stays as it is.
+// Change is the admin's switch for a source's pictures, whether it is a
+// digest, or its catalogue category (noCategory clears it). Without a
+// field it stays as it is.
 type Change struct {
 	ShowImages *bool `json:"show_images"`
 	// IsDigest marks the source's entries as newsletter issues that
 	// expanders turn into their linked articles (ADR 0012).
-	IsDigest *bool `json:"is_digest"`
+	IsDigest *bool   `json:"is_digest"`
+	Category *string `json:"category"`
 }
 
-// Update turns a source's pictures on or off. Off, its tiles draw their
-// generated covers at once, no new picture is fetched, and the daily
-// purge deletes the stored ones.
+func (f *Change) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Category, rule.In(categories()...)))
+}
+
+// noCategory clears a source's category; an empty string would arrive as
+// no field at all.
+const noCategory = "none"
+
+func categories() []string {
+	list := []string{noCategory}
+	for _, c := range domain.SourceCategories {
+		list = append(list, string(c))
+	}
+
+	return list
+}
+
+// Update turns a source's pictures on or off, or sets its category. Off,
+// its tiles draw their generated covers at once, no new picture is
+// fetched, and the daily purge deletes the stored ones.
 func Update(r *web.Request) *web.Response {
 	id, err := r.PathInt("source")
 	if err != nil {
@@ -109,6 +129,22 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	st := services.From(r).Store
+	if form.Category != nil {
+		category := domain.SourceCategory(*form.Category)
+		if *form.Category == noCategory {
+			category = ""
+		}
+		found, err := st.SetCategory(r, id, category)
+		if err != nil || !found {
+			return failOrNotFound(err)
+		}
+		slog.InfoContext(r, "An admin changed a source's category.",
+			"admin", models.CurrentUser(r).Handle, "source", id, "category", string(category))
+		inertia.Flash(r, "toast", legal.Pick(r, "Category saved.", "Kategorie gespeichert."))
+		if form.IsDigest == nil && form.ShowImages == nil {
+			return web.Back()
+		}
+	}
 	if form.IsDigest != nil {
 		found, err := st.SetDigest(r, id, *form.IsDigest)
 		if err != nil || !found {

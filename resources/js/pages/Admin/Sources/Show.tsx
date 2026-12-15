@@ -1,4 +1,4 @@
-import { Button, Card, DataTable, PageHeader, StatTile } from '@ds';
+import { Button, Card, DataTable, PageHeader, SelectField, StatTile } from '@ds';
 import { Form, router } from '@inertiajs/react';
 
 import { AdminShell } from '../../../components/AdminShell';
@@ -7,6 +7,7 @@ import { CardHeading, Lines, Row } from '../../../components/Layout';
 import { Notice } from '../../../components/Notice';
 import { ReloadButton } from '../../../components/ReloadButton';
 import { HealthStatus, ItemStatus } from '../../../components/SourceStatus';
+import { useSourceTexts } from '../../../components/StorySignals';
 import { TextLink } from '../../../components/TextLink';
 import { useFormat } from '../../../lib/format';
 import { useTexts } from '../../../lib/i18n';
@@ -52,6 +53,8 @@ const texts = {
         tdmLabel: 'Text and data mining',
         reserved: 'Reserved by the rightsholder',
         noReservation: 'No reservation found',
+        category: 'Category',
+        categoryNote: 'The catalogue shows it next to the source.',
         pictures: 'Pictures',
         shown: (days: number, ready: number, failed: number) =>
             `Shown. In the last ${days} days ${ready} stories got their picture and ${failed} pictures couldn’t be used; those stories show the generated cover. Pictures are fetched by our bot and served from our own host.`,
@@ -117,6 +120,8 @@ const texts = {
         tdmLabel: 'Text- und Data-Mining',
         reserved: 'Vom Rechteinhaber vorbehalten',
         noReservation: 'Kein Vorbehalt gefunden',
+        category: 'Kategorie',
+        categoryNote: 'Der Katalog zeigt sie neben der Quelle.',
         pictures: 'Bilder',
         shown: (days: number, ready: number, failed: number) =>
             `Werden gezeigt. In den letzten ${days} Tagen haben ${ready} Artikel ihr Bild bekommen, und ${failed} Bilder waren nicht verwendbar; diese Artikel zeigen das generierte Cover. Bilder ruft unser Bot ab, und wir liefern sie von unserem eigenen Host aus.`,
@@ -183,6 +188,7 @@ function RunAgain({ item }: { item: ItemSummary }) {
 export default function Show({ source, items, failed, expansions, windowDays, now }: Props) {
     const t = useTexts(texts);
     const { fromNow, duration } = useFormat();
+    const { categoryLabel, categories } = useSourceTexts();
     const name = source.title || source.url;
     const columns = [
         { key: 'item', label: t.item, width: 50 },
@@ -312,6 +318,24 @@ export default function Show({ source, items, failed, expansions, windowDays, no
                         { label: t.tdmLabel, value: source.tdmReservedAt ? t.reserved : t.noReservation },
                     ]}
                 />
+            </Card>
+
+            <Card>
+                <div className="app-stack app-stack--tight">
+                    <SelectField
+                        label={t.category}
+                        value={source.category || 'none'}
+                        options={[{ value: 'none', label: categoryLabel('') }, ...categories]}
+                        onChange={(event) =>
+                            router.patch(
+                                `/admin/sources/${source.id}`,
+                                { category: event.target.value },
+                                { preserveScroll: true },
+                            )
+                        }
+                    />
+                    <p className="meta ng-muted">{t.categoryNote}</p>
+                </div>
             </Card>
 
             <Card>

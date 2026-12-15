@@ -81,7 +81,7 @@ function Empty({ hasSources }: { hasSources: boolean }) {
                         <Button variant="primary" icon="plus" href="/sources/add">
                             {t.add}
                         </Button>
-                        <Button href="/sources?tab=catalogue">{t.browse}</Button>
+                        <Button href="/sources/catalogue">{t.browse}</Button>
                     </>
                 }
             />

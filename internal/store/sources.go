@@ -85,21 +85,24 @@ type SeedSource struct {
 	Kind     domain.SourceKind
 	Language string
 	SiteURL  string
+	Category domain.SourceCategory
 }
 
 // UpsertSource adds a seed source (activated, so it is fetched and in the
-// catalogue), or updates its title, kind, language and
-// site URL when its URL is already known. Fetch state stays untouched.
+// catalogue), or, when its URL is already known, updates its title, kind,
+// language and site URL and fills its category if it has none. Fetch state
+// stays untouched.
 func (s *Store) UpsertSource(ctx context.Context, seed SeedSource) error {
 	now := s.now(ctx)
 	_, err := s.exec(ctx, `
-		insert into sources (kind, url, title, language, site_url, health, created_at, updated_at, activated_at)
-		values ($1, $2, nullif($3, ''), nullif($4, ''), nullif($5, ''), 'ok', $6, $6, $6)
+		insert into sources (kind, url, title, language, site_url, category, health, created_at, updated_at, activated_at)
+		values ($1, $2, nullif($3, ''), nullif($4, ''), nullif($5, ''), nullif($7, ''), 'ok', $6, $6, $6)
 		on conflict (url) do update set
 			kind = excluded.kind, title = excluded.title, language = excluded.language,
 			activated_at = coalesce(sources.activated_at, excluded.activated_at),
-			site_url = coalesce(excluded.site_url, sources.site_url), updated_at = excluded.updated_at`,
-		string(seed.Kind), seed.URL, seed.Title, seed.Language, seed.SiteURL, now)
+			site_url = coalesce(excluded.site_url, sources.site_url),
+			category = coalesce(sources.category, excluded.category), updated_at = excluded.updated_at`,
+		string(seed.Kind), seed.URL, seed.Title, seed.Language, seed.SiteURL, now, string(seed.Category))
 
 	return err
 }
