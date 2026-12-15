@@ -44,7 +44,7 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	popular, err := st.PopularSources(r, user.ID, now, 2)
+	popular, err := st.SuggestedSources(r, user.ID, now, 2)
 	if err != nil {
 		return web.Fail(err)
 	}

@@ -9,7 +9,7 @@ Branch `claude/dazzling-dijkstra-j0pfjs`. Spec: `docs/planning/phases/phase-03-s
 - **Admins by role**: `users.is_admin`, `users:make-admin <handle> [--revoke]`. `/admin/*` answers 404 to non-admins and sends guests to sign in. Basic auth is removed.
 - **Rate limits** on login, registration, reset links and resets, social callbacks and sign-ups, verification mail and links, Settings and email changes, the handle check, votes, events, and discovery (5 a minute and 30 an hour per user).
 - **Shell**: `UserShell` (the design system's AppShell layout + SideNav, folded behind a Menu button on phones: Stream, Sources, Friends, Stats, Agent, Settings; handle and Sign out in the header; "Go ad-free" goes to the plan box). Friends, Stats and Agent show a calm "Coming soon" card. The landing page is rebuilt from the design system; the template welcome page, its Tailwind CSS and the Tailwind plugin are gone.
-- **Sources**: subscriptions with a mode ("Everything that passes my filter" / "Only strong matches"), topics, pause and remove. The Sources page has My sources and Catalogue tabs, search, stories a week, average signals, status, anonymous reader counts ("a few readers" below five) and "Popular in the catalogue".
+- **Sources**: subscriptions with a mode ("Everything that passes my filter" / "Only strong matches"), topics, pause and remove. The Sources page has My sources and Catalogue tabs, search, stories a week, average signals, status, anonymous reader counts ("a few readers" below five) and "Popular in the catalogue", which (with the "Something else?" card) only shows once two sources the person doesn't follow have at least three readers each.
 - **Add a source**: a queued discovery (`discovery` queue) goes through the ingest client (SSRF guard, robots.txt, host delay). It finds feeds by the address itself, by `<link rel="alternate">` (section feeds included) and by common feed paths, trying at most ten addresses on at most three hosts. Found feeds become preview sources, which are neither fetched nor listed until someone subscribes. Their latest three entries are processed ahead of the backlog (`discovery` and `enrich-preview` queues) while the page polls. A known source is reused. Feeds without dates say so instead of "fewer than one story a week".
 - **Translations**: a `translation` task in the AI gateway; `TranslateSummary` jobs on the `summaries` queue (deduplicated per item and language). Translations are off without an Anthropic key; nothing is faked.
 - **Ranking v0** (`internal/rank`, framework-free):
@@ -226,7 +226,7 @@ Then try these:
 - **Visits live in the session**: each device has its own visit and cached ranking, though reading (opens, impressions) is shared.
 - **Impressions from a closing tab** are sent with `keepalive` on `pagehide`. Browsers may still drop the last batch (at most 5 s of impressions).
 - **`events` gets three months ahead**, but old partitions are not yet rolled up or dropped (Stats, phase 4+).
-- **The catalogue is empty for someone subscribed to everything**; "Popular in the catalogue" then shows nothing.
+- **The catalogue is empty for someone subscribed to everything**; "Popular in the catalogue" is then hidden.
 - **Design system**: no collapsed navigation on phones and no phone layout for `side` tiles (PO point 4); `StoryTile`/`Mosaic` can't show missing signals, so we have our own tile (Components).
 - **The reserved handles list stays embedded** in the binary (`internal/domain/reserved_handles.txt`), as the review allowed (N4): a change needs a release.
 

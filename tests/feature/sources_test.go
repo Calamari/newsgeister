@@ -207,8 +207,9 @@ func TestTheCatalogueCountsReadersAnonymously(t *testing.T) {
 	client.ActingAs(&newcomer).Get("/sources/catalogue?q=quiet").AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Count("sources", 1).Etc()
 	})
+	// Only busy has three readers, so nothing is suggested yet.
 	client.ActingAs(&newcomer).Get("/sources").AssertInertiaMatches(func(props *webtest.JSON) {
-		props.Count("popular", 2).Etc()
+		props.Count("popular", 0).Etc()
 	})
 	// The catalogue's old address, from before it had a page of its own.
 	client.ActingAs(&newcomer).WithoutRedirects().Get("/sources?tab=catalogue").AssertRedirect("/sources/catalogue")
@@ -247,6 +248,43 @@ func TestTheCatalogueShowsEachSourcesCategory(t *testing.T) {
 	admin.PatchJSON(page, map[string]any{"category": "none"}).AssertRedirect(page)
 	client.AssertDatabaseHas("sources", db.Values{"id": other, "category": nil})
 	client.ActingAs(&reader).PatchJSON(page, map[string]any{"category": "tech"}).AssertNotFound()
+}
+
+func TestTheCatalogueSuggestsSourcesOnceTwoHaveThreeReaders(t *testing.T) {
+	client := tests.New(t)
+	busy := addSource(t, client, "https://busy.example/feed.xml")
+	busier := addSource(t, client, "https://busier.example/feed.xml")
+	quiet := addSource(t, client, "https://quiet.example/feed.xml")
+	readers := client.CreateMany(4, factories.User)
+	for i, u := range readers {
+		subscribeTo(t, client, u, busier)
+		if i < 2 {
+			subscribeTo(t, client, u, busy)
+			subscribeTo(t, client, u, quiet)
+		}
+	}
+	newcomer := client.Create(factories.User)
+
+	client.ActingAs(&newcomer).Get("/sources").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("popular", 0).Etc()
+	})
+	// "Add a source" still offers the whole catalogue.
+	client.ActingAs(&newcomer).Get("/sources/add").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("catalogue", 3).Etc()
+	})
+
+	subscribeTo(t, client, readers[2], busy)
+	client.ActingAs(&newcomer).Get("/sources").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("popular", 2).
+			Where("popular.0.id", func(id float64) bool { return int64(id) != quiet }).
+			Where("popular.1.id", func(id float64) bool { return int64(id) != quiet }).
+			Etc()
+	})
+
+	// Someone who already reads one of them has too few left to suggest.
+	client.ActingAs(&readers[3]).Get("/sources").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("popular", 0).Etc()
+	})
 }
 
 func subscribeTo(t *testing.T, client *laraveltest.Client, user models.User, sourceID int64) {
