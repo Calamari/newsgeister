@@ -49,7 +49,10 @@ function EmptyStand() {
             <ellipse className="app-emptystand__shade" cx="78" cy="168" rx="34" ry="5" />
             <g className="app-emptystand__ghost">
                 <g transform="translate(18 34)">
-                    <path className="ng-logo__body" d="M20 60a40 40 0 0 1 80 0v55l-13-10-13 10-14-10-14 10-13-10-13 10z" />
+                    <path
+                        className="ng-logo__body"
+                        d="M20 60a40 40 0 0 1 80 0v55l-13-10-13 10-14-10-14 10-13-10-13 10z"
+                    />
                     <g className="app-emptystand__eyes">
                         <circle className="ng-logo__eye" cx="48" cy="52" r="7" />
                         <circle className="ng-logo__eye" cx="72" cy="52" r="7" />
