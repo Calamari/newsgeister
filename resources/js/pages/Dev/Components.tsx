@@ -990,6 +990,12 @@ function SocialSamples() {
                 <TextInput label="Email" type="email" hint="We answer to this address." />
                 <TextInput label="Email" type="email" error="The email field must be a valid email address." />
                 <TextInput
+                    label="Email, checked while typing"
+                    type="email"
+                    hint="Type something, leave the field, then fix it."
+                    check={(value) => (value.includes('@') ? undefined : 'This doesn’t look like an email address.')}
+                />
+                <TextInput
                     label="Password"
                     type="password"
                     aside={

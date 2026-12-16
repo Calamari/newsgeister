@@ -273,9 +273,9 @@ func TestPeopleResetTheirPassword(t *testing.T) {
 	client.Get(link.RequestURI()).AssertOK().AssertInertia("Auth/ResetPassword").AssertProp("email", user.Email)
 	token := strings.TrimPrefix(link.Path, "/reset-password/")
 
-	client.Post("/reset-password", url.Values{"token": {token}, "email": {user.Email}, "password": {"a new password"}}).
+	client.Post("/reset-password", url.Values{"token": {token}, "email": {user.Email}, "password": {"sturdy lantern pickle"}}).
 		AssertRedirect("/login")
-	client.Post("/login", url.Values{"email": {user.Email}, "password": {"a new password"}}).AssertRedirect("/stream")
+	client.Post("/login", url.Values{"email": {user.Email}, "password": {"sturdy lantern pickle"}}).AssertRedirect("/stream")
 }
 
 func TestSocialLoginIsHiddenWithoutKeys(t *testing.T) {
@@ -355,4 +355,18 @@ func TestClosingSignUpStopsAHalfFinishedSocialSignUp(t *testing.T) {
 	services.From(client.Context()).Accounts.RegistrationOpen = false
 	client.Post("/signup/handle", url.Values{"handle": {"kim_reads"}, "terms": {"1"}}).AssertRedirect("/login")
 	client.AssertDatabaseCount("users", 0)
+}
+
+func TestSignUpRefusesPasswordsThatAreEasyToGuess(t *testing.T) {
+	client := tests.New(t)
+
+	for _, password := range []string{"password", "12345678", "sommer2024"} {
+		form := signUp("night_owl", "owl@example.com")
+		form.Set("password", password)
+		client.Post("/register", form).AssertInvalidMessage("password", accounts.PasswordMessage)
+	}
+
+	form := signUp("night_owl", "owl@example.com")
+	form.Set("password", "short")
+	client.Post("/register", form).AssertInvalidMessage("password", "The password field must be at least 8 characters.")
 }

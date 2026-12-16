@@ -19,16 +19,17 @@ var german = map[string]string{
 	"This password reset token is invalid.":       "Dieser Link zum Zurücksetzen gilt nicht mehr.",
 
 	// Accounts and sign-up.
-	"Please accept the terms to create an account.":            "Bitte akzeptiere die Nutzungsbedingungen, um ein Konto anzulegen.",
-	"This handle is taken.":                                    "Dieser Handle ist vergeben.",
-	"A handle has 3 to 30 characters.":                         "Ein Handle hat 3 bis 30 Zeichen.",
-	"A handle has only letters, digits and _.":                 "Ein Handle besteht nur aus Buchstaben, Ziffern und _.",
-	"This handle is reserved.":                                 "Dieser Handle ist reserviert.",
-	"This address belongs to another account.":                 "Diese Adresse gehört zu einem anderen Konto.",
-	"That isn't your current password.":                        "Das ist nicht dein aktuelles Passwort.",
-	"That isn't your password.":                                "Das ist nicht dein Passwort.",
-	"Sign in with your provider again first.":                  "Melde dich zuerst noch einmal bei deinem Anbieter an.",
-	"Too many sign-in attempts. Please try again in a minute.": "Zu viele Anmeldeversuche. Bitte versuch es in einer Minute noch einmal.",
+	"Please accept the terms to create an account.":                                   "Bitte akzeptiere die Nutzungsbedingungen, um ein Konto anzulegen.",
+	"This handle is taken.":                                                           "Dieser Handle ist vergeben.",
+	"A handle has 3 to 30 characters.":                                                "Ein Handle hat 3 bis 30 Zeichen.",
+	"A handle has only letters, digits and _.":                                        "Ein Handle besteht nur aus Buchstaben, Ziffern und _.",
+	"This handle is reserved.":                                                        "Dieser Handle ist reserviert.",
+	"This address belongs to another account.":                                        "Diese Adresse gehört zu einem anderen Konto.",
+	"That isn't your current password.":                                               "Das ist nicht dein aktuelles Passwort.",
+	"That isn't your password.":                                                       "Das ist nicht dein Passwort.",
+	"This password is too easy to guess. Try a longer one, or a few unrelated words.": "Dieses Passwort ist zu leicht zu erraten. Nimm ein längeres oder ein paar Wörter, die nichts miteinander zu tun haben.",
+	"Sign in with your provider again first.":                                         "Melde dich zuerst noch einmal bei deinem Anbieter an.",
+	"Too many sign-in attempts. Please try again in a minute.":                        "Zu viele Anmeldeversuche. Bitte versuch es in einer Minute noch einmal.",
 
 	// Friends, invites and recommendations.
 	"This invite was already used, or has expired. Ask for a new one.":       "Diese Einladung wurde schon benutzt oder ist abgelaufen. Bitte um eine neue.",
