@@ -19,7 +19,7 @@ interface Props {
 const texts = {
     en: {
         title: 'Sign up',
-        heading: 'Create your NewsGeister account',
+        heading: 'Create your account',
         closed: 'Sign-ups are closed right now. Please come back later.',
         have: 'Already have an account?',
         signIn: 'Sign in',
@@ -33,7 +33,7 @@ const texts = {
     },
     de: {
         title: 'Registrieren',
-        heading: 'Dein NewsGeister-Konto anlegen',
+        heading: 'Konto anlegen',
         closed: 'Neue Anmeldungen sind gerade geschlossen. Bitte schau später wieder vorbei.',
         have: 'Schon ein Konto?',
         signIn: 'Anmelden',

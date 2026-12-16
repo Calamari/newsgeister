@@ -1552,7 +1552,7 @@ export default function Components() {
                     </Sample>
                     <Sample name="GuestShell auth" column>
                         <GuestShell title="Components" auth>
-                            <PageHeader title="Sign in to NewsGeister" />
+                            <PageHeader title="Sign in" />
                             <Card>
                                 <p className="body">On small screens: centred logo and heading, no links, no card.</p>
                             </Card>

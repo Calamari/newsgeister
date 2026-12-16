@@ -15,7 +15,7 @@ interface Props {
 const texts = {
     en: {
         title: 'Sign in',
-        heading: 'Sign in to NewsGeister',
+        heading: 'Sign in',
         email: 'Email',
         password: 'Password',
         remember: 'Keep me signed in',
@@ -25,7 +25,7 @@ const texts = {
     },
     de: {
         title: 'Anmelden',
-        heading: 'Bei NewsGeister anmelden',
+        heading: 'Jetzt anmelden',
         email: 'E-Mail',
         password: 'Passwort',
         remember: 'Angemeldet bleiben',
