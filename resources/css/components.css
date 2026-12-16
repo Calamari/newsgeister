@@ -1307,3 +1307,13 @@
 .app-stack:focus {
     outline: none;
 }
+
+/* A field with an error (TextInput, TextArea, Code): the input's border and the message in
+   the danger colour, the message always in words. The owner asked for red
+   here; the design system keeps `danger` for destructive buttons otherwise. */
+.ng-input[aria-invalid='true'] {
+    border-color: var(--danger);
+}
+.ng-field__hint[role='alert'] {
+    color: var(--danger);
+}

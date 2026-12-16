@@ -7,6 +7,7 @@ import { Notice } from '../../components/Notice';
 import { SocialButtons } from '../../components/SocialButtons';
 import { TermsConsent } from '../../components/TermsConsent';
 import { TextLink } from '../../components/TextLink';
+import { useFieldChecks } from '../../lib/fieldChecks';
 import { useTexts } from '../../lib/i18n';
 import type { SocialProvider } from '../../types/app';
 import { TextInput } from '../../components/TextInput';
@@ -49,6 +50,7 @@ const texts = {
 
 export default function Register({ open, socialProviders }: Props) {
     const t = useTexts(texts);
+    const checks = useFieldChecks();
 
     if (!open) {
         return (
@@ -76,6 +78,7 @@ export default function Register({ open, socialProviders }: Props) {
                                 autoComplete="email"
                                 required
                                 error={errors.email}
+                                check={checks.email}
                                 hint={t.emailHint}
                             />
                             <TextInput
@@ -85,6 +88,7 @@ export default function Register({ open, socialProviders }: Props) {
                                 autoComplete="new-password"
                                 required
                                 error={errors.password}
+                                check={checks.password}
                                 hint={t.passwordHint}
                             />
                             <TermsConsent error={errors.terms} />

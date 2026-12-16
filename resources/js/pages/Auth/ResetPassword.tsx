@@ -2,6 +2,7 @@ import { Button, Card, PageHeader } from '@ds';
 import { Form } from '@inertiajs/react';
 
 import { GuestShell } from '../../components/GuestShell';
+import { useFieldChecks } from '../../lib/fieldChecks';
 import { useTexts } from '../../lib/i18n';
 import { TextInput } from '../../components/TextInput';
 
@@ -29,6 +30,7 @@ const texts = {
 
 export default function ResetPassword({ token, email }: Props) {
     const t = useTexts(texts);
+    const checks = useFieldChecks();
 
     return (
         <GuestShell title={t.title} auth>
@@ -54,6 +56,7 @@ export default function ResetPassword({ token, email }: Props) {
                                 autoComplete="new-password"
                                 required
                                 error={errors.password}
+                                check={checks.password}
                                 hint={t.hint}
                             />
                             <div>

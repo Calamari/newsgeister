@@ -11,7 +11,7 @@ const texts = {
 interface Props {
     /** The handle the field starts with, e.g. the current one in Settings. */
     initial?: string;
-    /** A server error for the field, shown instead of the live check. */
+    /** A server error for the field, shown instead of the live check. A handle the live check refuses shows as an error too. */
     error?: string;
     /** Extra words under the field, before the live check. */
     hint?: string;
@@ -59,8 +59,9 @@ export function HandleField({ initial = '', error, hint, label = 'Handle', onVal
         };
     }, [handle, initial]);
 
-    const live = check && check.handle === handle ? check.message : '';
-    const message = live || hint || t.hint;
+    const current = check && check.handle === handle ? check : null;
+    const message = current?.message || hint || t.hint;
+    const unavailable = current && !current.available ? current.message : undefined;
 
     return (
         <TextInput
@@ -75,8 +76,7 @@ export function HandleField({ initial = '', error, hint, label = 'Handle', onVal
             autoCapitalize="none"
             spellCheck={false}
             required
-            aria-invalid={error || (check && check.handle === handle && !check.available) ? true : undefined}
-            error={error}
+            error={error ?? unavailable}
             hint={message}
         />
     );

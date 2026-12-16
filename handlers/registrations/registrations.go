@@ -29,7 +29,7 @@ func (f *SignUp) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Handle, rule.Required, accounts.HandleRule(0)),
 		rule.Field(&f.Email, rule.Required, rule.Email, rule.Max(255)),
-		rule.Field(&f.Password, rule.Required, rule.Min(8), hash.Password),
+		rule.Field(&f.Password, rule.Required, rule.Min(8), hash.Password, accounts.PasswordRule),
 		rule.Field(&f.Terms, rule.Accepted.Message(accounts.TermsMessage)),
 	)
 }
