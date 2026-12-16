@@ -99,9 +99,11 @@ export default function Mosaic() {
             <Head title="Mosaic blocks" />
             <div className="ng-shell__inner">
                 <header className="ng-shell__header">
-                    <Logo />
-                    <div className="ng-shell__user table">
+                    <div className="app-shellstart">
                         {phone.button}
+                        <Logo />
+                    </div>
+                    <div className="ng-shell__user table">
                         <span className="ng-shell__vis">Local only</span>
                     </div>
                 </header>

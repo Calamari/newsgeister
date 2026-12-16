@@ -89,9 +89,12 @@ export function AdminShell({ title, children }: Props) {
             <Head title={`${title} · ${t.admin}`} />
             <div className="ng-shell__inner">
                 <header className="ng-shell__header">
-                    <Link className="ng-shell__home" href="/admin">
-                        <Logo />
-                    </Link>
+                    <div className="app-shellstart">
+                        {phone.button}
+                        <Link className="ng-shell__home" href="/admin">
+                            <Logo />
+                        </Link>
+                    </div>
                     {phone.panel({
                         layout: 'row',
                         children: (
@@ -110,7 +113,6 @@ export function AdminShell({ title, children }: Props) {
                         ),
                     })}
                     <div className="ng-shell__user table">
-                        {phone.button}
                         <span className="ng-shell__vis">{t.admin}</span>
                     </div>
                 </header>
