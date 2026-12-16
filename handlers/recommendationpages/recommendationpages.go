@@ -101,9 +101,9 @@ func Show(r *web.Request) *web.Response {
 		"friends":     view.Friends,
 		"signedIn":    user != nil,
 		// The viewer's own side of a block: they may undo theirs. Being
-		// blocked shows nothing; the page looks as it does to a stranger.
+		// blocked shows nothing; the page looks as it does to a stranger,
+		// down to its props.
 		"blocking": rel.Blocking && !rel.Self(),
-		"hidden":   rel.Hidden(),
 	}
 
 	return inertia.Render("Recommendations/Show", props).WithHeader("X-Robots-Tag", "noindex, nofollow")

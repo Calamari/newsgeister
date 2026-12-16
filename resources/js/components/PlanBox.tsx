@@ -1,6 +1,7 @@
 import { Button, DataTable } from '@ds';
 import { Link, router } from '@inertiajs/react';
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { useFormat } from '../lib/format';
 import { useTexts } from '../lib/i18n';
@@ -27,8 +28,11 @@ const texts = {
         changeMethod: 'Change payment method',
         neededText:
             'Your payments didn’t go through, so you are on Free. Change your payment method to pay the open period and Paid comes back at once.',
-        freeText: (messages: number) =>
+        onFree: (plan: ReactNode, messages: number): ReactNode => [
+            'You are on ',
+            plan,
             `: ads later on, your recommendations are always public, Mosaic tiles and ${messages} agent messages a day.`,
+        ],
         paidAdds: 'Paid adds:',
         noAds: 'No ads',
         chosenPeople: 'Recommendations only to the people you choose',
@@ -39,19 +43,28 @@ const texts = {
         later: '· later',
         ended: 'Your subscription ended',
         endedText: 'Your bank declined the payments, so the subscription ended.',
-        keepUntil: 'You keep Paid until',
-        endOfPeriod: ', the end of the period you paid for. Upgrade again then to continue.',
+        keepUntil: (day: ReactNode): ReactNode => [
+            'You keep Paid until ',
+            day,
+            ', the end of the period you paid for. Upgrade again then to continue.',
+        ],
         upgradeAgain: 'Upgrade again to continue.',
         failed: 'Payment failed',
-        failedBefore: 'Your last payment didn’t go through or was reversed by your bank. You keep Paid until',
-        failedAfter: '. Change your payment method to pay the open period; otherwise the subscription ends that day.',
+        failedText: (day: ReactNode): ReactNode => [
+            'Your last payment didn’t go through or was reversed by your bank. You keep Paid until ',
+            day,
+            '. Change your payment method to pay the open period; otherwise the subscription ends that day.',
+        ],
         methodBroken: 'Payment method no longer works',
         methodBrokenText:
             'Your bank revoked the permission to charge this payment method. Change it so the next payment goes through.',
-        cancelledBefore: 'Cancelled. You keep Paid until',
-        cancelledAfter: ', then you are on Free. Nothing more is charged.',
+        cancelledText: (day: ReactNode): ReactNode => [
+            'Cancelled. You keep Paid until ',
+            day,
+            ', then you are on Free. Nothing more is charged.',
+        ],
         billed: (interval: Interval) => `Billed ${interval}`,
-        paidUntil: 'Paid until',
+        paidUntil: (day: ReactNode): ReactNode => ['Paid until ', day, '.'],
         nextPayment: (day: string) => `The next payment is on ${day}.`,
         method: (method: string) => `Payment method: ${method}`,
         keep: 'Keep my subscription',
@@ -88,8 +101,11 @@ const texts = {
         changeMethod: 'Zahlungsmethode ändern',
         neededText:
             'Deine Zahlungen sind nicht durchgegangen, deshalb nutzt du Free. Ändere deine Zahlungsmethode, um den offenen Zeitraum zu bezahlen, dann ist Paid sofort wieder da.',
-        freeText: (messages: number) =>
+        onFree: (plan: ReactNode, messages: number): ReactNode => [
+            'Du nutzt ',
+            plan,
             `: später mit Werbung, deine Empfehlungen sind immer öffentlich, Mosaik-Kacheln und ${messages} Nachrichten an den Agenten pro Tag.`,
+        ],
         paidAdds: 'Paid bietet zusätzlich:',
         noAds: 'Keine Werbung',
         chosenPeople: 'Empfehlungen nur an die Menschen, die du auswählst',
@@ -100,21 +116,28 @@ const texts = {
         later: '· später',
         ended: 'Dein Abo ist beendet',
         endedText: 'Deine Bank hat die Zahlungen abgelehnt, deshalb ist das Abo beendet.',
-        keepUntil: 'Du behältst Paid bis zum',
-        endOfPeriod: ', dem Ende des bezahlten Zeitraums. Upgrade dann erneut, um weiterzumachen.',
+        keepUntil: (day: ReactNode): ReactNode => [
+            'Du behältst Paid bis zum ',
+            day,
+            ', dem Ende des bezahlten Zeitraums. Upgrade dann erneut, um weiterzumachen.',
+        ],
         upgradeAgain: 'Upgrade erneut, um weiterzumachen.',
         failed: 'Zahlung fehlgeschlagen',
-        failedBefore:
-            'Deine letzte Zahlung ist nicht durchgegangen oder wurde von deiner Bank zurückgebucht. Du behältst Paid bis zum',
-        failedAfter:
+        failedText: (day: ReactNode): ReactNode => [
+            'Deine letzte Zahlung ist nicht durchgegangen oder wurde von deiner Bank zurückgebucht. Du behältst Paid bis zum ',
+            day,
             '. Ändere deine Zahlungsmethode, um den offenen Zeitraum zu bezahlen; sonst endet das Abo an diesem Tag.',
+        ],
         methodBroken: 'Die Zahlungsmethode funktioniert nicht mehr',
         methodBrokenText:
             'Deine Bank hat die Erlaubnis für Abbuchungen mit dieser Zahlungsmethode widerrufen. Ändere sie, damit die nächste Zahlung durchgeht.',
-        cancelledBefore: 'Gekündigt. Du behältst Paid bis zum',
-        cancelledAfter: ', danach nutzt du Free. Es wird nichts mehr abgebucht.',
+        cancelledText: (day: ReactNode): ReactNode => [
+            'Gekündigt. Du behältst Paid bis zum ',
+            day,
+            ', danach nutzt du Free. Es wird nichts mehr abgebucht.',
+        ],
         billed: (interval: Interval) => (interval === 'yearly' ? 'Jährliche Abrechnung' : 'Monatliche Abrechnung'),
-        paidUntil: 'Bezahlt bis zum',
+        paidUntil: (day: ReactNode): ReactNode => ['Bezahlt bis zum ', day, '.'],
         nextPayment: (day: string) => `Die nächste Zahlung ist am ${day}.`,
         method: (method: string) => `Zahlungsmethode: ${method}`,
         keep: 'Mein Abo behalten',
@@ -245,8 +268,12 @@ function FreePlan({
             )}
             {!sub?.live && billing.endedByBank && <EndedByBankNotice />}
             <p className="body ng-soft">
-                {t.youAreOn} <span className="body-strong">{t.free}</span>
-                {t.freeText(agentCaps.free)}
+                {t.onFree(
+                    <span key="plan" className="body-strong">
+                        {t.free}
+                    </span>,
+                    agentCaps.free,
+                )}
             </p>
             <p className="body ng-soft">{t.paidAdds}</p>
             <PaidFeatures agentCaps={agentCaps} />
@@ -288,8 +315,11 @@ export function EndedByBankNotice({ paidUntil }: { paidUntil?: string | null }) 
             {t.endedText}{' '}
             {paidUntil ? (
                 <>
-                    {t.keepUntil} <span className="body-strong">{formatDay(paidUntil)}</span>
-                    {t.endOfPeriod}
+                    {t.keepUntil(
+                        <span key="day" className="body-strong">
+                            {formatDay(paidUntil)}
+                        </span>,
+                    )}
                 </>
             ) : (
                 t.upgradeAgain
@@ -305,8 +335,11 @@ function SubscriptionNotice({ sub, endedByBank }: { sub: Subscription; endedByBa
     if (sub.pastDue) {
         return (
             <NoticeBox status="warn" title={t.failed} actions={<ChangePaymentMethod primary label={t.changeMethod} />}>
-                {t.failedBefore} <span className="body-strong">{formatDay(sub.graceEnds)}</span>
-                {t.failedAfter}
+                {t.failedText(
+                    <span key="day" className="body-strong">
+                        {formatDay(sub.graceEnds)}
+                    </span>,
+                )}
             </NoticeBox>
         );
     }
@@ -335,8 +368,11 @@ function SubscriptionLines({ sub, smallBusiness }: { sub: Subscription; smallBus
     if (sub.cancelled) {
         return (
             <p className="body ng-soft">
-                {t.cancelledBefore} <span className="body-strong">{formatDay(sub.paidUntil)}</span>
-                {t.cancelledAfter}
+                {t.cancelledText(
+                    <span key="day" className="body-strong">
+                        {formatDay(sub.paidUntil)}
+                    </span>,
+                )}
             </p>
         );
     }
@@ -348,7 +384,11 @@ function SubscriptionLines({ sub, smallBusiness }: { sub: Subscription; smallBus
                 {sub.amount ? ` (${priceLine(sub.amount, sub.interval, smallBusiness)})` : ''}.{' '}
                 {sub.paidUntil && (
                     <>
-                        {t.paidUntil} <span className="body-strong">{formatDay(sub.paidUntil)}</span>.{' '}
+                        {t.paidUntil(
+                            <span key="day" className="body-strong">
+                                {formatDay(sub.paidUntil)}
+                            </span>,
+                        )}{' '}
                     </>
                 )}
                 {sub.nextPaymentDate && !sub.pastDue && t.nextPayment(formatDay(sub.nextPaymentDate))}
@@ -446,7 +486,12 @@ function Receipts({ receipts }: { receipts: Receipt[] }) {
     const format = useFormat();
     // "11 Jan 2027": short, for the receipts table.
     const shortDay = (iso: string) =>
-        format.date(iso, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+        format.date(iso, {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+            timeZone: 'UTC',
+        });
     const receiptColumns = [
         { key: 'receipt', label: t.receipt },
         { key: 'period', label: t.period },

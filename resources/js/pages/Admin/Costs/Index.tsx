@@ -84,11 +84,11 @@ const texts = {
     },
 };
 
-const dollars = (n: number) => `$${n.toFixed(n < 1 ? 4 : 2)}`;
-
 export default function Index({ rows, days, disabled }: Props) {
     const t = useTexts(texts);
-    const number = useFormat().number;
+    const format = useFormat();
+    const number = format.number;
+    const dollars = (n: number) => format.dollars(n, n < 1 ? 4 : 2);
     const columns = [
         { key: 'day', label: t.day },
         { key: 'task', label: t.task },
@@ -161,7 +161,11 @@ export default function Index({ rows, days, disabled }: Props) {
                 <Card>
                     <CardHeading>{t.perDay}</CardHeading>
                     <PeriodBars
-                        bars={Array.from(perDay, ([start, d]) => ({ start, arrived: d.total, read: d.part }))}
+                        bars={Array.from(perDay, ([start, d]) => ({
+                            start,
+                            arrived: d.total,
+                            read: d.part,
+                        }))}
                         unit="day"
                         words={{
                             total: t.calls,

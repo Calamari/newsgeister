@@ -5,6 +5,7 @@ import type { FormEvent } from 'react';
 import { GuestShell } from '../../components/GuestShell';
 import { TextArea } from '../../components/TextArea';
 import { useTexts } from '../../lib/i18n';
+import { useFormat } from '../../lib/format';
 
 interface Props {
     /** The signed address the objection posts to. */
@@ -37,7 +38,7 @@ const texts = {
         label: 'Why is the decision wrong?',
         hint: 'A person looks at the decision again and tells you the outcome. You can object to each decision once.',
         submit: 'Send objection',
-        sent: 'You objected on',
+        sent: (day: string) => `You objected on ${day}.`,
         waiting: 'We are looking at the decision again.',
         upheld: 'We looked at it again and kept the decision.',
         reversed: 'We looked at it again and reversed the decision.',
@@ -58,7 +59,7 @@ const texts = {
         label: 'Warum ist die Entscheidung falsch?',
         hint: 'Ein Mensch prüft die Entscheidung erneut und teilt dir das Ergebnis mit. Du kannst jeder Entscheidung einmal widersprechen.',
         submit: 'Widerspruch senden',
-        sent: 'Du hast widersprochen am',
+        sent: (day: string) => `Du hast am ${day} widersprochen.`,
         waiting: 'Wir prüfen die Entscheidung erneut.',
         upheld: 'Wir haben erneut geprüft und bleiben bei der Entscheidung.',
         reversed: 'Wir haben erneut geprüft und die Entscheidung aufgehoben.',
@@ -74,6 +75,7 @@ const texts = {
 /** An objection to a report's decision (Art. 20 DSA), one per party and decision, from the signed link in the decision's email. */
 export default function Objection(props: Props) {
     const t = useTexts(texts);
+    const format = useFormat();
     const form = useForm({ text: '' });
 
     function submit(event: FormEvent) {
@@ -108,13 +110,13 @@ export default function Objection(props: Props) {
                         )}
                         <div>
                             <dt className="label">{t.decided}</dt>
-                            <dd>{new Date(props.decidedAt).toLocaleDateString()}</dd>
+                            <dd>{format.date(props.decidedAt)}</dd>
                         </div>
                     </dl>
                     {props.previous === 'reversed' && <p className="body">{t.newDecision}</p>}
                     {props.objectedAt ? (
                         <p className="body">
-                            {t.sent} {new Date(props.objectedAt).toLocaleDateString()}.{' '}
+                            {t.sent(format.date(props.objectedAt))}{' '}
                             {props.outcome === '' ? t.waiting : t[props.outcome]}
                         </p>
                     ) : !props.canObject ? (
