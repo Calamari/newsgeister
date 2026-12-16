@@ -1149,9 +1149,11 @@
         padding-left: var(--space-16);
     }
     .ng-shell__header {
-        flex-wrap: nowrap;
         padding-top: 0;
         padding-bottom: var(--space-12);
+    }
+    .ng-shell__header:has(.app-shellstart) {
+        flex-wrap: nowrap;
     }
     .ng-shell__body {
         padding-top: var(--space-20);
