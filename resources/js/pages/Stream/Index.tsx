@@ -1,11 +1,12 @@
-import { Button, PageHeader } from '@ds';
+import { Button, PageHeader, SegmentedControl } from '@ds';
 import { router } from '@inertiajs/react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { DigestOffer } from '../../components/Digest';
 import { EmptyState } from '../../components/EmptyState';
 import { RecommendDialog } from '../../components/RecommendDialog';
 import { StreamGrid, StreamList } from '../../components/StreamLayouts';
+import { StreamStack } from '../../components/StreamStack';
 import { StreamMosaic } from '../../components/StreamTile';
 import { UserShell } from '../../components/UserShell';
 import { useImpressions } from '../../lib/impressions';
@@ -29,6 +30,9 @@ const texts = {
         shuffle: (layout: number, of: number) => `Shuffle layout · ${layout} of ${of}`,
         loading: 'Loading…',
         more: 'Show more',
+        view: 'View',
+        scroll: 'Scroll',
+        cards: 'Cards',
     },
     de: {
         emptyTitle: 'Dein Stream ist leer',
@@ -46,6 +50,9 @@ const texts = {
         shuffle: (layout: number, of: number) => `Layout wechseln · ${layout} von ${of}`,
         loading: 'Wird geladen…',
         more: 'Mehr anzeigen',
+        view: 'Ansicht',
+        scroll: 'Liste',
+        cards: 'Karten',
     },
 };
 
@@ -68,6 +75,30 @@ interface Props {
 
 const LAYOUTS = 3;
 const layoutKey = 'stream.layout';
+const viewKey = 'stream.phoneView';
+/**
+ * Phones: below the design system's breakpoint (bundle.css), or a phone
+ * turned sideways, which is often wider, so that turning it doesn't leave
+ * the card stack.
+ */
+const phone = '(max-width: 720px), (max-height: 500px) and (pointer: coarse)';
+
+type PhoneView = 'scroll' | 'cards';
+
+/** Whether the screen is phone-sized, following rotation and resizing. */
+function usePhone(): boolean {
+    const [matches, setMatches] = useState(false);
+    useEffect(() => {
+        const query = window.matchMedia(phone);
+        setMatches(query.matches);
+        const onChange = () => setMatches(query.matches);
+        query.addEventListener('change', onChange);
+
+        return () => query.removeEventListener('change', onChange);
+    }, []);
+
+    return matches;
+}
 
 function Empty({ hasSources }: { hasSources: boolean }) {
     const t = useTexts(texts);
@@ -108,18 +139,28 @@ export default function Index({
     const [layout, setLayout] = useState(0);
     const [loading, setLoading] = useState(false);
     const [recommending, setRecommending] = useState<number | null>(null);
+    const [phoneView, setPhoneView] = useState<PhoneView>('scroll');
+    const isPhone = usePhone();
+    const cards = isPhone && phoneView === 'cards' && blocks.length > 0;
     const observe = useImpressions();
 
     useEffect(() => {
         setLayout(Number(window.localStorage.getItem(layoutKey)) % LAYOUTS || 0);
+        setPhoneView(window.localStorage.getItem(viewKey) === 'cards' ? 'cards' : 'scroll');
     }, []);
+
+    const choosePhoneView = (view: string) => {
+        const next: PhoneView = view === 'cards' ? 'cards' : 'scroll';
+        setPhoneView(next);
+        window.localStorage.setItem(viewKey, next);
+    };
 
     const shuffle = () => {
         const next = (layout + 1) % LAYOUTS;
         setLayout(next);
         window.localStorage.setItem(layoutKey, String(next));
     };
-    const showMore = () => {
+    const showMore = useCallback(() => {
         router.reload({
             data: { page: page + 1 },
             only: ['blocks', 'page', 'hasMore'],
@@ -127,19 +168,20 @@ export default function Index({
             onStart: () => setLoading(true),
             onFinish: () => setLoading(false),
         });
-    };
+    }, [page]);
+    const stories = blocks.flatMap((block) => block.stories);
 
     return (
         <UserShell title={t.title} area="stream">
             <PageHeader
                 title={t.title}
-                subtitle={total > 0 ? t.subtitle(unread, total, mosaic) : undefined}
+                subtitle={total > 0 ? t.subtitle(unread, total, mosaic && !isPhone) : undefined}
                 actions={
                     <div className="app-buttons">
                         <Button icon="save" href="/saved">
                             {t.saved}
                         </Button>
-                        {total > 0 && mosaic && (
+                        {total > 0 && mosaic && !cards && (
                             <Button icon="shuffle" onClick={shuffle} aria-label={t.shuffleLabel(layout + 1, LAYOUTS)}>
                                 {t.shuffle(layout + 1, LAYOUTS)}
                             </Button>
@@ -148,18 +190,41 @@ export default function Index({
                 }
             />
             {digestOffer && digestTimes && <DigestOffer times={digestTimes} />}
+            {isPhone && blocks.length > 0 && (
+                <div className="app-stack-switch">
+                    <SegmentedControl
+                        label={t.view}
+                        options={[
+                            { value: 'scroll', label: t.scroll },
+                            { value: 'cards', label: t.cards },
+                        ]}
+                        value={phoneView}
+                        onChange={choosePhoneView}
+                    />
+                </div>
+            )}
             {blocks.length === 0 ? (
                 <Empty hasSources={hasSources} />
+            ) : cards ? (
+                <StreamStack
+                    stories={stories}
+                    hasMore={hasMore}
+                    loading={loading}
+                    onMore={showMore}
+                    showWhyEverywhere={showWhyEverywhere}
+                    tileRef={observe}
+                    onRecommend={setRecommending}
+                />
             ) : presentation === 'grid' ? (
                 <StreamGrid
-                    stories={blocks.flatMap((block) => block.stories)}
+                    stories={stories}
                     showWhyEverywhere={showWhyEverywhere}
                     tileRef={observe}
                     onRecommend={setRecommending}
                 />
             ) : presentation === 'list' ? (
                 <StreamList
-                    stories={blocks.flatMap((block) => block.stories)}
+                    stories={stories}
                     leads={blocks.flatMap((block) => (block.stories.length > 0 ? [block.stories[0].id] : []))}
                     showWhyEverywhere={showWhyEverywhere}
                     tileRef={observe}
@@ -177,7 +242,7 @@ export default function Index({
                     />
                 ))
             )}
-            {hasMore && (
+            {hasMore && !cards && (
                 <div className="app-more">
                     <Button onClick={showMore} disabled={loading}>
                         {loading ? t.loading : t.more}

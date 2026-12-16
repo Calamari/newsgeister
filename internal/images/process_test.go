@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gen2brain/webp"
+	"github.com/gen2brain/vpx/webp"
 	xwebp "golang.org/x/image/webp"
 )
 
