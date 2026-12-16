@@ -326,21 +326,26 @@ func TestARecipientsOnlyRecommendationMustReachSomeone(t *testing.T) {
 }
 
 // m11: whoever may see a public recommendation may open, vote on and save
-// its story, strangers too; that changes only their own stream. Across a
-// block they may not.
+// its story, strangers too; that changes only their own stream. Someone the
+// recommender blocked may too, as a refusal would tell them about the
+// block; someone who blocked the recommender may not.
 func TestAStrangerMayActOnAPubliclyRecommendedItem(t *testing.T) {
 	client := tests.New(t)
-	mara, stranger, blocked := person(t, client, "mara"), person(t, client, "stranger"), person(t, client, "blocked")
+	mara, stranger := person(t, client, "mara"), person(t, client, "stranger")
+	blocked, blocking := person(t, client, "blocked"), person(t, client, "blocking")
 	story := readableStory(t, client, mara, "Open to all")
 	recommend(t, client.ActingAs(&mara), recommendBody{ItemID: story, Public: true})
 	client.ActingAs(&mara).From("/settings").PostJSON("/blocks", map[string]any{"handle": "blocked"}).AssertRedirect("/settings")
+	client.ActingAs(&blocking).From("/settings").PostJSON("/blocks", map[string]any{"handle": "mara"}).AssertRedirect("/settings")
 
-	as := client.ActingAs(&stranger)
-	as.PutJSON(fmt.Sprintf("/items/%d/vote", story), map[string]any{"value": 1}).AssertNoContent()
-	as.PutJSON(fmt.Sprintf("/items/%d/save", story), nil).AssertNoContent()
-	as.WithoutRedirects().Get(fmt.Sprintf("/items/%d/open", story)).AssertFound()
+	for _, who := range []*models.User{&stranger, &blocked} {
+		as := client.ActingAs(who)
+		as.PutJSON(fmt.Sprintf("/items/%d/vote", story), map[string]any{"value": 1}).AssertNoContent()
+		as.PutJSON(fmt.Sprintf("/items/%d/save", story), nil).AssertNoContent()
+		as.WithoutRedirects().Get(fmt.Sprintf("/items/%d/open", story)).AssertFound()
+	}
 
-	other := client.ActingAs(&blocked)
+	other := client.ActingAs(&blocking)
 	other.PutJSON(fmt.Sprintf("/items/%d/vote", story), map[string]any{"value": 1}).AssertNotFound()
 	other.PutJSON(fmt.Sprintf("/items/%d/save", story), nil).AssertNotFound()
 	other.WithoutRedirects().Get(fmt.Sprintf("/items/%d/open", story)).AssertNotFound()

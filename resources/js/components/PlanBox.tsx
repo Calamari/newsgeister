@@ -12,7 +12,7 @@ import type { BillingView, Interval, Receipt, Subscription } from '../types/bill
 
 const texts = {
     en: {
-        youAreOn: 'You are on',
+        onPaid: (plan: ReactNode): ReactNode => ['You are on ', plan, '.'],
         paid: 'Paid',
         free: 'Free',
         setOnServer: 'Your plan was set on the server, without a subscription. There is nothing to pay.',
@@ -84,7 +84,7 @@ const texts = {
         byEmail: 'Each receipt was also sent to you by email.',
     },
     de: {
-        youAreOn: 'Du nutzt',
+        onPaid: (plan: ReactNode): ReactNode => ['Du nutzt ', plan, '.'],
         paid: 'Paid',
         free: 'Free',
         setOnServer: 'Dein Tarif wurde auf dem Server gesetzt, ohne Abo. Es gibt nichts zu bezahlen.',
@@ -211,7 +211,11 @@ function PaidPlan({ billing, agentCaps }: { billing: BillingView; agentCaps: Pla
         <>
             {sub && <SubscriptionNotice sub={sub} endedByBank={billing.endedByBank} />}
             <p className="body ng-soft">
-                {t.youAreOn} <span className="body-strong">{t.paid}</span>.
+                {t.onPaid(
+                    <span key="plan" className="body-strong">
+                        {t.paid}
+                    </span>,
+                )}
             </p>
             <PaidFeatures agentCaps={agentCaps} />
             {sub ? (

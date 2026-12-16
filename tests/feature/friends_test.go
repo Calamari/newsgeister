@@ -94,6 +94,8 @@ func TestBlockingHidesBothPeopleEverywhere(t *testing.T) {
 	story := readableStory(t, client, mara, "Shared story")
 	asMara, asJonas := client.ActingAs(&mara), client.ActingAs(&jonas)
 	rec := recommend(t, asMara, recommendBody{ItemID: story, Friends: []string{"jonas"}, Note: "Look", Public: true})
+	jonasStory := readableStory(t, client, jonas, "Story of Jonas")
+	recommend(t, asJonas, recommendBody{ItemID: jonasStory, Note: "Worth it", Public: true})
 
 	asJonas.From("/settings").PostJSON("/blocks", map[string]any{"handle": "mara"}).AssertRedirect("/settings")
 	client.AssertDatabaseMissing("connections", db.Values{"from_user_id": mara.ID, "to_user_id": jonas.ID})
@@ -123,6 +125,10 @@ func TestBlockingHidesBothPeopleEverywhere(t *testing.T) {
 					t.Errorf("Mara sees %s = %v on the page of Jonas, who blocked her; a stranger sees %v", prop, got, want)
 				}
 			}
+			// Recommending a story from it on opens for her as for the stranger.
+			dialog := fmt.Sprintf("/items/%d/recommendation", jonasStory)
+			client.ActingAs(&stranger).GetJSON(dialog).AssertOK()
+			asMara.GetJSON(dialog).AssertOK()
 		}
 		found := viewer.GetJSON("/friends/search?q=" + as.who[:3]).AssertOK().JSON[searchResults]()
 		if len(found.Results) != 0 {

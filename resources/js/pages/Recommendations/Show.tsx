@@ -70,17 +70,7 @@ interface Props {
  * story. Friends and recipients see the full tile and the comments. Across
  * a block, the page as someone signed out sees it. Never indexed.
  */
-export default function Show({
-    handle,
-    cards,
-    page,
-    more,
-    publicCount,
-    self,
-    friends,
-    signedIn,
-    blocking,
-}: Props) {
+export default function Show({ handle, cards, page, more, publicCount, self, friends, signedIn, blocking }: Props) {
     const t = useTexts(texts);
     const [reporting, setReporting] = useState<{ recommendationId: number; commentId?: number } | null>(null);
     const [recommending, setRecommending] = useState<number | null>(null);
