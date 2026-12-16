@@ -5,6 +5,7 @@ package stream
 import (
 	"context"
 
+	"go.laravel.com/date"
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
 
@@ -15,6 +16,9 @@ import (
 	"app/services"
 	"app/stream"
 )
+
+// welcomeSuggestions is how many popular sources the welcome names.
+const welcomeSuggestions = 3
 
 // Block is one Mosaic block of the stream.
 type Block struct {
@@ -52,6 +56,24 @@ func Index(r *web.Request) *web.Response {
 			}
 
 			return services.From(ctx).Store.HasSubscriptions(ctx, user.ID)
+		}),
+		// A few catalogue sources the welcome names, for a person who
+		// follows none yet.
+		"popular": inertia.Lazy(func(ctx context.Context) ([]string, error) {
+			names := []string{}
+			if served.Total > 0 {
+				return names, nil
+			}
+			st := services.From(ctx).Store
+			if has, err := st.HasSubscriptions(ctx, user.ID); has || err != nil {
+				return names, err
+			}
+			sources, err := st.SuggestedSources(ctx, user.ID, date.Now(ctx), welcomeSuggestions)
+			for _, source := range sources {
+				names = append(names, source.Title)
+			}
+
+			return names, err
 		}),
 		// The one-time card that offers The Digest: until the person
 		// answers it or saves the Settings section, above a stream with

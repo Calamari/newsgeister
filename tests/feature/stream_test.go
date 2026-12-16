@@ -497,6 +497,29 @@ func TestAnEmptyStreamPointsToSources(t *testing.T) {
 	client.Get("/stream").AssertRedirect("/login")
 }
 
+func TestTheWelcomeNamesPopularSources(t *testing.T) {
+	client := tests.New(t)
+	newcomer := client.Create(factories.User)
+	reader := client.ActingAs(&newcomer)
+
+	reader.Get("/stream").AssertOK().AssertProp("hasSources", false).AssertProp("popular", []any{})
+
+	readers := client.CreateMany(3, factories.User)
+	sources := []int64{}
+	for _, title := range []string{"Stadtbote", "Abendblatt", "Morgenpost"} {
+		id := streamSource(t, client, title)
+		sources = append(sources, id)
+		for _, u := range readers {
+			follow(t, client, u.ID, id, "filter")
+		}
+	}
+	reader.Get("/stream").AssertProp("popular", []any{"Abendblatt", "Morgenpost", "Stadtbote"})
+
+	// Once the person follows a source, the welcome is gone.
+	follow(t, client, newcomer.ID, sources[0], "filter")
+	reader.Get("/stream").AssertProp("hasSources", true).AssertProp("popular", []any{})
+}
+
 func TestEventPartitionsAreAddedAhead(t *testing.T) {
 	client := tests.New(t)
 	client.TravelTo(time.Date(2027, 5, 20, 4, 0, 0, 0, time.UTC))

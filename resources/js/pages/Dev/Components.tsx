@@ -87,6 +87,7 @@ import { TermsConsent } from '../../components/TermsConsent';
 import { TextLink } from '../../components/TextLink';
 import { UserMenu } from '../../components/UserMenu';
 import { TermsBanner, UserShell } from '../../components/UserShell';
+import { Welcome } from '../../components/Welcome';
 import type { RubricForm, Signals } from '../../types/eval';
 import type { PublicStory, RecommendationCard as Rec } from '../../types/social';
 import type { StreamStory } from '../../types/stream';
@@ -622,20 +623,15 @@ function LegalSamples() {
                 <AccountDeletion handle="mara" hasPassword />
                 <AccountDeletion handle="mara" hasPassword={false} />
             </Sample>
-            <Sample name="EmptyState (an empty stream, Saved or recommendations)" column>
+            <Sample name="EmptyState (a stream with nothing new, Saved or recommendations)" column>
                 <EmptyState
-                    title="Your stream is empty"
-                    text="Add a few sources and their new stories show up here, best matches first."
-                    actions={
-                        <>
-                            <Button variant="primary" icon="plus">
-                                Add a source
-                            </Button>
-                            <Button>Browse the catalogue</Button>
-                        </>
-                    }
+                    title="Nothing new yet"
+                    text="None of your sources has a story from the last few days that passes your filters."
                 />
                 <EmptyState title="Nothing saved yet" text="Save a story with its bookmark button." scene="bookcase" />
+            </Sample>
+            <Sample name="Welcome (the stream of a person without sources)" column>
+                <Welcome popular={['heise online', 'tagesschau', 'The Verge']} />
             </Sample>
             <Sample name="ErrorState (the error pages)" column>
                 {[403, 404, 419, 429, 500, 503, 418].map((status) => (
