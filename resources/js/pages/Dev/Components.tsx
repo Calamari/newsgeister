@@ -77,6 +77,7 @@ import { SocialButtons } from '../../components/SocialButtons';
 import { COVER_SIZES, StoryCover } from '../../components/StoryCover';
 import { StorySignals } from '../../components/StorySignals';
 import { StreamGrid, StreamList } from '../../components/StreamLayouts';
+import { StreamStack } from '../../components/StreamStack';
 import { StreamMosaic, StreamTile } from '../../components/StreamTile';
 import { ExpanderStatus, HealthStatus, ItemStatus } from '../../components/SourceStatus';
 import { CodeArea, CodeBlock, ScriptDiff } from '../../components/Code';
@@ -1454,6 +1455,11 @@ export default function Components() {
                     </Sample>
                     <Sample name="StreamList (paid)" column>
                         <StreamList stories={streamStories.slice(0, 5)} />
+                    </Sample>
+                    <Sample name="StreamStack (phones: swipe the top card, or Previous / Next)" column>
+                        <div className="app-stack-sample">
+                            <StreamStack stories={streamStories.slice(0, 5)} />
+                        </div>
                     </Sample>
                     <Sample name="UpgradeChoice" column>
                         <UpgradeChoice enabled prices={samplePrices} />

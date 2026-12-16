@@ -13,7 +13,7 @@ const MAX_BATCH = 100;
  * half on screen for a second counts once per page, and the counted ones go
  * to /events in batches, also when the page is hidden or left.
  */
-export function useImpressions(): (element: HTMLElement | null) => void {
+export function useImpressions(): (element: HTMLElement | null) => void | (() => void) {
     const observer = useRef<IntersectionObserver | null>(null);
     const timers = useRef(new Map<number, number>());
     const seen = useRef(new Set<number>());
@@ -76,10 +76,22 @@ export function useImpressions(): (element: HTMLElement | null) => void {
         };
     }, [flush]);
 
+    // The cleanup stops watching a tile that goes away or stops being shown
+    // as seeable (the cards below the top of the phone stack), so a hidden
+    // tile isn't counted.
     return useCallback((element: HTMLElement | null) => {
-        if (element && !elements.current.has(element)) {
-            elements.current.add(element);
-            observer.current?.observe(element);
+        if (!element || elements.current.has(element)) {
+            return;
         }
+        elements.current.add(element);
+        observer.current?.observe(element);
+
+        return () => {
+            elements.current.delete(element);
+            observer.current?.unobserve(element);
+            const id = Number(element.dataset.story);
+            window.clearTimeout(timers.current.get(id));
+            timers.current.delete(id);
+        };
     }, []);
 }
