@@ -41,7 +41,7 @@ self.addEventListener('activate', (event) => {
             const names = await caches.keys();
             await Promise.all(
                 names
-                    .filter((name) => name.startsWith('newsgeister-') && name !== CACHE)
+                    .filter((name) => name.startsWith('newsgeister-') && name !== CACHE && name !== SETTINGS)
                     .map((name) => caches.delete(name)),
             );
             if (self.registration.navigationPreload) {
@@ -95,16 +95,20 @@ async function precache() {
             assets.add(path);
         }
     }
-    // The fonts the stylesheets load.
+    // The stylesheets, and the fonts they load.
     for (const path of assets) {
         if (path.endsWith('.css')) {
-            const css = await (await fetch(path)).text();
-            for (const match of css.matchAll(/url\(\s*["']?(\/build\/[^"')\s]+\.woff2)/g)) {
+            const response = await fetch(path);
+            if (!response.ok) {
+                throw new Error(`${path} answered ${response.status}`);
+            }
+            await cache.put(path, response.clone());
+            for (const match of (await response.text()).matchAll(/url\(\s*["']?(\/build\/[^"')\s]+\.woff2)/g)) {
                 assets.add(match[1]);
             }
         }
     }
-    await cache.addAll([...assets]);
+    await cache.addAll([...assets].filter((path) => !path.endsWith('.css')));
 }
 
 function buildPaths(html) {

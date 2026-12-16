@@ -22,9 +22,9 @@ Reading is private (ADR 0006). A phone or a shared computer must not keep someon
 - The **Offline page** (`/offline`, `pages/Offline.tsx`) and the assets it needs are cached when the worker installs, fetched **without cookies**, once per language, so the cache holds no one's data. Pages tell the worker their language.
 - The build's **fingerprinted assets** (`/build/assets/`) are cached once loaded and served from the cache, which keeps the app quick on a weak connection.
 
-The app fills in the worker's version from a hash of the worker and the build's manifest, so each deploy installs a new worker, which deletes the old caches. In the dev server (`make dev`) the worker isn't registered.
+The app fills in the worker's version from a hash of the worker and the build's manifest, so each deploy with a new frontend build installs a new worker, which deletes the old caches (the page language is kept apart and survives). A deploy that changes only Go code keeps the worker and its cached Offline page; the page and its policy header stay a matching pair. In the dev server (`make dev`) the worker isn't registered.
 
-The manifest (`/manifest.webmanifest`, `handlers/webmanifest`) is served by the app so that its description and shortcuts follow the request's language. Its theme colour is the design system's `ground` (`resources.ThemeColor`, kept equal to `tokens.json` by a test). The icons are drawn from the design system's mark by `scripts/make-app-icons.mjs`.
+The manifest (`/manifest.webmanifest`, `handlers/webmanifest`) is served by the app so that its description and shortcuts follow the request's language. Browsers fetch it without cookies, so that is the browser's language (Accept-Language), not the language switch's choice. The worker and the manifest are bare routes (`routes/webhooks.go`): no session, so no session row per request and no redirect, which a browser refuses for a service worker. Its theme colour is the design system's `ground` (`resources.ThemeColor`, kept equal to `tokens.json` by a test). The icons are drawn from the design system's mark by `scripts/make-app-icons.mjs`.
 
 ## Consequences
 

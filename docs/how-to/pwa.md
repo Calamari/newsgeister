@@ -6,7 +6,7 @@ NewsGeister installs as an app from the browser (Chrome, Edge and Android: the i
 
 | Part | Where |
 | --- | --- |
-| Manifest, in the request's language | `/manifest.webmanifest`, `handlers/webmanifest` |
+| Manifest, in the browser's language (fetched without cookies) | `/manifest.webmanifest`, `handlers/webmanifest` |
 | Icons (any, maskable, Apple touch, SVG) | `public/icons/`, drawn by `node scripts/make-app-icons.mjs` |
 | Theme colour (`ground`) | `resources.ThemeColor`; a test keeps it equal to `tokens.json` |
 | Service worker | `resources/serviceworker/sw.js`, served at `/sw.js` by `handlers/serviceworker` |
@@ -31,4 +31,4 @@ In production the site must be served over HTTPS (Caddy does this).
 
 ## What the worker keeps
 
-Only the Offline page (fetched without cookies, in English and German) with its assets, the language of the last page, and the build's fingerprinted assets. Never pages or data. Each deploy installs a new worker that deletes the old caches.
+Only the Offline page (fetched without cookies, in English and German) with its assets, the language of the last page, and the build's fingerprinted assets. Never pages or data. Each deploy with a new frontend build installs a new worker that deletes the old caches.

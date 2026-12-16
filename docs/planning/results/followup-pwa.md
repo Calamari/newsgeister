@@ -18,7 +18,7 @@ Checked in Chromium (Playwright): no manifest or installability errors, the work
 - `ConnectionNotice` (`components/ConnectionNotice.tsx`): a warn `Notice`.
 - `GuestShell` gains `offline`: only the logo, no links that need the server.
 
-Both are on `/dev/components`.
+`OfflineState` and `ConnectionNotice` are on `/dev/components`; `GuestShell offline` is seen on the Offline page itself (`/offline`).
 
 ## Not built
 

@@ -142,7 +142,8 @@ func TestBlockingTermsSendPeopleToTheTermsFirst(t *testing.T) {
 
 	as.Get("/stream").AssertRedirect("/terms")
 	as.Get("/friends").AssertRedirect("/terms")
-	for _, open := range []string{"/terms", "/privacy", "/impressum", "/settings"} {
+	// And the installed app's files: a browser refuses a redirected service worker.
+	for _, open := range []string{"/terms", "/privacy", "/impressum", "/settings", "/offline", "/sw.js", "/manifest.webmanifest"} {
 		as.Get(open).AssertOK()
 	}
 	as.From("/terms").Post("/terms/acceptance", nil).AssertRedirect("/terms")

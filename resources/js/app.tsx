@@ -30,7 +30,8 @@ router.on('navigate', (event) => {
 // A visit that fails for lack of a connection shows a notice in the page
 // (ConnectionNotice) instead of an unhandled error. Other errors that come
 // through this event (a page that fails to render) still reach error
-// tracking.
+// tracking. (Preventing it also skips Inertia's onPrefetchError, which would
+// leave a failed prefetch pending; the app doesn't prefetch.)
 router.on('networkError', (event) => {
     if (isConnectionError(event.detail.error)) {
         event.preventDefault();

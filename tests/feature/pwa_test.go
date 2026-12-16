@@ -86,6 +86,10 @@ func TestTheServiceWorkerIsServedFromTheRoot(t *testing.T) {
 		AssertHeader("Content-Type", "text/javascript; charset=utf-8").
 		AssertHeader("Cache-Control", "no-cache").
 		AssertHeaderContains("Content-Security-Policy", "worker-src 'self'")
+	// Browsers ask for the worker and the manifest on their own: no
+	// session is started (or stored) for them.
+	res.AssertHeaderMissing("Set-Cookie")
+	tests.New(t).Get("/manifest.webmanifest").AssertOK().AssertHeaderMissing("Set-Cookie")
 	if strings.Contains(res.Body, "__VERSION__") || !strings.Contains(res.Body, "const VERSION = '") {
 		t.Errorf("the worker's version is not filled in: %.200s", res.Body)
 	}
