@@ -61,6 +61,7 @@ Branch `claude/dazzling-dijkstra-j0pfjs`. How-tos updated: `scoring.md`, `admin.
   - **open question 8 for the lawyer**.
 - **Dependencies:**
   - `github.com/gen2brain/webp` v0.6.4: MIT; libwebp is BSD-3. libwebp is compiled to WebAssembly and transpiled to pure Go, so it needs no cgo and runs under `CGO_ENABLED=0`; with a dynamic binary it would use a system libwebp through purego. v0.6.4 was released 2026-07-01. It is a one-maintainer project (the same author publishes `gen2brain/avif`); if it stalls, the encoder sits behind one call in `internal/images/process.go`.
+    - *Update 2026-12-16:* gen2brain/webp was archived on 2026-11-26. Replaced by the author's successor `github.com/gen2brain/vpx` v0.4.1 (BSD-3, a native Go port of libwebp, no dependencies, SIMD on amd64/arm64), with the same quality and method. On two test pictures its files were 5–8% smaller at the same PSNR and encoding about 3× faster; it never loads a system libwebp.
   - `golang.org/x/image` v0.49.0 (2026-12-09): BSD-3, maintained by the Go team. It provides the WebP decoder and the CatmullRom and bilinear scalers.
   - Together they add **4.1 MB** to the stripped binary (195.4 → 199.5 MB).
   - Not added: `gen2brain/avif`, +6.8 MB for AVIF input that publishers rarely send to bots.
