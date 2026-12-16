@@ -175,7 +175,7 @@ export default function Index({
         <UserShell title={t.title} area="stream">
             <PageHeader
                 title={t.title}
-                subtitle={total > 0 ? t.subtitle(unread, total, mosaic) : undefined}
+                subtitle={total > 0 ? t.subtitle(unread, total, mosaic && !isPhone) : undefined}
                 actions={
                     <div className="app-buttons">
                         <Button icon="save" href="/saved">
