@@ -339,9 +339,12 @@ item_scores(id, item_id, scorer, model, rubric_version, facts_density, facts_sou
       -- error is set, and the values null, when the scorer gave no usable answer (a refusal)
 item_summaries(item_id, language, what, model, created_at)
 
-labels(id, key, description, rubric, active, created_by, merged_into, backfill_total, backfill_done,
+labels(id, key, title, description, rubric, active, created_by, merged_into, backfill_total, backfill_done,
        backfill_started_at, created_at, updated_at)
-      -- global; rubric: one of the signals rubric's own questions; created_by only for limits and admin
+      -- global; rubric: one of the signals rubric's own questions; created_by only for limits and admin;
+      -- title and description in English (the labeller reads the description)
+label_translations(label_id, language, title, description, written_by, created_at, updated_at)
+      -- the other languages (ADR 0013); written_by: the translating model or "admin", whose texts a model never overwrites
 label_requests(label_id, user_id, created_at)                                  -- whose rules use a label (counted, never shown)
 item_labels(item_id, labeller, model, labels text[], checked text[], probabilities jsonb, error, created_at, updated_at)
       -- every labeller's answer; the LLM labeller's is copied to item_enrichments.trusted_labels / labels_checked

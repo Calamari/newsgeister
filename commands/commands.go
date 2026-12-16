@@ -14,6 +14,7 @@ var All = []laravel.Command{
 	&RunEval{},
 	&ScoringBackfill{},
 	&ImagesBackfill{},
+	&TranslateLabels{},
 	&MakeAdmin{},
 	&SetPlan{},
 	&PreviewDigest{},

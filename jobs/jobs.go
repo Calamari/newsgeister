@@ -15,6 +15,7 @@ var All = []any{
 	DiscoverSource{},
 	BackfillLabel{},
 	LabelItem{},
+	TranslateLabel{},
 	RollUpStats{},
 	PruneConversations{},
 	FetchItemImage{},

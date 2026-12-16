@@ -49,6 +49,6 @@ var typeStyles = map[string]typeStyle{
 
 var radii = map[string]int{
 	"radius-bar": 2,
-	"radius-lg":  12,
-	"radius-xl":  16,
+	"radius-lg":  2,
+	"radius-xl":  2,
 }

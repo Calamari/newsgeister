@@ -223,7 +223,7 @@ func TestStoriesGetTheirPictureFromOurOwnHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	client.Command("queue:work --queue=enrich --stop-when-empty").AssertSuccessful()
-	stories, err := services.From(ctx).Store.StreamStories(ctx, 0, []int64{id})
+	stories, err := services.From(ctx).Store.StreamStories(ctx, 0, []int64{id}, "en")
 	if err != nil || len(stories) != 1 {
 		t.Fatal(stories, err)
 	}
@@ -339,7 +339,7 @@ func TestAnAdminTurnsASourcesPicturesOff(t *testing.T) {
 	admin.PatchJSON(page, map[string]any{"show_images": false}).AssertRedirect(page).
 		AssertFlash("toast", "Pictures off: this source's stories show the generated cover.")
 	admin.Get(page).AssertProp("source.showImages", false)
-	stories, err := services.From(ctx).Store.StreamStories(ctx, 0, []int64{first})
+	stories, err := services.From(ctx).Store.StreamStories(ctx, 0, []int64{first}, "en")
 	if err != nil || len(stories) != 1 || stories[0].Image != "" || stories[0].ImageSrcset != "" {
 		t.Errorf("a source with pictures off shows %+v (%v)", stories, err)
 	}

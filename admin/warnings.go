@@ -181,6 +181,8 @@ var modelTasks = map[string][2]string{
 	"agent": {"agent", "People who write to the agent are told it is unavailable. " +
 		"Fix AGENT_MODEL or the AI config (docs/how-to/agent.md)."},
 	"labels": {"labeller", "Labelling waits meanwhile. Fix the model in the AI config."},
+	"label_translation": {"label translation", "New labels show their English title meanwhile. " +
+		"Fix the model in the AI config; the daily labels:translate catches up."},
 }
 
 func (s State) modelWarnings() []Warning {

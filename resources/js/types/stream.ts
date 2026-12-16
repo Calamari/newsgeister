@@ -22,6 +22,8 @@ export interface StreamStory {
     whatLanguage: string;
     type: string;
     labels: string[];
+    /** The labels' titles in the reader's language, in the order of `labels`. */
+    labelTitles: string[];
     signals: Signals;
     saved: boolean;
     /** 1 liked, -1 disliked, 0 neither. */

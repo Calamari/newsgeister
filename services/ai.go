@@ -278,6 +278,20 @@ func (a *AI) ExpanderWriter() expand.Writer {
 	return &ai.ClaudeExpanderWriter{Gateway: a.Gateway, Client: a.Anthropic, Route: route}
 }
 
+// LabelTranslator returns the model that translates labels, or nil when
+// its provider is disabled.
+func (a *AI) LabelTranslator() ai.LabelTranslator {
+	if a.Fake {
+		return ai.FakeLabelTranslator{}
+	}
+	route := a.Config.Tasks[ai.TaskLabelTranslation]
+	if a.Anthropic == nil || route.Provider != "anthropic" {
+		return nil
+	}
+
+	return &ai.ClaudeLabelTranslator{Gateway: a.Gateway, Client: a.Anthropic, Route: route}
+}
+
 // Pipeline builds the enrichment pipeline from the configured scorers
 // (resolved from "auto" by newAI). An active scorer whose provider has no
 // key stays in place, disabled, so items wait for it; a shadow or fallback

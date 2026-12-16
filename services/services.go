@@ -116,6 +116,9 @@ type Labels struct {
 	// BackfillWindow is how far back a new label is asked of stored
 	// stories.
 	BackfillWindow time.Duration
+	// Translator writes labels' titles and descriptions in the app's other
+	// languages; nil while its provider is disabled.
+	Translator ai.LabelTranslator
 }
 
 // Stream holds the settings of the personal stream.
@@ -233,6 +236,7 @@ func New(env *config.Env, app *laravel.App) Services {
 			MaxActive:       env.Int("LABELS_MAX_ACTIVE", 60),
 			PerPersonPerDay: env.Int("LABELS_PER_DAY", 3),
 			BackfillWindow:  7 * 24 * time.Hour,
+			Translator:      models.LabelTranslator(),
 		},
 		Ingest:         cfg,
 		ExpanderWriter: models.ExpanderWriter(),

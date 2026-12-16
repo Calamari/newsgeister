@@ -62,6 +62,7 @@ function story(n: number): StreamStory {
         whatKind: n % 4 === 1 ? 'excerpt' : 'summary',
         type: n % 3 === 0 ? 'news' : 'analysis',
         labels: n % 2 === 0 ? ['transit', 'housing'] : [],
+        labelTitles: n % 2 === 0 ? ['Transit', 'Housing'] : [],
         signals:
             n % 5 === 3
                 ? { facts: null, hype: null, ai: null, aiUnsure: false }

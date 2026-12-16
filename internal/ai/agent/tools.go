@@ -88,9 +88,10 @@ func toolParams() []anthropic.ToolUnionParam {
 										"type": "object",
 										"properties": map[string]any{
 											"key":         map[string]any{"type": "string"},
+											"title":       map[string]any{"type": "string"},
 											"description": map[string]any{"type": "string"},
 										},
-										"required": []string{"key", "description"},
+										"required": []string{"key", "title", "description"},
 									},
 								},
 							},

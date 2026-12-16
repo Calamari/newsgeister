@@ -88,6 +88,8 @@ var german = map[string]string{
 	"All active labels are in use; turn another one off first.": "Alle aktiven Labels sind belegt; schalte zuerst ein anderes ab.",
 	"This label was merged already.":                            "Dieses Label wurde schon zusammengeführt.",
 	"Choose another active label to merge into.":                "Wähl ein anderes aktives Label zum Zusammenführen.",
+	"A title is plain words, without links.":                    "Ein Titel besteht aus einfachen Wörtern, ohne Links.",
+	"A translation needs a description.":                        "Eine Übersetzung braucht eine Beschreibung.",
 	"The rubric's own labels can't be merged away.":             "Die Labels der Rubrik selbst lassen sich nicht in ein anderes zusammenführen.",
 	"Pick a ground for this basis.":                             "Wähl einen Tatbestand für diese Rechtsgrundlage.",
 	"Write the facts: the author gets them.":                    "Schreib den Sachverhalt auf: Die Person, die es geschrieben hat, bekommt ihn.",

@@ -2,21 +2,40 @@ package rules
 
 import (
 	"strings"
+	"unicode/utf8"
 
+	"app/internal/domain"
 	"app/internal/text"
 )
 
 // Explain is ExplainIn in English, for the agent's language model.
 func Explain(r Rule, sources map[int64]string) string {
-	return ExplainIn(r, sources, text.In(text.Source))
+	return ExplainIn(r, Names{Sources: sources}, text.In(text.Source))
+}
+
+// Names are what a rule's ids and keys are called for the reader: Sources
+// the person's sources by id, Labels the labels' titles in the reader's
+// language by key. A label without a title is named after its key.
+type Names struct {
+	Sources map[int64]string
+	Labels  map[string]string
+}
+
+// Label is the label's title, or its key as words.
+func (n Names) Label(key string) string {
+	if title := n.Labels[key]; title != "" {
+		return title
+	}
+
+	return LabelName(key)
 }
 
 // ExplainIn says in plain words what a rule does, such as "Hide stories
 // with AI above 80 and facts below 40, from any source." It is generated
 // from the rule alone, never by a model, and shows on proposals, in Your
-// rules and in "Why?". sources names the person's sources by id.
-func ExplainIn(r Rule, sources map[int64]string, t text.Lang) string {
-	e := explainer{t: t, sources: sources}
+// rules and in "Why?".
+func ExplainIn(r Rule, names Names, t text.Lang) string {
+	e := explainer{t: t, sources: names.Sources, labels: names}
 	action := e.action(r.Action)
 	sentence := t.T("rule.sentence", map[string]any{
 		"Action":  action,
@@ -37,6 +56,7 @@ func ExplainIn(r Rule, sources map[int64]string, t text.Lang) string {
 type explainer struct {
 	t       text.Lang
 	sources map[int64]string
+	labels  Names
 }
 
 // negatedSignals are the signals a rule compares under "not". A missing
@@ -112,7 +132,7 @@ func (e explainer) phrase(c Condition) string {
 	case c.Signal != "":
 		return t.T("rule.with", map[string]any{"Comparisons": e.comparison(c)})
 	case c.Label != "":
-		return t.T("rule.labelled", map[string]any{"Label": t.Quote(LabelName(c.Label))})
+		return t.T("rule.labelled", map[string]any{"Label": t.Quote(e.labels.Label(c.Label))})
 	case c.Type != "":
 		return t.T("rule.ofType", map[string]any{"Type": t.Quote(LabelName(c.Type))})
 	case c.Source != 0:
@@ -161,7 +181,7 @@ func (e explainer) negated(c Condition) string {
 	case c.Signal != "":
 		return e.complement(c)
 	case c.Label != "" && c.All == nil && c.Any == nil && c.Not == nil:
-		return t.T("rule.notLabelled", map[string]any{"Label": t.Quote(LabelName(c.Label))})
+		return t.T("rule.notLabelled", map[string]any{"Label": t.Quote(e.labels.Label(c.Label))})
 	case c.Label != "", c.Type != "", c.Source != 0, c.Language != "", c.Topic != "":
 		return t.T("rule.not", map[string]any{"Condition": e.phrase(c)})
 	}
@@ -249,6 +269,21 @@ func signalName(signal string) string {
 // is "Funding announcement".
 func LabelName(key string) string {
 	return text.SentenceCase(strings.ReplaceAll(key, "_", " "))
+}
+
+// MaxLabelTitle is the longest label title, in characters.
+const MaxLabelTitle = 60
+
+// LabelTitle cleans a label's title, which every reader sees: control
+// characters go and spaces collapse. ok is false for an empty or long
+// title, or one that looks like a link or markup.
+func LabelTitle(s string) (title string, ok bool) {
+	title = strings.Join(strings.Fields(domain.CleanText(s)), " ")
+	lower := strings.ToLower(title)
+	ok = title != "" && utf8.RuneCountInString(title) <= MaxLabelTitle &&
+		!strings.Contains(lower, "://") && !strings.Contains(lower, "www.") && !strings.ContainsAny(title, "<>")
+
+	return title, ok
 }
 
 // actionWord is an action's verb in English, for the rule checks.
