@@ -32,7 +32,7 @@ export function EmptyState({
     );
 }
 
-function EmptyStand() {
+export function EmptyStand() {
     return (
         <svg className="app-emptystand" aria-hidden="true" width={300} height={208} viewBox="0 0 260 180">
             <path className="app-emptystand__floor" d="M16 168h228" strokeWidth="3" strokeLinecap="round" />

@@ -9,16 +9,13 @@ import { StreamGrid, StreamList } from '../../components/StreamLayouts';
 import { StreamStack } from '../../components/StreamStack';
 import { StreamMosaic } from '../../components/StreamTile';
 import { UserShell } from '../../components/UserShell';
+import { Welcome } from '../../components/Welcome';
 import { useImpressions } from '../../lib/impressions';
 import { useTexts } from '../../lib/i18n';
 import type { Presentation, StreamBlock } from '../../types/stream';
 
 const texts = {
     en: {
-        emptyTitle: 'Your stream is empty',
-        emptyText: 'Add a few sources and their new stories show up here, best matches first.',
-        add: 'Add a source',
-        browse: 'Browse the catalogue',
         nothingNew: 'Nothing new yet',
         nothingNewText:
             'None of your sources has a story from the last few days that passes your filters. New stories appear as they are read and scored. Your filters are in Settings.',
@@ -35,10 +32,6 @@ const texts = {
         cards: 'Cards',
     },
     de: {
-        emptyTitle: 'Dein Stream ist leer',
-        emptyText: 'Füge ein paar Quellen hinzu, dann erscheinen ihre neuen Artikel hier, die besten Treffer zuerst.',
-        add: 'Quelle hinzufügen',
-        browse: 'Katalog durchsuchen',
         nothingNew: 'Noch nichts Neues',
         nothingNewText:
             'Keine deiner Quellen hat aus den letzten Tagen einen Artikel, der deine Filter passiert. Neue Artikel erscheinen, sobald sie gelesen und bewertet sind. Deine Filter findest du in den Einstellungen.',
@@ -64,6 +57,8 @@ interface Props {
     unread: number;
     /** Whether the person follows any source, paused or not. */
     hasSources: boolean;
+    /** A few popular catalogue sources the welcome names, while hasSources is false. */
+    popular?: string[];
     showWhyEverywhere: boolean;
     /** Whether to offer The Digest: once, until the person answers. */
     digestOffer?: boolean;
@@ -100,28 +95,6 @@ function usePhone(): boolean {
     return matches;
 }
 
-function Empty({ hasSources }: { hasSources: boolean }) {
-    const t = useTexts(texts);
-    if (!hasSources) {
-        return (
-            <EmptyState
-                title={t.emptyTitle}
-                text={t.emptyText}
-                actions={
-                    <>
-                        <Button variant="primary" icon="plus" href="/sources/add">
-                            {t.add}
-                        </Button>
-                        <Button href="/sources/catalogue">{t.browse}</Button>
-                    </>
-                }
-            />
-        );
-    }
-
-    return <EmptyState title={t.nothingNew} text={t.nothingNewText} />;
-}
-
 export default function Index({
     blocks,
     page,
@@ -129,6 +102,7 @@ export default function Index({
     total,
     unread,
     hasSources,
+    popular,
     showWhyEverywhere,
     digestOffer,
     digestTimes,
@@ -171,6 +145,14 @@ export default function Index({
     }, [page]);
     const stories = blocks.flatMap((block) => block.stories);
 
+    if (blocks.length === 0 && !hasSources) {
+        return (
+            <UserShell title={t.title} area="stream">
+                <Welcome popular={popular ?? []} />
+            </UserShell>
+        );
+    }
+
     return (
         <UserShell title={t.title} area="stream">
             <PageHeader
@@ -204,7 +186,7 @@ export default function Index({
                 </div>
             )}
             {blocks.length === 0 ? (
-                <Empty hasSources={hasSources} />
+                <EmptyState title={t.nothingNew} text={t.nothingNewText} />
             ) : cards ? (
                 <StreamStack
                     stories={stories}

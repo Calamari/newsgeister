@@ -97,6 +97,38 @@
     margin-top: var(--space-20);
 }
 
+/* The welcome on an empty stream (Welcome): the empty state's scene and
+   greeting, then the two ways to start as cards of equal height, each with
+   its button at the bottom. */
+.app-welcome {
+    max-width: 56em;
+    margin: 0 auto;
+    padding-bottom: var(--space-40);
+}
+.app-welcome > .app-emptystate {
+    padding-bottom: var(--space-28);
+}
+.app-welcome .app-emptystate__text {
+    margin-top: var(--space-12);
+}
+.app-welcome .ng-card {
+    display: flex;
+}
+.app-welcome__choice {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--space-8);
+}
+.app-welcome__choice > .app-cardhead,
+.app-welcome__choice > p {
+    margin: 0;
+}
+.app-welcome__action {
+    margin-top: auto;
+    padding-top: var(--space-12);
+}
+
 .app-emptystand {
     max-width: 100%;
     height: auto;
