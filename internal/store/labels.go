@@ -106,6 +106,7 @@ func (s *Store) refreshTrustedLabels(ctx context.Context, ids []int64) error {
 type LabelInfo struct {
 	ID          int64     `json:"id"`
 	Key         string    `json:"key"`
+	Title       string    `json:"title"`
 	Description string    `json:"description"`
 	Active      bool      `json:"active"`
 	Rubric      bool      `json:"rubric"`
@@ -117,11 +118,11 @@ type LabelInfo struct {
 	Backfilling   bool `json:"backfilling"`
 }
 
-const labelColumns = `l.id, l.key, l.description, l.active, l.rubric, coalesce(m.key, ''), l.created_at,
+const labelColumns = `l.id, l.key, l.title, l.description, l.active, l.rubric, coalesce(m.key, ''), l.created_at,
 	l.backfill_total, l.backfill_done, l.backfill_started_at is not null and l.backfill_done < l.backfill_total`
 
 func scanLabel(row rowScanner, l *LabelInfo) error {
-	return row.Scan(&l.ID, &l.Key, &l.Description, &l.Active, &l.Rubric, &l.MergedInto, &l.CreatedAt,
+	return row.Scan(&l.ID, &l.Key, &l.Title, &l.Description, &l.Active, &l.Rubric, &l.MergedInto, &l.CreatedAt,
 		&l.BackfillTotal, &l.BackfillDone, &l.Backfilling)
 }
 
@@ -191,11 +192,11 @@ func (s *Store) ActiveLabelCount(ctx context.Context) (int, error) {
 
 // CreateLabel adds a label a person's rule asked for; created is false
 // when a label with the key exists already (then nothing changes).
-func (s *Store) CreateLabel(ctx context.Context, userID int64, key, description string) (id int64, created bool, err error) {
+func (s *Store) CreateLabel(ctx context.Context, userID int64, key, title, description string) (id int64, created bool, err error) {
 	now := s.now(ctx)
 	err = s.db(ctx).QueryRowContext(ctx, `
-		insert into labels (key, description, created_by, created_at, updated_at) values ($1, $2, $3, $4, $4)
-		on conflict (key) do nothing returning id`, key, description, userID, now).Scan(&id)
+		insert into labels (key, title, description, created_by, created_at, updated_at) values ($1, $2, $3, $4, $5, $5)
+		on conflict (key) do nothing returning id`, key, title, description, userID, now).Scan(&id)
 	if isNoRows(err) {
 		return 0, false, nil
 	}
@@ -248,7 +249,7 @@ func (s *Store) AdminLabels(ctx context.Context) ([]AdminLabel, error) {
 	labels := []AdminLabel{}
 	for rows.Next() {
 		var l AdminLabel
-		if err := rows.Scan(&l.ID, &l.Key, &l.Description, &l.Active, &l.Rubric, &l.MergedInto, &l.CreatedAt,
+		if err := rows.Scan(&l.ID, &l.Key, &l.Title, &l.Description, &l.Active, &l.Rubric, &l.MergedInto, &l.CreatedAt,
 			&l.BackfillTotal, &l.BackfillDone, &l.Backfilling, &l.People, &l.Rules, &l.Stories); err != nil {
 			return nil, err
 		}

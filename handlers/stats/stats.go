@@ -16,6 +16,8 @@ import (
 
 	"app/internal/rules"
 	"app/internal/store"
+	"app/internal/text"
+	"app/legal"
 	"app/models"
 	"app/services"
 )
@@ -282,9 +284,14 @@ func lessons(r *web.Request, st *store.Store, userID int64, from time.Time) (Tau
 	if err != nil {
 		return Taught{}, err
 	}
+	titles, err := st.LabelTitles(r, text.In(legal.Lang(r)).Code())
+	if err != nil {
+		return Taught{}, err
+	}
+	names := rules.Names{Labels: titles}
 	taught := Taught{More: []Lesson{}, Less: []Lesson{}, Rules: []string{}}
 	for _, v := range votes {
-		l := Lesson{Label: rules.LabelName(v.Label), Liked: v.Liked, Disliked: v.Disliked}
+		l := Lesson{Label: names.Label(v.Label), Liked: v.Liked, Disliked: v.Disliked}
 		switch {
 		case v.Liked > v.Disliked:
 			taught.More = append(taught.More, l)

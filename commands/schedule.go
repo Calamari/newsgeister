@@ -22,6 +22,9 @@ func Schedule(ctx context.Context, s *schedule.Schedule) {
 	// Account deletions whose job failed for good are queued again.
 	s.Call("privacy:sweep-deletions", privacy.SweepDeletions).HourlyAt(41).OnOneRunner()
 	s.Job(jobs.SweepItems{}).EveryFiveMinutes().OnOneRunner()
+	// Labels whose translation failed, and all of them after a language is
+	// added, get their translations.
+	s.Call("labels:translate", translateLabels).DailyAt("05:53").OnOneRunner()
 	s.Job(jobs.PickEvalSample{}).DailyAt("05:41").OnOneRunner()
 	s.Job(jobs.CreateEventPartitions{}).DailyAt("04:23").OnOneRunner()
 	s.Job(jobs.RollUpStats{}).Hourly().OnOneRunner()

@@ -20,6 +20,9 @@ const (
 	TaskAgent         = "agent"
 	// TaskExpanderDraft writes and adapts expander scripts (ADR 0012).
 	TaskExpanderDraft = "expander_draft"
+	// TaskLabelTranslation writes labels' titles and descriptions in the
+	// app's other languages.
+	TaskLabelTranslation = "label_translation"
 )
 
 //go:embed defaults.json

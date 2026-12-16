@@ -28,6 +28,7 @@ import (
 	"app/handlers/adminjobs"
 	"app/handlers/adminlabelmerges"
 	"app/handlers/adminlabels"
+	"app/handlers/adminlabeltexts"
 	"app/handlers/adminoverview"
 	"app/handlers/adminpeople"
 	"app/handlers/adminqueueretries"
@@ -351,6 +352,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 			route.Get("/labels/{label}", adminlabels.Show).Name("labels.show")
 			route.Patch("/labels/{label}", adminlabels.Update).Name("labels.update")
 			route.Post("/labels/{label}/merges", adminlabelmerges.Store).Name("labels.merges.store")
+			route.Put("/labels/{label}/texts/{language}", adminlabeltexts.Update).Name("labels.texts.update")
+			route.Delete("/labels/{label}/texts/{language}", adminlabeltexts.Destroy).Name("labels.texts.destroy")
 			route.Get("/reports", adminreports.Index).Name("reports.index")
 			route.Patch("/reports/{report}", adminreports.Update).Name("reports.update")
 			route.Patch("/reports/{report}/objection", adminreports.UpdateObjection).Name("reports.objection.update")

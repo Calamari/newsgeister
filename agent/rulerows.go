@@ -52,8 +52,8 @@ func RuleRows(ctx context.Context, user *models.User) ([]RuleRow, error) {
 	rows := make([]RuleRow, len(stored))
 	for i, r := range stored {
 		rows[i] = RuleRow{
-			ID: r.ID, Name: r.Rule.Name, Explanation: rules.ExplainIn(r.Rule, b.sources, t),
-			Enabled: r.Rule.Enabled, CreatedAt: r.CreatedAt, Status: labelWork(t, r.Rule.Labels(), b.labels, labeller),
+			ID: r.ID, Name: r.Rule.Name, Explanation: rules.ExplainIn(r.Rule, b.names(), t),
+			Enabled: r.Rule.Enabled, CreatedAt: r.CreatedAt, Status: labelWork(t, r.Rule.Labels(), b, labeller),
 			LabelOff: labelOff(r.Rule.Labels(), b.labels),
 		}
 	}
@@ -65,13 +65,14 @@ func RuleRows(ctx context.Context, user *models.User) ([]RuleRow, error) {
 // off (the stream then leaves the rule out, store.StoredRule.Applies), no
 // language model labeller, or the labeller still checking the stories of
 // the last 7 days for a label (its backfill).
-func labelWork(t text.Lang, keys []string, labels map[string]store.LabelInfo, labeller bool) string {
+func labelWork(t text.Lang, keys []string, b book, labeller bool) string {
+	labels := b.labels
 	if len(keys) == 0 {
 		return ""
 	}
 	for _, key := range keys {
 		if l, ok := labels[key]; ok && !l.Active {
-			return t.T("agent.effect.labelOff", map[string]any{"Label": t.Quote(rules.LabelName(key))})
+			return t.T("agent.effect.labelOff", map[string]any{"Label": t.Quote(b.names().Label(key))})
 		}
 	}
 	if !labeller {

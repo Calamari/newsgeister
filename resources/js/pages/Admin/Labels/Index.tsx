@@ -64,6 +64,8 @@ type Texts = (typeof texts)['en'];
 interface Label {
     id: number;
     key: string;
+    /** The English title. */
+    title: string;
     description: string;
     active: boolean;
     rubric: boolean;
@@ -111,7 +113,7 @@ export default function Index({ labels, labeller, maxActive }: Props) {
                         label: (
                             <Lines>
                                 <span className="body-strong">
-                                    <TextLink href={`/admin/labels/${l.id}`}>{labelText(l.key)}</TextLink>
+                                    <TextLink href={`/admin/labels/${l.id}`}>{l.title || labelText(l.key)}</TextLink>
                                 </span>
                                 <span className="meta ng-muted">{l.description}</span>
                             </Lines>
@@ -149,8 +151,9 @@ function Actions({ label, others }: { label: Label; others: Label[] }) {
         return null;
     }
     const toggle = () => router.patch(`/admin/labels/${label.id}`, { active: !label.active }, { preserveScroll: true });
+    const titleOf = (key: string) => others.find((o) => o.key === key)?.title || labelText(key);
     const merge = () => {
-        if (into && window.confirm(t.confirmMerge(labelText(label.key), labelText(into)))) {
+        if (into && window.confirm(t.confirmMerge(label.title || labelText(label.key), titleOf(into)))) {
             router.post(`/admin/labels/${label.id}/merges`, { into }, { preserveScroll: true });
         }
     };
@@ -166,7 +169,7 @@ function Actions({ label, others }: { label: Label; others: Label[] }) {
                         label={t.mergeInto}
                         value={into}
                         onChange={(e) => setInto(e.target.value)}
-                        options={others.map((o) => ({ value: o.key, label: labelText(o.key) }))}
+                        options={others.map((o) => ({ value: o.key, label: o.title || labelText(o.key) }))}
                     />
                     <Button size="sm" onClick={merge}>
                         {t.merge}

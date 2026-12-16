@@ -118,7 +118,7 @@ func Build(ctx context.Context, user *models.User, n int, now time.Time) (Digest
 				why[s.ItemID] = rank.WhyIn(s, w, settings.SummaryLanguage)
 			}
 		}
-		tiles, err := st.StreamStories(ctx, user.ID, ids)
+		tiles, err := st.StreamStories(ctx, user.ID, ids, settings.SummaryLanguage)
 		if err != nil {
 			return Digest{}, err
 		}

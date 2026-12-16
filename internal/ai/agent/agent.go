@@ -56,8 +56,11 @@ type Proposal struct {
 }
 
 // NewLabel is a label a proposed rule asks for that doesn't exist yet.
+// Title and Description are English: people see them translated
+// (jobs.TranslateLabel), the labeller reads the description.
 type NewLabel struct {
 	Key         string `json:"key"`
+	Title       string `json:"title,omitempty"`
 	Description string `json:"description"`
 }
 

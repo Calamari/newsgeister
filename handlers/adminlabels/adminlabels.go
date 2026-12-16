@@ -13,6 +13,9 @@ import (
 	"go.laravel.com/web"
 
 	"app/agent"
+	"app/internal/legal"
+	"app/internal/store"
+	"app/internal/text"
 	"app/jobs"
 	"app/services"
 )
@@ -68,9 +71,27 @@ func Show(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	translations, err := st.LabelTranslations(r, label.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	// One entry per language, English first: a language without an entry
+	// in translations waits for the translation job.
+	texts := []store.LabelText{{Language: text.Source, Title: label.Title, Description: label.Description}}
+	for _, code := range legal.Languages {
+		if code != text.Source {
+			t, ok := translations[code]
+			if !ok {
+				t = store.LabelText{Language: code}
+			}
+			texts = append(texts, t)
+		}
+	}
 
 	return inertia.Render("Admin/Labels/Show", inertia.Props{
 		"label":        label,
+		"texts":        texts,
+		"translator":   services.From(r).Labels.Translator != nil,
 		"mergedIntoId": mergedIntoID,
 		"articles":     pagination.New(articles, total, page).WithQueryString(),
 		"now":          date.Now(r),
