@@ -12,6 +12,7 @@ NewsGeister installs as an app from the browser (Chrome, Edge and Android: the i
 | Service worker | `resources/serviceworker/sw.js`, served at `/sw.js` by `handlers/serviceworker` |
 | Offline page | `/offline`, `resources/js/pages/Offline.tsx` (`OfflineState`) |
 | "No connection" notice in every shell | `resources/js/components/ConnectionNotice.tsx` |
+| No landing page in the installed app (also right after installing from it) | `resources/js/lib/installedApp.ts` |
 | Registration | `startServiceWorker` in `resources/js/lib/connection.ts`, only in a build |
 
 ## Change the icons

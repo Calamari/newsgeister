@@ -4,6 +4,7 @@ import { createInertiaApp, router } from '@inertiajs/react';
 import { isConnectionError, startServiceWorker, tellServiceWorker } from './lib/connection';
 import { startErrorTracking } from './lib/errorTracking';
 import { pageLang } from './lib/i18n';
+import { skipLandingPage, watchInstall } from './lib/installedApp';
 import type { SharedProps } from './types/app';
 
 void createInertiaApp({
@@ -21,10 +22,12 @@ router.on('navigate', (event) => {
     if (event.detail.type === 'initial') {
         void startErrorTracking((page.props as SharedProps).errorTracking);
         startServiceWorker(page.props.locale === 'de' ? 'de' : 'en');
+        watchInstall();
     } else {
         tellServiceWorker(page.props.locale === 'de' ? 'de' : 'en');
     }
     document.documentElement.lang = pageLang(page.component, page.props.locale);
+    skipLandingPage(page.component);
 });
 
 // A visit that fails for lack of a connection shows a notice in the page
