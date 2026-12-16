@@ -11,6 +11,7 @@ A news and feed aggregator with a social layer, built as a full-stack Laravel fo
 - Every new component (design system or our own) must be added to the component library page `/dev/components` (`resources/js/pages/Dev/Components.tsx`, local only; `make components`). Import design system components from `@ds`; our own components keep their CSS in `resources/css/components.css` with tokens only.
 - The design system's README predates the privacy model: friends never influence ranking and reading is private (ADR 0006, `docs/planning/design-changes.md`). For visuals the design system wins; for behaviour and content the architecture and design-changes docs win.
 - Docs: write concise how-to and troubleshooting docs in `docs/` (`docs/how-to/`, `docs/troubleshooting.md`). Planning goes in `docs/planning/`, architecture decisions in `docs/adr/`.
+- Reviews: every code review also checks the change against `docs/policies.md` with the `check-policies` skill and reports failed policies as findings. New lessons from reviews become new questions there.
 - Git: Conventional Commits (`feat:`, `fix:`, `docs:`, `build:`, `ci:`, `chore:` …). A PR or merge description concisely describes only what that branch contains.
 
 ## Project Layout
@@ -60,4 +61,5 @@ Load the relevant skill under `.agents/skills/` when working on these areas (`.c
 - `queues-and-workflows` — Queued jobs, durable workflows, events, listeners, and scheduled tasks.
 - `testing-laravel-go-apps` — Writing feature tests, database/factory/seeder setup, faking subsystems, and testing jobs and scheduled code directly.
 - `inertia-frontend` — Building Inertia v3 + React + TypeScript pages, forms, shared props, and Vite Plus assets.
+- `check-policies` — Checking a change against `docs/policies.md`; part of every code review, or on its own when asked to "check policies".
 - `upgrading-laravel-go` — Upgrading `go.laravel.com` to the latest release and applying applicable changes from the bundled `docs/upgrade.md`.
