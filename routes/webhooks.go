@@ -9,11 +9,27 @@ import (
 	"app/handlers/images"
 	"app/handlers/mailwebhooks"
 	"app/handlers/readiness"
+	"app/handlers/serviceworker"
+	"app/handlers/webmanifest"
+	"app/legal"
 )
+
+// appFiles are the installed app's manifest and service worker
+// (docs/how-to/pwa.md). Browsers ask for them on their own, the manifest
+// without cookies: no session, so no session row per request and no
+// redirect (a service worker that redirects is refused). The manifest
+// follows the request's language.
+func appFiles(route *routing.Router) {
+	route.Get("/manifest.webmanifest", webmanifest.Show).Middleware(legal.Locale{}).Name("webmanifest")
+	route.Get("/sw.js", serviceworker.Show).Name("serviceworker")
+}
 
 // Webhooks are the bare routes that other services call: no session, no
 // CSRF token, no prefix. Each trusts nothing but what it can check itself.
+// The installed app's files are bare routes too (appFiles).
 func Webhooks(route *routing.Router, cfg *config.Config) {
+	appFiles(route)
+
 	// Mollie posts only an id, which the app looks up at Mollie (ADR 0008).
 	// Per IP, generous: Mollie calls in bursts, but not 10 a second from
 	// one address for a minute; a flood of made-up ids is cut off here.

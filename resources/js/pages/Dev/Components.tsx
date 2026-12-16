@@ -46,7 +46,8 @@ import { UpgradeChoice } from '../../components/Billing';
 import { PlanBox } from '../../components/PlanBox';
 import { ArticleText } from '../../components/ArticleText';
 import { EmptyState } from '../../components/EmptyState';
-import { ErrorState } from '../../components/ErrorState';
+import { ErrorState, OfflineState } from '../../components/ErrorState';
+import { ConnectionNotice } from '../../components/ConnectionNotice';
 import { FactList } from '../../components/FactList';
 import { Footer, LanguageSwitch } from '../../components/Footer';
 import { GuestShell } from '../../components/GuestShell';
@@ -640,6 +641,12 @@ function LegalSamples() {
                 {[403, 404, 419, 429, 500, 503, 418].map((status) => (
                     <ErrorState key={status} status={status} />
                 ))}
+            </Sample>
+            <Sample name="OfflineState (the Offline page the service worker shows)" column>
+                <OfflineState />
+            </Sample>
+            <Sample name="ConnectionNotice (every shell, while there is no connection)" column>
+                <ConnectionNotice connected={false} />
             </Sample>
         </>
     );

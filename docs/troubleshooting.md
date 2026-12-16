@@ -248,3 +248,7 @@ Look up what the app recorded: `select local_date, status, reason, due_at, attem
 - **Mollie refuses to make the subscription** ("The mandate is invalid", or no mandate on the first payment): the first payment's method can't be used for recurring payments on this profile. Turn on SEPA Direct Debit (and recurring cards) in the Mollie profile. The worker retries, and the hourly check tries again.
 - **`users:plan` says the account "has a Mollie subscription"**: the person pays already. Pass `--force` to set the plan by hand anyway (it wins until `users:plan <handle> free`), or cancel the subscription in Settings or the Mollie dashboard.
 - **A paid person's stream still shows Mosaic tiles**: the style is in Settings → Presentation. On Free the stream always shows Mosaic; the chosen style comes back with Paid.
+
+## The installed app shows old screens or the Offline page while online
+
+A new deploy installs a new service worker on the next visit, and the worker takes over at once. If a browser still shows old assets, DevTools → Application → Service workers → Unregister (or Storage → Clear site data) and reload. The Offline page shows only when a page couldn't be loaded at all: check that the site answers (`curl -I https://<domain>/`). Locally the worker is registered only by `npm run build`, not by `make dev`; after switching from a build to `make dev`, unregister it. See [docs/how-to/pwa.md](how-to/pwa.md).

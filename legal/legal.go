@@ -267,8 +267,8 @@ type RequireTerms struct {
 }
 
 // termsOpen are the paths a person who must accept new terms can still
-// reach.
-var termsOpen = []string{"/terms", "/privacy", "/impressum", "/contact", "/logout", "/locale", "/settings"}
+// reach, and the Offline page the service worker keeps.
+var termsOpen = []string{"/terms", "/privacy", "/impressum", "/contact", "/logout", "/locale", "/settings", "/offline"}
 
 func (m RequireTerms) Handle(r *web.Request, next web.Next) *web.Response {
 	if !legal.CurrentTerms.Blocking {

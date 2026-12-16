@@ -90,6 +90,80 @@ export function ErrorState({ status }: { status: number }) {
     );
 }
 
+const offlineTexts = {
+    en: {
+        title: 'You’re offline',
+        text: 'NewsGeister needs a connection to load this page. It loads by itself once you’re back online.',
+        retry: 'Try again',
+    },
+    de: {
+        title: 'Du bist offline',
+        text: 'NewsGeister braucht eine Verbindung, um diese Seite zu laden. Sie lädt von selbst, sobald du wieder online bist.',
+        retry: 'Noch einmal versuchen',
+    },
+};
+
+/** The Offline page's title, in the page's language. */
+export function useOfflineTitle(): string {
+    return useTexts(offlineTexts).title;
+}
+
+/**
+ * The Offline page, which the service worker shows when a page can't be
+ * loaded: the ghost holding a plug pulled from its socket, then the title, text and a
+ * button that tries again. The page also tries again by itself once the
+ * browser is back online.
+ */
+export function OfflineState() {
+    const t = useTexts(offlineTexts);
+
+    return (
+        <section className="app-emptystate">
+            <svg className="app-errorart" aria-hidden="true" width={360} height={204} viewBox="0 0 300 170">
+                <path className="app-emptystand__floor" d="M16 160h268" strokeWidth="3" strokeLinecap="round" />
+                <path
+                    className="app-errorart__frame"
+                    d="M16 158c24 0 30-26 42-26"
+                    strokeWidth="4"
+                    strokeLinecap="round"
+                />
+                <rect className="app-errorart__solid" x={58} y={120} width={28} height={24} />
+                <rect className="app-errorart__hole" x={80} y={125} width={6} height={4} />
+                <rect className="app-errorart__hole" x={80} y={135} width={6} height={4} />
+                <path
+                    className="app-errorart__speed"
+                    d="M93 114l3-8M93 150l3 8"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                />
+                <g className="app-emptystand__ghost">
+                    <path
+                        className="app-errorart__frame"
+                        d="M176 129c-12 18-30 20-46 4"
+                        strokeWidth="4"
+                        strokeLinecap="round"
+                    />
+                    <rect className="app-errorart__solid" x={112} y={122} width={20} height={20} />
+                    <path
+                        className="app-errorart__frame"
+                        d="M112 127h-10M112 137h-10"
+                        strokeWidth="4"
+                        strokeLinecap="round"
+                    />
+                    <Ghost x={210} y={BASELINE + 2} scale={0.85} eyes="aside" />
+                </g>
+            </svg>
+            <h1 className="title-page app-emptystate__title">{t.title}</h1>
+            <p className="body ng-soft app-emptystate__text">{t.text}</p>
+            <div className="app-buttons app-emptystate__actions">
+                <Button variant="primary" onClick={() => window.location.reload()}>
+                    {t.retry}
+                </Button>
+            </div>
+        </section>
+    );
+}
+
 /* The scene is 300 × 170 units: three glyph slots centred at x 70, 150 and
    230 on a baseline at y 150, above a floor line. */
 const SLOTS = [70, 150, 230];

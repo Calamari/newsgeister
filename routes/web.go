@@ -68,6 +68,7 @@ import (
 	"app/handlers/locales"
 	"app/handlers/notices"
 	"app/handlers/objections"
+	"app/handlers/offline"
 	"app/handlers/optouts"
 	"app/handlers/passwordlinks"
 	"app/handlers/passwordresets"
@@ -101,6 +102,9 @@ import (
 
 func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/", welcome.Show).Name("welcome")
+	// The Offline page the service worker keeps (docs/how-to/pwa.md); the
+	// worker and the manifest are bare routes (webhooks.go).
+	route.Get("/offline", offline.Show).Name("offline")
 	// The legal pages and the language switch, signed in or out.
 	for _, page := range legal.Pages {
 		route.Get("/"+page, legalpages.Show).Name("legal." + page)
