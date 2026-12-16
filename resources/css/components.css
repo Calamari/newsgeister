@@ -801,6 +801,10 @@
     margin: 0;
     color: var(--danger);
 }
+/* A field the server (or the live handle check) rejected: its border matches the error under it. */
+.ng-input[aria-invalid='true'] {
+    border-color: var(--danger);
+}
 .app-textbutton {
     padding: 0;
     border: 0;

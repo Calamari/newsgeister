@@ -28,7 +28,11 @@ export function TextArea({ label, hideLabel, hint, error, id, ...rest }: Props) 
                 {...rest}
             />
             {note && (
-                <div id={`${fid}-note`} className="ng-field__hint meta" role={error ? 'alert' : undefined}>
+                <div
+                    id={`${fid}-note`}
+                    className={error ? 'ng-field__hint meta app-error' : 'ng-field__hint meta'}
+                    role={error ? 'alert' : undefined}
+                >
                     {note}
                 </div>
             )}

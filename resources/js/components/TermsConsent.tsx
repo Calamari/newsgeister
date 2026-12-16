@@ -52,7 +52,7 @@ export function TermsConsent({ error }: { error?: string }) {
                 .
             </p>
             {error && (
-                <p className="meta ng-soft" role="alert">
+                <p className="meta app-error" role="alert">
                     {error}
                 </p>
             )}
