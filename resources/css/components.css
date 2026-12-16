@@ -1190,9 +1190,12 @@
     gap: var(--space-12);
 }
 .app-stack__loading {
-    margin: 0;
+    display: flex;
+    justify-content: center;
     padding: var(--space-40) 0;
-    text-align: center;
+}
+.app-stack__loading p {
+    margin: 0;
 }
 @media (prefers-reduced-motion: reduce) {
     .app-stack__card {

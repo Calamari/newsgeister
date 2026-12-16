@@ -15,6 +15,7 @@ const texts = {
         next: 'Next',
         position: (at: number, of: number, more: boolean) => `${at} of ${of}${more ? '+' : ''}`,
         loading: 'Loading…',
+        more: 'Load more stories',
         doneTitle: 'You are through',
         doneText: 'That was every story in your stream for now.',
         again: 'Start over',
@@ -26,6 +27,7 @@ const texts = {
         next: 'Weiter',
         position: (at: number, of: number, more: boolean) => `${at} von ${of}${more ? '+' : ''}`,
         loading: 'Wird geladen…',
+        more: 'Weitere Artikel laden',
         doneTitle: 'Du bist durch',
         doneText: 'Das waren alle Artikel in deinem Stream für den Moment.',
         again: 'Von vorn',
@@ -109,15 +111,25 @@ export function StreamStack({ stories, hasMore, loading, onMore, showWhyEverywhe
     }, [thrown]);
 
     const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // Keep focus in the stack when it is on the card that leaves or on a
+    // button that is about to be disabled, so the arrow keys go on working.
+    const keepFocus = (next: number) => {
+        const active = document.activeElement;
+        if (!active || !section.current?.contains(active) || active === section.current) {
+            return;
+        }
+        const disables =
+            (active.matches('[data-stack="previous"]') && next <= 0) ||
+            (active.matches('[data-stack="next"]') && next >= stories.length);
+        if (top.current?.contains(active) || disables) {
+            section.current.focus();
+        }
+    };
     const throwCard = (direction: -1 | 1) => {
         if (thrown !== 0 || index >= stories.length) {
             return;
         }
-        // Keep focus in the stack when it was on the card that leaves, so
-        // the arrow keys go on working.
-        if (top.current?.contains(document.activeElement)) {
-            section.current?.focus();
-        }
+        keepFocus(index + 1);
         if (reducedMotion()) {
             setIndex(index + 1);
             setDx(0);
@@ -127,6 +139,7 @@ export function StreamStack({ stories, hasMore, loading, onMore, showWhyEverywhe
     };
     const back = () => {
         if (thrown === 0 && index > 0) {
+            keepFocus(index - 1);
             setIndex(index - 1);
             setDx(0);
         }
@@ -174,6 +187,11 @@ export function StreamStack({ stories, hasMore, loading, onMore, showWhyEverywhe
             return;
         }
         setDragging(false);
+        // A touch drag usually ends without a click: don't let the flag
+        // swallow a later one.
+        window.setTimeout(() => {
+            moved.current = false;
+        });
         const x = event.clientX - d.x;
         const width = top.current?.offsetWidth || 1;
         const speed = Math.abs(x) / Math.max(event.timeStamp - d.at, 1);
@@ -190,13 +208,16 @@ export function StreamStack({ stories, hasMore, loading, onMore, showWhyEverywhe
     };
     // A drag that started on the title or a button isn't a tap on it.
     const onClickCapture = (event: MouseEvent) => {
-        if (moved.current) {
+        if (moved.current && event.detail !== 0) {
             event.preventDefault();
             event.stopPropagation();
             moved.current = false;
         }
     };
     const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+            return;
+        }
         if (event.key === 'ArrowRight') {
             event.preventDefault();
             throwCard(1);
@@ -228,7 +249,15 @@ export function StreamStack({ stories, hasMore, loading, onMore, showWhyEverywhe
         <section ref={section} tabIndex={-1} className="app-stack" aria-label={t.label} onKeyDown={onKeyDown}>
             <p className="meta ng-muted app-stack__hint">{t.hint}</p>
             <div className="app-stack__cards">
-                {shown.length === 0 && <p className="body ng-soft app-stack__loading">{t.loading}</p>}
+                {shown.length === 0 && (
+                    <div className="app-stack__loading">
+                        {loading ? (
+                            <p className="body ng-soft">{t.loading}</p>
+                        ) : (
+                            <Button onClick={onMore}>{t.more}</Button>
+                        )}
+                    </div>
+                )}
                 {shown.map((story, depth) => {
                     const isTop = depth === 0;
                     const style = {
@@ -265,13 +294,13 @@ export function StreamStack({ stories, hasMore, loading, onMore, showWhyEverywhe
                 })}
             </div>
             <div className="app-stack__nav">
-                <Button icon="back" onClick={back} disabled={index === 0}>
+                <Button icon="back" data-stack="previous" onClick={back} disabled={index === 0}>
                     {t.previous}
                 </Button>
                 <span className="meta ng-muted" aria-live="polite">
                     {t.position(Math.min(index + 1, stories.length), stories.length, !!hasMore)}
                 </span>
-                <Button onClick={() => throwCard(1)} disabled={index >= stories.length}>
+                <Button data-stack="next" onClick={() => throwCard(1)} disabled={index >= stories.length}>
                     {t.next}
                 </Button>
             </div>
