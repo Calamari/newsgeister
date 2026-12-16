@@ -15,6 +15,12 @@ interface Props {
     wide?: boolean;
     /** The Offline page: only the logo, without links that need the server. */
     offline?: boolean;
+    /**
+     * The sign-in and sign-up screens: on small screens the logo sits centred
+     * without the links or the rule, the heading is centred and the form
+     * loses its card.
+     */
+    auth?: boolean;
     children?: ReactNode;
 }
 
@@ -30,7 +36,7 @@ const texts = {
  * switch. It reuses the AppShell classes without the SideNav and handle,
  * which a guest doesn't have.
  */
-export function GuestShell({ title, wide, offline, children }: Props) {
+export function GuestShell({ title, wide, offline, auth, children }: Props) {
     const { url, flash, props } = usePage();
     const path = url.split('?')[0];
     const t = useTexts(texts);
@@ -42,7 +48,7 @@ export function GuestShell({ title, wide, offline, children }: Props) {
         <div className="ng-shell">
             <Head title={title} />
             <div className="ng-shell__inner">
-                <header className="ng-shell__header">
+                <header className={auth ? 'ng-shell__header app-authhead' : 'ng-shell__header'}>
                     {offline ? (
                         <span className="ng-shell__home">
                             <Logo />
@@ -72,7 +78,9 @@ export function GuestShell({ title, wide, offline, children }: Props) {
                         </nav>
                     )}
                 </header>
-                <main className={wide ? 'app-guest app-guest--wide' : 'app-guest'}>
+                <main
+                    className={['app-guest', wide && 'app-guest--wide', auth && 'app-auth'].filter(Boolean).join(' ')}
+                >
                     {!offline && <ConnectionNotice />}
                     {typeof flash.toast === 'string' && <Notice>{flash.toast}</Notice>}
                     {children}

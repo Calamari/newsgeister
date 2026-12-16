@@ -17,9 +17,9 @@
     flex: 1 1 320px;
 }
 
-/* A page whose header action saves the form below it: the button sits at the
-   headline's top, not at the subtitle's baseline. */
-.app-pagehead-top > .ng-pagehead {
+/* Header actions sit at the headline's top, not at the subtitle's baseline
+   (the design system's PageHead aligns them to the bottom). */
+.ng-pagehead {
     align-items: flex-start;
 }
 
@@ -452,6 +452,45 @@
     max-width: calc(var(--sidebar) * 3);
     margin: 0 auto;
     padding-top: var(--space-40);
+}
+.app-fieldlabel {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-4) var(--space-12);
+}
+@media (max-width: 40em) {
+    .app-authhead {
+        justify-content: center;
+        border-bottom: none;
+    }
+    .app-authhead .app-guestnav {
+        display: none;
+    }
+    .app-auth {
+        padding-top: var(--space-8);
+        padding-bottom: var(--space-40);
+    }
+    .app-auth .ng-pagehead {
+        justify-content: center;
+        text-align: center;
+    }
+    .app-auth .app-authform {
+        padding: 0;
+        border: none;
+        background: none;
+    }
+    .app-auth .ng-field {
+        gap: var(--space-8);
+    }
+    .app-auth .app-authform .app-stack {
+        gap: var(--space-24);
+    }
+    .app-auth .ng-check {
+        align-items: center;
+        padding: 0;
+    }
 }
 .app-guest--wide {
     max-width: var(--shell-max);
@@ -1125,4 +1164,92 @@
     border-color: var(--line);
     background: var(--surface-sunken);
     color: var(--ink-muted);
+}
+
+/*
+ * StreamStack: the stream as a stack of cards on phones. Every card sits in
+ * the same grid cell; the ones below the top are pushed down and narrowed
+ * by their depth (--stack-depth, set from the drag), so their lower edges
+ * peek out below it. The top card follows the finger (--stack-x,
+ * --stack-turn) and is thrown off the side.
+ */
+.app-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-12);
+}
+.app-stack__hint {
+    margin: 0;
+}
+.app-stack__cards {
+    display: grid;
+    padding: 0 var(--space-32) calc(var(--space-12) * 2);
+    /*
+     * Out to the screen's edges (the shell's side padding), where a thrown
+     * card leaves without making the page scroll sideways.
+     */
+    margin: 0 calc(-1 * var(--space-32));
+    overflow-x: clip;
+}
+.app-stack__card {
+    --stack-depth: 0;
+    --stack-x: 0px;
+    --stack-turn: 0deg;
+    grid-area: 1 / 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 60vh;
+    transform-origin: 50% 100%;
+    transform: translateX(var(--stack-x)) translateY(calc(var(--stack-depth) * var(--space-12)))
+        scale(calc(1 - var(--stack-depth) * 0.06)) rotate(var(--stack-turn));
+    transition: transform 220ms ease-out;
+}
+.app-stack__card--top {
+    touch-action: pan-y;
+    user-select: none;
+}
+.app-stack__card--dragging {
+    transition: none;
+    cursor: grabbing;
+}
+.app-stack__card > .ng-tile {
+    flex: 1 0 auto;
+}
+.app-stack__card .ng-cover {
+    flex: 1 0 auto;
+}
+.app-stack__card .ng-cover + .ng-tile__main {
+    flex: none;
+}
+.app-stack__nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-12);
+}
+.app-stack__loading {
+    display: flex;
+    justify-content: center;
+    padding: var(--space-40) 0;
+}
+.app-stack__loading p {
+    margin: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+    .app-stack__card {
+        transition: none;
+    }
+}
+.app-stack-switch {
+    display: flex;
+    margin-bottom: var(--space-16);
+}
+/* The component library shows the stack at a phone's width. */
+.app-stack-sample {
+    max-width: 24rem;
+}
+/* The stack takes focus only to keep the arrow keys working; no ring for that. */
+.app-stack:focus {
+    outline: none;
 }

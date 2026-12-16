@@ -1,6 +1,9 @@
 tmp_dir = "storage/framework/air"
 
 [build]
+# One build at a time with the queue watcher (scripts/dev-build.sh).
+cmd = "scripts/dev-build.sh storage/framework/air/main ."
+entrypoint = ["storage/framework/air/main"]
 include_ext = ["go"]
 include_file = ["go.mod", "go.sum", ".env"]
 exclude_dir = ["bootstrap/ssr", "node_modules", "public", "resources", "storage"]

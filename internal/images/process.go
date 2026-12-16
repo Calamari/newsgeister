@@ -22,7 +22,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/gen2brain/webp"
+	"github.com/gen2brain/vpx/webp"
 	xdraw "golang.org/x/image/draw"
 	xwebp "golang.org/x/image/webp"
 )
@@ -305,7 +305,9 @@ func encode(ctx context.Context, f format, data []byte, orientation int, limits 
 		dst := image.NewRGBA(image.Rect(0, 0, v.Width, height))
 		scale(dst, img)
 		var buf bytes.Buffer
-		if err := webp.Encode(&buf, dst, webp.Options{Quality: limits.Quality}); err != nil {
+		// Method 0 is the fastest; one thread, as each decode slot is meant to
+		// hold one core.
+		if err := webp.Encode(&buf, dst, webp.EncodeOptions{Quality: limits.Quality, Method: 0, Threads: 1}); err != nil {
 			return Picture{}, fmt.Errorf("encode: %w", err)
 		}
 		v.Height, v.Data = height, buf.Bytes()
