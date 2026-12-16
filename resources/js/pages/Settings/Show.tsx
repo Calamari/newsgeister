@@ -274,7 +274,7 @@ export default function Show({
 
     return (
         <UserShell title={t.title} area="settings">
-            <form onSubmit={submit} className="app-stack app-pagehead-top">
+            <form onSubmit={submit} className="app-stack">
                 <PageHeader
                     title={t.title}
                     subtitle={t.subtitle}
