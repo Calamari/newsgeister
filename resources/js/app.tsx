@@ -14,12 +14,16 @@ void createInertiaApp({
     },
 });
 
+let started = false;
+
 // The server sets <html lang> on a full page load; a visit keeps it right.
 router.on('navigate', (event) => {
     const { page } = event.detail;
     // Browser errors go to a Sentry-compatible service only when the
-    // server sets SENTRY_BROWSER_DSN (docs/how-to/monitoring.md).
-    if (event.detail.type === 'initial') {
+    // server sets SENTRY_BROWSER_DSN (docs/how-to/monitoring.md). The first
+    // page is 'initial', or 'history' when back/forward loads it afresh.
+    if (!started) {
+        started = true;
         void startErrorTracking((page.props as SharedProps).errorTracking);
         startServiceWorker(page.props.locale === 'de' ? 'de' : 'en');
         watchInstall();
@@ -27,7 +31,7 @@ router.on('navigate', (event) => {
         tellServiceWorker(page.props.locale === 'de' ? 'de' : 'en');
     }
     document.documentElement.lang = pageLang(page.component, page.props.locale);
-    skipLandingPage(page.component);
+    skipLandingPage(page.component, page.flash);
 });
 
 // A visit that fails for lack of a connection shows a notice in the page

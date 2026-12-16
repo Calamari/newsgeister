@@ -21,6 +21,8 @@ Change the mark in the design system, then run `node scripts/make-app-icons.mjs`
 
 ## Try it locally
 
+`make pwa-check` runs the checks below in headless Chromium (with a running app on a build).
+
 The worker is registered only by a build, so `make dev` doesn't use it.
 
 1. `npm run build` and `make web`, then open http://localhost:8000 in Chrome (localhost counts as secure).
