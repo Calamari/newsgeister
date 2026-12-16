@@ -1050,6 +1050,10 @@
 .app-phonenav--row {
     flex: 0 1 auto;
 }
+/* The shell's side padding; phones narrow it, and StreamStack reaches out by it. */
+.ng-shell {
+    --app-gutter: var(--space-32);
+}
 /* The header's left end: the burger (phones only) and the logo. */
 .app-shellstart {
     display: flex;
@@ -1173,10 +1177,46 @@
     .app-phonenav {
         display: none;
     }
+    /* Phones: a narrower page margin, and a one-row header whose burger
+       glyph and avatar line up with the page's edges. The burger keeps its
+       44px touch target and moves out by the space around its glyph. */
+    .ng-shell {
+        --app-gutter: var(--space-16);
+        padding-right: var(--app-gutter);
+        padding-left: var(--app-gutter);
+    }
+    .ng-shell__header {
+        padding-top: 0;
+        padding-bottom: var(--space-12);
+    }
+    .ng-shell__header:has(.app-shellstart) {
+        flex-wrap: nowrap;
+    }
+    .ng-shell__body {
+        padding-top: var(--space-20);
+    }
     .app-burger {
         display: inline-flex;
+        margin-left: calc((var(--icon) - var(--control-md)) / 2);
     }
-    .app-usermenu__handle {
+    .app-shellstart {
+        gap: var(--space-4);
+        min-width: 0;
+    }
+    .app-usermenu__button {
+        min-width: var(--control-md);
+        min-height: var(--control-md);
+        justify-content: flex-end;
+        padding: 0;
+    }
+    .app-usermenu__button:focus-visible {
+        box-shadow: none;
+    }
+    .app-usermenu__button:focus-visible .ng-avatar {
+        box-shadow: var(--focus-ring);
+    }
+    .app-usermenu__handle,
+    .app-usermenu__button > .ng-icon {
         display: none;
     }
     .app-legal table,
@@ -1273,12 +1313,12 @@
 }
 .app-stack__cards {
     display: grid;
-    padding: 0 var(--space-32) calc(var(--space-12) * 2);
+    padding: 0 var(--app-gutter) calc(var(--space-12) * 2);
     /*
      * Out to the screen's edges (the shell's side padding), where a thrown
      * card leaves without making the page scroll sideways.
      */
-    margin: 0 calc(-1 * var(--space-32));
+    margin: 0 calc(-1 * var(--app-gutter));
     overflow-x: clip;
 }
 .app-stack__card {
