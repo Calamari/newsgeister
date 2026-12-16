@@ -453,6 +453,40 @@
     margin: 0 auto;
     padding-top: var(--space-40);
 }
+.app-fieldlabel {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-4) var(--space-12);
+}
+@media (max-width: 40em) {
+    .app-authhead {
+        justify-content: center;
+        border-bottom: none;
+    }
+    .app-authhead .app-guestnav {
+        display: none;
+    }
+    .app-auth {
+        padding-top: var(--space-8);
+    }
+    .app-auth .ng-pagehead {
+        justify-content: center;
+        text-align: center;
+    }
+    .app-auth .ng-card {
+        padding: 0;
+        border: none;
+        background: none;
+    }
+    .app-auth .ng-field {
+        gap: var(--space-8);
+    }
+    .app-auth > .ng-card .app-stack {
+        gap: var(--space-24);
+    }
+}
 .app-guest--wide {
     max-width: var(--shell-max);
 }

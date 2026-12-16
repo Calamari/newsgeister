@@ -31,7 +31,7 @@ export default function ResetPassword({ token, email }: Props) {
     const t = useTexts(texts);
 
     return (
-        <GuestShell title={t.title}>
+        <GuestShell title={t.title} auth>
             <PageHeader title={t.title} />
             <Card>
                 <Form action="/reset-password" method="post" resetOnError={['password']}>

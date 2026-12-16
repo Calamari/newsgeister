@@ -29,7 +29,7 @@ export default function ForgotPassword() {
     const t = useTexts(texts);
 
     return (
-        <GuestShell title={t.title}>
+        <GuestShell title={t.title} auth>
             <PageHeader title={t.title} />
             <Card>
                 <Form action="/forgot-password" method="post">

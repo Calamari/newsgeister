@@ -15,6 +15,7 @@ interface Props {
 const texts = {
     en: {
         title: 'Sign in',
+        heading: 'Sign in to NewsGeister',
         email: 'Email',
         password: 'Password',
         remember: 'Keep me signed in',
@@ -24,6 +25,7 @@ const texts = {
     },
     de: {
         title: 'Anmelden',
+        heading: 'Bei NewsGeister anmelden',
         email: 'E-Mail',
         password: 'Passwort',
         remember: 'Angemeldet bleiben',
@@ -37,8 +39,8 @@ export default function Login({ socialProviders }: Props) {
     const t = useTexts(texts);
 
     return (
-        <GuestShell title={t.title}>
-            <PageHeader title={t.title} />
+        <GuestShell title={t.title} auth>
+            <PageHeader title={t.heading} />
             <Card>
                 <Form action="/login" method="post" resetOnError={['password']}>
                     {({ errors, processing }) => (
@@ -57,14 +59,18 @@ export default function Login({ socialProviders }: Props) {
                                 type="password"
                                 autoComplete="current-password"
                                 required
+                                aside={
+                                    <span className="meta">
+                                        <TextLink href="/forgot-password">{t.forgot}</TextLink>
+                                    </span>
+                                }
                                 error={errors.password}
                             />
                             <Checkbox label={t.remember} name="remember" value="1" />
-                            <div className="app-buttons">
+                            <div>
                                 <Button type="submit" variant="primary" disabled={processing}>
                                     {t.title}
                                 </Button>
-                                <TextLink href="/forgot-password">{t.forgot}</TextLink>
                             </div>
                         </div>
                     )}

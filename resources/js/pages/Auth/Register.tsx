@@ -19,7 +19,7 @@ interface Props {
 const texts = {
     en: {
         title: 'Sign up',
-        heading: 'Create your account',
+        heading: 'Create your NewsGeister account',
         closed: 'Sign-ups are closed right now. Please come back later.',
         have: 'Already have an account?',
         signIn: 'Sign in',
@@ -33,7 +33,7 @@ const texts = {
     },
     de: {
         title: 'Registrieren',
-        heading: 'Konto anlegen',
+        heading: 'Dein NewsGeister-Konto anlegen',
         closed: 'Neue Anmeldungen sind gerade geschlossen. Bitte schau später wieder vorbei.',
         have: 'Schon ein Konto?',
         signIn: 'Anmelden',
@@ -62,7 +62,7 @@ export default function Register({ open, socialProviders }: Props) {
     }
 
     return (
-        <GuestShell title={t.title}>
+        <GuestShell title={t.title} auth>
             <PageHeader title={t.heading} />
             <Card>
                 <Form action="/register" method="post" resetOnError={['password']}>
