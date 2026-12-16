@@ -41,7 +41,7 @@ export default function Login({ socialProviders }: Props) {
     return (
         <GuestShell title={t.title} auth>
             <PageHeader title={t.heading} />
-            <Card>
+            <Card className="app-authform">
                 <Form action="/login" method="post" resetOnError={['password']}>
                     {({ errors, processing }) => (
                         <div className="app-stack">

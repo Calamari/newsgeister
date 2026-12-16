@@ -64,7 +64,7 @@ export default function Register({ open, socialProviders }: Props) {
     return (
         <GuestShell title={t.title} auth>
             <PageHeader title={t.heading} />
-            <Card>
+            <Card className="app-authform">
                 <Form action="/register" method="post" resetOnError={['password']}>
                     {({ errors, processing }) => (
                         <div className="app-stack">

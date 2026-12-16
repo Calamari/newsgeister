@@ -31,7 +31,7 @@ export default function ForgotPassword() {
     return (
         <GuestShell title={t.title} auth>
             <PageHeader title={t.title} />
-            <Card>
+            <Card className="app-authform">
                 <Form action="/forgot-password" method="post">
                     {({ errors, processing }) => (
                         <div className="app-stack">
