@@ -7,6 +7,7 @@ import (
 	"go.laravel.com/web"
 
 	applegal "app/legal"
+	"app/opengraph"
 	"app/resources"
 )
 
@@ -43,14 +44,12 @@ func Show(r *web.Request) *web.Response {
 	name := config.From(r).App.Name
 
 	return web.JSON(Manifest{
-		ID:        "/",
-		Name:      name,
-		ShortName: name,
-		Description: applegal.Pick(r,
-			"The news you follow, without the noise: your own sources in one calm stream.",
-			"Die Nachrichten, denen du folgst, ohne das Rauschen: deine eigenen Quellen in einem ruhigen Stream."),
-		Lang: applegal.Lang(r),
-		Dir:  "ltr",
+		ID:          "/",
+		Name:        name,
+		ShortName:   name,
+		Description: opengraph.Description(r),
+		Lang:        applegal.Lang(r),
+		Dir:         "ltr",
 		// The installed app opens on the stream; signed out, that sends
 		// people to sign in, and back to the stream after. The id stays
 		// "/", so installs from before keep being the same app.

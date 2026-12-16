@@ -7,6 +7,7 @@ import (
 
 	"app/handlers/billingwebhooks"
 	"app/handlers/images"
+	"app/handlers/llmstxt"
 	"app/handlers/mailwebhooks"
 	"app/handlers/readiness"
 	"app/handlers/serviceworker"
@@ -29,6 +30,8 @@ func appFiles(route *routing.Router) {
 // The installed app's files are bare routes too (appFiles).
 func Webhooks(route *routing.Router, cfg *config.Config) {
 	appFiles(route)
+	// What NewsGeister is, for language models (https://llmstxt.org).
+	route.Get("/llms.txt", llmstxt.Show).Name("llms-txt")
 
 	// Mollie posts only an id, which the app looks up at Mollie (ADR 0008).
 	// Per IP, generous: Mollie calls in bursts, but not 10 a second from

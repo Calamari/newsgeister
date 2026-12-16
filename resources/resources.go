@@ -28,3 +28,9 @@ var ServiceWorker []byte
 // theme colour and the installed app's title bar and splash screen (they
 // show the page background). A test keeps it equal to tokens.json.
 const ThemeColor = "#F3F5FA"
+
+// LLMs is the llms.txt template, which tells language models what
+// NewsGeister is (handlers/llmstxt serves it at /llms.txt).
+//
+//go:embed llms/llms.txt
+var LLMs string

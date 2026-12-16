@@ -29,6 +29,7 @@ import (
 	"app/mailers"
 	"app/models"
 	"app/monitoring"
+	"app/opengraph"
 	"app/privacy"
 	"app/queues"
 	"app/resources"
@@ -55,6 +56,8 @@ func Options() laravel.Options {
 			m.Web.Append(auth.Session[models.User]{})
 			m.Web.Append(privacy.Deleting{})
 			m.Web.Append(legal.Locale{})
+			// Link previews of the signed-out pages (docs/how-to/link-previews.md).
+			m.Web.Append(opengraph.Guests{})
 			m.Web.Append(legal.RequireTerms{Accepted: func(r *web.Request) (*string, bool) {
 				if u := models.CurrentUser(r); u != nil {
 					return u.TermsVersion, true

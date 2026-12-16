@@ -1,0 +1,29 @@
+# {{.Name}}
+
+> {{.Name}} is a news reader for the web: you add the news sites and feeds you trust, and it gathers their stories into one calm, personal stream, ranked by what you like, with signals for how factual each story reads, how much it hypes and whether AI wrote it. It is available in English and German.
+
+What it does:
+
+- **Your sources, one stream.** People follow news sites, blogs and feeds (RSS and Atom), added by address or picked from a catalogue. {{.Name}} fetches their stories and puts the best matches first; one story covered by several sources shows once.
+- **Short summaries.** Each story gets a short summary in the article's own language, with a link to the original article.
+- **Facts, hype and AI at a glance.** Every story shows three signals: how factual it reads, how much it hypes, and how likely it was written by AI. Facts is a reading of the text, not a truth check. Readers set their own limits.
+- **Learns from what you like.** Liking or disliking a story shapes the ranking. An assistant turns plain complaints ("less celebrity news") into rules the reader can see and change.
+- **The Digest.** An optional email with the best stories, at a time the reader picks.
+- **Friends and recommendations.** Readers can recommend stories to friends or by email; friends comment on them. Recommendations are public on the reader's page (`/@handle/recommends`); on a paid plan a recommendation can go to its recipients only. Friends never influence anyone's ranking.
+- **Reading stays private.** Only recommendations are public. What someone opens, likes or saves shapes only their own stream. Other people see a handle, never an email address.
+- **Installable.** It runs in any browser and installs as an app on phones and computers.
+
+Using it needs an account with a verified email address.
+
+## Pages
+
+- [Home]({{.URL}}/): what {{.Name}} is, in short
+- [Sign up]({{.URL}}/register): create an account
+- [Sign in]({{.URL}}/login)
+- [Contact]({{.URL}}/contact): write to the people who run {{.Name}}
+
+## Legal
+
+- [Legal notice (Impressum)]({{.URL}}/impressum)
+- [Privacy policy]({{.URL}}/privacy)
+- [Terms of service]({{.URL}}/terms)
