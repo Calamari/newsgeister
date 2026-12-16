@@ -51,9 +51,10 @@ func Show(r *web.Request) *web.Response {
 			"Die Nachrichten, denen du folgst, ohne das Rauschen: deine eigenen Quellen in einem ruhigen Stream."),
 		Lang: applegal.Lang(r),
 		Dir:  "ltr",
-		// Signed in, "/" goes on to the stream; signed out, it is the
-		// landing page with the way to sign in.
-		StartURL:        "/",
+		// The installed app opens on the stream; signed out, that sends
+		// people to sign in, and back to the stream after. The id stays
+		// "/", so installs from before keep being the same app.
+		StartURL:        "/stream",
 		Scope:           "/",
 		Display:         "standalone",
 		BackgroundColor: resources.ThemeColor,

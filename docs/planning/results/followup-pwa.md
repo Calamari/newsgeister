@@ -4,7 +4,7 @@ Design: ADR 0014. How-to: `docs/how-to/pwa.md`. Updated: `troubleshooting.md`.
 
 ## What was built
 
-- **Manifest** at `/manifest.webmanifest`, in the request's language: name, description, `start_url` `/`, standalone display, the `ground` theme colour, shortcuts to Stream and Saved.
+- **Manifest** at `/manifest.webmanifest`, in the request's language: name, description, `start_url` `/stream` (signed out: the login page, then back to the stream), standalone display, the `ground` theme colour, shortcuts to Stream and Saved.
 - **Icons** in `public/icons/` (192, 512, maskable 512, Apple touch 180, SVG), drawn from the design system's mark on `ground` by `scripts/make-app-icons.mjs`.
 - **Page head**: manifest link, theme colour, touch icon, SVG icon, app title.
 - **Service worker** at `/sw.js` (`resources/serviceworker/sw.js`): pages from the network, the Offline page when that fails, fingerprinted assets from the cache. Versioned by the build; a new deploy drops the old caches. CSP gains `worker-src 'self'`.

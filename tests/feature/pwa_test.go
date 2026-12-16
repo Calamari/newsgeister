@@ -18,7 +18,8 @@ func TestTheManifestMakesTheAppInstallable(t *testing.T) {
 	res := client.Get("/manifest.webmanifest").AssertOK().
 		AssertHeader("Content-Type", "application/manifest+json").
 		AssertJSONPath("name", "NewsGeister").
-		AssertJSONPath("start_url", "/").
+		AssertJSONPath("id", "/").
+		AssertJSONPath("start_url", "/stream").
 		AssertJSONPath("scope", "/").
 		AssertJSONPath("display", "standalone").
 		AssertJSONPath("lang", "en")
@@ -41,6 +42,10 @@ func TestTheManifestMakesTheAppInstallable(t *testing.T) {
 	if !sizes["192x192"] || !sizes["512x512"] || !maskable {
 		t.Errorf("icons lack 192, 512 or a maskable one: %+v", manifest.Icons)
 	}
+
+	// The app opens on the stream, or on the login page for someone signed
+	// out, who then comes back to the stream.
+	client.WithoutRedirects().Get("/stream").AssertRedirect("/login")
 
 	client.WithHeader("Accept-Language", "de-DE,de;q=0.9").Get("/manifest.webmanifest").
 		AssertJSONPath("lang", "de").AssertJSONPath("shortcuts.1.name", "Gemerkt")
