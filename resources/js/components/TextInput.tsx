@@ -1,4 +1,5 @@
-import { useId, useState } from 'react';
+import { router } from '@inertiajs/react';
+import { useEffect, useId, useState } from 'react';
 import type { InputHTMLAttributes, ReactNode } from 'react';
 
 interface Props extends InputHTMLAttributes<HTMLInputElement> {
@@ -39,9 +40,19 @@ export function TextInput({
     const fid = id ?? generated;
     const [typed, setTyped] = useState<string | null>(null);
     const [left, setLeft] = useState(false);
-    const [editedSince, setEditedSince] = useState<string | undefined>(undefined);
+    const [edited, setEdited] = useState(false);
+    // A finished request brings the server's verdict (and may have emptied the
+    // field), so what was typed before it no longer counts.
+    useEffect(
+        () =>
+            router.on('finish', () => {
+                setEdited(false);
+                setTyped(null);
+            }),
+        [],
+    );
     const found = check && left && typed ? check(typed) : undefined;
-    const error = serverError && editedSince !== serverError ? serverError : found;
+    const error = serverError && !edited ? serverError : found;
     const note = error ?? hint;
     const labelEl = (
         <label htmlFor={fid} className={hideLabel ? 'ng-field__label label ng-sr' : 'ng-field__label label'}>
@@ -68,7 +79,7 @@ export function TextInput({
                 onChange={(event) => {
                     if (check) {
                         setTyped(event.target.value);
-                        setEditedSince(serverError);
+                        setEdited(true);
                     }
                     onChange?.(event);
                 }}

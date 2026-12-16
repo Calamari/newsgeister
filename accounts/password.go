@@ -4,6 +4,7 @@ import (
 	"context"
 
 	zxcvbn "github.com/nbutton23/zxcvbn-go"
+	"go.laravel.com/hash"
 	"go.laravel.com/validation"
 )
 
@@ -21,7 +22,9 @@ type passwordRule struct{}
 func (passwordRule) Validate(_ context.Context, field validation.Field) error {
 	password := field.String()
 	// Shorter ones already fail the length rule; one message is enough.
-	if len([]rune(password)) < 8 {
+	// Longer ones fail hash.Password, and zxcvbn's time grows faster than
+	// the input, so it must never see more than a password's length.
+	if len([]rune(password)) < 8 || len(password) > hash.MaxBytes {
 		return nil
 	}
 	if zxcvbn.PasswordStrength(password, nil).Score < 2 {
