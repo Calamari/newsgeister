@@ -16,6 +16,10 @@ const phone = '(max-width: 720px)';
 
 /** Plain left clicks on same-origin links become Inertia visits, so the page doesn't reload. */
 function visitInApp(event: MouseEvent<HTMLElement>) {
+    if (event.defaultPrevented) {
+        // An Inertia Link has already started its own visit.
+        return;
+    }
     const link = (event.target as HTMLElement).closest('a');
     if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
         return;
@@ -41,6 +45,7 @@ function visitInApp(event: MouseEvent<HTMLElement>) {
 export function usePhoneNav(label = 'Menu') {
     const [open, setOpen] = useState(false);
     const drawerRef = useRef<HTMLDialogElement>(null);
+    const inlineRef = useRef<HTMLDivElement>(null);
     const drawerId = useId();
 
     useEffect(() => {
@@ -50,7 +55,7 @@ export function usePhoneNav(label = 'Menu') {
         }
         if (open && !drawer.open) {
             drawer.showModal();
-            drawer.querySelector<HTMLElement>('nav a, nav button, a')?.focus();
+            drawer.querySelector<HTMLElement>('.app-drawer__nav a, .app-drawer__nav button')?.focus();
         } else if (!open && drawer.open) {
             drawer.close();
         }
@@ -59,7 +64,12 @@ export function usePhoneNav(label = 'Menu') {
         }
         const stopListening = router.on('start', () => setOpen(false));
         const media = window.matchMedia(phone);
-        const onWiden = () => !media.matches && setOpen(false);
+        const onWiden = () => {
+            if (!media.matches) {
+                setOpen(false);
+                inlineRef.current?.querySelector<HTMLElement>('a, button')?.focus();
+            }
+        };
         media.addEventListener('change', onWiden);
 
         return () => {
@@ -69,7 +79,7 @@ export function usePhoneNav(label = 'Menu') {
     }, [open]);
 
     function onClick(event: MouseEvent<HTMLDialogElement>) {
-        // A click on the dialog element itself, not its content, is a click on the backdrop.
+        // The body fills the drawer, so a click on the dialog element itself is a click on the backdrop.
         if (event.target === event.currentTarget) {
             setOpen(false);
 
@@ -87,6 +97,7 @@ export function usePhoneNav(label = 'Menu') {
             className="ng-iconbtn ng-iconbtn--ghost app-burger"
             aria-label={label}
             title={label}
+            aria-haspopup="dialog"
             aria-expanded={open}
             aria-controls={drawerId}
             onClick={() => setOpen(true)}
@@ -111,7 +122,11 @@ export function usePhoneNav(label = 'Menu') {
     function panel({ children, layout = 'column' }: PanelProps) {
         return (
             <>
-                <div className={['app-phonenav', layout === 'row' && 'app-phonenav--row'].filter(Boolean).join(' ')}>
+                <div
+                    ref={inlineRef}
+                    className={['app-phonenav', layout === 'row' && 'app-phonenav--row'].filter(Boolean).join(' ')}
+                    onClick={visitInApp}
+                >
                     {children}
                 </div>
                 <dialog
@@ -125,7 +140,7 @@ export function usePhoneNav(label = 'Menu') {
                     {open && (
                         <div className="app-drawer__body">
                             <CloseButton className="app-drawer__close" onClick={() => setOpen(false)} />
-                            {children}
+                            <div className="app-drawer__nav">{children}</div>
                         </div>
                     )}
                 </dialog>

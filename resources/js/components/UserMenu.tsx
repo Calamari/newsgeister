@@ -1,7 +1,7 @@
 import { Card, Icon } from '@ds';
 import { Link, router } from '@inertiajs/react';
 import { useEffect, useId, useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import type { FocusEvent, KeyboardEvent } from 'react';
 
 import { useTexts } from '../lib/i18n';
 import { HandleAvatar } from './HandleAvatar';
@@ -24,7 +24,7 @@ const texts = {
  * that folds out their own links: My recommendations and Log out. It is a
  * disclosure (`aria-expanded`, `aria-controls`): opening it moves focus to
  * the first link, Escape closes it and gives focus back to the button, and
- * a click outside or a visit closes it.
+ * a click outside, focus leaving it or a visit closes it.
  */
 export function UserMenu({ handle }: { handle: string }) {
     const t = useTexts(texts);
@@ -60,8 +60,14 @@ export function UserMenu({ handle }: { handle: string }) {
         }
     }
 
+    function onBlur(event: FocusEvent<HTMLDivElement>) {
+        if (open && !rootRef.current?.contains(event.relatedTarget as Node | null)) {
+            setOpen(false);
+        }
+    }
+
     return (
-        <div ref={rootRef} className="app-usermenu" onKeyDown={onKeyDown}>
+        <div ref={rootRef} className="app-usermenu" onKeyDown={onKeyDown} onBlur={onBlur}>
             <button
                 ref={buttonRef}
                 type="button"

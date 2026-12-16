@@ -966,7 +966,7 @@ function SocialSamples() {
                 <HandleAvatar handle="jonas" />
                 <HandleAvatar handle="lea" size="sm" />
             </Sample>
-            <Sample name="UserMenu (UserShell's header)">
+            <Sample name="UserMenu (UserShell's header; its Log out really logs you out)">
                 <UserMenu handle="mara" />
             </Sample>
             <Sample name="LinkedText">

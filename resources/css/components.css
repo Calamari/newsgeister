@@ -1030,7 +1030,7 @@
     max-width: none;
     max-height: none;
     margin: 0;
-    padding: var(--space-16);
+    padding: 0;
     border: 0;
     border-right: 1px solid var(--line);
     background: var(--surface);
@@ -1044,6 +1044,13 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-12);
+    box-sizing: border-box;
+    min-height: 100%;
+    padding: var(--space-16);
+}
+.app-drawer__nav {
+    display: flex;
+    flex-direction: column;
 }
 .app-drawer__close {
     align-self: flex-end;
