@@ -4,6 +4,7 @@ package stream
 
 import (
 	"context"
+	"sync"
 
 	"go.laravel.com/date"
 	"go.laravel.com/inertia"
@@ -17,7 +18,9 @@ import (
 	"app/stream"
 )
 
-// welcomeSuggestions is how many popular sources the welcome names.
+// welcomeSuggestions is how many popular sources the welcome names. More
+// than the Sources page's two: the welcome names none until the catalogue
+// has this many to suggest, so a thin catalogue isn't presented as popular.
 const welcomeSuggestions = 3
 
 // Block is one Mosaic block of the stream.
@@ -43,6 +46,15 @@ func Index(r *web.Request) *web.Response {
 		blocks = append(blocks, Block{Page: page, Stories: stories})
 	}
 
+	// Asked by both the empty stream and its welcome, so once.
+	hasSources := sync.OnceValues(func() (bool, error) {
+		if served.Total > 0 {
+			return true, nil
+		}
+
+		return services.From(r).Store.HasSubscriptions(r, user.ID)
+	})
+
 	return inertia.Render("Stream/Index", inertia.Props{
 		"blocks":  inertia.Merge(blocks).MatchOn("page"),
 		"page":    page,
@@ -50,25 +62,17 @@ func Index(r *web.Request) *web.Response {
 		"total":   served.Total,
 		"unread":  served.Unread,
 		// Only the empty stream needs to know whether there are sources.
-		"hasSources": inertia.Lazy(func(ctx context.Context) (bool, error) {
-			if served.Total > 0 {
-				return true, nil
-			}
-
-			return services.From(ctx).Store.HasSubscriptions(ctx, user.ID)
+		"hasSources": inertia.Lazy(func(context.Context) (bool, error) {
+			return hasSources()
 		}),
 		// A few catalogue sources the welcome names, for a person who
 		// follows none yet.
 		"popular": inertia.Lazy(func(ctx context.Context) ([]string, error) {
 			names := []string{}
-			if served.Total > 0 {
-				return names, nil
-			}
-			st := services.From(ctx).Store
-			if has, err := st.HasSubscriptions(ctx, user.ID); has || err != nil {
+			if has, err := hasSources(); has || err != nil {
 				return names, err
 			}
-			sources, err := st.SuggestedSources(ctx, user.ID, date.Now(ctx), welcomeSuggestions)
+			sources, err := services.From(ctx).Store.SuggestedSources(ctx, user.ID, date.Now(ctx), welcomeSuggestions)
 			for _, source := range sources {
 				names = append(names, source.Title)
 			}

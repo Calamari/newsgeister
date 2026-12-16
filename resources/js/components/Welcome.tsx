@@ -14,8 +14,8 @@ const texts = {
         own: 'Add a source',
         othersTitle: 'Show me what others read',
         othersText:
-            'Browse the catalogue of sources other readers follow, the most read first, and add the ones you like.',
-        popular: (names: string) => `Popular right now: ${names}`,
+            'Browse the catalogue of sources other readers here follow. The most read come first, and you add the ones you like with one click.',
+        popular: (names: string) => `Popular here: ${names}`,
         others: 'Browse the catalogue',
     },
     de: {
@@ -23,12 +23,12 @@ const texts = {
         text: 'Dein Stream füllt sich mit den Quellen, die du auswählst. Gibt es einen Blog oder eine Nachrichtenseite, die du lesen möchtest, oder schaust du lieber, was andere hier schon lesen?',
         ownTitle: 'Ich weiß, was ich lesen will',
         ownText:
-            'Füge die Adresse eines Blogs oder einer Nachrichtenseite ein. Wir finden den Feed und zeigen dir die neuesten Artikel, bevor du die Quelle hinzufügst.',
+            'Füge die Adresse eines Blogs oder einer Nachrichtenseite ein. Wir suchen den Feed und zeigen dir die neuesten Artikel, bevor du die Quelle hinzufügst.',
         own: 'Quelle hinzufügen',
         othersTitle: 'Zeig mir, was andere lesen',
         othersText:
-            'Stöbere im Katalog der Quellen, denen andere folgen, die meistgelesenen zuerst, und füge hinzu, was dir gefällt.',
-        popular: (names: string) => `Gerade beliebt: ${names}`,
+            'Stöbere im Katalog der Quellen, denen andere hier folgen. Die beliebtesten stehen oben, und was dir gefällt, fügst du mit einem Klick hinzu.',
+        popular: (names: string) => `Beliebt hier: ${names}`,
         others: 'Katalog durchsuchen',
     },
 };

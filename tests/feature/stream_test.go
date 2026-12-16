@@ -518,6 +518,10 @@ func TestTheWelcomeNamesPopularSources(t *testing.T) {
 	// Once the person follows a source, the welcome is gone.
 	follow(t, client, newcomer.ID, sources[0], "filter")
 	reader.Get("/stream").AssertProp("hasSources", true).AssertProp("popular", []any{})
+
+	// Paused sources still count: the stream says nothing is new instead.
+	reader.PatchJSON(fmt.Sprintf("/subscriptions/%d", sources[0]), map[string]any{"paused": true})
+	reader.Get("/stream").AssertProp("hasSources", true).AssertProp("popular", []any{})
 }
 
 func TestEventPartitionsAreAddedAhead(t *testing.T) {
