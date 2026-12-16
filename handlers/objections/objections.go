@@ -86,7 +86,8 @@ func Show(r *web.Request) *web.Response {
 		props["objectedAt"], props["outcome"] = current.At, current.Outcome
 	}
 
-	return inertia.Render("Reports/Objection", props)
+	// A page per report and party, reached by a signed link: not for search engines.
+	return inertia.Render("Reports/Objection", props).WithHeader("X-Robots-Tag", "noindex")
 }
 
 // Store records the party's objection to the current decision.

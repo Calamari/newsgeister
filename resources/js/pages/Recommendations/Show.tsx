@@ -60,10 +60,8 @@ interface Props {
     self: boolean;
     friends: boolean;
     signedIn: boolean;
-    /** The viewer blocked this person (they may unblock). */
+    /** The viewer blocked this person (they may unblock); no recommending from their page then. */
     blocking: boolean;
-    /** A block either way: the page shows as it does signed out. */
-    hidden: boolean;
 }
 
 /**
@@ -72,18 +70,7 @@ interface Props {
  * story. Friends and recipients see the full tile and the comments. Across
  * a block, the page as someone signed out sees it. Never indexed.
  */
-export default function Show({
-    handle,
-    cards,
-    page,
-    more,
-    publicCount,
-    self,
-    friends,
-    signedIn,
-    blocking,
-    hidden,
-}: Props) {
+export default function Show({ handle, cards, page, more, publicCount, self, friends, signedIn, blocking }: Props) {
     const t = useTexts(texts);
     const [reporting, setReporting] = useState<{ recommendationId: number; commentId?: number } | null>(null);
     const [recommending, setRecommending] = useState<number | null>(null);
@@ -150,7 +137,7 @@ export default function Show({
                         rec={rec}
                         context="page"
                         onReport={setReporting}
-                        onRecommend={signedIn && !hidden ? setRecommending : undefined}
+                        onRecommend={signedIn && !blocking ? setRecommending : undefined}
                     />
                 ))
             )}
@@ -162,7 +149,7 @@ export default function Show({
             )}
             {!signedIn && <p className="meta ng-muted">{t.about}</p>}
             <ReportDialog target={reporting} onClose={() => setReporting(null)} />
-            {signedIn && !hidden && <RecommendDialog itemId={recommending} onClose={() => setRecommending(null)} />}
+            {signedIn && !blocking && <RecommendDialog itemId={recommending} onClose={() => setRecommending(null)} />}
         </>
     );
 

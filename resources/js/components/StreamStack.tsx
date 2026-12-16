@@ -44,7 +44,7 @@ const FLICK = 0.5;
 const DRAG_FROM = 8;
 /** Load the next page while this many cards are still left. */
 const PRELOAD = 4;
-/** How long a thrown card takes to leave; the same as .app-stack__card's transition. */
+/** How long a thrown card takes to leave; the same as .app-cardstack__card's transition. */
 const THROW_MS = 220;
 
 interface Props {
@@ -246,11 +246,11 @@ export function StreamStack({ stories, hasMore, loading, onMore, showWhyEverywhe
     const shown = stories.slice(index, index + SHOWN);
 
     return (
-        <section ref={section} tabIndex={-1} className="app-stack" aria-label={t.label} onKeyDown={onKeyDown}>
-            <p className="meta ng-muted app-stack__hint">{t.hint}</p>
-            <div className="app-stack__cards">
+        <section ref={section} tabIndex={-1} className="app-cardstack" aria-label={t.label} onKeyDown={onKeyDown}>
+            <p className="meta ng-muted app-cardstack__hint">{t.hint}</p>
+            <div className="app-cardstack__cards">
                 {shown.length === 0 && (
-                    <div className="app-stack__loading">
+                    <div className="app-cardstack__loading">
                         {loading ? (
                             <p className="body ng-soft">{t.loading}</p>
                         ) : (
@@ -271,7 +271,7 @@ export function StreamStack({ stories, hasMore, loading, onMore, showWhyEverywhe
                         <div
                             key={story.id}
                             ref={isTop ? top : undefined}
-                            className={`app-stack__card${isTop ? ' app-stack__card--top' : ''}${isTop && dragging ? ' app-stack__card--dragging' : ''}`}
+                            className={`app-cardstack__card${isTop ? ' app-cardstack__card--top' : ''}${isTop && dragging ? ' app-cardstack__card--dragging' : ''}`}
                             style={style}
                             aria-hidden={!isTop || undefined}
                             inert={!isTop || undefined}
@@ -293,7 +293,7 @@ export function StreamStack({ stories, hasMore, loading, onMore, showWhyEverywhe
                     );
                 })}
             </div>
-            <div className="app-stack__nav">
+            <div className="app-cardstack__nav">
                 <Button icon="back" data-stack="previous" onClick={back} disabled={index === 0}>
                     {t.previous}
                 </Button>

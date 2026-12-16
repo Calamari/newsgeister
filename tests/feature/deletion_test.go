@@ -279,9 +279,9 @@ func signIn(t *testing.T, client *laraveltest.Client, email string) {
 	client.Post("/login", url.Values{"email": {email}, "password": {deletionPassword}})
 }
 
-// §3: every foreign key that deleting an account reaches (to users, and
-// to each table a cascade from users deletes from) has an index that its
-// cascade can use, so deleting never scans a table.
+// §3: every foreign key that deleting an account, a source or an item
+// reaches (to that table, and to each table a cascade from it deletes from)
+// has an index that its cascade can use, so deleting never scans a table.
 func TestEveryCascadeOfADeletionUsesAnIndex(t *testing.T) {
 	client := tests.New(t)
 	ctx := client.Context()
@@ -297,13 +297,14 @@ func TestEveryCascadeOfADeletionUsesAnIndex(t *testing.T) {
 	}
 }
 
-// cascadeKeys lists the foreign keys that deleting a user reaches: those
-// to users, and those to every table a cascade from users deletes from.
+// cascadeKeys lists the foreign keys that deleting a user, a source or an
+// item reaches: those to these tables, and those to every table a cascade
+// from them deletes from.
 func cascadeKeys(t *testing.T, ctx context.Context) [][2]string {
 	t.Helper()
 	rows, err := db.From(ctx).QueryContext(ctx, `
 		with recursive reach(rel) as (
-			select 'users'::regclass
+			select unnest(array['users', 'sources', 'items']::regclass[])
 			union
 			select c.conrelid from pg_constraint c join reach r on c.confrelid = r.rel
 			where c.contype = 'f' and c.confdeltype = 'c' and c.conparentid = 0

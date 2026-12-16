@@ -157,8 +157,6 @@ const texts = {
     },
 };
 
-const percent = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '0%');
-
 export default function Index({
     period,
     from,
@@ -175,6 +173,7 @@ export default function Index({
     const t = useTexts(texts);
     const format = useFormat();
     const n = format.number;
+    const percent = (part: number, whole: number) => format.percent(whole > 0 ? part / whole : 0);
     const day = (iso: string, withYear: boolean) =>
         format.date(`${iso}T00:00:00Z`, {
             day: 'numeric',
@@ -184,7 +183,10 @@ export default function Index({
         });
     const lessonLine = (l: Lesson) => t.lesson(l.label, l.liked, l.disliked);
     const sourceCount = t.sources(totals.sources, n(totals.sources));
-    const periods = (['7d', '30d', 'all'] as const).map((value) => ({ value, label: t.periods[value] }));
+    const periods = (['7d', '30d', 'all'] as const).map((value) => ({
+        value,
+        label: t.periods[value],
+    }));
     const columns = [
         { key: 'name', label: t.source, width: 34 },
         { key: 'arrived', label: t.arrived, align: 'right' as const },
@@ -217,7 +219,9 @@ export default function Index({
                         options={periods}
                         value={period}
                         onChange={(value) =>
-                            router.get('/stats', value === '7d' ? {} : { period: value }, { preserveScroll: true })
+                            router.get('/stats', value === '7d' ? {} : { period: value }, {
+                                preserveScroll: true,
+                            })
                         }
                     />
                 }
@@ -261,7 +265,11 @@ export default function Index({
                     <div className="app-stack">
                         {compared.length > 0 ? (
                             <SignalComparison
-                                rows={compared.map((s) => ({ signal: s.signal, value: s.read, reference: s.arrived }))}
+                                rows={compared.map((s) => ({
+                                    signal: s.signal,
+                                    value: s.read,
+                                    reference: s.arrived,
+                                }))}
                             />
                         ) : (
                             <p className="body ng-soft">{t.noScored}</p>

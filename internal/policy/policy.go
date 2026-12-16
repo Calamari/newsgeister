@@ -174,8 +174,15 @@ func SeePrivate(r Relation, _ Private) bool {
 // vote on it, save it, ask the agent about it, recommend it on. A stranger
 // may do all that with the item of a public recommendation; it touches
 // only their own stream. Signed out, the public page links to the original
-// article instead.
+// article instead. Someone the owner blocked may do with a public one what
+// any stranger may: their page shows it to them as to a stranger, and a
+// refusal would tell them about the block. It reaches only their own
+// stream, never the owner.
 func CanOpenRecommendedItem(r Relation, rec Recommendation) bool {
+	if r.BlockedBy && !r.Blocking && rec.Public {
+		return !r.Anonymous()
+	}
+
 	return !r.Anonymous() && SeeRecommendation(r, rec)
 }
 

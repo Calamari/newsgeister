@@ -47,8 +47,7 @@ const texts = {
 
 /** The page an invite link opens: who invites you, the story they sent, and joining or accepting. Guests read it in their language. */
 export default function Show({ state, token, signedIn, inviter, story, note, mayRegister }: Props) {
-    const guest = useTexts(texts);
-    const t = signedIn ? texts.en : guest;
+    const t = useTexts(texts);
     let body;
     if (state === 'used') {
         body = (

@@ -44,9 +44,12 @@ export function formatter(locale: Locale) {
             return `${(Math.round((seconds / 3600) * 10) / 10).toLocaleString(tag)} h`;
         },
 
-        /** "1,070" / "1.070". */
-        number: (n: number): string => {
-            return n.toLocaleString(tag);
+        /** "1,070" / "1.070"; with digits, always that many after the point ("2.0" / "2,0"). */
+        number: (n: number, digits?: number): string => {
+            return n.toLocaleString(tag, {
+                minimumFractionDigits: digits,
+                maximumFractionDigits: digits,
+            });
         },
 
         /** "1 source" / "1,070 items": the count with the noun's singular or plural. */
@@ -69,9 +72,30 @@ export function formatter(locale: Locale) {
             return (typeof iso === 'string' ? new Date(iso) : iso).toLocaleTimeString(tag, options);
         },
 
+        /** "$1.23" / "1,23 $": an amount in US dollars (what the AI providers bill). */
+        dollars: (amount: number, digits = 2): string => {
+            return new Intl.NumberFormat(tag, {
+                style: 'currency',
+                currency: 'USD',
+                minimumFractionDigits: digits,
+                maximumFractionDigits: digits,
+            }).format(amount);
+        },
+
+        /** "12%" / "12 %": a share between 0 and 1. */
+        percent: (share: number, digits = 0): string => {
+            return new Intl.NumberFormat(tag, {
+                style: 'percent',
+                maximumFractionDigits: digits,
+            }).format(share);
+        },
+
         /** "€9.00" / "9,00 €". */
         euros: (cents: number): string => {
-            return new Intl.NumberFormat(tag, { style: 'currency', currency: 'EUR' }).format(cents / 100);
+            return new Intl.NumberFormat(tag, {
+                style: 'currency',
+                currency: 'EUR',
+            }).format(cents / 100);
         },
     };
 }

@@ -31,7 +31,9 @@ func Create(r *web.Request) *web.Response {
 	return inertia.Render("Auth/ResetPassword", inertia.Props{
 		"token": r.PathValue("token"),
 		"email": r.URL.Query().Get("email"),
-	})
+	}).
+		// The URL carries the reset token and the address: not for search engines.
+		WithHeader("X-Robots-Tag", "noindex")
 }
 
 func Store(r *web.Request) *web.Response {

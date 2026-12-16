@@ -270,7 +270,8 @@ func TestPeopleResetTheirPassword(t *testing.T) {
 		t.Fatalf("queued %d reset emails (%+v), want one on the mail queue", len(sent), sent)
 	}
 	link, _ := url.Parse(sent[0].Mailable.URL)
-	client.Get(link.RequestURI()).AssertOK().AssertInertia("Auth/ResetPassword").AssertProp("email", user.Email)
+	client.Get(link.RequestURI()).AssertOK().AssertInertia("Auth/ResetPassword").AssertProp("email", user.Email).
+		AssertHeader("X-Robots-Tag", "noindex")
 	token := strings.TrimPrefix(link.Path, "/reset-password/")
 
 	client.Post("/reset-password", url.Values{"token": {token}, "email": {user.Email}, "password": {"a new password"}}).

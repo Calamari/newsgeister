@@ -225,7 +225,7 @@ func TestEachPartyObjectsOnceToEachDecision(t *testing.T) {
 		t.Fatalf("the author's link isn't on the decided report %d: %s", ids[0], author)
 	}
 
-	w.client.Get(author).AssertOK().AssertInertia("Reports/Objection").
+	w.client.Get(author).AssertOK().AssertInertia("Reports/Objection").AssertHeader("X-Robots-Tag", "noindex").
 		AssertProp("decision", "hidden").AssertProp("party", "author").AssertProp("canObject", true).
 		AssertProp("statement", "The note calls a named person a crook without any facts.")
 	w.client.Get(reporter).AssertOK().AssertProp("statement", "")

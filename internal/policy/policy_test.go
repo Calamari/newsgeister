@@ -252,7 +252,7 @@ func TestAnItemReachedThroughARecommendationOpensForWhoeverMaySeeIt(t *testing.T
 	// Signed out, the public page links to the original article instead.
 	check(t, "open the item of a public recommendation", want{
 		anonymous: false, stranger: true, friend: true, recipient: true, owner: true,
-		blocked: false, blocking: false, former: true,
+		blocked: true, blocking: false, former: true,
 	}, func(v viewer) bool {
 		return policy.CanOpenRecommendedItem(relation(v), recommendation(v, true))
 	})

@@ -1303,15 +1303,15 @@
  * peek out below it. The top card follows the finger (--stack-x,
  * --stack-turn) and is thrown off the side.
  */
-.app-stack {
+.app-cardstack {
     display: flex;
     flex-direction: column;
     gap: var(--space-12);
 }
-.app-stack__hint {
+.app-cardstack__hint {
     margin: 0;
 }
-.app-stack__cards {
+.app-cardstack__cards {
     display: grid;
     padding: 0 var(--app-gutter) calc(var(--space-12) * 2);
     /*
@@ -1321,7 +1321,7 @@
     margin: 0 calc(-1 * var(--app-gutter));
     overflow-x: clip;
 }
-.app-stack__card {
+.app-cardstack__card {
     --stack-depth: 0;
     --stack-x: 0px;
     --stack-turn: 0deg;
@@ -1335,39 +1335,39 @@
         scale(calc(1 - var(--stack-depth) * 0.06)) rotate(var(--stack-turn));
     transition: transform 220ms ease-out;
 }
-.app-stack__card--top {
+.app-cardstack__card--top {
     touch-action: pan-y;
     user-select: none;
 }
-.app-stack__card--dragging {
+.app-cardstack__card--dragging {
     transition: none;
     cursor: grabbing;
 }
-.app-stack__card > .ng-tile {
+.app-cardstack__card > .ng-tile {
     flex: 1 0 auto;
 }
-.app-stack__card .ng-cover {
+.app-cardstack__card .ng-cover {
     flex: 1 0 auto;
 }
-.app-stack__card .ng-cover + .ng-tile__main {
+.app-cardstack__card .ng-cover + .ng-tile__main {
     flex: none;
 }
-.app-stack__nav {
+.app-cardstack__nav {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-12);
 }
-.app-stack__loading {
+.app-cardstack__loading {
     display: flex;
     justify-content: center;
     padding: var(--space-40) 0;
 }
-.app-stack__loading p {
+.app-cardstack__loading p {
     margin: 0;
 }
 @media (prefers-reduced-motion: reduce) {
-    .app-stack__card {
+    .app-cardstack__card {
         transition: none;
     }
 }
@@ -1380,6 +1380,6 @@
     max-width: 24rem;
 }
 /* The stack takes focus only to keep the arrow keys working; no ring for that. */
-.app-stack:focus {
+.app-cardstack:focus {
     outline: none;
 }

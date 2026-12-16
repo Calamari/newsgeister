@@ -93,8 +93,7 @@ interface Props {
 
 const scoreFields = ['facts_density', 'facts_sourcing', 'hype', 'ai_likelihood'] as const;
 
-const fixed = (v: number | null | undefined) => (v === null || v === undefined ? '–' : v.toFixed(1));
-const pct = (v: number | null | undefined) => (v === null || v === undefined ? '–' : `${Math.round(v * 100)} %`);
+type Show = (v: number | null | undefined) => string;
 
 function runLabel(run: EvalRun) {
     return `#${run.id} ${run.scorer} · ${run.split}`;
@@ -106,6 +105,8 @@ function metricRows(
     t: Texts,
     dollars: (v: number | null) => string,
     ms: (v: number | null) => string,
+    fixed: Show,
+    pct: Show,
 ) {
     const row = (metric: string, cell: (m: RunMetrics, run: EvalRun) => string) => {
         const cells: Record<string, string> = { metric };
@@ -138,9 +139,14 @@ function metricRows(
 export default function Index({ runs, compared, now }: Props) {
     const t = useTexts(texts);
     const format = useFormat();
-    const dollars = (v: number | null) => (v === null ? t.unknown : `$${v.toFixed(4)}`);
+    const dollars = (v: number | null) => (v === null ? t.unknown : format.dollars(v, 4));
+    const fixed: Show = (v) => (v === null || v === undefined ? '–' : format.number(v, 1));
+    const pct: Show = (v) => (v === null || v === undefined ? '–' : format.percent(v));
     const ms = (v: number | null) => (v === null ? '–' : `${format.number(v)} ms`);
-    const options = runs.map((run) => ({ value: String(run.id), label: runLabel(run) }));
+    const options = runs.map((run) => ({
+        value: String(run.id),
+        label: runLabel(run),
+    }));
 
     const runRows = runs.map((run) => ({
         run: (
@@ -203,7 +209,7 @@ export default function Index({ runs, compared, now }: Props) {
                                     align: 'right' as const,
                                 })),
                             ]}
-                            rows={metricRows(compared, t, dollars, ms)}
+                            rows={metricRows(compared, t, dollars, ms, fixed, pct)}
                         />
                     </Card>
                     <CardHeading>{t.perEntry}</CardHeading>

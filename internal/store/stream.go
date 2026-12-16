@@ -700,8 +700,9 @@ var ownItem = `(
 // itemsOpenedByRecommendation keeps the ids of items the person may open
 // through a recommendation: SQL reads a few recommendations of each item
 // that mayReadRecommendation lets through, and the policy decides on each
-// in Go (policy.CanOpenRecommendedItem). Nothing else about the item opens
-// up with the recommendation.
+// in Go (policy.CanOpenRecommendedItem): besides those, the public ones of
+// someone who blocked the person, which open to them as to a stranger.
+// Nothing else about the item opens up with the recommendation.
 func (s *Store) itemsOpenedByRecommendation(ctx context.Context, userID int64, ids []int64) (map[int64]bool, error) {
 	opened := map[int64]bool{}
 	if userID == 0 || len(ids) == 0 {
@@ -711,7 +712,9 @@ func (s *Store) itemsOpenedByRecommendation(ctx context.Context, userID int64, i
 		select `+recommendationColumns+`, `+factColumns+`
 		from unnest($2::bigint[]) as wanted (id)
 		cross join lateral (
-			select r.* from recommendations r where r.item_id = wanted.id and `+mayReadRecommendation("$1")+` limit 5
+			select r.* from recommendations r where r.item_id = wanted.id
+				and (`+mayReadRecommendation("$1")+` or (r.public and not `+hasBlocked("$1", "r.from_user_id")+`))
+			limit 5
 		) r
 		join users u on u.id = r.from_user_id`, userID, ids)
 	if err != nil {

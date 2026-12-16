@@ -88,15 +88,13 @@ interface Props {
     warnings: Warning[];
 }
 
-const dollars = (n: number) => `$${n.toFixed(2)}`;
-
 /**
  * The admin's front page: warnings for what needs someone now, then a tile
  * per admin page with its headline number.
  */
 export default function Overview({ counts, jobs, costDays, warnings }: Props) {
     const t = useTexts(texts);
-    const number = useFormat().number;
+    const { number, dollars } = useFormat();
 
     return (
         <AdminShell title={t.title}>
