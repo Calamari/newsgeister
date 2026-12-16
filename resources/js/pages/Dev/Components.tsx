@@ -978,6 +978,15 @@ function SocialSamples() {
             <Sample name="TextInput" column>
                 <TextInput label="Email" type="email" hint="We answer to this address." />
                 <TextInput label="Email" type="email" error="The email field must be a valid email address." />
+                <TextInput
+                    label="Password"
+                    type="password"
+                    aside={
+                        <span className="meta">
+                            <TextLink href="/forgot-password">Forgot your password?</TextLink>
+                        </span>
+                    }
+                />
             </Sample>
             <Sample name="FriendTile">
                 <FriendTile
@@ -1539,6 +1548,14 @@ export default function Components() {
                     <Sample name="GuestShell" column>
                         <GuestShell title="Components">
                             <PageHeader title="Sign in" subtitle="The frame of the screens for guests." />
+                        </GuestShell>
+                    </Sample>
+                    <Sample name="GuestShell auth" column>
+                        <GuestShell title="Components" auth>
+                            <PageHeader title="Sign in" />
+                            <Card className="app-authform">
+                                <p className="body">On small screens: centred logo and heading, no links, no card.</p>
+                            </Card>
                         </GuestShell>
                     </Sample>
                     <SocialSamples />

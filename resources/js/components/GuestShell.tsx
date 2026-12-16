@@ -12,6 +12,12 @@ interface Props {
     title: string;
     /** A wider column, for the landing page and the legal pages. */
     wide?: boolean;
+    /**
+     * The sign-in and sign-up screens: on small screens the logo sits centred
+     * without the links or the rule, the heading is centred and the form
+     * loses its card.
+     */
+    auth?: boolean;
     children?: ReactNode;
 }
 
@@ -27,7 +33,7 @@ const texts = {
  * switch. It reuses the AppShell classes without the SideNav and handle,
  * which a guest doesn't have.
  */
-export function GuestShell({ title, wide, children }: Props) {
+export function GuestShell({ title, wide, auth, children }: Props) {
     const { url, flash, props } = usePage();
     const path = url.split('?')[0];
     const t = useTexts(texts);
@@ -39,7 +45,7 @@ export function GuestShell({ title, wide, children }: Props) {
         <div className="ng-shell">
             <Head title={title} />
             <div className="ng-shell__inner">
-                <header className="ng-shell__header">
+                <header className={auth ? 'ng-shell__header app-authhead' : 'ng-shell__header'}>
                     <Link className="ng-shell__home" href={signedIn ? '/stream' : '/'}>
                         <Logo />
                     </Link>
@@ -61,7 +67,9 @@ export function GuestShell({ title, wide, children }: Props) {
                         )}
                     </nav>
                 </header>
-                <main className={wide ? 'app-guest app-guest--wide' : 'app-guest'}>
+                <main
+                    className={['app-guest', wide && 'app-guest--wide', auth && 'app-auth'].filter(Boolean).join(' ')}
+                >
                     {typeof flash.toast === 'string' && <Notice>{flash.toast}</Notice>}
                     {children}
                 </main>
