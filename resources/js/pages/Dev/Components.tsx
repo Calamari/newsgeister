@@ -84,6 +84,7 @@ import { CodeArea, CodeBlock, ScriptDiff } from '../../components/Code';
 import { ExpanderSettingsFields, emptySettings } from '../../components/ExpanderSettings';
 import { TermsConsent } from '../../components/TermsConsent';
 import { TextLink } from '../../components/TextLink';
+import { UserMenu } from '../../components/UserMenu';
 import { TermsBanner, UserShell } from '../../components/UserShell';
 import type { RubricForm, Signals } from '../../types/eval';
 import type { PublicStory, RecommendationCard as Rec } from '../../types/social';
@@ -559,7 +560,7 @@ function BulkActionsSample() {
     );
 }
 
-/** PhoneNav: the Menu button shows below 720px only; narrow the window to try it. */
+/** PhoneNav: the burger shows below 720px only and opens the drawer; narrow the window to try it. */
 function PhoneNavSample() {
     const phone = usePhoneNav();
 
@@ -567,10 +568,9 @@ function PhoneNavSample() {
         <Stack>
             <Row>
                 {phone.button}
-                <span className="meta ng-muted">The Menu button (below 720px)</span>
+                <span className="meta ng-muted">The burger (below 720px)</span>
             </Row>
             {phone.panel({
-                extra: <TextLink href="#phone-nav">A header link</TextLink>,
                 children: (
                     <SideNav
                         items={[
@@ -966,6 +966,9 @@ function SocialSamples() {
                 <HandleAvatar handle="mara" />
                 <HandleAvatar handle="jonas" />
                 <HandleAvatar handle="lea" size="sm" />
+            </Sample>
+            <Sample name="UserMenu (UserShell's header; its Log out really logs you out)">
+                <UserMenu handle="mara" />
             </Sample>
             <Sample name="LinkedText">
                 <p className="body">

@@ -533,14 +533,6 @@
 .app-underline {
     text-decoration: underline;
 }
-.app-sidenav {
-    display: flex;
-    flex: 1 1 var(--sidebar);
-    min-width: 0;
-}
-.app-menu {
-    display: none;
-}
 
 /*
  * Narrow screens. 720px is the design system's own breakpoint, where its
@@ -548,12 +540,6 @@
  * token, so it is repeated here.
  */
 @media (max-width: 720px) {
-    .app-menu {
-        display: inline-flex;
-    }
-    .app-sidenav:not(.app-sidenav--open) {
-        display: none;
-    }
     /*
      * In one column a side tile puts its picture on top, like a tall tile:
      * ours (StreamTile) and the design system's Mosaic's alike.
@@ -1028,8 +1014,50 @@
 .app-phonenav--row {
     flex: 0 1 auto;
 }
-.app-phonenav__extra {
+/* The header's left end: the burger (phones only) and the logo. */
+.app-shellstart {
+    display: flex;
+    align-items: center;
+    gap: var(--space-8);
+}
+/* PhoneNav: the burger shows below 720px and opens the navigation in a drawer from the left. */
+.app-burger {
     display: none;
+}
+.app-drawer {
+    width: min(calc(var(--sidebar) * 1.6), calc(100vw - var(--space-40)));
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-right: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--ink);
+    box-sizing: border-box;
+}
+.app-drawer::backdrop {
+    background: color-mix(in srgb, var(--ink) 40%, transparent);
+}
+.app-drawer__body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-12);
+    box-sizing: border-box;
+    min-height: 100%;
+    padding: var(--space-16);
+}
+.app-drawer__nav {
+    display: flex;
+    flex-direction: column;
+}
+.app-drawer__close {
+    align-self: flex-end;
+}
+.app-drawer .app-adminnav {
+    flex-direction: column;
+    gap: var(--space-16);
 }
 .app-legal {
     max-width: calc(var(--sidebar) * 3.2);
@@ -1063,30 +1091,56 @@
     font: inherit;
     color: var(--ink);
 }
-.app-desktop-only {
-    display: contents;
+/* UserMenu: the handle in the header, folding out the person's own links. */
+.app-usermenu {
+    position: relative;
+}
+.app-usermenu__button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-8);
+    padding: var(--space-4);
+    border: 0;
+    border-radius: var(--radius-md);
+    background: none;
+    color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+}
+.app-usermenu__button:hover {
+    color: var(--accent);
+}
+.app-usermenu__button:focus-visible {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    box-shadow: var(--focus-ring);
+}
+.app-usermenu__button[aria-expanded='true'] .ng-icon {
+    transform: rotate(180deg);
+}
+.app-usermenu__panel {
+    position: absolute;
+    top: calc(100% + var(--space-8));
+    right: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-12);
+    width: max-content;
+}
+.app-usermenu__panel[hidden] {
+    display: none;
 }
 
 @media (max-width: 720px) {
-    .app-phonenav:not(.app-phonenav--open) {
+    .app-phonenav {
         display: none;
     }
-    .app-phonenav--open {
-        flex-direction: column;
-        gap: var(--space-12);
+    .app-burger {
+        display: inline-flex;
     }
-    .app-phonenav--row.app-phonenav--open {
-        flex-basis: 100%;
-        order: 3;
-    }
-    .app-phonenav__extra {
-        display: flex;
-        flex-direction: column;
-        gap: var(--space-12);
-        padding: var(--space-12) var(--space-12) 0;
-        border-top: 1px solid var(--line-soft);
-    }
-    .app-desktop-only {
+    .app-usermenu__handle {
         display: none;
     }
     .app-legal table,

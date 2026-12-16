@@ -8,6 +8,7 @@ import type { TermsUpdate } from '../types/app';
 import { Footer } from './Footer';
 import { Notice, NoticeBox, toastLink } from './Notice';
 import { usePhoneNav } from './PhoneNav';
+import { UserMenu } from './UserMenu';
 
 export type Area = 'stream' | 'sources' | 'friends' | 'stats' | 'agent' | 'settings';
 
@@ -25,8 +26,6 @@ const texts = {
         accept: 'Accept',
         readTerms: 'Read the terms',
         version: (version: string) => `Version ${version}.`,
-        myRecommendations: 'My recommendations',
-        signOut: 'Sign out',
         upgrade: 'Upgrade',
         menu: 'Menu',
     },
@@ -43,8 +42,6 @@ const texts = {
         accept: 'Akzeptieren',
         readTerms: 'Nutzungsbedingungen lesen',
         version: (version: string) => `Version ${version}.`,
-        myRecommendations: 'Meine Empfehlungen',
-        signOut: 'Abmelden',
         upgrade: 'Upgrade',
         menu: 'Menü',
     },
@@ -102,10 +99,10 @@ export function TermsBanner({ update }: { update?: TermsUpdate }) {
 
 /**
  * The frame of every signed-in screen: the design system's AppShell layout
- * with the SideNav, and the person's handle on the right. Where AppShell has
- * the "Public feed" chip it links to the person's public page of
- * recommendations, the only public thing about them; it adds Sign out.
- * On phones the SideNav and the header's links fold behind a Menu button
+ * with the SideNav, and the person's handle on the right as the UserMenu.
+ * Where AppShell has the "Public feed" chip, the UserMenu links to the
+ * person's public page of recommendations, the only public thing about
+ * them, and adds Log out. On phones the SideNav folds behind a Menu button
  * (PhoneNav). Every screen ends with the Footer.
  */
 export function UserShell({ title, area, children }: Props) {
@@ -122,43 +119,24 @@ export function UserShell({ title, area, children }: Props) {
 
         return { ...item, label: item.key === 'friends' && unread > 0 ? `${label} · ${count}` : label };
     });
-    const userLinks = (
-        <>
-            <Link className="app-link app-underline" href={`/@${handle}/recommends`}>
-                {t.myRecommendations}
-            </Link>
-            <Link className="app-link app-signout" href="/logout" method="post" as="button">
-                {t.signOut}
-            </Link>
-        </>
-    );
     const phone = usePhoneNav(t.menu);
     return (
         <div className="ng-shell">
             <Head title={title} />
             <div className="ng-shell__inner">
                 <header className="ng-shell__header">
-                    <Link className="ng-shell__home" href="/stream">
-                        <Logo />
-                    </Link>
-                    <div className="ng-shell__user table">
+                    <div className="app-shellstart">
                         {phone.button}
-                        <span className="app-desktop-only">
-                            <Link className="app-link app-underline" href={`/@${handle}/recommends`}>
-                                {t.myRecommendations}
-                            </Link>
-                        </span>
-                        <span>@{handle}</span>
-                        <span className="app-desktop-only">
-                            <Link className="app-link app-signout" href="/logout" method="post" as="button">
-                                {t.signOut}
-                            </Link>
-                        </span>
+                        <Link className="ng-shell__home" href="/stream">
+                            <Logo />
+                        </Link>
+                    </div>
+                    <div className="ng-shell__user table">
+                        <UserMenu handle={handle} />
                     </div>
                 </header>
                 <div className="ng-shell__body">
                     {phone.panel({
-                        extra: userLinks,
                         children: (
                             <SideNav
                                 items={nav}
